@@ -8,9 +8,10 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use overmatch_core::Resolution;
 
-/// Measured with `cargo run --release -p overmatch_core --example bench` on an M4:
-/// sim wall time per 120 fps frame while an impact plays at 1x.
-pub const EST_FRAME_MS: [f32; 3] = [14.1, 1.7, 0.26];
+/// Sim wall time per 120 fps frame while an impact plays at 1x: the average and the
+/// slowest tenth of the frames, for the most expensive setup of the benchmark suite
+/// (`cargo run --release -p overmatch_core --example profile 2 4 8`, on an M4).
+const EST_FRAME_MS: [(f32, f32); 3] = [(5.1, 12.0), (0.7, 1.7), (0.13, 0.3)];
 
 pub fn resolution_note(res: Resolution) -> String {
     let i = Resolution::PRESETS
@@ -18,9 +19,9 @@ pub fn resolution_note(res: Resolution) -> String {
         .position(|p| p.1 == res.cell_mm)
         .unwrap_or(1);
     let (name, cell) = Resolution::PRESETS[i];
-    let est = EST_FRAME_MS[i];
-    let warn = if est > 8.3 {
-        "  (misses the 120 fps budget: impacts play slower than 1x; results unchanged)"
+    let (est, peak) = EST_FRAME_MS[i];
+    let warn = if peak as f64 > SIM_BUDGET_S * 1e3 {
+        "  (the heaviest moments miss the 120 fps budget and play slower than 1x; results unchanged)"
     } else {
         ""
     };
