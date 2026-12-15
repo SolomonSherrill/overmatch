@@ -1152,8 +1152,7 @@ impl Sim {
         let min_cells = ((600.0 / cell2).ceil() as u32).max(2);
         // Group small islands by label (in scan order, deterministic).
         let mut groups: Vec<(u32, Vec<usize>)> = Vec::new();
-        for k in 0..w * h {
-            let l = self.scratch_u[k];
+        for (k, &l) in self.scratch_u.iter().enumerate().take(w * h) {
             if l != 0 && sizes[l as usize] < min_cells {
                 match groups.iter_mut().find(|g| g.0 == l) {
                     Some(g) => g.1.push(k),
