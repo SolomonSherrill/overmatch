@@ -596,11 +596,7 @@ impl Sim {
                     continue;
                 }
                 // A diagonal step must not squeeze between two solid cells.
-                if di != 0
-                    && dj != 0
-                    && g.mat[g.idx(i, j0)] != AIR
-                    && g.mat[g.idx(i0, j)] != AIR
-                {
+                if di != 0 && dj != 0 && g.mat[g.idx(i, j0)] != AIR && g.mat[g.idx(i0, j)] != AIR {
                     continue;
                 }
                 let c = g.center_mm(i, j);
@@ -693,11 +689,33 @@ impl Sim {
                 }
             }
             if d.resting {
-                if d.age > 4.0 {
-                    d.alive = false;
+                // A resting particle stays put only while something holds it: material in
+                // its cell or next to it, and no body over it. If the cell it was stuck in
+                // has been eaten (say, by the nose that threw it), or a shell is passing
+                // over it, it is free again.
+                let g = &self.grid;
+                let supported = g.cell_at(d.x as f64, d.y as f64).is_some_and(|(i, j)| {
+                    [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)]
+                        .iter()
+                        .any(|&(di, dj)| {
+                            let (ni, nj) = (i as isize + di, j as isize + dj);
+                            ni >= 0
+                                && nj >= 0
+                                && (ni as usize) < g.w
+                                && (nj as usize) < g.h
+                                && g.mat[g.idx(ni as usize, nj as usize)] != AIR
+                        })
+                });
+                let under_body =
+                    !d.out_of_slice && occ.iter().any(|o| o.contains(d.x, d.y, self.cell_mm));
+                if supported && !under_body {
+                    if d.age > 4.0 {
+                        d.alive = false;
+                    }
+                    self.debris[di] = d;
+                    continue;
                 }
-                self.debris[di] = d;
-                continue;
+                d.resting = false;
             }
             if !self.step_out_of_material(&mut d) {
                 self.debris[di] = d;
@@ -711,8 +729,16 @@ impl Sim {
             let mut j = (y0 / cell).floor() as i64;
             let si: i64 = if dx > 0.0 { 1 } else { -1 };
             let sj: i64 = if dy > 0.0 { 1 } else { -1 };
-            let t_dx = if dx != 0.0 { cell / dx.abs() } else { f32::INFINITY };
-            let t_dy = if dy != 0.0 { cell / dy.abs() } else { f32::INFINITY };
+            let t_dx = if dx != 0.0 {
+                cell / dx.abs()
+            } else {
+                f32::INFINITY
+            };
+            let t_dy = if dy != 0.0 {
+                cell / dy.abs()
+            } else {
+                f32::INFINITY
+            };
             let mut t_mx = if dx > 0.0 {
                 ((i + 1) as f32 * cell - x0) / dx
             } else if dx < 0.0 {
@@ -729,7 +755,11 @@ impl Sim {
             };
             let mut moved_all = true;
             loop {
-                let (t, x_face) = if t_mx < t_my { (t_mx, true) } else { (t_my, false) };
+                let (t, x_face) = if t_mx < t_my {
+                    (t_mx, true)
+                } else {
+                    (t_my, false)
+                };
                 if t > 1.0 {
                     break;
                 }
@@ -788,8 +818,18 @@ impl Sim {
                 let ct = self.params.dyn_coeff * tp.rho * cover;
                 let sp_hit = v2.sqrt();
                 let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
-                let u = crate::contact::tate_u(fp.rho as f64, yp as f64, rt as f64, ct as f64, sp_hit as f64) as f32;
-                let eff = if sp_hit > 1e-3 { (u / sp_hit).clamp(0.0, 1.0) } else { 1.0 };
+                let u = crate::contact::tate_u(
+                    fp.rho as f64,
+                    yp as f64,
+                    rt as f64,
+                    ct as f64,
+                    sp_hit as f64,
+                ) as f32;
+                let eff = if sp_hit > 1e-3 {
+                    (u / sp_hit).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 let ke = 0.5 * d.mass * v2 * eff;
                 // Poncelet-style energy to punch the fragment's own hole through the
                 // cell's 3D slab, and the share of the cell that hole removes.
@@ -824,7 +864,11 @@ impl Sim {
                 moved_all = false;
                 let sp = v2.sqrt();
                 // Surface normal: the stored one if it faces the particle, else the face crossed.
-                let face = if x_face { (-(si as f32), 0.0) } else { (0.0, -(sj as f32)) };
+                let face = if x_face {
+                    (-(si as f32), 0.0)
+                } else {
+                    (0.0, -(sj as f32))
+                };
                 let (mut nx, mut ny) = (self.grid.nx[k], self.grid.ny[k]);
                 if nx * d.vx + ny * d.vy >= 0.0 || nx * nx + ny * ny < 0.25 {
                     (nx, ny) = face;
@@ -871,16 +915,55 @@ impl Sim {
                 .find(|o| !d.out_of_slice && o.contains(d.x, d.y, self.cell_mm))
             {
                 let p = V2::new(d.x as f64, d.y as f64);
-                let vb = o.frame.point_vel(p);
-                d.vx = vb.x as f32;
-                d.vy = vb.y as f32;
-                d.x = x0;
-                d.y = y0;
+                if !o.contains(x0, y0, self.cell_mm) {
+                    // Arrived from outside: stops against the body, moving with it.
+                    let vb = o.frame.point_vel(p);
+                    d.vx = vb.x as f32;
+                    d.vy = vb.y as f32;
+                    d.x = x0;
+                    d.y = y0;
+                } else {
+                    // Was already inside (spawned from the body's own eroded cells, or
+                    // the body moved onto it): swept aside to the body's flank, moving
+                    // with it plus a little outward. Never left sitting inside it.
+                    let rel = p - o.frame.pos;
+                    let side = if rel.dot(o.frame.p) >= (o.frame.com - o.frame.pos).dot(o.frame.p) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let step = o.frame.p * (side * 0.5 * self.cell_mm);
+                    let mut q = p;
+                    for _ in 0..(2 * o.nb + 4) {
+                        q = q + step;
+                        if !o.contains(q.x as f32, q.y as f32, self.cell_mm) {
+                            break;
+                        }
+                    }
+                    // Ejecta in the channel stream back out past the body, not ahead
+                    // with it: a slow backward drift along the body axis, slightly out.
+                    let along = o.frame.vel.dot(o.frame.d).abs();
+                    let vb = o.frame.d * (-0.2 * along) + o.frame.p * (side * 20.0);
+                    d.vx = vb.x as f32;
+                    d.vy = vb.y as f32;
+                    d.x = q.x as f32;
+                    d.y = q.y as f32;
+                    // No open room beside the body (a tight channel): the bit is
+                    // squeezed into the crater wall, so it stops being a particle.
+                    let open = self
+                        .grid
+                        .cell_at(q.x, q.y)
+                        .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] == AIR);
+                    if !open || o.contains(d.x, d.y, self.cell_mm) {
+                        d.alive = false;
+                    }
+                }
             }
             // Leaving the slice (3D cone thinning): chance grows with distance from spawn.
             let ddx = d.x - d.ox;
             let ddy = d.y - d.oy;
-            if !d.out_of_slice && !d.resting && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist {
+            if !d.out_of_slice && !d.resting && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
+            {
                 d.out_of_slice = true;
                 left += 1;
             }
@@ -955,7 +1038,10 @@ impl Sim {
             return;
         }
         let w = g.w;
-        if [k - 1, k + 1, k - w, k + w].iter().all(|&q| g.mat[q] == AIR) {
+        if [k - 1, k + 1, k - w, k + w]
+            .iter()
+            .all(|&q| g.mat[q] == AIR)
+        {
             return;
         }
         // Not where a body is (that space is taken).
@@ -966,8 +1052,7 @@ impl Sim {
             if (b.com_world() - c).len2() > r * r {
                 continue;
             }
-            if b
-                .cells
+            if b.cells
                 .iter()
                 .filter(|q| q.alive)
                 .any(|q| (b.cell_world(q) - c).len2() < cell * cell)
@@ -1134,33 +1219,35 @@ impl Sim {
         }
         let _ = dt;
         let s = &self.bodies[pi];
-        let decided_free = !s.in_contact && s.ever_contact && {
-            // Nothing solid ahead along the flight path?
-            let d = s.vel.norm();
-            let mut clear = true;
-            let start = s.nose_world();
-            let mut t = 0.0;
-            while t < 1600.0 {
-                let p = start + d * t;
-                match self.grid.cell_at(p.x, p.y) {
-                    Some((i, j)) => {
-                        if self.grid.mat[self.grid.idx(i, j)] != AIR {
-                            clear = false;
-                            break;
+        let decided_free = !s.in_contact
+            && s.ever_contact
+            && {
+                // Nothing solid ahead along the flight path?
+                let d = s.vel.norm();
+                let mut clear = true;
+                let start = s.nose_world();
+                let mut t = 0.0;
+                while t < 1600.0 {
+                    let p = start + d * t;
+                    match self.grid.cell_at(p.x, p.y) {
+                        Some((i, j)) => {
+                            if self.grid.mat[self.grid.idx(i, j)] != AIR {
+                                clear = false;
+                                break;
+                            }
                         }
+                        None => break,
                     }
-                    None => break,
+                    t += cell * 0.5;
                 }
-                t += cell * 0.5;
+                clear
             }
-            clear
-        } && {
-            // ...and out of the plate: behind it, or heading back out of its face. A
-            // shell still flying forward inside its own hole has not finished.
-            let o = s.contact_owner;
-            self.through_plate(pi)
-                || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
-        };
+            && {
+                // ...and out of the plate: behind it, or heading back out of its face. A
+                // shell still flying forward inside its own hole has not finished.
+                let o = s.contact_owner;
+                self.through_plate(pi) || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
+            };
         let finished = !s.alive || s.stopped || s.exited || decided_free;
         let timeout = self
             .report
@@ -1294,14 +1381,7 @@ impl Sim {
             let speed = vel.len() * (0.55 + 0.45 * self.rng.f64());
             let v = vel.norm().rotate(spread) * speed;
             let p = nose + dir.perp() * lat;
-            self.spawn_debris(
-                p,
-                v,
-                (mass / n as f64) as f32,
-                mat,
-                temp,
-                DebrisKind::Spall,
-            );
+            self.spawn_debris(p, v, (mass / n as f64) as f32, mat, temp, DebrisKind::Spall);
         }
         let s = &mut self.bodies[si];
         s.pool_mass = 0.0;
