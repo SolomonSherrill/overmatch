@@ -131,6 +131,15 @@ pub struct Sim {
     pub(crate) shed: Vec<Shed>,
 }
 
+impl MatProps {
+    /// Stress at which the material yields or, if brittle, fails in tension, Pa.
+    pub fn flow_pa(&self) -> f64 {
+        let b = self.brittleness as f64;
+        // Brittle materials fail in tension long before they flow.
+        (1.0 - b) * self.yield_pa as f64 + b * self.uts_pa as f64
+    }
+}
+
 impl Sim {
     pub fn new(data: &GameData, params: SimParams, setup: &RangeSetup, seed: u64) -> Self {
         let cell = setup.resolution.cell_mm;

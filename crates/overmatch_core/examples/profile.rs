@@ -18,6 +18,9 @@ impl Probe for Laps {
     }
 }
 
+/// Total and per-part time of one display frame.
+type Frame = (f64, [f64; Part::ALL.len()]);
+
 fn main() {
     let args: Vec<f32> = std::env::args()
         .skip(1)
@@ -83,11 +86,10 @@ fn main() {
                 line += &format!("{:9.3}", laps.s[p as usize] * 1e3 / n);
             }
             // The same for the slowest tenth of the frames.
-            per_frame.sort_by(|a: &(f64, [f64; Part::ALL.len()]), b| b.0.total_cmp(&a.0));
+            per_frame.sort_by(|a: &Frame, b| b.0.total_cmp(&a.0));
             let slow = &per_frame[..per_frame.len().div_ceil(10)];
-            let avg = |f: &dyn Fn(&(f64, [f64; Part::ALL.len()])) -> f64| {
-                slow.iter().map(f).sum::<f64>() / slow.len() as f64
-            };
+            let avg =
+                |f: &dyn Fn(&Frame) -> f64| slow.iter().map(f).sum::<f64>() / slow.len() as f64;
             line += &format!("\n{:>8}{:7.2}{:21}", "slow 10%", avg(&|x| x.0), "");
             for p in Part::ALL {
                 line += &format!("{:9.3}", avg(&|x| x.1[p as usize]) * 1e3);

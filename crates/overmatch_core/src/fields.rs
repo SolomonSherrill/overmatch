@@ -17,11 +17,11 @@ use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK};
 use crate::sim::Sim;
 use crate::wave::{self, Coef, Step};
-use std::ops::Range;
 
 #[derive(Clone, Copy)]
 struct Ctx<'a> {
     step: Step,
+    cell_mm: f32,
     /// Discs just ahead of each shell nose in contact (x, y, r^2, mm).
     zones: &'a [(f32, f32, f32)],
     src: (f32, f32),
@@ -37,7 +37,7 @@ impl Ctx<'_> {
     /// cannot pull: it would separate), so it does no spall or shear damage.
     #[inline]
     fn contact_zone(&self, i0: usize, n: usize, j: usize) -> Option<[bool; CHUNK]> {
-        let cell = self.step.cell_mm;
+        let cell = self.cell_mm;
         let y = (j as f32 + 0.5) * cell;
         let mut quiet = [false; CHUNK];
         let mut any = false;
@@ -57,12 +57,12 @@ impl Ctx<'_> {
     /// Squared distance of column `i` (or row `j`) to the stress source, mm^2.
     #[inline]
     fn x2(&self, i: usize) -> f32 {
-        let dx = (i as f32 + 0.5) * self.step.cell_mm - self.src.0;
+        let dx = (i as f32 + 0.5) * self.cell_mm - self.src.0;
         dx * dx
     }
     #[inline]
     fn y2(&self, j: usize) -> f32 {
-        let dy = (j as f32 + 0.5) * self.step.cell_mm - self.src.1;
+        let dy = (j as f32 + 0.5) * self.cell_mm - self.src.1;
         dy * dy
     }
     /// `x2` for a chunk's columns and the one after them.
@@ -151,20 +151,11 @@ impl Sim {
             }
         }
         for c in on() {
-            self.coef.update_spans(c, ranges(c));
+            self.coef.update_chunk(c, ranges(c), gvx, gvy);
         }
         let ctx = Ctx {
-            step: Step {
-                dx: self.cell_mm as f32 * 1e-3,
-                dtf,
-                dt_us: dtf * 1e6,
-                vd: self.params.v_damping * 1e6,
-                pd: self.params.p_damping * 1e6,
-                recover: dtf * 1e6 / self.params.elastic_recovery_us,
-                cell_mm: self.cell_mm as f32,
-                spall_time_us: self.params.spall_time_us,
-                r_min: r0,
-            },
+            step: Step::new(dtf, self.cell_mm, r0, &self.params),
+            cell_mm: self.cell_mm as f32,
             zones: &zones,
             src: (sx, sy),
             mat,
@@ -184,32 +175,35 @@ impl Sim {
                     if !ctx.active[c] {
                         continue;
                     }
-                    let (i0, j0, i1, j1) = chunk_range(cx, cy, w, h);
+                    let i0 = cx * CHUNK;
+                    let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
                     let x2 = ctx.x2_row(i0);
-                    let n = i1 - i0;
-                    // Plus the right-most face if the neighbour is not stepping it.
-                    let nx = n + (i1 < w && (cx + 1 >= chunks_w || !ctx.active[c + 1])) as usize;
-                    let full = ctx.co.full(c);
-                    let run = |v: &mut [f32], ka: usize, kb: usize, r: Range<usize>, y2| {
-                        let (a, x2) = (r.start, &x2[r.clone()]);
-                        wave::faces(&ctx.step, &mut v[r], p, ctx.co, ka + a, kb + a, x2, y2);
-                    };
+                    // The right-most face is also ours if the neighbour is not stepping it.
+                    let i1 = i0 + CHUNK;
+                    let last = i1 < w && !ctx.active[c + 1];
+                    let (s, co) = (&ctx.step, ctx.co);
                     for j in j0..j1 {
                         let rx = (j - cy * CHUNK) * (w + 1) + i0;
                         let ry = (j - cy * CHUNK) * w + i0;
                         let k = j * w + i0;
                         let y2 = ctx.y2(j);
-                        let s = ctx.co.spans(c, j - cy * CHUNK);
-                        let (mut fx, mut fy) = (wave::range(s.fx), wave::range(s.fy));
-                        if full {
-                            (fx, fy) = (0..nx, 0..n);
+                        let span = co.spans(c, j - cy * CHUNK);
+                        let r = wave::range(span.fx);
+                        if !r.is_empty() {
+                            let v = &mut vxb[rx + r.start..rx + r.end];
+                            let (kb, x2) = (k + r.start, &x2[r]);
+                            wave::faces(s, v, p, &co.rho_x, &co.c_x, kb - 1, kb, x2, y2);
                         }
-                        fx.end = fx.end.min(nx);
-                        if fx.start < fx.end {
-                            run(&mut vxb[rx..rx + nx], k - 1, k, fx, y2);
+                        if last {
+                            let (v, kb) = (&mut vxb[rx + CHUNK], k + CHUNK);
+                            let x2 = x2[CHUNK];
+                            wave::one_face(s, v, p, &co.rho_x, &co.c_x, kb - 1, kb, x2, y2);
                         }
-                        if !fy.is_empty() {
-                            run(&mut vyb[ry..ry + n], k - w, k, fy, y2);
+                        let r = wave::range(span.fy);
+                        if !r.is_empty() {
+                            let v = &mut vyb[ry + r.start..ry + r.end];
+                            let (kb, x2) = (k + r.start, &x2[r]);
+                            wave::faces(s, v, p, &co.rho_y, &co.c_y, kb - w, kb, x2, y2);
                         }
                     }
                 }
@@ -225,12 +219,14 @@ impl Sim {
                     if !ctx.active[c] {
                         continue;
                     }
-                    let (i0, _, i1, j1) = chunk_range(cx, cy, w, h);
+                    let i0 = cx * CHUNK;
+                    let (_, _, _, j1) = chunk_range(cx, cy, w, h);
                     if j1 < h && (cy + 1 >= chunks_h || !ctx.active[c + chunks_w]) {
                         let x2 = ctx.x2_row(i0);
-                        let (k, n) = (j1 * w + i0, i1 - i0);
+                        let (k, n) = (j1 * w + i0, CHUNK.min(w - i0));
                         let y2 = ctx.y2(j1);
-                        wave::faces(&ctx.step, &mut gvy[k..k + n], p, ctx.co, k - w, k, &x2, y2);
+                        let (s, co, v) = (&ctx.step, ctx.co, &mut gvy[k..k + n]);
+                        wave::faces(s, v, p, &co.rho_y, &co.c_y, k - w, k, &x2, y2);
                     }
                 }
             }
@@ -242,18 +238,19 @@ impl Sim {
         let work = |(cy, ((((pb, sb), ib), dxb), dyb)): (usize, CellBand)| -> BandOut {
             let mut out = BandOut::default();
             let base = cy * band;
-            let half = 0.5 * ctx.step.cell_mm;
+            let half = 0.5 * ctx.cell_mm;
             for cx in 0..chunks_w {
                 let c = cy * chunks_w + cx;
                 if !ctx.active[c] {
                     continue;
                 }
-                let (i0, j0, i1, j1) = chunk_range(cx, cy, w, h);
+                let i0 = cx * CHUNK;
+                let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
                 let mut maxp = 0.0f32;
                 let mut maxv = 0.0f32;
                 let mut edge_live = [false; 4];
                 let x2 = ctx.x2_row(i0);
-                let n = i1 - i0;
+                let n = CHUNK.min(w - i0);
                 for j in j0..j1 {
                     let span = wave::range(ctx.co.spans(c, j - cy * CHUNK).cells);
                     if span.is_empty() {
@@ -292,7 +289,7 @@ impl Sim {
                         continue;
                     }
                     for k in k0..k0 + len {
-                        if ctx.mat[k] == AIR {
+                        if ctx.co.bulk[k] == 0.0 {
                             continue;
                         }
                         let kl = k - base;

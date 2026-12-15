@@ -76,8 +76,33 @@ impl Sim {
         let mut moves: Vec<(usize, usize)> = Vec::new();
         // Wall cells beside the nose that yield this substep, weighted by plastic work.
         let mut heated: Vec<(usize, usize, f64)> = Vec::new();
+        let gw = self.grid.w;
+        let mut yields = vec![false; (i1 + 1).saturating_sub(i0)];
         for j in j0..=j1 {
+            if i0 > i1 {
+                break;
+            }
+            // Most cells in reach carry too little stress to yield: sort those out first,
+            // a row at a time (the margin keeps rounding from deciding).
+            let (k0, k1) = (j * gw + i0, j * gw + i1 + 1);
+            self.coef.refresh(&self.grid.mat, &self.props, k0, k1);
+            {
+                let (flow, p) = (&self.coef.flow[k0..k1], &self.grid.p[k0..k1]);
+                let dy = ((j as f64 + 0.5) * cell - c0.y) as f32;
+                let (a2, pa2) = ((a * a) as f32, (p_c * a * a) as f32);
+                let (cx, cellf) = (c0.x as f32, cell as f32);
+                let yields = &mut yields[..flow.len()];
+                for x in 0..flow.len() {
+                    let dx = ((i0 + x) as u32 as f32 + 0.5) * cellf - cx;
+                    let bound = flow[x] * 0.9999;
+                    yields[x] =
+                        (p[x].abs() * 1e6 >= bound) | (pa2 >= bound * (dx * dx + dy * dy).max(a2));
+                }
+            }
             for i in i0..=i1 {
+                if !yields[i - i0] {
+                    continue;
+                }
                 let k = self.grid.idx(i, j);
                 let m = self.grid.mat[k];
                 if m == AIR {
@@ -85,18 +110,11 @@ impl Sim {
                 }
                 let q = self.grid.center_mm(i, j);
                 let rel = q - c0;
-                // Most cells in reach carry too little stress to yield: sort those out
-                // first, cheaply (the margin keeps rounding from deciding).
                 let field = self.grid.p[k].abs() as f64 * 1e6;
                 let tp = &self.props[m as usize];
                 let b = tp.brittleness as f64;
-                // Brittle materials fail in tension long before they flow.
-                let flow = (1.0 - b) * tp.yield_pa as f64 + b * tp.uts_pa as f64;
+                let flow = tp.flow_pa();
                 let strain_fail = (tp.strain_fail as f64).max(1e-3);
-                let bound = flow * (1.0 - 1e-9);
-                if field < bound && p_c * a * a < bound * rel.len2().max(a * a) {
-                    continue;
-                }
                 let r = rel.len();
                 if r > reach || r < 1e-6 {
                     continue;
@@ -208,7 +226,6 @@ impl Sim {
                 self.grid.disp_y[k] = dy.clamp(-(cell as f32), cell as f32);
                 let (ax, ay) = (dx.abs() as f64, dy.abs() as f64);
                 if ax.max(ay) > half {
-                    let gw = self.grid.w;
                     let tx = if dx > 0.0 { k + 1 } else { k - 1 };
                     let ty = if dy > 0.0 { k + gw } else { k - gw };
                     // Main direction first; if that is blocked, the other one (material

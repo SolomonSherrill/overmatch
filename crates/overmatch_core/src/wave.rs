@@ -4,47 +4,61 @@
 
 use crate::data::{AIR, MatId};
 use crate::grid::CHUNK;
+use crate::params::SimParams;
 use crate::sim::MatProps;
+use wide::f32x4;
 
 /// Material coefficients per cell. Air has density 0. Rows are refreshed by comparing
 /// the grid's materials with the ones last seen, so nothing has to report changes.
 #[derive(Clone, Debug)]
 pub(crate) struct Coef {
     seen: Vec<MatId>,
-    pub rho: Vec<f32>,
-    pub c: Vec<f32>,
-    pub bulk: Vec<f32>,
-    pub damping: Vec<f32>,
-    pub spall: Vec<f32>,
-    pub strain_fail: Vec<f32>,
+    pub rho: crate::field::Field,
+    pub c: crate::field::Field,
+    /// 0 also on the border of the window, whose cells are not stepped.
+    pub bulk: crate::field::Field,
+    pub damping: crate::field::Field,
+    pub spall: crate::field::Field,
+    pub strain_fail: crate::field::Field,
+    /// Stress at which the material gives way in a crater (`MatProps::flow_pa`), Pa.
+    pub flow: crate::field::Field,
+    /// Density and wave speed at the left and bottom face of each cell; density 0
+    /// between two air cells.
+    pub rho_x: crate::field::Field,
+    pub c_x: crate::field::Field,
+    pub rho_y: crate::field::Field,
+    pub c_y: crate::field::Field,
+    /// 1 for cells with material on all four sides.
+    pub inside: crate::field::Field,
     w: usize,
     chunks_w: usize,
     /// The part of each chunk row that has material, CHUNK rows per chunk.
     spans: Vec<Spans>,
-    /// Chunks with material changes since their last velocity pass. The next one covers
-    /// the whole chunk, so that faces between two air cells go to zero.
+    /// Chunks whose material, or that of a cell next to them, changed since
+    /// `update_chunk`.
     changed: Vec<bool>,
-    /// This substep's velocity pass must cover the whole chunk.
-    full: Vec<bool>,
 }
 
-/// Ranges of columns, relative to the chunk's first one.
+/// Ranges of columns, relative to the chunk's first one, in whole blocks. The window is
+/// a whole number of blocks wide.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Spans {
     /// Solid cells.
     pub cells: (u8, u8),
-    /// Left faces of cells with material on either side (up to one past the last cell).
+    /// Left faces of cells with material on either side.
     pub fx: (u8, u8),
     /// Bottom faces with material on either side.
     pub fy: (u8, u8),
 }
 
-/// First to one past the last `x` in `0..n` for which `f` holds.
+/// The smallest range of whole blocks, counted in cells, that covers every `x` in `0..n`
+/// for which `f` holds.
 fn span(n: usize, f: impl Fn(usize) -> bool) -> (u8, u8) {
-    match (0..n).find(|&x| f(x)) {
-        Some(a) => (a as u8, (0..n).rfind(|&x| f(x)).unwrap_or(a) as u8 + 1),
-        None => (0, 0),
-    }
+    let Some(a) = (0..n).find(|&x| f(x)) else {
+        return (0, 0);
+    };
+    let b = (0..n).rfind(|&x| f(x)).unwrap_or(a) + 1;
+    ((a / LANES * LANES) as u8, b.next_multiple_of(LANES) as u8)
 }
 
 #[inline]
@@ -62,14 +76,19 @@ impl Coef {
             chunks_w,
             spans: vec![Spans::default(); chunks * CHUNK],
             changed: vec![true; chunks],
-            full: vec![false; chunks],
             seen: vec![AIR; n],
-            rho: vec![0.0; n],
-            c: vec![0.0; n],
-            bulk: vec![0.0; n],
-            damping: vec![0.0; n],
-            spall: vec![f32::INFINITY; n],
-            strain_fail: vec![1.0; n],
+            rho: crate::field::Field::new(n, 0.0, 7),
+            c: crate::field::Field::new(n, 0.0, 8),
+            bulk: crate::field::Field::new(n, 0.0, 9),
+            damping: crate::field::Field::new(n, 0.0, 10),
+            spall: crate::field::Field::new(n, f32::INFINITY, 11),
+            strain_fail: crate::field::Field::new(n, 1.0, 12),
+            flow: crate::field::Field::new(n, f32::INFINITY, 13),
+            rho_x: crate::field::Field::new(n, 0.0, 14),
+            c_x: crate::field::Field::new(n, 0.0, 15),
+            rho_y: crate::field::Field::new(n, 0.0, 16),
+            c_y: crate::field::Field::new(n, 0.0, 17),
+            inside: crate::field::Field::new(n, 0.0, 18),
         }
     }
 
@@ -85,12 +104,16 @@ impl Coef {
                 continue;
             }
             self.seen[k] = m;
-            // The faces to the right and above belong to the next cells.
             let (i, j) = (k % self.w, k / self.w);
-            for (i, j) in [(i, j), (i + 1, j), (i, j + 1)] {
-                if let Some(c) = self
-                    .changed
-                    .get_mut(j / CHUNK * self.chunks_w + i.min(self.w - 1) / CHUNK)
+            let near = |x: usize| [x.saturating_sub(1) / CHUNK, (x + 1) / CHUNK];
+            for (cx, cy) in [
+                (near(i)[0], j / CHUNK),
+                (near(i)[1], j / CHUNK),
+                (i / CHUNK, near(j)[0]),
+                (i / CHUNK, near(j)[1]),
+            ] {
+                if cx < self.chunks_w
+                    && let Some(c) = self.changed.get_mut(cy * self.chunks_w + cx)
                 {
                     *c = true;
                 }
@@ -102,118 +125,225 @@ impl Coef {
                 self.damping[k] = 0.0;
                 self.spall[k] = f32::INFINITY;
                 self.strain_fail[k] = 1.0;
+                self.flow[k] = f32::INFINITY;
             } else {
                 let q = &props[m as usize];
                 self.rho[k] = q.rho;
                 self.c[k] = q.c;
-                self.bulk[k] = q.bulk_mpa;
+                let border = i == 0 || j == 0 || i + 1 == self.w || k + self.w >= self.seen.len();
+                self.bulk[k] = if border { 0.0 } else { q.bulk_mpa };
                 self.damping[k] = q.damping;
                 self.spall[k] = q.spall_mpa;
                 self.strain_fail[k] = q.strain_fail;
+                self.flow[k] = q.flow_pa() as f32;
             }
         }
     }
 }
 
 impl Coef {
-    pub fn full(&self, chunk: usize) -> bool {
-        self.full[chunk]
-    }
-
     /// Spans of row `row` (0..CHUNK) of a chunk.
     #[inline]
     pub fn spans(&self, chunk: usize, row: usize) -> Spans {
         self.spans[chunk * CHUNK + row]
     }
 
-    /// Once all active chunks are refreshed: recompute the spans of a chunk, with cells
-    /// `i0..i1` by `j0..j1`, if its material changed.
-    pub fn update_spans(&mut self, chunk: usize, (i0, j0, i1, j1): (usize, usize, usize, usize)) {
-        self.full[chunk] = std::mem::take(&mut self.changed[chunk]);
-        if !self.full[chunk] {
+    /// Once all active chunks are refreshed: if a chunk's material changed, recompute its
+    /// faces, interior mask and spans, and stop faces that now lie between two air cells.
+    /// Its cells are `i0..i1` by `j0..j1`.
+    pub fn update_chunk(
+        &mut self,
+        chunk: usize,
+        (i0, j0, i1, j1): (usize, usize, usize, usize),
+        vx: &mut [f32],
+        vy: &mut [f32],
+    ) {
+        if !std::mem::take(&mut self.changed[chunk]) {
             return;
         }
-        let n = i1 - i0;
+        let w = self.w;
+        // Density and wave speed of the face between two cells.
+        let face = |co: &Self, a: usize, b: usize| {
+            let (ra, rb) = (co.rho[a], co.rho[b]);
+            let sum = ra + rb;
+            let rho = if ra > 0.0 && rb > 0.0 { 0.5 * sum } else { sum };
+            (rho, if rb > 0.0 { co.c[b] } else { co.c[a] })
+        };
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let k = j * w + i;
+                if j < j1 {
+                    let f = face(self, k - 1, k);
+                    (self.rho_x[k], self.c_x[k]) = f;
+                    if f.0 == 0.0 {
+                        vx[k + j] = 0.0;
+                    }
+                }
+                if i < i1 {
+                    let f = face(self, k - w, k);
+                    (self.rho_y[k], self.c_y[k]) = f;
+                    if f.0 == 0.0 {
+                        vy[k] = 0.0;
+                    }
+                }
+                if i < i1 && j < j1 {
+                    let inside = [k, k - 1, k + 1, k - w, k + w]
+                        .iter()
+                        .all(|&q| self.rho[q] > 0.0);
+                    self.inside[k] = inside as u32 as f32;
+                }
+            }
+        }
+        let first = i0 / CHUNK * CHUNK;
+        let n = (w - first).min(CHUNK);
         for j in j0..j1 {
-            let k = j * self.w + i0;
-            let solid = |k: usize| self.rho[k] > 0.0;
+            let k = j * w + first;
             self.spans[chunk * CHUNK + j % CHUNK] = Spans {
-                cells: span(n, |x| solid(k + x)),
-                fx: span(n + 1, |x| solid(k + x - 1) || solid(k + x)),
-                fy: span(n, |x| solid(k + x - self.w) || solid(k + x)),
+                cells: span(n, |x| self.bulk[k + x] > 0.0),
+                fx: span(n, |x| self.rho_x[k + x] > 0.0),
+                fy: span(n, |x| self.rho_y[k + x] > 0.0),
             };
         }
     }
 }
 
-/// Largest value of a row (0 if none is positive), in lanes: a plain fold over floats is
-/// not vectorized.
-#[inline]
-fn max_of(v: &[f32]) -> f32 {
-    let mut lanes = [0.0f32; 8];
-    let (chunks, rest) = v.as_chunks::<8>();
-    for c in chunks {
-        for (l, x) in lanes.iter_mut().zip(c) {
-            *l = if *x > *l { *x } else { *l };
-        }
-    }
-    let mut m = 0.0f32;
-    for x in lanes.iter().chain(rest) {
-        m = m.max(*x);
-    }
-    m
+/// Cells per block. Four: wider blocks take two registers per value on NEON and wasm, and
+/// the pressure pass then spills most of them.
+pub(crate) const LANES: usize = 4;
+type Lanes = f32x4;
+type Block = [f32; LANES];
+
+/// `n` blocks of a row from `at`. (Slices of the same known length: one check up front
+/// instead of one per block.)
+#[inline(always)]
+fn blocks(v: &[f32], at: usize, n: usize) -> &[Block] {
+    &v[at..at + n * LANES].as_chunks().0[..n]
 }
 
-/// Constants of one substep.
+#[inline(always)]
+fn blocks_mut(v: &mut [f32], n: usize) -> &mut [Block] {
+    &mut v.as_chunks_mut().0[..n]
+}
+
+#[inline(always)]
+fn get(b: &Block) -> Lanes {
+    Lanes::from_array(*b)
+}
+
+/// Largest lane, and 0.
+#[inline]
+fn max_lane(v: Lanes) -> f32 {
+    v.to_array().into_iter().fold(0.0, f32::max)
+}
+
+/// All lanes `x`. Spelled out: `splat` and `vector * scalar` fill an array in a loop, which
+/// the compiler turns into a library call (memset_pattern16) on macOS.
+#[inline(always)]
+fn all(x: f32) -> Lanes {
+    Lanes::from_array([x, x, x, x])
+}
+
+/// Constants of one substep, made once so the kernels only load them.
 #[derive(Clone, Copy)]
 pub(crate) struct Step {
-    pub dx: f32,
-    pub dtf: f32,
-    pub dt_us: f32,
-    pub vd: f32,
-    pub pd: f32,
-    pub recover: f32,
-    pub cell_mm: f32,
-    pub spall_time_us: f32,
+    dx: Lanes,
+    dx2: Lanes,
+    dtf: Lanes,
+    vd: Lanes,
+    pd: Lanes,
+    recover: Lanes,
+    half_cell: Lanes,
+    spall_rate: Lanes,
     /// Least distance from the source for geometric spreading, mm.
-    pub r_min: f32,
+    r_min: Lanes,
+    zero: Lanes,
+    half: Lanes,
+    one: Lanes,
+    two: Lanes,
+    three: Lanes,
+    milli: Lanes,
+    kilo: Lanes,
+    mega: Lanes,
 }
 
-/// New velocities of a row of faces between cells `ka + x` (low side) and `kb + x`.
-/// `x2` and `y2` are the squared distances to the stress source, mm^2.
+impl Step {
+    pub fn new(dt: f32, cell_mm: f64, r_min: f32, params: &SimParams) -> Self {
+        let dx = cell_mm as f32 * 1e-3;
+        Self {
+            dx: all(dx),
+            dx2: all(2.0 * dx),
+            dtf: all(dt),
+            vd: all(params.v_damping * 1e6),
+            pd: all(params.p_damping * 1e6),
+            recover: all(dt * 1e6 / params.elastic_recovery_us),
+            half_cell: all(0.5 * cell_mm as f32),
+            spall_rate: all(dt * 1e6 / params.spall_time_us),
+            r_min: all(r_min),
+            zero: all(0.0),
+            half: all(0.5),
+            one: all(1.0),
+            two: all(2.0),
+            three: all(3.0),
+            milli: all(1e-3),
+            kilo: all(1000.0),
+            mega: all(1e6),
+        }
+    }
+}
+
+/// New velocities of a row of faces between cells `ka + x` (low side) and `kb + x`, with
+/// densities `rho` and wave speeds `c` (indexed as `kb`). `x2` and `y2` are the squared
+/// distances to the stress source, mm^2. (Air cells have p = 0.)
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn faces(
     s: &Step,
     v: &mut [f32],
     p: &[f32],
-    co: &Coef,
+    rho: &[f32],
+    c: &[f32],
     ka: usize,
     kb: usize,
     x2: &[f32],
     y2: f32,
 ) {
-    let n = v.len();
-    let (pa, pb) = (&p[ka..ka + n], &p[kb..kb + n]);
-    let (ra, rb) = (&co.rho[ka..ka + n], &co.rho[kb..kb + n]);
-    let (ca, cb) = (&co.c[ka..ka + n], &co.c[kb..kb + n]);
-    let x2 = &x2[..n];
-    for x in 0..n {
-        // (Everything is loaded before it is chosen from: a load behind a condition keeps
-        // the loop from being vectorized.)
-        let (qa, qb, c0, c1) = (pa[x], pb[x], ca[x], cb[x]);
-        let (sa, sb) = (ra[x] > 0.0, rb[x] > 0.0);
-        let qa = if sa { qa } else { 0.0 };
-        let qb = if sb { qb } else { 0.0 };
-        let sum = ra[x] + rb[x];
-        let rho = if sa & sb { 0.5 * sum } else { sum };
-        let c = if sb { c1 } else { c0 };
-        let r = (x2[x] + y2).sqrt().max(s.r_min);
-        let geo = c / (2.0 * r * 1e-3);
-        let nv = v[x] - s.dtf / rho * (qb - qa) * 1e6 / s.dx;
-        let nv = nv * (1.0 - s.dtf * (s.vd + geo)).max(0.0);
-        v[x] = if sa | sb { nv } else { 0.0 };
+    let n = v.len() / LANES;
+    let y2 = all(y2);
+    let v = blocks_mut(v, n);
+    let (pa, pb) = (blocks(p, ka, n), blocks(p, kb, n));
+    let (rho, c) = (blocks(rho, kb, n), blocks(c, kb, n));
+    let x2 = blocks(x2, 0, n);
+    for b in 0..n {
+        let rho = get(&rho[b]);
+        let r = (get(&x2[b]) + y2).sqrt().fast_max(s.r_min);
+        let geo = get(&c[b]) / (r * s.two * s.milli);
+        let dp = get(&pb[b]) - get(&pa[b]);
+        let nv = get(&v[b]) - s.dtf / rho * dp * s.mega / s.dx;
+        let nv = nv * (s.one - (geo + s.vd) * s.dtf).fast_max(s.zero);
+        v[b] = (rho.simd_gt(s.zero) & nv).to_array();
     }
+}
+
+/// `faces` for a single face.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn one_face(
+    s: &Step,
+    v: &mut f32,
+    p: &[f32],
+    rho: &[f32],
+    c: &[f32],
+    ka: usize,
+    kb: usize,
+    x2: f32,
+    y2: f32,
+) {
+    let mut row = [*v, 0.0, 0.0, 0.0];
+    let pad = |x: f32| [x, 0.0, 0.0, 0.0];
+    let p = [p[ka], 0.0, 0.0, 0.0, p[kb], 0.0, 0.0, 0.0];
+    let (mut rho8, mut c8) = ([0.0; 8], [0.0; 8]);
+    (rho8[4], c8[4]) = (rho[kb], c[kb]);
+    faces(s, &mut row, &p, &rho8, &c8, 0, 4, &pad(x2), y2);
+    *v = row[0];
 }
 
 /// Cell arrays a row of the pressure pass writes.
@@ -237,7 +367,8 @@ pub(crate) struct RowOut {
     pub events: bool,
 }
 
-/// Pressure, damage and plastic displacement of one row of cells starting at `k`.
+/// Pressure, damage and plastic displacement of one row of cells starting at `k` (a whole
+/// number of blocks).
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cells(
@@ -252,117 +383,106 @@ pub(crate) fn cells(
     y2: f32,
     quiet: Option<&[bool; CHUNK]>,
 ) -> RowOut {
-    let n = row.p.len();
+    let n = row.p.len() / LANES;
     let fx = k + k / w;
-    let rho = &co.rho[k..k + n];
-    let solid_n: u32 = rho.iter().map(|&r| (r > 0.0) as u32).sum();
-    let mut out = RowOut {
-        solid: solid_n,
-        ..Default::default()
-    };
-    let mut ap = [0.0f32; CHUNK];
-    let mut av = [0.0f32; CHUNK];
-    let mut ux = [0.0f32; CHUNK];
-    let mut uy = [0.0f32; CHUNK];
-    // Pressure.
-    {
-        let (x0, x1) = (&vx[fx..fx + n], &vx[fx + 1..fx + 1 + n]);
-        let (y0, y1) = (&vy[k..k + n], &vy[k + w..k + w + n]);
-        let (c, bulk) = (&co.c[k..k + n], &co.bulk[k..k + n]);
-        let damping = &co.damping[k..k + n];
-        let x2 = &x2[..n];
-        let pr = &mut row.p[..n];
-        let (ap, av) = (&mut ap[..n], &mut av[..n]);
-        let (ux, uy) = (&mut ux[..n], &mut uy[..n]);
-        for x in 0..n {
-            let solid = rho[x] > 0.0;
-            let div = (x1[x] - x0[x] + y1[x] - y0[x]) / s.dx;
-            let r = (x2[x] + y2).sqrt().max(s.r_min);
-            let geo = c[x] / (2.0 * r * 1e-3);
-            let p = pr[x] - s.dtf * bulk[x] * div;
-            let p = p * (1.0 - s.dtf * (s.pd + damping[x] + geo)).max(0.0);
-            let p = if solid { p } else { pr[x] };
-            pr[x] = p;
-            ap[x] = if solid { p.abs() } else { 0.0 };
-            let a = 0.5 * (x0[x] + x1[x]);
-            let b = 0.5 * (y0[x] + y1[x]);
-            ux[x] = if solid { a } else { 0.0 };
-            uy[x] = if solid { b } else { 0.0 };
-            av[x] = ux[x].abs().max(uy[x].abs());
-        }
-    }
-    out.max_p = max_of(&ap[..n]);
-    out.max_v = max_of(&av[..n]);
-    let live = |x: usize| ap[x] > 1.0 || av[x] > 0.05;
-    out.live = [out.max_p > 1.0 || out.max_v > 0.05, live(0), live(n - 1)];
+    // Faces one row up or down.
+    let row_f = w + 1;
+    let (zero, one, half) = (s.zero, s.one, s.half);
+    let y2 = all(y2);
+    let x2 = blocks(x2, 0, n);
+    let (x0, x1) = (blocks(vx, fx, n), blocks(vx, fx + 1, n));
+    let (y0, y1) = (blocks(vy, k, n), blocks(vy, k + w, n));
+    let (u0, u1) = (blocks(vx, fx + row_f, n), blocks(vx, fx + row_f + 1, n));
+    let (d0, d1) = (blocks(vx, fx - row_f, n), blocks(vx, fx - row_f + 1, n));
+    let (r0, r1) = (blocks(vy, k + 1, n), blocks(vy, k + 1 + w, n));
+    let (l0, l1) = (blocks(vy, k - 1, n), blocks(vy, k - 1 + w, n));
+    let (bulk, c) = (blocks(&co.bulk, k, n), blocks(&co.c, k, n));
+    let (damping, spall) = (blocks(&co.damping, k, n), blocks(&co.spall, k, n));
+    let (inside, lim) = (blocks(&co.inside, k, n), blocks(&co.strain_fail, k, n));
+    let (pr, strain) = (blocks_mut(row.p, n), blocks_mut(row.strain, n));
+    let integ = blocks_mut(row.integ, n);
+    let (dx, dy) = (blocks_mut(row.dx, n), blocks_mut(row.dy, n));
 
-    let loud = match quiet {
-        Some(q) => std::array::from_fn(|x| !q[x]),
-        None => [true; CHUNK],
-    };
-    let loud = &loud[..n];
-    // Spall: tension beyond the dynamic spall strength.
-    {
-        let (p, spall) = (&row.p[..n], &co.spall[k..k + n]);
-        let integ = &mut row.integ[..n];
-        for x in 0..n {
-            let over = (-p[x] / spall[x] - 1.0).min(3.0);
-            let d = s.dt_us / s.spall_time_us * over * 0.5;
-            let hit = (p[x] < -spall[x]) & loud[x];
-            integ[x] = if hit { integ[x] - d } else { integ[x] };
+    let mut solid_n = zero;
+    let mut max_p = zero;
+    let mut max_v = zero;
+    let mut events = zero;
+    let mut out = RowOut::default();
+    let live = |p: f32, v: f32| p > 1.0 || v > 0.05;
+    for b in 0..n {
+        let bulk = get(&bulk[b]);
+        let solid = bulk.simd_gt(zero);
+        solid_n += solid & one;
+        // Pressure.
+        let (x0, x1) = (get(&x0[b]), get(&x1[b]));
+        let (y0, y1) = (get(&y0[b]), get(&y1[b]));
+        let div = (x1 - x0 + y1 - y0) / s.dx;
+        let r = (get(&x2[b]) + y2).sqrt().fast_max(s.r_min);
+        let geo = get(&c[b]) / (r * s.two * s.milli);
+        let p0 = get(&pr[b]);
+        let q = p0 - bulk * s.dtf * div;
+        let decay = one - (get(&damping[b]) + s.pd + geo) * s.dtf;
+        let p = solid.select(q * decay.fast_max(zero), p0);
+        pr[b] = p.to_array();
+        let ap = solid & p.abs();
+        let ux = solid & ((x0 + x1) * half);
+        let uy = solid & ((y0 + y1) * half);
+        let av = ux.abs().fast_max(uy.abs());
+        max_p = max_p.fast_max(ap);
+        max_v = max_v.fast_max(av);
+        if b == 0 {
+            out.live[1] = live(ap.to_array()[0], av.to_array()[0]);
         }
-    }
-    // Shear strain from velocity gradients (interior cells only).
-    {
-        let up = &co.rho[k + w..k + w + n];
-        let down = &co.rho[k - w..k - w + n];
-        let right = &co.rho[k + 1..k + 1 + n];
-        let left = &co.rho[k - 1..k - 1 + n];
-        let row_f = w + 1;
-        let (u0, u1) = (&vx[fx + row_f..][..n], &vx[fx + row_f + 1..][..n]);
-        let (d0, d1) = (&vx[fx - row_f..][..n], &vx[fx - row_f + 1..][..n]);
-        let (r0, r1) = (&vy[k + 1..][..n], &vy[k + 1 + w..][..n]);
-        let (l0, l1) = (&vy[k - 1..][..n], &vy[k - 1 + w..][..n]);
-        let lim = &co.strain_fail[k..k + n];
-        let strain = &mut row.strain[..n];
-        let integ = &mut row.integ[..n];
-        for x in 0..n {
-            let inside = (rho[x] > 0.0)
-                & (up[x] > 0.0)
-                & (down[x] > 0.0)
-                & (left[x] > 0.0)
-                & (right[x] > 0.0);
-            let shear = ((0.5 * (u0[x] + u1[x]) - 0.5 * (d0[x] + d1[x]) + 0.5 * (r0[x] + r1[x])
-                - 0.5 * (l0[x] + l1[x]))
-                / (2.0 * s.dx))
-                .abs();
-            let on = inside & (shear > 0.0) & loud[x];
-            let e = strain[x] + shear * s.dtf;
-            let e = if on { e } else { strain[x] };
-            strain[x] = e;
-            let d = 1.0 - (e - lim[x]) / lim[x];
-            let torn = on & (e > lim[x]) & (d < integ[x]);
-            integ[x] = if torn { d } else { integ[x] };
+        if b + 1 == n {
+            out.live[2] = live(ap.to_array()[LANES - 1], av.to_array()[LANES - 1]);
         }
-    }
-    // Plastic displacement (bulging): persistent motion beyond elastic recovery.
-    {
-        let (dxr, dyr) = (&mut row.dx[..n], &mut row.dy[..n]);
-        let integ = &row.integ[..n];
-        let (ux, uy) = (&ux[..n], &uy[..n]);
-        let half = 0.5 * s.cell_mm;
-        let mut events = 0u32;
-        for x in 0..n {
-            let solid = rho[x] > 0.0;
-            let a = dxr[x] + (ux[x] * s.dtf * 1000.0 - dxr[x] * s.recover);
-            let b = dyr[x] + (uy[x] * s.dtf * 1000.0 - dyr[x] * s.recover);
-            let a = if solid { a } else { dxr[x] };
-            let b = if solid { b } else { dyr[x] };
-            dxr[x] = a;
-            dyr[x] = b;
-            events |= (solid & ((a.abs() > half) | (b.abs() > half) | (integ[x] <= 0.0))) as u32;
+
+        let mut damaged = get(&integ[b]);
+        // Spall: tension beyond the dynamic spall strength.
+        let spall = get(&spall[b]);
+        let mut hit = p.simd_lt(-spall);
+        // Plastic shear strain, from velocity gradients (interior cells only).
+        let up = get(&u0[b]) + get(&u1[b]);
+        let down = get(&d0[b]) + get(&d1[b]);
+        let right = get(&r0[b]) + get(&r1[b]);
+        let left = get(&l0[b]) + get(&l1[b]);
+        let shear = (up * half - down * half + right * half - left * half) / s.dx2;
+        let shear = shear.abs();
+        let mut on = get(&inside[b]).simd_gt(zero) & shear.simd_gt(zero);
+        if let Some(quiet) = quiet {
+            let q = &quiet[b * LANES..][..LANES];
+            let loud: Block = std::array::from_fn(|x| !q[x] as u32 as f32);
+            let loud = get(&loud).simd_gt(zero);
+            hit &= loud;
+            on &= loud;
         }
-        out.events = events != 0;
+        if hit.any() {
+            let over = (-p / spall - one).fast_min(s.three);
+            damaged -= hit & (over * s.spall_rate * half);
+        }
+        let e = get(&strain[b]) + (on & (shear * s.dtf));
+        strain[b] = e.to_array();
+        let lim = get(&lim[b]);
+        let torn = on & e.simd_gt(lim);
+        if torn.any() {
+            let rest = one - (e - lim) / lim;
+            damaged = (torn & rest.simd_lt(damaged)).select(rest, damaged);
+        }
+        integ[b] = damaged.to_array();
+        // Plastic displacement (bulging): persistent motion beyond elastic recovery.
+        let (dx0, dy0) = (get(&dx[b]), get(&dy[b]));
+        let a = dx0 + (ux * s.dtf * s.kilo - dx0 * s.recover);
+        let c = dy0 + (uy * s.dtf * s.kilo - dy0 * s.recover);
+        let (a, c) = (solid.select(a, dx0), solid.select(c, dy0));
+        dx[b] = a.to_array();
+        dy[b] = c.to_array();
+        events |= solid
+            & (a.abs().simd_gt(s.half_cell) | c.abs().simd_gt(s.half_cell) | damaged.simd_le(zero));
     }
+    out.solid = solid_n.to_array().iter().sum::<f32>() as u32;
+    out.max_p = max_lane(max_p);
+    out.max_v = max_lane(max_v);
+    out.live[0] = live(out.max_p, out.max_v);
+    out.events = events.any();
     out
 }

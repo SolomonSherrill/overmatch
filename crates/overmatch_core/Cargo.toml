@@ -14,3 +14,4 @@ serde.workspace = true
 ron.workspace = true
 rand_chacha.workspace = true
 rand_core.workspace = true
+wide = "1.8.0"

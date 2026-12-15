@@ -743,33 +743,27 @@ impl Body {
         if amin > amax {
             return;
         }
-        let na = (amax - amin + 1) as usize;
-        let nb = (bmax - bmin + 1) as usize;
-        let mut occ = vec![false; na * nb];
+        // Lattice distance (|da| + |db|) from each cell to the nearest empty place, in two
+        // sweeps over a grid with an empty border.
+        let na = (amax - amin + 3) as usize;
+        let nb = (bmax - bmin + 3) as usize;
+        let slot = |c: &ShellCell| (c.ka - amin + 1) as usize * nb + (c.kb - bmin + 1) as usize;
+        let mut dist = vec![0u16; na * nb];
         for c in self.cells.iter().filter(|c| c.alive) {
-            occ[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = true;
+            dist[slot(c)] = u16::MAX - 1;
         }
-        let filled = |a: i32, b: i32| -> bool {
-            if a < amin || a > amax || b < bmin || b > bmax {
-                return false;
+        for q in nb..dist.len() {
+            if dist[q] > 0 {
+                dist[q] = dist[q].min(dist[q - 1].min(dist[q - nb]) + 1);
             }
-            occ[(a - amin) as usize * nb + (b - bmin) as usize]
-        };
+        }
+        for q in (0..dist.len() - nb).rev() {
+            if dist[q] > 0 {
+                dist[q] = dist[q].min(dist[q + 1].min(dist[q + nb]) + 1);
+            }
+        }
         for (ci, c) in self.cells.iter().enumerate() {
-            if !c.alive {
-                continue;
-            }
-            let mut interior = true;
-            let depth = SURFACE_DEPTH;
-            'outer: for da in -depth..=depth {
-                for db in -depth..=depth {
-                    if da.abs() + db.abs() <= depth && !filled(c.ka + da, c.kb + db) {
-                        interior = false;
-                        break 'outer;
-                    }
-                }
-            }
-            if !interior {
+            if c.alive && dist[slot(c)] <= SURFACE_DEPTH as u16 {
                 self.surface.push(ci as u32);
             }
         }

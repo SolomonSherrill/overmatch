@@ -20,21 +20,21 @@ pub struct Grid {
     /// Fraction of the cell covered by material (edge cells < 1). Scales mass and strength.
     pub cover: Vec<f32>,
     /// Structural integrity 0..1 (damage from stress, strain and fragments).
-    pub integ: Vec<f32>,
+    pub integ: crate::field::Field,
     /// Outward surface normal; zero for interior cells.
     pub nx: Vec<f32>,
     pub ny: Vec<f32>,
     /// Stress (pressure-like, compression positive), MPa.
-    pub p: Vec<f32>,
+    pub p: crate::field::Field,
     /// Face velocities, m/s. vx: (w+1)*h, face i sits between cell i-1 and i.
-    pub vx: Vec<f32>,
+    pub vx: crate::field::Field,
     /// vy: w*(h+1), face j sits between cell j-1 and j.
-    pub vy: Vec<f32>,
+    pub vy: crate::field::Field,
     /// Plastic displacement, mm.
-    pub disp_x: Vec<f32>,
-    pub disp_y: Vec<f32>,
+    pub disp_x: crate::field::Field,
+    pub disp_y: crate::field::Field,
     /// Accumulated shear strain.
-    pub strain: Vec<f32>,
+    pub strain: crate::field::Field,
     /// Progress of a shell consuming this cell (0..1).
     pub eat: Vec<f32>,
     /// Plastic crushing around a penetrating nose (0..1). Drawn as damage and breaks
@@ -66,15 +66,15 @@ impl Grid {
             mat: vec![AIR; n],
             owner: vec![0; n],
             cover: vec![0.0; n],
-            integ: vec![0.0; n],
+            integ: crate::field::Field::new(n, 0.0, 0),
             nx: vec![0.0; n],
             ny: vec![0.0; n],
-            p: vec![0.0; n],
-            vx: vec![0.0; (w + 1) * h],
-            vy: vec![0.0; w * (h + 1)],
-            disp_x: vec![0.0; n],
-            disp_y: vec![0.0; n],
-            strain: vec![0.0; n],
+            p: crate::field::Field::new(n, 0.0, 1),
+            vx: crate::field::Field::new((w + 1) * h, 0.0, 2),
+            vy: crate::field::Field::new(w * (h + 1), 0.0, 3),
+            disp_x: crate::field::Field::new(n, 0.0, 4),
+            disp_y: crate::field::Field::new(n, 0.0, 5),
+            strain: crate::field::Field::new(n, 0.0, 6),
             eat: vec![0.0; n],
             crush: vec![0.0; n],
             temp: vec![AMBIENT_K; n],

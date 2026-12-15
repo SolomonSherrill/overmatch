@@ -19,6 +19,7 @@ mod crater;
 pub mod data;
 pub mod debris;
 pub mod events;
+pub mod field;
 pub mod flight;
 pub mod geom;
 pub mod grid;
