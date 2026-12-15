@@ -66,6 +66,29 @@ impl Take {
         (from, to.max(from))
     }
 
+    /// What happened when (display time), for the timeline: the first of each kind.
+    pub fn marks(&self) -> Vec<(f64, &'static str)> {
+        let mut out: Vec<(f64, &'static str)> = Vec::new();
+        for (n, e) in self.rec.events.iter().enumerate() {
+            let name = match e.kind {
+                EventKind::Impact { .. } => "impact",
+                EventKind::Perforation { .. } => "perforated",
+                EventKind::Ricochet { .. } => "ricochet",
+                EventKind::Embedded { .. } => "stopped",
+                EventKind::SpallBurst { .. } => "spall",
+                EventKind::Plug { .. } => "plug free",
+                _ => continue,
+            };
+            if out.iter().all(|o| o.1 != name)
+                && let Some(f) = self.rec.frames.get(self.rec.frame_of_event(n))
+            {
+                out.push((f.screen_s, name));
+            }
+        }
+        out.extend(self.settled_s().map(|s| (s, "settled")));
+        out
+    }
+
     /// When the last piece came to rest, if that is recorded.
     pub fn settled_s(&self) -> Option<f64> {
         let frames = &self.rec.frames;

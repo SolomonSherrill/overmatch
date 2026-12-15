@@ -1,10 +1,10 @@
-//! Keyboard and mouse. Bindings are placeholders (see the help panel, H).
+//! Keyboard, and the mouse on the range itself (on panels it is `ui::mouse`'s).
 
 use crate::overlay::Hover;
-use crate::player::Player;
-use crate::render::CamState;
 use crate::state::*;
-use crate::stepping::start_replay;
+use crate::ui::act::{Act, Ctx, Dim, Flag};
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use overmatch_core::Resolution;
@@ -24,45 +24,35 @@ pub fn hover(
     hover.plate = hover.world.and_then(|w| range.plate_at(from_v2(w)));
 }
 
+/// What the mouse holds on the range.
 #[derive(Default)]
 pub struct DragState {
+    /// Plate, and where on it.
     plate: Option<(usize, Vec2)>,
     pan: Option<(Vec2, Vec2)>,
     moved: bool,
 }
 
-fn scrub_bar(win: &Window) -> Rect {
-    let (w, h) = (win.width(), win.height());
-    Rect::new(w * 0.2, h - 30.0, w * 0.8, h - 14.0)
-}
-
-pub fn scrub_bar_rect(win: &Window) -> Rect {
-    scrub_bar(win)
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn mouse(
-    windows: Query<&Window>,
     buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
     hover: Res<Hover>,
-    mut range: ResMut<Range>,
-    mut player: ResMut<Player>,
-    mut cam: ResMut<CamState>,
-    mut feel: ResMut<Feel>,
+    mut ctx: Ctx,
     mut drag: Local<DragState>,
     mut wheel_acc: Local<f32>,
 ) {
-    let Ok(win) = windows.single() else { return };
     let (Some(world), Some(screen)) = (hover.world, hover.screen) else {
         wheel.clear();
         return;
     };
-    let cell = range.cell_mm() as f32;
+    let over = ctx.ui.over;
+    if over {
+        wheel.clear();
+    }
+    let cell = ctx.range.cell_mm() as f32;
     let default_center = Vec2::new(
-        (range.params.window_w_mm - 340.0) * 0.5,
-        range.params.window_h_mm * 0.5 - 30.0,
+        (ctx.range.params.window_w_mm - 340.0) * 0.5,
+        ctx.range.params.window_h_mm * 0.5 - 30.0,
     );
 
     // Zoom: integer pixels per cell, about the cursor.
@@ -75,332 +65,175 @@ pub fn mouse(
     while wheel_acc.abs() >= 1.0 {
         let step = wheel_acc.signum() as i32;
         *wheel_acc -= step as f32;
-        let old = cam.ppc.max(1);
+        let old = ctx.cam.ppc.max(1);
         let new = (old as i32 + step).clamp(1, 40) as u32;
         if new != old {
-            let center = cam.center.unwrap_or(default_center);
-            cam.center = Some(world - (world - center) * (old as f32 / new as f32));
-            cam.user_ppc = if new == cam.fit_ppc && step < 0 {
+            let center = ctx.cam.center.unwrap_or(default_center);
+            ctx.cam.center = Some(world - (world - center) * (old as f32 / new as f32));
+            ctx.cam.user_ppc = if new == ctx.cam.fit_ppc && step < 0 {
                 None
             } else {
                 Some(new)
             };
-            if cam.user_ppc.is_none() {
-                cam.center = None;
+            if ctx.cam.user_ppc.is_none() {
+                ctx.cam.center = None;
             }
         }
     }
 
     // Pan with the middle button.
     if buttons.just_pressed(MouseButton::Middle) {
-        drag.pan = Some((screen, cam.center.unwrap_or(default_center)));
+        drag.pan = Some((screen, ctx.cam.center.unwrap_or(default_center)));
     }
     if let Some((s0, c0)) = drag.pan {
         if buttons.pressed(MouseButton::Middle) {
-            let mm_per_logical = cell / cam.ppc as f32 * cam.scale_factor;
+            let mm_per_logical = cell / ctx.cam.ppc as f32 * ctx.cam.scale_factor;
             let d = (screen - s0) * mm_per_logical;
-            cam.center = Some(c0 + Vec2::new(-d.x, d.y));
-            if cam.user_ppc.is_none() {
-                cam.user_ppc = Some(cam.ppc);
+            ctx.cam.center = Some(c0 + Vec2::new(-d.x, d.y));
+            if ctx.cam.user_ppc.is_none() {
+                ctx.cam.user_ppc = Some(ctx.cam.ppc);
             }
         } else {
             drag.pan = None;
         }
     }
 
-    // Left: scrub bar, else select / drag plates.
-    if buttons.just_pressed(MouseButton::Left) {
-        let bar = scrub_bar(win);
-        if player.replay.is_some() && bar.contains(screen) {
-            drag.plate = None;
-        } else {
-            range.selected = hover.plate;
-            drag.plate = hover
-                .plate
-                .map(|i| (i, world - v2(range.setup.plates[i].center)));
-            drag.moved = false;
-        }
+    // Left: select and drag plates.
+    if buttons.just_pressed(MouseButton::Left) && !over {
+        ctx.range.selected = hover.plate;
+        drag.plate = hover
+            .plate
+            .map(|i| (i, world - v2(ctx.range.setup.plates[i].center)));
+        drag.moved = false;
     }
-    if buttons.pressed(MouseButton::Left) {
-        let bar = scrub_bar(win);
-        if player.replay.is_some() && bar.contains(screen) && drag.plate.is_none() {
-            let f = ((screen.x - bar.min.x) / bar.width()).clamp(0.0, 1.0) as f64;
-            if let Some((from, to)) = player.shown().map(|t| t.span()) {
-                player.scrub(from + f * (to - from), true);
-            }
-        } else if let Some((i, off)) = drag.plate
-            && i < range.setup.plates.len()
-        {
-            let c = world - off;
-            let w = range.params.window_w_mm;
-            let h = range.params.window_h_mm;
-            range.setup.plates[i].center = from_v2(Vec2::new(
-                c.x.clamp(20.0, w - 20.0),
-                c.y.clamp(20.0, h - 20.0),
-            ));
-            drag.moved = true;
-        }
-    }
-    if buttons.just_released(MouseButton::Left)
-        && let Some(r) = player.replay.as_mut()
+    if buttons.pressed(MouseButton::Left)
+        && let Some((i, off)) = drag.plate
+        && i < ctx.range.setup.plates.len()
     {
-        r.held = false;
+        let c = world - off;
+        let max = Vec2::new(ctx.range.params.window_w_mm, ctx.range.params.window_h_mm) - 20.0;
+        let c = from_v2(c.clamp(Vec2::splat(20.0), max));
+        // (A click selects; it does not nudge.)
+        drag.moved |= (c - ctx.range.setup.plates[i].center).len() > 3.0;
+        if drag.moved {
+            ctx.range.setup.plates[i].center = c;
+        }
     }
     if buttons.just_released(MouseButton::Left)
         && let Some((i, _)) = drag.plate.take()
         && drag.moved
     {
         // Only the dragged plate is re-rasterized; the others keep their damage.
-        range.edit_plate(i, &mut player);
+        let ctx = &mut ctx;
+        ctx.range.edit_plate(i, &mut ctx.player);
     }
 
     // Right: aim through the cursor.
-    if buttons.just_pressed(MouseButton::Right) {
-        range.gun.aim_x_mm = world.x.max(0.0) as f64;
-        range.gun.aim_mm = world.y as f64;
-        range.solve_aim();
-        if range.entry().is_none() {
-            feel.say("cannot reach that point from this gun position");
-        }
+    if buttons.just_pressed(MouseButton::Right) && !over {
+        ctx.aim_at(world);
     }
-    let _ = keys;
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Typing in the search box. Returns true if the keys are taken.
+fn typing(ctx: &mut Ctx, input: &mut MessageReader<KeyboardInput>) -> bool {
+    if !ctx.ui.typing {
+        input.clear();
+        return false;
+    }
+    for e in input.read().filter(|e| e.state == ButtonState::Pressed) {
+        match &e.logical_key {
+            Key::Character(c) if ctx.ui.search.len() < 16 => ctx.ui.search.push_str(c),
+            Key::Space => ctx.ui.search.push(' '),
+            Key::Backspace => {
+                ctx.ui.search.pop();
+            }
+            Key::Escape => {
+                ctx.ui.search.clear();
+                ctx.ui.typing = false;
+            }
+            Key::Enter | Key::Tab => ctx.ui.typing = false,
+            _ => {}
+        }
+    }
+    true
+}
+
 pub fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
+    mut text: MessageReader<KeyboardInput>,
     hover: Res<Hover>,
-    mut range: ResMut<Range>,
-    mut settings: ResMut<Settings>,
-    mut clock: ResMut<Clock>,
-    mut player: ResMut<Player>,
-    frames: Res<FrameTimes>,
-    mut feel: ResMut<Feel>,
-    mut cam: ResMut<CamState>,
-    mut pal: ResMut<crate::palette::Palettes>,
+    mut ctx: Ctx,
 ) {
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let jp = |k: KeyCode| keys.just_pressed(k);
-
-    for (k, v) in [
-        (KeyCode::Digit1, View::Normal),
-        (KeyCode::Digit2, View::Stress),
-        (KeyCode::Digit3, View::Temperature),
-        (KeyCode::Digit4, View::Armor),
-    ] {
-        if jp(k) {
-            settings.view = v;
-        }
+    if typing(&mut ctx, &mut text) {
+        return;
     }
-    // Palette (visual only).
-    if jp(KeyCode::KeyP) {
-        pal.cycle(shift);
-        feel.say(format!("palette: {}", pal.cur().name));
-    }
-    // Time.
-    if jp(KeyCode::Space) {
-        clock.paused = !clock.paused;
-    }
-    if jp(KeyCode::Period) {
-        clock.paused = true;
-        clock.step_once = true;
-    }
-    if jp(KeyCode::KeyZ) {
-        clock.speed = Speed::X1;
-    }
-    if jp(KeyCode::KeyX) {
-        clock.speed = Speed::Quarter;
-    }
-    if jp(KeyCode::KeyC) {
-        clock.speed = Speed::Twentieth;
-    }
-    // Replay.
-    if jp(KeyCode::Escape) {
-        player.stop_replay();
-    }
-    // Manual replay of the last shot, any time once it has been decided (with or
-    // without automatic replay); scrub with [ ] or the bar.
-    if jp(KeyCode::KeyT) {
-        feel.replay_in = None;
-        start_replay(&mut player, &mut feel);
-    }
-    for (key, way) in [(KeyCode::BracketLeft, -1.0), (KeyCode::BracketRight, 1.0)] {
-        if jp(key)
-            && let Some((from, to)) = player.shown().map(|t| t.span())
-        {
-            let to = player.at() + way * (to - from) / 40.0;
-            player.scrub(to, false);
-        }
-    }
-    // Fire.
-    if jp(KeyCode::KeyF) {
-        feel.replay_in = None;
-        if let Err(e) = range.fire(&mut player) {
-            feel.say(e);
-        }
-    }
-    // Gun.
-    let mut aim = false;
-    if jp(KeyCode::Tab) {
-        let n = range.data.shells.len();
-        range.shell_idx = if shift {
-            (range.shell_idx + n - 1) % n
-        } else {
-            (range.shell_idx + 1) % n
-        };
-        aim = true;
-    }
-    if jp(KeyCode::ArrowUp) || jp(KeyCode::ArrowDown) {
-        let d = if shift { 50.0 } else { 5.0 };
-        range.gun.aim_mm += if jp(KeyCode::ArrowUp) { d } else { -d };
-        aim = true;
-    }
-    if jp(KeyCode::ArrowLeft) || jp(KeyCode::ArrowRight) {
-        let d = if shift { 250.0 } else { 50.0 };
-        range.gun.range_m =
-            (range.gun.range_m + if jp(KeyCode::ArrowRight) { d } else { -d }).clamp(10.0, 4000.0);
-        aim = true;
-    }
-    if jp(KeyCode::PageUp) || jp(KeyCode::PageDown) {
-        range.gun.height_m =
-            (range.gun.height_m + if jp(KeyCode::PageUp) { 0.1 } else { -0.1 }).clamp(0.3, 4.0);
-        aim = true;
-    }
-    if aim {
-        range.solve_aim();
-    }
-    // Plates. Editing one plate re-rasterizes only that plate (the others keep their
-    // damage); R repairs everything.
-    let mut edited = false;
-    let mut repair = false;
-    if let Some(i) = range.selected.filter(|&i| i < range.setup.plates.len()) {
-        let fine = if shift { 0.2 } else { 1.0 };
-        let p = &mut range.setup.plates[i];
-        if jp(KeyCode::KeyQ) {
-            p.angle_deg = (p.angle_deg - 5.0 * fine).clamp(-85.0, 85.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyE) {
-            p.angle_deg = (p.angle_deg + 5.0 * fine).clamp(-85.0, 85.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyW) {
-            p.thickness_mm = (p.thickness_mm + 5.0 * fine).clamp(2.0, 400.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyS) {
-            p.thickness_mm = (p.thickness_mm - 5.0 * fine).clamp(2.0, 400.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyD) {
-            p.height_mm = (p.height_mm + 50.0 * fine).clamp(30.0, 880.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyA) {
-            p.height_mm = (p.height_mm - 50.0 * fine).clamp(30.0, 880.0);
-            edited = true;
-        }
-        if jp(KeyCode::KeyM) {
-            let ids: Vec<String> = range
-                .data
-                .armor_materials()
-                .map(|(_, m)| m.id.clone())
-                .collect();
-            let p = &mut range.setup.plates[i];
-            let cur = ids.iter().position(|m| *m == p.material).unwrap_or(0);
-            let n = ids.len();
-            p.material = ids[if shift {
-                (cur + n - 1) % n
-            } else {
-                (cur + 1) % n
-            }]
-            .clone();
-            edited = true;
-        }
-        if edited {
-            range.edit_plate(i, &mut player);
-        }
-        if jp(KeyCode::Delete) || jp(KeyCode::Backspace) {
-            range.remove_plate(i, &mut player);
-            range.selected = None;
-        }
-    }
-    if jp(KeyCode::KeyN)
-        && let Some(w) = hover.world
-    {
-        range.add_plate(from_v2(w), &mut player);
-    }
-    if jp(KeyCode::KeyR) {
-        repair = true;
-        feel.say("plates repaired");
-    }
-    if repair {
-        range.rebuild(&mut player);
-    }
-    if jp(KeyCode::KeyG) {
-        range.persist_damage = !range.persist_damage;
-        feel.say(if range.persist_damage {
-            "damage persists between shots"
-        } else {
-            "plates reset before each shot"
-        });
-    }
-    // Resolution (a sim input: re-rasterizes the setup).
-    if jp(KeyCode::KeyV) {
-        let i = Resolution::PRESETS
-            .iter()
-            .position(|p| p.1 == range.setup.resolution.cell_mm)
-            .unwrap_or(1);
-        let n = Resolution::PRESETS.len();
-        let next = if shift { (i + n - 1) % n } else { (i + 1) % n };
-        range.setup.resolution = Resolution::preset(next);
-        range.rebuild(&mut player);
-        range.solve_aim();
-        cam.user_ppc = None;
-        cam.center = None;
-        feel.say(format!(
-            "sim resolution: {}",
-            frames.note(range.setup.resolution)
-        ));
-    }
-    // Display.
-    if jp(KeyCode::KeyB) {
-        settings.pixel_size = match settings.pixel_size {
-            PixelSize::Auto => PixelSize::Fixed(1),
-            PixelSize::Fixed(4) => PixelSize::Auto,
-            PixelSize::Fixed(n) => PixelSize::Fixed(n + 1),
-        };
-    }
-    if jp(KeyCode::Home) {
-        cam.user_ppc = None;
-        cam.center = None;
-    }
-    let toggles: [(KeyCode, fn(&mut Settings) -> &mut bool, &str); 8] = [
-        (
-            KeyCode::KeyK,
-            |s| &mut s.snap_chunks,
-            "snap moving chunks to the grid",
-        ),
-        (
-            KeyCode::KeyL,
-            |s| &mut s.label_all,
-            "label all plates (effective armor view)",
-        ),
-        (KeyCode::KeyO, |s| &mut s.debug_overlay, "debug overlay"),
-        (KeyCode::F3, |s| &mut s.perf_overlay, "performance overlay"),
-        (KeyCode::KeyH, |s| &mut s.help, "help"),
-        (KeyCode::F6, |s| &mut s.shake, "screen shake"),
-        (KeyCode::F7, |s| &mut s.follow, "follow-shell camera"),
-        (KeyCode::F8, |s| &mut s.auto_replay, "automatic replay"),
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let way = if shift { -1 } else { 1 };
+    let fine = if shift { 0.2 } else { 1.0 };
+    let aim = if shift { 50.0 } else { 5.0 };
+    let far = if shift { 250.0 } else { 50.0 };
+    use KeyCode as K;
+    let table = [
+        (K::Digit1, Act::View(View::Normal)),
+        (K::Digit2, Act::View(View::Stress)),
+        (K::Digit3, Act::View(View::Temperature)),
+        (K::Digit4, Act::View(View::Armor)),
+        (K::KeyP, Act::Palette(shift)),
+        (K::Space, Act::Pause),
+        (K::Period, Act::Step),
+        (K::KeyZ, Act::Speed(Speed::X1)),
+        (K::KeyX, Act::Speed(Speed::Quarter)),
+        (K::KeyC, Act::Speed(Speed::Twentieth)),
+        (K::KeyT, Act::Replay),
+        (K::BracketLeft, Act::Scrub(-1.0 / 40.0)),
+        (K::BracketRight, Act::Scrub(1.0 / 40.0)),
+        (K::KeyF, Act::Fire),
+        (K::Tab, Act::NextShell(way)),
+        (K::ArrowUp, Act::Aim(aim)),
+        (K::ArrowDown, Act::Aim(-aim)),
+        (K::ArrowRight, Act::Range(far)),
+        (K::ArrowLeft, Act::Range(-far)),
+        (K::PageUp, Act::Height(0.1)),
+        (K::PageDown, Act::Height(-0.1)),
+        (K::KeyQ, Act::Change(Dim::Angle, -5.0 * fine)),
+        (K::KeyE, Act::Change(Dim::Angle, 5.0 * fine)),
+        (K::KeyW, Act::Change(Dim::Thickness, 5.0 * fine)),
+        (K::KeyS, Act::Change(Dim::Thickness, -5.0 * fine)),
+        (K::KeyD, Act::Change(Dim::Length, 50.0 * fine)),
+        (K::KeyA, Act::Change(Dim::Length, -50.0 * fine)),
+        (K::KeyM, Act::NextMaterial(way)),
+        (K::Delete, Act::Delete),
+        (K::Backspace, Act::Delete),
+        (K::KeyR, Act::RepairAll),
+        (K::KeyG, Act::Persist),
+        (K::KeyB, Act::Pixels),
+        (K::Home, Act::Home),
+        (K::KeyH, Act::HideUi),
     ];
-    for (k, f, name) in toggles {
-        if jp(k) {
-            let v = f(&mut settings);
-            *v = !*v;
-            let on = *v;
-            if k != KeyCode::KeyH {
-                feel.say(format!("{name}: {}", if on { "on" } else { "off" }));
-            }
+    for (key, act) in table {
+        if keys.just_pressed(key) {
+            ctx.run(act);
+        }
+    }
+    if keys.just_pressed(K::Escape) {
+        let open = ctx.ui.popup.is_some();
+        ctx.run(if open { Act::Close } else { Act::StopReplay });
+    }
+    if keys.just_pressed(K::KeyN)
+        && let Some(at) = hover.world
+    {
+        ctx.run(Act::NewPlate(at));
+    }
+    if keys.just_pressed(K::KeyV) {
+        let n = Resolution::PRESETS.len();
+        let now = ctx.range.setup.resolution.cell_mm;
+        let i = Resolution::PRESETS.iter().position(|p| p.1 == now);
+        let next = (i.unwrap_or(1) + if shift { n - 1 } else { 1 }) % n;
+        ctx.run(Act::Resolution(next));
+    }
+    for f in Flag::ALL {
+        if keys.just_pressed(f.about().2) {
+            ctx.run(Act::Flag(f));
         }
     }
 }

@@ -91,7 +91,7 @@ impl Look {
     }
 }
 #[inline]
-fn mix(a: C3, b: C3, t: f32) -> C3 {
+pub fn mix(a: C3, b: C3, t: f32) -> C3 {
     [
         a[0] + (b[0] - a[0]) * t,
         a[1] + (b[1] - a[1]) * t,
@@ -103,7 +103,7 @@ fn scale(a: C3, s: f32) -> C3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 #[inline]
-fn hash(i: usize, j: usize) -> f32 {
+pub fn hash(i: usize, j: usize) -> f32 {
     let mut h = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -994,12 +994,14 @@ pub fn camera(
     let cell = range.cell_mm() as f32;
     let ww = range.params.window_w_mm;
     let wh = range.params.window_h_mm;
-    let fit = ((pw / ((ww + 340.0) / cell)).min(ph * 0.82 / (wh / cell)))
+    let fit = ((pw / ((ww + 340.0) / cell)).min(ph / (wh / cell)))
         .floor()
         .max(1.0) as u32;
     cam.fit_ppc = fit;
     cam.scale_factor = sf;
-    let default_center = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - 30.0);
+    // Some ground below the range, as far as there is room.
+    let spare = (ph * cell / fit as f32 - wh).max(0.0) * 0.5;
+    let default_center = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - spare.min(30.0));
     let focus = player.replay.as_ref().and_then(|r| r.focus);
     let (ppc, mut center) = if let Some(focus) = focus
         && cam.user_ppc.is_none()

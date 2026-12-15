@@ -17,7 +17,7 @@ mod upload;
 mod worker;
 
 use bevy::prelude::*;
-use bevy::window::PresentMode;
+use bevy::window::{PresentMode, WindowResizeConstraints};
 use overmatch_core::GameData;
 use state::*;
 
@@ -59,7 +59,12 @@ fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Overmatch".into(),
-                    resolution: (1440u32, 860u32).into(),
+                    resolution: autorun::window_size().into(),
+                    resize_constraints: WindowResizeConstraints {
+                        min_width: ui::MIN_WINDOW.x,
+                        min_height: ui::MIN_WINDOW.y,
+                        ..default()
+                    },
                     present_mode: PresentMode::AutoVsync,
                     ..default()
                 }),
@@ -71,7 +76,7 @@ fn main() {
                 ..default()
             }),
     )
-    .add_plugins((assets::DataPlugin, upload::UploadPlugin))
+    .add_plugins((assets::DataPlugin, upload::UploadPlugin, ui::UiPlugin))
     .insert_resource(Range::new(GameData::embedded()))
     .insert_resource(palette::Palettes::embedded())
     .init_resource::<Settings>()
@@ -81,14 +86,12 @@ fn main() {
     .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
-    .add_systems(
-        Startup,
-        (autorun::configure, render::setup, ui::setup).chain(),
-    )
+    .add_systems(Startup, (autorun::configure, render::setup).chain())
     .add_systems(
         Update,
         (
             input::hover,
+            ui::mouse,
             input::keyboard,
             input::mouse,
             stepping::advance,
@@ -98,7 +101,10 @@ fn main() {
             render::paint,
             render::bodies,
             overlay::draw,
-            ui::update,
+            ui::refresh,
+            ui::follow,
+            ui::tint,
+            ui::check_layout,
             autorun::tick,
             palette::apply,
         )

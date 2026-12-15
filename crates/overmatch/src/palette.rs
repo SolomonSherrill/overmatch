@@ -92,10 +92,6 @@ pub struct PaletteDef {
     pub grid_line: Rgb,
     pub ground: Rgb,
     pub clear: Rgb,
-    pub text: Rgb,
-    pub text_dim: Rgb,
-    pub accent: Rgb,
-    pub trajectory: Rgb,
     pub materials: Vec<MatColor>,
 }
 
@@ -216,21 +212,12 @@ fn cols(c: &MatColor) -> MatCols {
 #[derive(Component)]
 pub struct Ground;
 
-/// Text roles that follow the palette.
-#[derive(Component, Clone, Copy)]
-pub enum TextRole {
-    Main,
-    Dim,
-    Accent,
-}
-
-/// Push palette changes to the clear colour, ground and UI text.
+/// Push palette changes to the clear colour and the ground.
 pub fn apply(
     pal: Res<Palettes>,
     mut seen: Local<Option<u64>>,
     mut cams: Query<&mut Camera>,
     mut ground: Query<&mut Sprite, With<Ground>>,
-    mut texts: Query<(&mut TextColor, &TextRole)>,
 ) {
     if *seen == Some(pal.generation) {
         return;
@@ -242,13 +229,6 @@ pub fn apply(
     }
     for mut s in &mut ground {
         s.color = p.ground.color();
-    }
-    for (mut tc, role) in &mut texts {
-        tc.0 = match role {
-            TextRole::Main => p.text.color(),
-            TextRole::Dim => p.text_dim.color(),
-            TextRole::Accent => p.accent.color(),
-        };
     }
 }
 

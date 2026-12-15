@@ -1,171 +1,11 @@
-//! Text panels: status, help, shot report, hover info, performance, toasts, scrub bar.
-//! Layout is a placeholder.
+//! Text for the overlays: the debug text (O), performance (F3), and what is under the mouse.
 
-use crate::input::scrub_bar_rect;
 use crate::overlay::Hover;
-use crate::palette::TextRole;
 use crate::player::Player;
 use crate::render::Canvas;
 use crate::state::*;
-use bevy::prelude::*;
-use bevy::text::FontSize;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, heat_kelvin, stress_mpa};
-
-#[derive(Component)]
-pub struct StatusText;
-#[derive(Component)]
-pub struct HelpText;
-#[derive(Component)]
-pub struct ReportText;
-#[derive(Component)]
-pub struct HoverText;
-#[derive(Component)]
-pub struct PerfText;
-#[derive(Component)]
-pub struct ToastText;
-#[derive(Component)]
-pub struct ScrubBar;
-#[derive(Component)]
-pub struct ScrubFill;
-
-const HELP: &str = "\
-VIEW   1 normal  2 stress  3 temperature  4 effective armor (L labels)
-TIME   Space pause  . step  Z 1x  X 0.25x  C 0.05x
-FIRE   F fire  Tab shell  Up/Down aim  Left/Right range  PgUp/PgDn gun height
-       right-click: aim through cursor
-PLATE  click select / drag move  Q/E rotate  W/S thickness  A/D length
-       M material  N new at cursor  Del delete  R repair  G persist damage
-REPLAY T replay last shot  [ ] scrub (or drag the bar)  Esc skip
-CAMERA wheel zoom  middle-drag pan  Home reset  F7 follow shell
-OTHER  V sim resolution  B display pixel size  K snap chunks  O debug  P palette
-       F3 perf  F6 shake  F8 auto replay  H hide help";
-
-fn label(
-    commands: &mut Commands,
-    marker: impl Component,
-    node: Node,
-    size: f32,
-    color: Color,
-    role: Option<TextRole>,
-) {
-    let mut e = commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: FontSize::Px(size),
-            ..default()
-        },
-        TextColor(color),
-        node,
-        marker,
-    ));
-    if let Some(r) = role {
-        e.insert(r);
-    }
-}
-
-pub fn setup(mut commands: Commands) {
-    let fg = Color::srgb(0.78, 0.84, 0.88);
-    label(
-        &mut commands,
-        StatusText,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(8),
-            left: px(10),
-            ..default()
-        },
-        13.0,
-        fg,
-        Some(TextRole::Main),
-    );
-    label(
-        &mut commands,
-        HelpText,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(8),
-            right: px(10),
-            ..default()
-        },
-        12.0,
-        Color::srgb(0.6, 0.66, 0.7),
-        Some(TextRole::Dim),
-    );
-    label(
-        &mut commands,
-        ReportText,
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(40),
-            left: px(10),
-            ..default()
-        },
-        13.0,
-        fg,
-        Some(TextRole::Main),
-    );
-    label(
-        &mut commands,
-        PerfText,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(100),
-            left: px(10),
-            ..default()
-        },
-        12.0,
-        Color::srgb(0.55, 0.8, 0.6),
-        None,
-    );
-    label(
-        &mut commands,
-        HoverText,
-        Node {
-            position_type: PositionType::Absolute,
-            ..default()
-        },
-        12.0,
-        Color::srgb(0.95, 0.95, 0.85),
-        None,
-    );
-    label(
-        &mut commands,
-        ToastText,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(8),
-            left: percent(38),
-            ..default()
-        },
-        14.0,
-        Color::srgb(1.0, 0.85, 0.5),
-        Some(TextRole::Accent),
-    );
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: px(14),
-                left: percent(20),
-                width: percent(60),
-                height: px(16),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.2, 0.24, 0.28, 0.8)),
-            Visibility::Hidden,
-            ScrubBar,
-        ))
-        .with_child((
-            Node {
-                width: percent(0),
-                height: percent(100),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.9, 0.6, 0.25)),
-            ScrubFill,
-        ));
-}
 
 fn plate_name(range: &Range, owner: u16) -> String {
     match range.setup.plates.get((owner as usize).wrapping_sub(1)) {
@@ -238,7 +78,7 @@ fn report(range: &Range, player: &Player) -> String {
     s
 }
 
-fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
+pub fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
     let mb = player
         .take
         .as_ref()
@@ -266,31 +106,16 @@ fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn update(
-    range: Res<Range>,
-    player: Res<Player>,
-    times: Res<DrawTimes>,
-    frames: Res<FrameTimes>,
-    settings: Res<Settings>,
-    clock: Res<Clock>,
-    feel: Res<Feel>,
-    hover: Res<Hover>,
-    canvas: Res<Canvas>,
-    windows: Query<&Window>,
-    mut texts: ParamSet<(
-        Single<&mut Text, With<StatusText>>,
-        Single<&mut Text, With<HelpText>>,
-        Single<&mut Text, With<ReportText>>,
-        Single<&mut Text, With<PerfText>>,
-        Single<(&mut Text, &mut Node), With<HoverText>>,
-        Single<&mut Text, With<ToastText>>,
-    )>,
-    mut bar: Single<&mut Visibility, With<ScrubBar>>,
-    mut fill: Single<&mut Node, (With<ScrubFill>, Without<HoverText>)>,
-) {
-    let scene = &player.scene;
-    let motion = scene.motion.unwrap_or(Motion::Idle);
+/// Everything about the setup, the clock and the last shot, as text.
+pub fn status(
+    range: &Range,
+    player: &Player,
+    settings: &Settings,
+    clock: &Clock,
+    frames: &FrameTimes,
+    canvas: &Canvas,
+) -> String {
+    let motion = player.scene.motion.unwrap_or(Motion::Idle);
     let s = range.shell();
     let f = range.flight();
     let mut st = format!(
@@ -355,19 +180,17 @@ pub fn update(
         },
         frames.note(range.setup.resolution)
     );
-    texts.p0().0 = st;
-    texts.p1().0 = if settings.help {
-        HELP.into()
+    let report = report(range, player);
+    if report.is_empty() {
+        st
     } else {
-        "H: help".into()
-    };
-    texts.p2().0 = report(&range, &player);
-    texts.p3().0 = if settings.perf_overlay {
-        perf(&clock, &times, &player)
-    } else {
-        String::new()
-    };
-    // Hover info.
+        format!("{st}\n\n{report}")
+    }
+}
+
+/// What is under the mouse on the range.
+pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &Hover) -> String {
+    let scene = &player.scene;
     let mut ht = String::new();
     if let Some(w) = hover.world
         && let Some(k) = scene.cell_at(w.x, w.y).filter(|_| scene.w > 0)
@@ -407,35 +230,11 @@ pub fn update(
             );
         }
     }
-    {
-        let mut h = texts.p4();
-        let (t, n) = &mut *h;
-        t.0 = ht;
-        if let Some(s) = hover.screen {
-            n.left = px(s.x + 16.0);
-            n.top = px(s.y + 12.0);
-        }
-    }
-    texts.p5().0 = feel
-        .toast
-        .as_ref()
-        .map(|(s, _)| s.clone())
-        .unwrap_or_default();
-    let span = player.shown().map(|t| t.span());
-    **bar = if player.replay.is_some() {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-    if let Some((from, to)) = span {
-        let f = ((player.at() - from) / (to - from).max(1e-12)).clamp(0.0, 1.0);
-        fill.width = percent((f * 100.0) as f32);
-    }
-    let _ = windows.single().map(scrub_bar_rect);
+    ht
 }
 
 /// A span of sim time, in the unit that reads best (s, ms or µs).
-fn sim_time(s: f64) -> String {
+pub fn sim_time(s: f64) -> String {
     let trim = |v: f64| {
         let t = format!("{v:.2}");
         t.trim_end_matches('0').trim_end_matches('.').to_string()

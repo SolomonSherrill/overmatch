@@ -1,7 +1,8 @@
 //! Unattended runs for measuring: `OM_AUTORUN=seconds` fires a shot every few seconds,
 //! logs frame and sim timings once per second, and quits. `OM_VIEW=2` picks a view,
 //! `OM_CELL=2|4|8` the sim resolution, `OM_SETUP=file.ron` a saved setup (plates and
-//! shell).
+//! shell), `OM_UI=1` goes through the panels and logs what does not fit, `OM_SIZE=1120x680`
+//! sets the window size.
 
 use crate::player::Player;
 use crate::state::*;
@@ -35,6 +36,16 @@ struct Second {
     sent: usize,
 }
 
+/// Size of the window in points.
+pub fn window_size() -> (u32, u32) {
+    let wanted = std::env::var("OM_SIZE").ok();
+    let parse = |s: String| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    };
+    wanted.and_then(parse).unwrap_or((1440, 860))
+}
+
 pub fn from_env() -> Option<AutoRun> {
     let secs: f64 = std::env::var("OM_AUTORUN").ok()?.parse().ok()?;
     Some(AutoRun {
@@ -47,12 +58,16 @@ pub fn from_env() -> Option<AutoRun> {
 }
 
 pub fn configure(
+    mut commands: Commands,
     auto: Option<Res<AutoRun>>,
     mut range: ResMut<Range>,
     mut player: ResMut<Player>,
     mut settings: ResMut<Settings>,
 ) {
     if auto.is_some() {
+        if std::env::var("OM_UI").is_ok() {
+            commands.init_resource::<crate::ui::LayoutCheck>();
+        }
         match std::env::var("OM_VIEW").as_deref() {
             Ok("2") => settings.view = View::Stress,
             Ok("3") => settings.view = View::Temperature,

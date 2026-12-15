@@ -1,0 +1,968 @@
+//! The test range's panels, over a full-window range. Built on bevy_ui: a panel is filled
+//! anew when what it shows changes, and mouse input goes by where things are on screen
+//! rather than by widget state, so filling a panel anew never interrupts a drag.
+
+pub mod act;
+mod art;
+mod debug;
+mod kit;
+mod layout;
+mod panels;
+
+use crate::overlay::Hover;
+use crate::palette::Palettes;
+use crate::player::Player;
+use crate::render::Canvas;
+use crate::state::*;
+use act::{Act, Ctx, Dim};
+use art::Art;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use kit::{Block, Face, Fonts, Hit, Kit};
+use layout::*;
+use overmatch_core::{RangeSetup, SavedSetup};
+use panels::{Moving, scale};
+
+pub use layout::MIN_WINDOW;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popup {
+    Menu,
+    Help,
+    Settings,
+    Shells,
+    /// The inspector's material list.
+    Material,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Armor,
+    Crew,
+    Setups,
+}
+
+/// Something held by the mouse. Places and sizes are physical pixels.
+#[derive(Clone, Debug)]
+enum Drag {
+    Slider {
+        dim: Dim,
+        left: f32,
+        width: f32,
+    },
+    Timeline {
+        left: f32,
+        width: f32,
+    },
+    /// A button of the action bar, pulled sideways.
+    Nudge {
+        dim: Dim,
+        from: f64,
+        x: f32,
+        moved: bool,
+    },
+    Part {
+        id: String,
+        at: Vec2,
+        moved: bool,
+    },
+}
+
+#[derive(Resource, Default)]
+pub struct UiState {
+    pub hidden: bool,
+    pub popup: Option<Popup>,
+    pub tab: Tab,
+    /// Material picked in the parts panel.
+    pub part: Option<String>,
+    pub search: String,
+    /// Keys go to the search box.
+    pub typing: bool,
+    pub setups: Vec<SavedSetup>,
+    /// Setups saved by the player so far.
+    pub saved: usize,
+    /// What the mouse is over, if it does something.
+    pub hot: Option<Act>,
+    /// The mouse is over a panel, or holds something from one: keep it from the range.
+    pub over: bool,
+    drag: Option<Drag>,
+}
+
+pub const SETUPS: &str = include_str!("../../../../assets/data/setups.ron");
+
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(UiState {
+            setups: ron::from_str(SETUPS).expect("embedded setups.ron must parse"),
+            ..default()
+        })
+        .add_systems(Startup, (kit::load_fonts, art::setup, spawn_roots));
+    }
+}
+
+/// The panels, in drawing order.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Root {
+    Actions,
+    Title,
+    Tabs,
+    Buttons,
+    Parts,
+    Inspector,
+    Time,
+    Timeline,
+    Gun,
+    Perf,
+    Debug,
+    Toast,
+    Popup,
+    UnderMouse,
+    Ghost,
+}
+
+const ROOTS: [Root; 15] = [
+    Root::Actions,
+    Root::Title,
+    Root::Tabs,
+    Root::Buttons,
+    Root::Parts,
+    Root::Inspector,
+    Root::Time,
+    Root::Timeline,
+    Root::Gun,
+    Root::Perf,
+    Root::Debug,
+    Root::Toast,
+    Root::Popup,
+    Root::UnderMouse,
+    Root::Ghost,
+];
+
+fn spawn_roots(mut commands: Commands) {
+    for (z, r) in ROOTS.into_iter().enumerate() {
+        commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                display: Display::None,
+                ..default()
+            },
+            GlobalZIndex(z as i32),
+            r,
+        ));
+    }
+}
+
+type Laid = (&'static ComputedNode, &'static UiGlobalTransform);
+
+/// Mouse on the panels. Runs before the range gets to see it.
+pub fn mouse(
+    mut ctx: Ctx,
+    windows: Query<&Window>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    hover: Res<Hover>,
+    hits: Query<(&Hit, Laid)>,
+    blocks: Query<(&Block, Laid)>,
+) {
+    let cursor = windows
+        .single()
+        .ok()
+        .and_then(|w| w.physical_cursor_position());
+    let inside = |(n, t): (&ComputedNode, &UiGlobalTransform)| {
+        cursor.is_some_and(|c| !n.is_empty() && n.contains_point(*t, c))
+    };
+    let top = blocks
+        .iter()
+        .filter(|(_, laid)| inside(*laid))
+        .map(|(b, _)| b.0)
+        .max();
+    let hit = hits
+        .iter()
+        .filter(|(h, laid)| Some(h.layer) >= top && inside(*laid))
+        .min_by(|(a, (na, _)), (b, (nb, _))| {
+            let area = |n: &ComputedNode| n.size().x * n.size().y;
+            b.layer.cmp(&a.layer).then(area(na).total_cmp(&area(nb)))
+        });
+    let hot = hit.map(|(h, _)| h.act.clone());
+    if ctx.ui.hot != hot {
+        ctx.ui.hot = hot.clone();
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let at = cursor.unwrap_or_default();
+    if buttons.just_pressed(MouseButton::Left) {
+        ctx.ui.typing = false;
+        // A click anywhere else closes what is open.
+        if ctx.ui.popup.is_some() && top.is_none_or(|l| l < 2) && hot != ctx.ui.popup.map(Act::Open)
+        {
+            ctx.ui.popup = None;
+        }
+        if let Some((h, (n, t))) = hit {
+            let width = n.size().x;
+            let left = t.transform_point2(Vec2::ZERO).x - width * 0.5;
+            match &h.act {
+                Act::Slider(dim) => {
+                    let dim = *dim;
+                    ctx.ui.drag = Some(Drag::Slider { dim, left, width });
+                }
+                Act::Timeline => ctx.ui.drag = Some(Drag::Timeline { left, width }),
+                Act::Nudge(dim) => {
+                    let (dim, from) = (*dim, ctx.value(*dim).unwrap_or(0.0));
+                    ctx.ui.drag = Some(Drag::Nudge {
+                        dim,
+                        from,
+                        x: at.x,
+                        moved: false,
+                    });
+                }
+                act => {
+                    if let Act::Part(id) = act {
+                        ctx.ui.drag = Some(Drag::Part {
+                            id: id.clone(),
+                            at,
+                            moved: false,
+                        });
+                    }
+                    ctx.run(act.clone());
+                }
+            }
+        }
+    }
+    // (Half a point of movement on a click is not a drag.)
+    const SLACK: f32 = 8.0;
+    let released = buttons.just_released(MouseButton::Left);
+    if let Some(mut drag) = ctx.ui.drag.take() {
+        match &mut drag {
+            Drag::Slider { dim, left, width } => {
+                let v = scale(*dim).at((at.x - *left) / *width);
+                if cursor.is_some() {
+                    ctx.set(*dim, v);
+                }
+            }
+            Drag::Timeline { left, width } => {
+                let f = ((at.x - *left) / *width).clamp(0.0, 1.0) as f64;
+                if let Some((from, to)) = ctx.player.shown().map(|t| t.span())
+                    && cursor.is_some()
+                {
+                    ctx.player.scrub(from + f * (to - from), !released);
+                }
+            }
+            Drag::Nudge {
+                dim,
+                from,
+                x,
+                moved,
+            } => {
+                let dx = at.x - *x;
+                *moved |= dx.abs() > SLACK;
+                if *moved && cursor.is_some() {
+                    // Half a degree or millimetre per physical pixel.
+                    ctx.set(*dim, (*from + dx as f64 * 0.5).round());
+                } else if released {
+                    ctx.run(Act::Change(*dim, if shift { -5.0 } else { 5.0 }));
+                }
+            }
+            Drag::Part {
+                id,
+                at: from,
+                moved,
+            } => {
+                *moved |= at.distance(*from) > SLACK;
+                if released
+                    && *moved
+                    && top.is_none()
+                    && let Some(w) = hover.world
+                {
+                    let id = id.clone();
+                    ctx.place(Some(id), w);
+                }
+            }
+        }
+        if !released {
+            ctx.ui.drag = Some(drag);
+        }
+    }
+    let over = top.is_some() || ctx.ui.drag.is_some();
+    if ctx.ui.over != over {
+        ctx.ui.over = over;
+    }
+}
+
+/// Light up what the mouse is over.
+pub fn tint(ui: Res<UiState>, pal: Res<Palettes>, mut hits: Query<(&Hit, &mut BackgroundColor)>) {
+    for (h, mut bg) in &mut hits {
+        let Some(rest) = h.rest else { continue };
+        let want = if ui.hot.as_ref() == Some(&h.act) {
+            rest.mix(&pal.file.ui.white.color(), 0.12)
+        } else {
+            rest
+        };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub struct Shown<'w> {
+    range: Res<'w, Range>,
+    player: Res<'w, Player>,
+    settings: Res<'w, Settings>,
+    clock: Res<'w, Clock>,
+    feel: Res<'w, Feel>,
+    frames: Res<'w, FrameTimes>,
+    times: Res<'w, DrawTimes>,
+    canvas: Res<'w, Canvas>,
+    pal: Res<'w, Palettes>,
+    hover: Res<'w, Hover>,
+    fonts: Res<'w, Fonts>,
+}
+
+/// A panel that is to be shown: where, and what its contents depend on.
+struct Show {
+    place: Rect,
+    key: String,
+}
+
+/// What to mark on the timeline (as a share of its length), once the shot's outcome has been
+/// on screen. What is recorded but still ahead of the display is not given away.
+fn seen_marks(player: &Player) -> Option<Vec<(f32, &'static str)>> {
+    let t = player.shown().filter(|t| t.is_shot())?;
+    let past = player.replay.as_ref().is_some_and(|r| r.past);
+    let seen = if past { f64::MAX } else { player.live };
+    if seen < t.decided_s()? {
+        return None;
+    }
+    let (from, to) = t.span();
+    let share = |at: f64| ((at - from) / (to - from).max(1e-9)).clamp(0.0, 1.0) as f32;
+    let marks = t.marks().into_iter().filter(|m| m.0 <= seen);
+    Some(marks.map(|(at, name)| (share(at), name)).collect())
+}
+
+/// Fill each panel anew if what it shows has changed.
+pub fn refresh(
+    mut commands: Commands,
+    s: Shown,
+    mut ui: ResMut<UiState>,
+    mut art: ResMut<Art>,
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window>,
+    cam_q: Single<(&Camera, &GlobalTransform)>,
+    mut roots: Query<(Entity, &Root, &mut Node)>,
+    mut keys: Local<[Option<String>; ROOTS.len()]>,
+    mut setup: Local<Option<RangeSetup>>,
+) {
+    let Ok(win) = windows.single() else { return };
+    let window = Vec2::new(win.width(), win.height());
+    if art::refresh(&mut art, &mut images, &s.pal, &s.range.data) {
+        *keys = default();
+    }
+    // Starting an edit brings the panels back.
+    if setup.as_ref() != Some(&s.range.setup) {
+        if setup.is_some() && ui.hidden {
+            ui.hidden = false;
+        }
+        *setup = Some(s.range.setup.clone());
+    }
+    let ui = &*ui;
+    let selected = s.range.selected.filter(|&i| i < s.range.setup.plates.len());
+    let picking = ui.popup == Some(Popup::Shells);
+    let shells = if picking {
+        s.range.data.shells.len()
+    } else {
+        0
+    };
+    let places = places(window, shells);
+    let place = |name: &str| {
+        let p = places.iter().find(|p| p.0 == name);
+        p.map_or(Rect::default(), |p| p.1)
+    };
+    let cursor = s.hover.screen.unwrap_or_default();
+    let marks = seen_marks(&s.player);
+    let report_key = |i: usize| {
+        let fragments = s.player.report().map_or(0, |r| r.debris_spawned);
+        panels::last_hit(&s.player, i).map(|h| (h, fragments))
+    };
+    let free = |at: Vec2| Rect::from_corners(at, at);
+    let what = |r: Root| -> Option<Show> {
+        let show = |place: Rect, key: String| Some(Show { place, key });
+        if ui.hidden && r != Root::Ghost {
+            return None;
+        }
+        match r {
+            Root::Title => show(place("title"), String::new()),
+            Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
+            Root::Buttons => show(place("buttons"), format!("{:?}", ui.popup)),
+            Root::Parts => show(
+                place("parts"),
+                format!(
+                    "{:?}",
+                    (
+                        ui.tab,
+                        &ui.part,
+                        &ui.search,
+                        ui.typing,
+                        ui.setups.len(),
+                        panels::card_material(&s.range, ui)
+                    )
+                ),
+            ),
+            Root::Inspector => {
+                let i = selected.filter(|_| !picking)?;
+                let menu = ui.popup == Some(Popup::Material);
+                let dir = s.range.shot_dir();
+                let plate = &s.range.setup.plates[i];
+                show(
+                    place("inspector"),
+                    format!("{:?}", (i, plate, dir, menu, report_key(i))),
+                )
+            }
+            Root::Actions => {
+                let p = &s.range.setup.plates[selected?];
+                let top = p.shape().bbox().1.y as f32;
+                let at = Vec2::new(p.center.x as f32, top).extend(0.0);
+                let (camera, gt) = *cam_q;
+                let at = camera.world_to_viewport(gt, at).ok()?;
+                let corner = above(at, panels::ACTIONS, window);
+                show(
+                    Rect::from_corners(corner, corner + panels::ACTIONS),
+                    format!("{:?}", (&p.material, p.thickness_mm, p.angle_deg)),
+                )
+            }
+            Root::Time => show(
+                place("time"),
+                format!(
+                    "{:?}",
+                    (
+                        s.clock.paused,
+                        s.clock.speed,
+                        s.player.replay.is_some(),
+                        s.player.has_shot()
+                    )
+                ),
+            ),
+            Root::Timeline => show(place("timeline"), format!("{:?}", marks.as_ref()?)),
+            Root::Gun => {
+                let g = &s.range.gun;
+                show(
+                    place("gun"),
+                    format!("{:?}", (s.range.shell_idx, g.range_m, g.height_m, picking)),
+                )
+            }
+            Root::Toast => {
+                let (text, _) = s.feel.toast.as_ref()?;
+                let y = TOP_H + 2.0 * GAP;
+                show(Rect::new(0.0, y, window.x, y), text.clone())
+            }
+            Root::Perf => {
+                let on = s.settings.perf_overlay;
+                let text = || {
+                    let note = s.frames.note(s.range.setup.resolution);
+                    format!("{}\n{note}", debug::perf(&s.clock, &s.times, &s.player))
+                };
+                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 40.0);
+                on.then(text).and_then(|t| show(free(at), t))
+            }
+            Root::Debug => {
+                if !s.settings.debug_overlay {
+                    return None;
+                }
+                let text = debug::status(
+                    &s.range,
+                    &s.player,
+                    &s.settings,
+                    &s.clock,
+                    &s.frames,
+                    &s.canvas,
+                );
+                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 160.0);
+                show(free(at), text)
+            }
+            Root::UnderMouse => {
+                if ui.over || s.hover.screen.is_none() {
+                    return None;
+                }
+                let t = debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover);
+                let at = cursor + Vec2::new(16.0, 14.0);
+                (!t.is_empty()).then(|| show(free(at), t))?
+            }
+            Root::Popup => {
+                let body = TOP_H + 2.0 * GAP;
+                let place = match ui.popup? {
+                    Popup::Menu => free(Vec2::new(GAP, body)),
+                    Popup::Help => free(Vec2::new((window.x - 560.0) * 0.5, body)),
+                    Popup::Settings => free(Vec2::new(window.x - GAP - 340.0, body)),
+                    Popup::Shells => place("picker"),
+                    Popup::Material => return None,
+                };
+                show(
+                    place,
+                    format!(
+                        "{:?}",
+                        (
+                            ui.popup,
+                            s.range.shell_idx,
+                            s.range.persist_damage,
+                            s.settings.pixel_size,
+                            act::Flag::ALL.map(|f| f.of(&s.settings)),
+                            (ui.popup == Some(Popup::Settings))
+                                .then(|| s.frames.note(s.range.setup.resolution)),
+                        )
+                    ),
+                )
+            }
+            Root::Ghost => match &ui.drag {
+                Some(Drag::Part {
+                    id, moved: true, ..
+                }) => show(free(cursor - 18.0), id.clone()),
+                _ => None,
+            },
+        }
+    };
+    for (entity, &root, mut node) in &mut roots {
+        let show = what(root);
+        let display = if show.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        let known = &mut keys[root as usize];
+        let Some(show) = show else {
+            if known.take().is_some() {
+                commands.entity(entity).despawn_related::<Children>();
+            }
+            continue;
+        };
+        let size = show.place.size();
+        let val = |v: f32| if v > 0.0 { px(v) } else { Val::Auto };
+        let new = Node {
+            left: px(show.place.min.x),
+            top: px(show.place.min.y),
+            width: val(size.x),
+            height: val(size.y),
+            justify_content: if root == Root::Toast {
+                JustifyContent::Center
+            } else {
+                JustifyContent::Start
+            },
+            ..node.clone()
+        };
+        if *node != new {
+            *node = new;
+        }
+        if known.as_ref() == Some(&show.key) {
+            continue;
+        }
+        let text = show.key.clone();
+        *known = Some(show.key);
+        let k = Kit {
+            cols: &s.pal.file.ui,
+            fonts: &s.fonts,
+            art: &art,
+            layer: if root == Root::Popup { 2 } else { 1 },
+        };
+        let mut e = commands.entity(entity);
+        e.despawn_related::<Children>();
+        e.with_children(|p| match root {
+            Root::Title => panels::title(k, p),
+            Root::Tabs => panels::tabs(k, p, s.settings.view),
+            Root::Buttons => panels::buttons(k, p, ui.popup),
+            Root::Parts => panels::parts(k, p, &s.range, ui),
+            Root::Inspector => {
+                let menu = ui.popup == Some(Popup::Material);
+                let i = selected.expect("shown only with a selection");
+                panels::inspector(k, p, &s.range, &s.player, i, menu);
+            }
+            Root::Actions => {
+                let i = selected.expect("shown only with a selection");
+                panels::actions(k, p, &s.range, i);
+            }
+            Root::Time => {
+                let replaying = s.player.replay.is_some();
+                panels::time(k, p, &s.clock, replaying, s.player.has_shot());
+            }
+            Root::Timeline => panels::timeline(k, p, marks.as_deref().unwrap_or_default()),
+            Root::Gun => panels::gun(k, p, &s.range, picking),
+            Root::Popup => match ui.popup {
+                Some(Popup::Menu) => panels::menu(k, p),
+                Some(Popup::Help) => panels::help(k, p),
+                Some(Popup::Settings) => {
+                    let name = &s.pal.cur().name;
+                    panels::settings(k, p, (&s.range, &s.settings, &s.frames, name));
+                }
+                Some(Popup::Shells) => panels::picker(k, p, &s.range),
+                _ => {}
+            },
+            Root::Toast => panels::note(k, p, text, Face::Text),
+            Root::Perf | Root::Debug | Root::UnderMouse => panels::note(k, p, text, Face::Mono),
+            Root::Ghost => {
+                let m = s.range.data.material_id(&text).unwrap_or_default();
+                p.spawn((
+                    ImageNode::new(k.art.swatch(m)),
+                    Node {
+                        width: px(36.0),
+                        height: px(36.0),
+                        ..default()
+                    },
+                ));
+            }
+        });
+    }
+}
+
+/// Keep the timeline moving with the playback.
+pub fn follow(player: Res<Player>, mut nodes: Query<(&Moving, &mut Node, Option<&mut Text>)>) {
+    let Some(t) = player.shown().filter(|t| t.is_shot()) else {
+        return;
+    };
+    let (from, to) = t.span();
+    let at = player.at();
+    let share = ((at - from) / (to - from).max(1e-9)).clamp(0.0, 1.0) as f32 * 100.0;
+    let contact = t.rec.frames[t.rec.frame_at(from).0].time;
+    let end = t.rec.frames[t.rec.frame_at(to).0].time;
+    let passed = t.marks().into_iter().rfind(|m| m.0 <= at);
+    for (m, mut node, text) in &mut nodes {
+        let say = |text: Option<Mut<Text>>, s: String| {
+            if let Some(mut t) = text
+                && t.0 != s
+            {
+                t.0 = s;
+            }
+        };
+        match m {
+            Moving::Fill => node.width = percent(share),
+            Moving::Head => node.left = percent(share),
+            Moving::Label => {
+                let what = match &player.replay {
+                    Some(r) if r.focus.is_some() => "Replay",
+                    Some(_) => "Shot (scrubbing)",
+                    None => "Shot",
+                };
+                let name = passed.map_or(String::new(), |(_, n)| format!("  ·  {n}"));
+                say(text, format!("{what}{name}"));
+            }
+            Moving::Clock => {
+                let now = (player.scene.time - contact).clamp(0.0, (end - contact).max(0.0));
+                say(
+                    text,
+                    format!(
+                        "{} / {}",
+                        debug::sim_time(now),
+                        debug::sim_time(end - contact)
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// With `OM_UI=1` in an unattended run: go through every state of the panels and log whatever
+/// sticks out of its panel or is squeezed.
+#[derive(Resource, Default)]
+pub struct LayoutCheck {
+    state: usize,
+    wait: u32,
+    pub found: usize,
+}
+
+pub fn check_layout(
+    check: Option<ResMut<LayoutCheck>>,
+    mut ctx: Ctx,
+    blocks: Query<(Entity, Laid), With<Block>>,
+    nodes: Query<(Laid, Option<&Text>, Option<&Node>)>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+) {
+    let Some(mut check) = check else { return };
+    const STATES: usize = 12;
+    if check.state > STATES {
+        return;
+    }
+    check.wait += 1;
+    if check.wait < 12 {
+        return;
+    }
+    // (The last state is after a hit: with the timeline and a full inspector.)
+    let hit = |i| panels::last_hit(&ctx.player, i).is_some() && seen_marks(&ctx.player).is_some();
+    if check.state == STATES && !ctx.plate().is_some_and(hit) {
+        return;
+    }
+    check.wait = 0;
+    let rect = |(n, t): (&ComputedNode, &UiGlobalTransform)| {
+        Rect::from_center_size(t.transform_point2(Vec2::ZERO), n.size())
+    };
+    if check.state > 0 {
+        let mut texts = 0;
+        let mut seen: Vec<(Entity, Rect, String)> = Vec::new();
+        for (panel, laid) in &blocks {
+            let outer = rect(laid).inflate(1.5);
+            for e in children.iter_descendants(panel) {
+                let Ok((laid, text, node)) = nodes.get(e) else {
+                    continue;
+                };
+                texts += text.is_some() as usize;
+                let own_panel = blocks.contains(e);
+                let absolute = node.is_some_and(|n| n.position_type == PositionType::Absolute);
+                let r = rect(laid);
+                if let Some(text) = text {
+                    let mut up = parents.iter_ancestors(e);
+                    if up.find(|&a| blocks.contains(a)) == Some(panel) && !r.is_empty() {
+                        for (_, other, what) in seen.iter().filter(|o| o.0 == panel) {
+                            if !other.inflate(-0.5).intersect(r).is_empty() {
+                                check.found += 1;
+                                warn!(
+                                    "ui check, state {}: \"{}\" runs into \"{what}\"",
+                                    check.state, text.0
+                                );
+                            }
+                        }
+                        seen.push((panel, r, text.0.clone()));
+                    }
+                }
+                if !own_panel && !absolute && outer.union(r) != outer {
+                    check.found += 1;
+                    let what = text.map_or("a box", |t| &t.0);
+                    warn!(
+                        "ui check, state {}: \"{what}\" sticks out of its panel: {r:?} of {outer:?}",
+                        check.state
+                    );
+                }
+            }
+        }
+        info!(
+            "ui check: state {}, {} panels, {texts} texts",
+            check.state,
+            blocks.iter().len()
+        );
+    }
+    check.state += 1;
+    ctx.ui.popup = None;
+    match check.state {
+        1 => {}
+        2 => ctx.ui.part = Some("hhs".into()),
+        3 => ctx.ui.part = Some("ceramic".into()),
+        4 => ctx.ui.tab = Tab::Crew,
+        5 => ctx.ui.tab = Tab::Setups,
+        6 => ctx.ui.popup = Some(Popup::Menu),
+        7 => ctx.ui.popup = Some(Popup::Help),
+        8 => ctx.ui.popup = Some(Popup::Settings),
+        9 => ctx.ui.popup = Some(Popup::Shells),
+        10 => {
+            ctx.ui.tab = Tab::Armor;
+            ctx.ui.popup = Some(Popup::Material);
+        }
+        11 => ctx.run(Act::NextShell(1)),
+        12 => {}
+        _ => info!("ui check done: {} problems", check.found),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::app::AppExit;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::math::Affine2;
+    use overmatch_core::{GameData, SimParams};
+
+    #[test]
+    fn the_setups_that_come_with_the_game_fit_the_data() {
+        let setups: Vec<SavedSetup> = ron::from_str(SETUPS).unwrap();
+        let data = GameData::embedded();
+        for s in &setups {
+            s.start(&data, SimParams::default()).unwrap();
+        }
+    }
+
+    /// A range with the panels' state, and one thing on screen that reacts to the mouse.
+    fn world(act: Act, layer: u8) -> World {
+        let mut w = World::new();
+        let mut range = Range::new(GameData::embedded());
+        range.setup.resolution = overmatch_core::Resolution { cell_mm: 8.0 };
+        let mut player = Player::new(&range.data);
+        range.rebuild(&mut player);
+        w.insert_resource(range);
+        w.insert_resource(player);
+        w.init_resource::<Settings>();
+        w.init_resource::<Clock>();
+        w.init_resource::<Feel>();
+        w.init_resource::<FrameTimes>();
+        w.init_resource::<UiState>();
+        w.init_resource::<Hover>();
+        w.init_resource::<ButtonInput<MouseButton>>();
+        w.init_resource::<ButtonInput<KeyCode>>();
+        w.init_resource::<Messages<AppExit>>();
+        w.insert_resource(Palettes::embedded());
+        w.insert_resource(crate::render::CamState {
+            user_ppc: None,
+            center: None,
+            ppc: 1,
+            fit_ppc: 1,
+            scale_factor: 1.0,
+        });
+        w.spawn(Window::default());
+        let laid = |size: Vec2| {
+            let node = ComputedNode { size, ..default() };
+            let at = Affine2::from_translation(Vec2::new(200.0, 100.0));
+            (node, UiGlobalTransform::from(at))
+        };
+        // A panel from 50 to 350, and in it something from 100 to 300.
+        w.spawn((Block(1), laid(Vec2::new(300.0, 80.0))));
+        let hit = Hit {
+            act,
+            layer,
+            rest: None,
+        };
+        w.spawn((hit, laid(Vec2::new(200.0, 20.0))));
+        w
+    }
+
+    /// Move the mouse, with the button down or up, and let the panels see it.
+    fn point(w: &mut World, at: Vec2, down: bool) {
+        let mut windows = w.query::<&mut Window>();
+        let mut win = windows.single_mut(w).unwrap();
+        win.set_physical_cursor_position(Some(at.as_dvec2()));
+        let mut b = w.resource_mut::<ButtonInput<MouseButton>>();
+        b.clear();
+        if down {
+            b.press(MouseButton::Left);
+        } else {
+            b.release(MouseButton::Left);
+        }
+        w.run_system_once(mouse).unwrap();
+    }
+
+    fn act(w: &mut World, act: Act) {
+        w.run_system_once(move |mut ctx: Ctx| ctx.run(act.clone()))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_slider_follows_the_mouse_until_it_is_let_go() {
+        let mut w = world(Act::Slider(Dim::Thickness), 1);
+        w.resource_mut::<Range>().selected = Some(0);
+        let thick = |w: &World| w.resource::<Range>().setup.plates[0].thickness_mm;
+        point(&mut w, Vec2::new(150.0, 100.0), true);
+        let quarter = scale(Dim::Thickness).at(0.25);
+        assert_eq!(thick(&w), quarter);
+        // Off the slider's end and off the panel: still held, at its maximum.
+        point(&mut w, Vec2::new(900.0, 400.0), true);
+        assert_eq!(thick(&w), scale(Dim::Thickness).max);
+        assert!(w.resource::<UiState>().over);
+        point(&mut w, Vec2::new(200.0, 100.0), false);
+        let half = thick(&w);
+        point(&mut w, Vec2::new(120.0, 100.0), false);
+        assert_eq!(thick(&w), half);
+    }
+
+    #[test]
+    fn a_material_is_placed_where_it_is_dropped() {
+        let mut w = world(Act::Part("hhs".into()), 1);
+        let plates = |w: &World| w.resource::<Range>().setup.plates.len();
+        let before = plates(&w);
+        w.resource_mut::<Hover>().world = Some(Vec2::new(500.0, 300.0));
+        // A click only picks it.
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        point(&mut w, Vec2::new(200.0, 100.0), false);
+        assert_eq!(plates(&w), before);
+        assert_eq!(w.resource::<UiState>().part.as_deref(), Some("hhs"));
+        // Let go over a panel: nothing happens.
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        point(&mut w, Vec2::new(340.0, 100.0), false);
+        assert_eq!(plates(&w), before);
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), false);
+        let range = w.resource::<Range>();
+        assert_eq!(range.setup.plates.len(), before + 1);
+        let new = range.setup.plates.last().unwrap();
+        assert_eq!(new.material, "hhs");
+        assert_eq!((new.center.x, new.center.y), (500.0, 300.0));
+        assert_eq!(range.selected, Some(before));
+    }
+
+    #[test]
+    fn what_lies_under_a_panel_is_not_clicked() {
+        let mut w = world(Act::Fire, 1);
+        let mut blocks = w.query::<&mut Block>();
+        for mut b in blocks.iter_mut(&mut w) {
+            b.0 = 2;
+        }
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        assert_eq!(w.resource::<UiState>().hot, None);
+        assert_eq!(w.resource::<Range>().shots, 0);
+        for mut b in blocks.iter_mut(&mut w) {
+            b.0 = 1;
+        }
+        point(&mut w, Vec2::new(200.0, 100.0), false);
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        assert_eq!(w.resource::<Range>().shots, 1);
+        // Beside the panels the mouse is the range's.
+        point(&mut w, Vec2::new(800.0, 400.0), false);
+        assert!(!w.resource::<UiState>().over);
+    }
+
+    #[test]
+    fn plates_can_be_duplicated_deleted_and_loaded() {
+        let mut w = world(Act::Fire, 1);
+        let n = w.resource::<Range>().setup.plates.len();
+        w.resource_mut::<Range>().selected = Some(0);
+        act(&mut w, Act::Duplicate);
+        let r = w.resource::<Range>();
+        assert_eq!((r.setup.plates.len(), r.selected), (n + 1, Some(n)));
+        let (old, new) = (&r.setup.plates[0], &r.setup.plates[n]);
+        assert_eq!(old.material, new.material);
+        assert!(new.center.x > old.center.x + old.thickness_mm);
+        act(&mut w, Act::Delete);
+        let r = w.resource::<Range>();
+        assert_eq!((r.setup.plates.len(), r.selected), (n, None));
+        // Saving and loading brings a setup back.
+        let saved = r.setup.clone();
+        act(&mut w, Act::SaveSetup);
+        w.resource_mut::<Range>().selected = Some(0);
+        act(&mut w, Act::Change(Dim::Thickness, 35.0));
+        assert_ne!(w.resource::<Range>().setup, saved);
+        act(&mut w, Act::LoadSetup(0));
+        assert_eq!(w.resource::<Range>().setup, saved);
+    }
+
+    #[test]
+    fn the_timeline_does_not_give_away_the_outcome() {
+        let mut w = world(Act::Fire, 1);
+        act(&mut w, Act::Fire);
+        w.run_system_once(|mut p: ResMut<Player>| {
+            let tick = |dt: f64| crate::player::Tick {
+                dt,
+                speed: 1.0,
+                step: false,
+            };
+            // The sim is done long before the display.
+            while p.computing() {
+                p.advance(tick(0.0));
+            }
+            let decided = p.shown().unwrap().decided_s().unwrap();
+            while p.live < decided {
+                assert_eq!(seen_marks(&p), None);
+                p.advance(tick(1.0 / 120.0));
+            }
+            let marks = seen_marks(&p).unwrap();
+            assert_eq!(marks[0].1, "impact");
+            assert!(marks.iter().all(|m| m.1 != "settled"));
+            assert!(p.shown().unwrap().settled_s().is_some());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn every_root_has_its_own_slot() {
+        for (i, r) in ROOTS.into_iter().enumerate() {
+            assert_eq!(r as usize, i);
+        }
+    }
+}

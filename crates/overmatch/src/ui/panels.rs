@@ -1,0 +1,926 @@
+//! What is in each panel. Each function fills a panel's root from the current state; the
+//! parent module decides when.
+
+use super::act::{Act, Dim, Flag};
+use super::art::Icon;
+use super::kit::*;
+use super::layout::*;
+use super::{Popup, Tab, UiState};
+use crate::player::Player;
+use crate::state::*;
+use bevy::prelude::*;
+use overmatch_core::outcome::InteractionKind;
+use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
+use overmatch_core::{Resolution, ratings};
+
+pub fn scale(dim: Dim) -> Scale {
+    let ((min, max), step) = match dim {
+        Dim::Thickness => (THICKNESS_MM, 5.0),
+        Dim::Angle => (ANGLE_DEG, 1.0),
+        Dim::Length => (LENGTH_MM, 10.0),
+    };
+    Scale { min, max, step }
+}
+
+fn fill() -> Node {
+    Node {
+        width: percent(100.0),
+        height: percent(100.0),
+        ..default()
+    }
+}
+
+fn spacer() -> Node {
+    Node {
+        flex_grow: 1.0,
+        ..default()
+    }
+}
+
+pub fn title(k: Kit, p: &mut Spawner) {
+    p.spawn(k.panel(pad(Node { ..fill_row(10.0) }, 5.0)))
+        .with_children(|p| {
+            k.icon_button(p, Act::Open(Popup::Menu), Tone::Normal, Icon::Menu, 27.0);
+            p.spawn(k.text("OVERMATCH", Face::Logo, 21.0, k.cols.text));
+            p.spawn(k.text("TEST RANGE", Face::Strong, 12.0, k.cols.text_dim));
+        });
+}
+
+fn fill_row(gap: f32) -> Node {
+    Node {
+        align_items: AlignItems::Center,
+        column_gap: px(gap),
+        ..fill()
+    }
+}
+
+pub fn tabs(k: Kit, p: &mut Spawner, view: View) {
+    p.spawn(k.panel(pad(fill_row(4.0), 5.0)))
+        .with_children(|p| {
+            let node = || Node {
+                flex_grow: 1.0,
+                flex_basis: px(0.0),
+                ..default()
+            };
+            for (i, v) in View::ALL.into_iter().enumerate() {
+                let tone = if v == view { Tone::Brass } else { Tone::Normal };
+                k.text_button(
+                    p,
+                    Act::View(v),
+                    tone,
+                    &format!("{} {}", i + 1, v.label()),
+                    node(),
+                );
+            }
+            // (Phase 3.)
+            k.text_button(p, Act::Close, Tone::Off, "5 X-ray", node());
+        });
+}
+
+pub fn buttons(k: Kit, p: &mut Spawner, open: Option<Popup>) {
+    p.spawn(k.panel(pad(
+        Node {
+            justify_content: JustifyContent::SpaceBetween,
+            ..fill_row(4.0)
+        },
+        5.0,
+    )))
+    .with_children(|p| {
+        let tone = |on: bool| if on { Tone::White } else { Tone::Normal };
+        k.icon_button(p, Act::HideUi, Tone::Normal, Icon::Hide, 27.0);
+        let help = open == Some(Popup::Help);
+        k.icon_button(p, Act::Open(Popup::Help), tone(help), Icon::Help, 27.0);
+        let set = open == Some(Popup::Settings);
+        k.icon_button(
+            p,
+            Act::Open(Popup::Settings),
+            tone(set),
+            Icon::Settings,
+            27.0,
+        );
+    });
+}
+
+/// The material the ratings card is about: under the mouse, else picked, else of the
+/// selected plate.
+pub fn card_material(range: &Range, ui: &UiState) -> String {
+    let hovered = match &ui.hot {
+        Some(Act::Part(id)) => Some(id.clone()),
+        _ => None,
+    };
+    let selected = || {
+        let p = range.setup.plates.get(range.selected?)?;
+        Some(p.material.clone())
+    };
+    hovered
+        .or_else(|| ui.part.clone())
+        .or_else(selected)
+        .unwrap_or_else(|| "rha".into())
+}
+
+pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
+    p.spawn(k.panel(pad(Node { ..column_of(8.0) }, 10.0)))
+        .with_children(|p| {
+            p.spawn(row(4.0)).with_children(|p| {
+                for (tab, icon) in [
+                    (Tab::Armor, Icon::Armor),
+                    (Tab::Crew, Icon::Crew),
+                    (Tab::Setups, Icon::Setups),
+                ] {
+                    let tone = if tab == ui.tab {
+                        Tone::Brass
+                    } else {
+                        Tone::Normal
+                    };
+                    let node = Node {
+                        flex_grow: 1.0,
+                        height: px(30.0),
+                        ..default()
+                    };
+                    k.button(p, Act::Tab(tab), tone, node, |p, c| {
+                        p.spawn(k.icon(icon, 18.0, c));
+                    });
+                }
+            });
+            match ui.tab {
+                Tab::Armor => armor_tab(k, p, range, ui),
+                Tab::Crew => {
+                    p.spawn(k.text("CREW", Face::Strong, 12.0, k.cols.text_dim));
+                    p.spawn(row(6.0)).with_children(|p| {
+                        slot(k, p, k.cols.line).with_children(|p| {
+                            p.spawn(k.icon(Icon::Crew, 36.0, k.cols.line));
+                            p.spawn(k.text("DUMMY", Face::Mono, 10.0, k.cols.line));
+                        });
+                    });
+                    let text = "Dummies can be placed once they are in the simulation (Phase 2).";
+                    p.spawn(k.para(text, 12.0, k.cols.text_dim));
+                }
+                Tab::Setups => {
+                    let wide = || Node {
+                        width: percent(100.0),
+                        justify_content: JustifyContent::FlexStart,
+                        ..default()
+                    };
+                    k.text_button(p, Act::SaveSetup, Tone::Normal, "Save this setup", wide());
+                    p.spawn(k.rule());
+                    let skip = ui.setups.len().saturating_sub(11);
+                    for (i, s) in ui.setups.iter().enumerate().skip(skip) {
+                        k.text_button(p, Act::LoadSetup(i), Tone::Normal, &s.name, wide());
+                    }
+                }
+            }
+        });
+}
+
+fn column_of(gap: f32) -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(gap),
+        ..fill()
+    }
+}
+
+fn slot<'a>(k: Kit, p: &'a mut Spawner, ring: crate::palette::Rgb) -> EntityCommands<'a> {
+    p.spawn(k.slot(
+        Node {
+            width: px(67.0),
+            height: px(64.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::SpaceEvenly,
+            ..default()
+        },
+        ring,
+    ))
+}
+
+fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
+    let ring = if ui.typing { k.cols.white } else { k.cols.line };
+    p.spawn(k.slot(
+        Node {
+            height: px(28.0),
+            padding: UiRect::horizontal(px(7.0)),
+            flex_shrink: 0.0,
+            ..row(7.0)
+        },
+        ring,
+    ))
+    .insert(k.hit(Act::Search, None))
+    .with_children(|p| {
+        p.spawn(k.icon(Icon::Search, 14.0, k.cols.text_dim));
+        let (text, color) = match (ui.search.as_str(), ui.typing) {
+            ("", false) => ("Search".to_string(), k.cols.text_dim),
+            (s, true) => (format!("{s}_"), k.cols.text),
+            (s, false) => (s.to_string(), k.cols.text),
+        };
+        p.spawn(k.text(text, Face::Text, 13.0, color));
+    });
+    p.spawn(Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: px(6.0),
+        row_gap: px(6.0),
+        ..default()
+    })
+    .with_children(|p| {
+        let wanted = ui.search.to_lowercase();
+        let found = |m: &overmatch_core::MaterialDef| {
+            m.name.to_lowercase().contains(&wanted) || m.short.to_lowercase().contains(&wanted)
+        };
+        for (id, m) in range.data.armor_materials().filter(|(_, m)| found(m)) {
+            let picked = ui.part.as_deref() == Some(&*m.id);
+            let ring = if picked { k.cols.white } else { k.cols.line };
+            slot(k, p, ring)
+                .insert(k.hit(Act::Part(m.id.clone()), Some(k.cols.slot)))
+                .with_children(|p| {
+                    p.spawn((
+                        ImageNode::new(k.art.swatch(id)),
+                        Node {
+                            width: px(42.0),
+                            height: px(42.0),
+                            ..default()
+                        },
+                    ));
+                    p.spawn(k.text(m.short.clone(), Face::Mono, 10.0, k.cols.text));
+                });
+        }
+    });
+    p.spawn(spacer());
+    let id = card_material(range, ui);
+    let Some(m) = range.data.material_id(&id).map(|m| range.data.mat(m)) else {
+        return;
+    };
+    p.spawn(k.rule());
+    p.spawn(k.text(m.name.clone(), Face::Strong, 14.0, k.cols.text));
+    p.spawn(k.para(m.description.clone(), 12.0, k.cols.text_dim));
+    p.spawn(column(5.0))
+        .with_children(|p| k.ratings(p, &ratings::material(m)));
+}
+
+pub fn material_name(range: &Range, id: &str) -> String {
+    let m = range.data.material_id(id);
+    m.map_or_else(|| id.to_string(), |m| range.data.mat(m).name.clone())
+}
+
+/// A slider with its name and value.
+fn slider(k: Kit, p: &mut Spawner, dim: Dim, name: &str, value: f64, unit: &str) {
+    p.spawn(column(4.0)).with_children(|p| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn(k.text(name, Face::Text, 13.0, k.cols.text_dim));
+            let n = (value * 10.0).round() / 10.0;
+            p.spawn(k.text(format!("{n}{unit}"), Face::Mono, 13.0, k.cols.text));
+        });
+        p.spawn(k.slot(
+            Node {
+                height: px(16.0),
+                padding: UiRect::all(px(3.0)),
+                column_gap: px(2.0),
+                ..default()
+            },
+            k.cols.line,
+        ))
+        .insert(k.hit(Act::Slider(dim), None))
+        .with_children(|p| {
+            let on = scale(dim).filled(value);
+            for i in 0..STEPS {
+                let c = if i < on { k.cols.white } else { k.cols.button };
+                p.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    },
+                    BackgroundColor(c.color()),
+                ));
+            }
+        });
+    });
+}
+
+/// What the shown shot did to plate `i`: in words, and speeds on both sides.
+pub fn last_hit(player: &Player, i: usize) -> Option<(&'static str, f64, f64)> {
+    let take = player.shown().filter(|t| t.is_shot())?;
+    let _ = take;
+    let hits = &player.report()?.interactions;
+    let hit = hits.iter().rfind(|h| h.owner as usize == i + 1)?;
+    let what = match hit.kind {
+        InteractionKind::Perforated => "Perforated",
+        InteractionKind::Ricochet => "Ricochet",
+        InteractionKind::Embedded => "Stopped",
+    };
+    Some((what, hit.entry_speed, hit.exit_speed))
+}
+
+pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usize, menu: bool) {
+    let plate = &range.setup.plates[i];
+    let pair = |p: &mut Spawner, name: &str, value: String| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn(k.text(name, Face::Text, 13.0, k.cols.text_dim));
+            p.spawn(k.text(value, Face::Mono, 13.0, k.cols.text));
+        });
+    };
+    p.spawn(k.panel(pad(column_of(10.0), 10.0)))
+        .with_children(|p| {
+            p.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|p| {
+                let name = format!("PLATE {}", i + 1);
+                p.spawn(k.text(name, Face::Strong, 15.0, k.cols.text));
+                k.icon_button(p, Act::Deselect, Tone::Normal, Icon::Close, 24.0);
+            });
+            let mat = range.data.material_id(&plate.material).unwrap_or_default();
+            let node = Node {
+                height: px(34.0),
+                padding: UiRect::horizontal(px(7.0)),
+                column_gap: px(8.0),
+                justify_content: JustifyContent::FlexStart,
+                flex_shrink: 0.0,
+                ..default()
+            };
+            k.button(p, Act::Open(Popup::Material), Tone::Normal, node, |p, c| {
+                p.spawn((
+                    ImageNode::new(k.art.swatch(mat)),
+                    Node {
+                        width: px(20.0),
+                        height: px(20.0),
+                        ..default()
+                    },
+                ));
+                let name = material_name(range, &plate.material);
+                p.spawn(k.text(name, Face::Strong, 13.0, c));
+                p.spawn(spacer());
+                p.spawn(k.icon(Icon::Down, 12.0, k.cols.text_dim));
+            });
+            slider(k, p, Dim::Thickness, "Thickness", plate.thickness_mm, " mm");
+            slider(k, p, Dim::Angle, "Angle", plate.angle_deg, "°");
+            slider(k, p, Dim::Length, "Length", plate.height_mm, " mm");
+            p.spawn(k.rule());
+            p.spawn(column(0.0)).with_children(|p| {
+                let eff = plate.effective_mm(range.shot_dir());
+                let label = "Effective thickness at this aim";
+                p.spawn(k.text(label, Face::Text, 12.0, k.cols.text_dim));
+                p.spawn(k.text(format!("{eff:.0} mm"), Face::Mono, 32.0, k.cols.text));
+            });
+            p.spawn(k.rule());
+            p.spawn(column(4.0))
+                .with_children(|p| match last_hit(player, i) {
+                    None => pair(p, "Last hit", "none".into()),
+                    Some((what, entry, exit)) => {
+                        let spall = player.report().map_or(0, |r| r.debris_spawned);
+                        pair(p, "Last hit", what.into());
+                        pair(p, "Entry speed", format!("{entry:.0} m/s"));
+                        pair(p, "Exit speed", format!("{exit:.0} m/s"));
+                        pair(p, "Fragments (whole shot)", spall.to_string());
+                    }
+                });
+            if menu {
+                let k = Kit { layer: 2, ..k };
+                p.spawn(k.panel(Node {
+                    position_type: PositionType::Absolute,
+                    top: px(80.0),
+                    left: px(10.0),
+                    right: px(10.0),
+                    ..pad(column(3.0), 5.0)
+                }))
+                .insert(ZIndex(5))
+                .with_children(|p| {
+                    for (id, m) in range.data.armor_materials() {
+                        let on = m.id == plate.material;
+                        let tone = if on { Tone::Brass } else { Tone::Normal };
+                        let node = Node {
+                            height: px(28.0),
+                            padding: UiRect::horizontal(px(6.0)),
+                            column_gap: px(8.0),
+                            justify_content: JustifyContent::FlexStart,
+                            ..default()
+                        };
+                        k.button(p, Act::Material(m.id.clone()), tone, node, |p, c| {
+                            p.spawn((
+                                ImageNode::new(k.art.swatch(id)),
+                                Node {
+                                    width: px(16.0),
+                                    height: px(16.0),
+                                    ..default()
+                                },
+                            ));
+                            p.spawn(k.text(m.name.clone(), Face::Text, 13.0, c));
+                        });
+                    }
+                });
+            }
+        });
+}
+
+pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
+
+pub fn actions(k: Kit, p: &mut Spawner, range: &Range, i: usize) {
+    let plate = &range.setup.plates[i];
+    p.spawn(k.panel(pad(fill_row(5.0), 4.0)))
+        .with_children(|p| {
+            let m = range.data.material_id(&plate.material);
+            let label = format!(
+                "{} · {:.0} mm · {:.0}°",
+                m.map_or("?", |m| &range.data.mat(m).short),
+                plate.thickness_mm,
+                plate.angle_deg
+            );
+            let node = Node {
+                height: percent(100.0),
+                padding: UiRect::horizontal(px(9.0)),
+                flex_grow: 1.0,
+                align_items: AlignItems::Center,
+                ..default()
+            };
+            p.spawn((node, BackgroundColor(k.cols.brass.color())))
+                .with_children(|p| {
+                    p.spawn(k.text(label, Face::Strong, 13.0, k.cols.brass_text));
+                });
+            for (act, icon) in [
+                (Act::Nudge(Dim::Angle), Icon::Rotate),
+                (Act::Nudge(Dim::Thickness), Icon::Thickness),
+                (Act::Repair, Icon::Repair),
+                (Act::Duplicate, Icon::Duplicate),
+            ] {
+                k.icon_button(p, act, Tone::Normal, icon, 28.0);
+            }
+            let node = Node {
+                width: px(28.0),
+                height: px(28.0),
+                flex_shrink: 0.0,
+                ..default()
+            };
+            k.button(p, Act::Delete, Tone::Normal, node, |p, _| {
+                p.spawn(k.icon(Icon::Delete, 18.0, k.cols.danger));
+            });
+        });
+}
+
+pub fn time(k: Kit, p: &mut Spawner, clock: &Clock, replaying: bool, has_shot: bool) {
+    p.spawn(k.panel(pad(fill_row(5.0), 6.0)))
+        .with_children(|p| {
+            let paused = if clock.paused {
+                Tone::White
+            } else {
+                Tone::Normal
+            };
+            let icon = if clock.paused {
+                Icon::Play
+            } else {
+                Icon::Pause
+            };
+            k.icon_button(p, Act::Pause, paused, icon, 29.0);
+            k.icon_button(p, Act::Step, Tone::Normal, Icon::Step, 29.0);
+            for s in Speed::ALL {
+                let on = clock.speed == s;
+                let tone = if on { Tone::White } else { Tone::Normal };
+                let node = Node {
+                    height: px(29.0),
+                    width: px(58.0),
+                    ..default()
+                };
+                k.button(p, Act::Speed(s), tone, node, |p, c| {
+                    p.spawn(k.text(s.label(), Face::Mono, 13.0, c));
+                });
+            }
+            let tone = match (replaying, has_shot) {
+                (true, _) => Tone::White,
+                (_, true) => Tone::Normal,
+                _ => Tone::Off,
+            };
+            let node = Node {
+                height: px(29.0),
+                flex_grow: 1.0,
+                column_gap: px(7.0),
+                ..default()
+            };
+            k.button(p, Act::Replay, tone, node, |p, c| {
+                p.spawn(k.icon(Icon::Replay, 14.0, c));
+                p.spawn(k.text("Replay last shot (T)", Face::Strong, 13.0, c));
+            });
+        });
+}
+
+/// Moves with the playback, without building the panel again.
+#[derive(Component)]
+pub enum Moving {
+    Fill,
+    Head,
+    Label,
+    Clock,
+}
+
+pub fn timeline(k: Kit, p: &mut Spawner, marks: &[(f32, &'static str)]) {
+    let place = |at: f32, wide: f32, high: f32, up: f32| Node {
+        position_type: PositionType::Absolute,
+        left: percent(at * 100.0),
+        width: px(wide),
+        height: px(high),
+        top: px(up),
+        margin: UiRect::left(px(-wide * 0.5)),
+        ..default()
+    };
+    p.spawn(k.panel(pad(column_of(4.0), 7.0)))
+        .with_children(|p| {
+            p.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            })
+            .with_children(|p| {
+                p.spawn(k.text("", Face::Strong, 12.0, k.cols.text))
+                    .insert(Moving::Label);
+                p.spawn(k.text("", Face::Mono, 12.0, k.cols.text_dim))
+                    .insert(Moving::Clock);
+            });
+            p.spawn(k.slot(
+                Node {
+                    height: px(12.0),
+                    ..default()
+                },
+                k.cols.line,
+            ))
+            .insert(k.hit(Act::Timeline, None))
+            .with_children(|p| {
+                p.spawn((
+                    Node {
+                        height: percent(100.0),
+                        width: px(0.0),
+                        ..default()
+                    },
+                    BackgroundColor(k.cols.white.color()),
+                    Moving::Fill,
+                ));
+                for &(at, _) in marks {
+                    p.spawn((
+                        place(at, 2.0, 14.0, -2.0),
+                        BackgroundColor(k.cols.text_dim.color()),
+                    ));
+                }
+                p.spawn((
+                    place(0.0, 4.0, 16.0, -3.0),
+                    BackgroundColor(k.cols.white.color()),
+                    Outline::new(px(1.0), px(0.0), k.cols.outline.color()),
+                    Moving::Head,
+                ));
+            });
+        });
+}
+
+fn badge(k: Kit, p: &mut Spawner, code: &str) {
+    p.spawn(k.slot(
+        Node {
+            height: px(20.0),
+            padding: UiRect::horizontal(px(6.0)),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        k.cols.line,
+    ))
+    .with_children(|p| {
+        p.spawn(k.text(code, Face::Mono, 12.0, k.cols.text));
+    });
+}
+
+pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
+    let shell = range.shell();
+    p.spawn(k.panel(pad(fill_row(10.0), 10.0)))
+        .with_children(|p| {
+            p.spawn(Node {
+                flex_grow: 1.0,
+                height: percent(100.0),
+                justify_content: JustifyContent::SpaceBetween,
+                ..column(8.0)
+            })
+            .with_children(|p| {
+                let tone = if picking { Tone::White } else { Tone::Normal };
+                let node = Node {
+                    height: px(34.0),
+                    padding: UiRect::horizontal(px(7.0)),
+                    column_gap: px(8.0),
+                    justify_content: JustifyContent::FlexStart,
+                    ..default()
+                };
+                k.button(p, Act::Open(Popup::Shells), tone, node, |p, c| {
+                    badge(k, p, &shell.short);
+                    p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
+                    p.spawn(spacer());
+                    p.spawn(k.icon(Icon::Down, 12.0, c));
+                });
+                p.spawn(Node {
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                })
+                .with_children(|p| {
+                    let gun = &range.gun;
+                    let speed = format!("{:.0} m/s", shell.muzzle_velocity);
+                    value(k, p, "Muzzle", speed, None);
+                    let acts = (Act::Range(-50.0), Act::Range(50.0));
+                    value(k, p, "Range", format!("{:.0} m", gun.range_m), Some(acts));
+                    let acts = (Act::Height(-0.1), Act::Height(0.1));
+                    value(
+                        k,
+                        p,
+                        "Gun height",
+                        format!("{:.1} m", gun.height_m),
+                        Some(acts),
+                    );
+                });
+            });
+            let node = Node {
+                width: px(84.0),
+                height: percent(100.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            };
+            k.button(p, Act::Fire, Tone::Fire, node, |p, c| {
+                p.spawn(k.text("FIRE", Face::Strong, 24.0, c));
+                p.spawn(k.text("F", Face::Mono, 11.0, c));
+            });
+        });
+}
+
+fn value(k: Kit, p: &mut Spawner, name: &str, v: String, acts: Option<(Act, Act)>) {
+    p.spawn(column(2.0)).with_children(|p| {
+        p.spawn(k.text(name, Face::Text, 11.0, k.cols.text_dim));
+        p.spawn(row(4.0)).with_children(|p| {
+            let step = |p: &mut Spawner, act: Act, s: &str| {
+                let node = Node {
+                    width: px(17.0),
+                    height: px(18.0),
+                    ..default()
+                };
+                k.button(p, act, Tone::Normal, node, |p, c| {
+                    p.spawn(k.text(s, Face::Mono, 12.0, c));
+                });
+            };
+            let (less, more) = acts.unzip();
+            if let Some(a) = less {
+                step(p, a, "-");
+            }
+            p.spawn(k.text(v, Face::Mono, 13.0, k.cols.text));
+            if let Some(a) = more {
+                step(p, a, "+");
+            }
+        });
+    });
+}
+
+pub fn picker(k: Kit, p: &mut Spawner, range: &Range) {
+    p.spawn(k.panel(pad(column_of(0.0), 6.0)))
+        .with_children(|p| {
+            for (i, s) in range.data.shells.iter().enumerate() {
+                let on = i == range.shell_idx;
+                let ring = if on { k.cols.white } else { k.cols.line };
+                p.spawn(k.slot(
+                    Node {
+                        height: px(SHELL_H - 6.0),
+                        margin: UiRect::vertical(px(3.0)),
+                        flex_shrink: 0.0,
+                        ..pad(row(10.0), 8.0)
+                    },
+                    ring,
+                ))
+                .insert(k.hit(Act::Shell(i), Some(k.cols.slot)))
+                .with_children(|p| {
+                    let long = 96.0;
+                    let high = (long * s.caliber_mm / s.length_mm) as f32;
+                    p.spawn((
+                        ImageNode::new(k.art.shell(i)),
+                        Node {
+                            width: px(long as f32),
+                            height: px(high),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                    p.spawn(Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0.0),
+                        ..column(4.0)
+                    })
+                    .with_children(|p| {
+                        p.spawn(row(7.0)).with_children(|p| {
+                            badge(k, p, &s.short);
+                            p.spawn(k.text(
+                                format!("{:.0} m/s", s.muzzle_velocity),
+                                Face::Mono,
+                                12.0,
+                                k.cols.text_dim,
+                            ));
+                        });
+                        p.spawn(k.text(s.name.clone(), Face::Strong, 13.0, k.cols.text));
+                        p.spawn(k.para(s.description.clone(), 11.0, k.cols.text_dim));
+                        k.ratings(p, &ratings::shell(&range.data, s));
+                    });
+                });
+            }
+        });
+}
+
+pub fn menu(k: Kit, p: &mut Spawner) {
+    p.spawn(k.panel(pad(column(4.0), 8.0))).with_children(|p| {
+        let wide = || Node {
+            width: px(200.0),
+            justify_content: JustifyContent::FlexStart,
+            ..default()
+        };
+        for (act, name) in [
+            (Act::RepairAll, "Repair all plates (R)"),
+            (Act::Home, "Reset the camera (Home)"),
+            (Act::Open(Popup::Settings), "Settings"),
+            (Act::Open(Popup::Help), "Help"),
+            (Act::Quit, "Quit"),
+        ] {
+            k.text_button(p, act, Tone::Normal, name, wide());
+        }
+    });
+}
+
+pub fn settings(
+    k: Kit,
+    p: &mut Spawner,
+    (range, settings, frames, palette): (&Range, &Settings, &FrameTimes, &str),
+) {
+    let head = |p: &mut Spawner, s: &str| {
+        p.spawn(k.text(s, Face::Strong, 12.0, k.cols.text_dim));
+    };
+    p.spawn(k.panel(Node {
+        width: px(340.0),
+        ..pad(column(8.0), 10.0)
+    }))
+    .with_children(|p| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn(k.text("SETTINGS", Face::Strong, 15.0, k.cols.text));
+            k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
+        });
+        head(p, "SIM RESOLUTION (V): FINER CELLS ARE SLOWER");
+        let res = range.setup.resolution;
+        p.spawn(row(4.0)).with_children(|p| {
+            for (i, (name, cell)) in Resolution::PRESETS.into_iter().enumerate() {
+                let on = cell == res.cell_mm;
+                let tone = if on { Tone::White } else { Tone::Normal };
+                let node = Node {
+                    flex_grow: 1.0,
+                    ..default()
+                };
+                k.text_button(
+                    p,
+                    Act::Resolution(i),
+                    tone,
+                    &format!("{name} {cell} mm"),
+                    node,
+                );
+            }
+        });
+        let warn = frames.too_slow(res.cell_mm);
+        let color = if warn { k.cols.text } else { k.cols.text_dim };
+        p.spawn(k.para(frames.note(res), 12.0, color));
+        p.spawn(k.rule());
+        let wide = || Node {
+            width: percent(100.0),
+            justify_content: JustifyContent::FlexStart,
+            ..default()
+        };
+        let pixels = match settings.pixel_size {
+            PixelSize::Auto => "auto".to_string(),
+            PixelSize::Fixed(n) => format!("{n}x"),
+        };
+        k.text_button(
+            p,
+            Act::Pixels,
+            Tone::Normal,
+            &format!("Display pixels: {pixels} (B)"),
+            wide(),
+        );
+        k.text_button(
+            p,
+            Act::Palette(false),
+            Tone::Normal,
+            &format!("Palette {palette} (P)"),
+            wide(),
+        );
+        p.spawn(k.rule());
+        let tick = |p: &mut Spawner, act: Act, on: bool, name: String| {
+            let node = Node {
+                height: px(26.0),
+                padding: UiRect::horizontal(px(7.0)),
+                column_gap: px(9.0),
+                ..wide()
+            };
+            k.button(p, act, Tone::Normal, node, |p, c| {
+                let box_ = Node {
+                    width: px(12.0),
+                    height: px(12.0),
+                    ..default()
+                };
+                let mut b = p.spawn(k.slot(box_, k.cols.text_dim));
+                if on {
+                    b.insert(BackgroundColor(k.cols.white.color()));
+                }
+                p.spawn(k.text(name, Face::Text, 13.0, c));
+            });
+        };
+        let name = "Damage stays between shots (G)".to_string();
+        tick(p, Act::Persist, range.persist_damage, name);
+        for f in Flag::ALL {
+            let (name, key, _) = f.about();
+            tick(p, Act::Flag(f), f.of(settings), format!("{name} ({key})"));
+        }
+    });
+}
+
+const HELP: [(&str, &str); 7] = [
+    (
+        "Fire",
+        "F fire   Tab shell   Up/Down aim   Left/Right range   PgUp/PgDn gun height   right-click: aim through the cursor",
+    ),
+    (
+        "Plates",
+        "drag a material onto the range   click selects, drag moves   Q/E angle   W/S thickness   A/D length   M material   N new at the cursor   Del delete   R repair all   G damage stays",
+    ),
+    (
+        "Time",
+        "Space pause   . next frame   Z 1x   X 0.25x   C 0.05x",
+    ),
+    (
+        "Replay",
+        "T replay the last shot   [ ] scrub (or drag the timeline)   Esc back to now",
+    ),
+    (
+        "View",
+        "1 Normal   2 Stress   3 Heat   4 Armor   L label all plates   P palette   B display pixels   K snap chunks",
+    ),
+    (
+        "Camera",
+        "wheel zoom   middle-drag pan   Home reset   F7 follow the shell",
+    ),
+    (
+        "Other",
+        "H hide the panels   V sim resolution   F3 performance   F6 shake   F8 automatic replay   O debug   Shift: the other way, or finer steps",
+    ),
+];
+
+pub fn help(k: Kit, p: &mut Spawner) {
+    p.spawn(k.panel(Node {
+        width: px(560.0),
+        ..pad(column(8.0), 12.0)
+    }))
+    .with_children(|p| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn(k.text("HELP", Face::Strong, 15.0, k.cols.text));
+            k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
+        });
+        for (name, keys) in HELP {
+            p.spawn(k.rule());
+            p.spawn(Node {
+                column_gap: px(12.0),
+                ..default()
+            })
+            .with_children(|p| {
+                p.spawn(Node {
+                    width: px(64.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_children(|p| {
+                    p.spawn(k.text(name, Face::Strong, 13.0, k.cols.text));
+                });
+                p.spawn(k.para(keys, 13.0, k.cols.text_dim));
+            });
+        }
+    });
+}
+
+/// A box of plain text: toasts, what is under the mouse, the overlays.
+pub fn note(k: Kit, p: &mut Spawner, text: String, face: Face) {
+    let mut node = pad(Node::default(), 7.0);
+    node.padding.left = px(10.0);
+    node.padding.right = px(10.0);
+    let size = if face == Face::Mono { 11.0 } else { 13.0 };
+    p.spawn((
+        node,
+        BackgroundColor(k.cols.panel.color().with_alpha(0.92)),
+        Outline::new(px(1.0), px(0.0), k.cols.outline.color()),
+    ))
+    .with_children(|p| {
+        p.spawn(k.text(text, face, size, k.cols.text));
+    });
+}

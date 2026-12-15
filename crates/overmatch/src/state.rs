@@ -5,7 +5,10 @@
 use crate::player::Player;
 use bevy::prelude::*;
 use overmatch_core::flight::FlightResult;
-use overmatch_core::{GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SimParams, V2};
+use overmatch_core::setup::Fire;
+use overmatch_core::{
+    GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup, SimParams, V2,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -16,12 +19,14 @@ pub enum View {
 }
 
 impl View {
+    pub const ALL: [View; 4] = [View::Normal, View::Stress, View::Temperature, View::Armor];
+
     pub fn label(self) -> &'static str {
         match self {
-            View::Normal => "1 Normal",
-            View::Stress => "2 Stress",
-            View::Temperature => "3 Temperature",
-            View::Armor => "4 Effective armor",
+            View::Normal => "Normal",
+            View::Stress => "Stress",
+            View::Temperature => "Heat",
+            View::Armor => "Armor",
         }
     }
 }
@@ -34,6 +39,8 @@ pub enum Speed {
 }
 
 impl Speed {
+    pub const ALL: [Speed; 3] = [Speed::X1, Speed::Quarter, Speed::Twentieth];
+
     pub fn factor(self) -> f64 {
         match self {
             Speed::X1 => 1.0,
@@ -104,6 +111,24 @@ impl Range {
     fn start(&self, player: &mut Player, inputs: Vec<Input>) {
         let seed = self.seed.wrapping_add(self.shots);
         player.fresh(&self.setup, &self.params, seed, inputs);
+    }
+
+    /// Set the range up like a saved setup. The next shot is the saved one.
+    pub fn load(&mut self, s: &SavedSetup, player: &mut Player) -> Result<(), String> {
+        let Fire::Gun(gun) = &s.fire else {
+            return Err("it is not fired by a gun".into());
+        };
+        // (Checks materials, shell and trajectory.)
+        s.start(&self.data, self.params.clone())?;
+        self.setup = s.range.clone();
+        self.gun = gun.clone();
+        let shell = self.data.shells.iter().position(|d| d.id == s.shell);
+        self.shell_idx = shell.unwrap_or(0);
+        self.seed = s.seed;
+        self.shots = 0;
+        self.selected = None;
+        self.rebuild(player);
+        Ok(())
     }
 
     pub fn set_data(&mut self, data: GameData, player: &mut Player) {
@@ -200,11 +225,13 @@ impl Range {
         }
     }
 
-    pub fn add_plate(&mut self, at: V2, player: &mut Player) {
-        let material = self
-            .selected
-            .and_then(|i| self.setup.plates.get(i))
-            .map(|p| p.material.clone())
+    /// A new plate (of the selected plate's material if none is given).
+    pub fn add_plate(&mut self, at: V2, material: Option<String>, player: &mut Player) {
+        let material = material
+            .or_else(|| {
+                let p = self.setup.plates.get(self.selected?)?;
+                Some(p.material.clone())
+            })
             .unwrap_or_else(|| "rha".into());
         self.setup.plates.push(PlateSpec {
             material,
@@ -233,7 +260,6 @@ pub struct Settings {
     pub label_all: bool,
     pub debug_overlay: bool,
     pub perf_overlay: bool,
-    pub help: bool,
     pub shake: bool,
     pub follow: bool,
     pub auto_replay: bool,
@@ -247,8 +273,7 @@ impl Default for Settings {
             snap_chunks: false,
             label_all: false,
             debug_overlay: false,
-            perf_overlay: true,
-            help: true,
+            perf_overlay: false,
             shake: true,
             follow: false,
             auto_replay: false,

@@ -1,0 +1,398 @@
+//! Everything the player can do, as one list of actions. Buttons and keys both go through
+//! `Ctx::run`, so they cannot drift apart.
+
+use super::{Popup, Tab, UiState};
+use crate::palette::Palettes;
+use crate::player::Player;
+use crate::render::CamState;
+use crate::state::*;
+use crate::stepping::start_replay;
+use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use overmatch_core::setup::Fire;
+use overmatch_core::{Resolution, SavedSetup};
+
+/// What a slider or a drag changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dim {
+    Thickness,
+    Angle,
+    Length,
+}
+
+/// On/off settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Snap,
+    Labels,
+    Debug,
+    Perf,
+    Shake,
+    Follow,
+    AutoReplay,
+}
+
+impl Flag {
+    pub const ALL: [Flag; 7] = [
+        Flag::AutoReplay,
+        Flag::Shake,
+        Flag::Follow,
+        Flag::Labels,
+        Flag::Snap,
+        Flag::Perf,
+        Flag::Debug,
+    ];
+
+    /// Name, key as written, and key.
+    pub fn about(self) -> (&'static str, &'static str, KeyCode) {
+        match self {
+            Flag::Snap => ("Snap moving chunks to the grid", "K", KeyCode::KeyK),
+            Flag::Labels => ("Label all plates (Armor view)", "L", KeyCode::KeyL),
+            Flag::Debug => ("Debug overlay", "O", KeyCode::KeyO),
+            Flag::Perf => ("Performance overlay", "F3", KeyCode::F3),
+            Flag::Shake => ("Screen shake", "F6", KeyCode::F6),
+            Flag::Follow => ("Follow the shell", "F7", KeyCode::F7),
+            Flag::AutoReplay => ("Automatic replay", "F8", KeyCode::F8),
+        }
+    }
+
+    pub fn of(self, s: &Settings) -> bool {
+        match self {
+            Flag::Snap => s.snap_chunks,
+            Flag::Labels => s.label_all,
+            Flag::Debug => s.debug_overlay,
+            Flag::Perf => s.perf_overlay,
+            Flag::Shake => s.shake,
+            Flag::Follow => s.follow,
+            Flag::AutoReplay => s.auto_replay,
+        }
+    }
+
+    fn of_mut(self, s: &mut Settings) -> &mut bool {
+        match self {
+            Flag::Snap => &mut s.snap_chunks,
+            Flag::Labels => &mut s.label_all,
+            Flag::Debug => &mut s.debug_overlay,
+            Flag::Perf => &mut s.perf_overlay,
+            Flag::Shake => &mut s.shake,
+            Flag::Follow => &mut s.follow,
+            Flag::AutoReplay => &mut s.auto_replay,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    HideUi,
+    Open(Popup),
+    Close,
+    View(View),
+    Tab(Tab),
+    /// Type into the search box.
+    Search,
+    /// A material slot: click to look at it, drag it onto the range to place it.
+    Part(String),
+    SaveSetup,
+    LoadSetup(usize),
+    Deselect,
+    Material(String),
+    NextMaterial(i32),
+    /// The slider of the selected plate; the mouse says where to.
+    Slider(Dim),
+    /// The action bar's buttons: click for a step, drag for any amount.
+    Nudge(Dim),
+    Change(Dim, f64),
+    Repair,
+    Duplicate,
+    Delete,
+    RepairAll,
+    NewPlate(Vec2),
+    Persist,
+    Pause,
+    Step,
+    Speed(Speed),
+    Replay,
+    /// The timeline; the mouse says where to.
+    Timeline,
+    Scrub(f64),
+    StopReplay,
+    Shell(usize),
+    NextShell(i32),
+    Range(f64),
+    Height(f64),
+    Aim(f64),
+    Fire,
+    Resolution(usize),
+    Pixels,
+    Palette(bool),
+    Home,
+    Flag(Flag),
+    Quit,
+}
+
+#[derive(SystemParam)]
+pub struct Ctx<'w> {
+    pub range: ResMut<'w, Range>,
+    pub player: ResMut<'w, Player>,
+    pub settings: ResMut<'w, Settings>,
+    pub clock: ResMut<'w, Clock>,
+    pub feel: ResMut<'w, Feel>,
+    pub cam: ResMut<'w, CamState>,
+    pub pal: ResMut<'w, Palettes>,
+    pub frames: Res<'w, FrameTimes>,
+    pub ui: ResMut<'w, UiState>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+impl Ctx<'_> {
+    /// The selected plate, if any.
+    pub fn plate(&self) -> Option<usize> {
+        let n = self.range.setup.plates.len();
+        self.range.selected.filter(|&i| i < n)
+    }
+
+    /// Set a dimension of the selected plate.
+    pub fn set(&mut self, dim: Dim, v: f64) {
+        let Some(i) = self.plate() else { return };
+        let aim = self.range.entry().map(|(p, v)| (p, v * (1.0 / v.len())));
+        let before = self.range.setup.plates[i].clone();
+        let p = &mut self.range.setup.plates[i];
+        match dim {
+            Dim::Thickness => p.set_thickness(v),
+            Dim::Angle => p.set_angle(v, aim),
+            Dim::Length => p.set_length(v),
+        }
+        if *p != before {
+            self.range.edit_plate(i, &mut self.player);
+        }
+    }
+
+    pub fn value(&self, dim: Dim) -> Option<f64> {
+        let p = &self.range.setup.plates[self.plate()?];
+        Some(match dim {
+            Dim::Thickness => p.thickness_mm,
+            Dim::Angle => p.angle_deg,
+            Dim::Length => p.height_mm,
+        })
+    }
+
+    fn set_material(&mut self, id: String) {
+        if let Some(i) = self.plate()
+            && self.range.setup.plates[i].material != id
+        {
+            self.range.setup.plates[i].material = id;
+            self.range.edit_plate(i, &mut self.player);
+        }
+    }
+
+    /// A new plate of the given material, or of the selected plate's.
+    pub fn place(&mut self, material: Option<String>, at: Vec2) {
+        let (w, h) = (self.range.params.window_w_mm, self.range.params.window_h_mm);
+        if at.x < 0.0 || at.y < 0.0 || at.x > w || at.y > h {
+            self.feel.say("plates go on the range, right of the tank");
+            return;
+        }
+        let range = &mut *self.range;
+        range.add_plate(from_v2(at), material, &mut self.player);
+    }
+
+    pub fn run(&mut self, act: Act) {
+        match act {
+            Act::HideUi => {
+                self.ui.hidden = !self.ui.hidden;
+                self.ui.popup = None;
+            }
+            Act::Open(p) => {
+                self.ui.popup = (self.ui.popup != Some(p)).then_some(p);
+            }
+            Act::Close => self.ui.popup = None,
+            Act::View(v) => self.settings.view = v,
+            Act::Tab(t) => self.ui.tab = t,
+            Act::Search => self.ui.typing = true,
+            Act::Part(id) => self.ui.part = Some(id),
+            Act::SaveSetup => {
+                let setup = SavedSetup {
+                    name: format!("Setup {}", self.ui.saved + 1),
+                    range: self.range.setup.clone(),
+                    shell: self.range.shell().id.clone(),
+                    fire: Fire::Gun(self.range.gun.clone()),
+                    seed: self.range.seed.wrapping_add(self.range.shots),
+                };
+                self.ui.saved += 1;
+                self.feel.say(format!("saved as \"{}\"", setup.name));
+                self.ui.setups.push(setup);
+            }
+            Act::LoadSetup(i) => {
+                if let Some(s) = self.ui.setups.get(i).cloned() {
+                    self.feel.say(format!("loaded \"{}\"", s.name));
+                    if let Err(e) = self.range.load(&s, &mut self.player) {
+                        self.feel.say(format!("cannot load this setup: {e}"));
+                    }
+                    self.reset_camera();
+                }
+            }
+            Act::Deselect => self.range.selected = None,
+            Act::Material(id) => {
+                self.ui.popup = None;
+                self.set_material(id);
+            }
+            Act::NextMaterial(by) => {
+                if let Some(i) = self.plate() {
+                    let all: Vec<String> = self
+                        .range
+                        .data
+                        .armor_materials()
+                        .map(|(_, m)| m.id.clone())
+                        .collect();
+                    let now = &self.range.setup.plates[i].material;
+                    let now = all.iter().position(|m| m == now).unwrap_or(0) as i32;
+                    let next = (now + by).rem_euclid(all.len() as i32);
+                    self.set_material(all[next as usize].clone());
+                }
+            }
+            // (These follow the mouse; see `mouse` in this module's parent.)
+            Act::Slider(_) | Act::Nudge(_) | Act::Timeline => {}
+            Act::Change(dim, by) => {
+                if let Some(v) = self.value(dim) {
+                    self.set(dim, v + by);
+                }
+            }
+            Act::Repair => {
+                if let Some(i) = self.plate() {
+                    self.range.edit_plate(i, &mut self.player);
+                    self.feel.say("plate repaired");
+                }
+            }
+            Act::Duplicate => {
+                if let Some(i) = self.plate() {
+                    let mut p = self.range.setup.plates[i].clone();
+                    // Behind the original, with a gap.
+                    let w = self.range.params.window_w_mm as f64;
+                    let behind = p.front_normal() * -(p.thickness_mm + 60.0);
+                    p.center = p.center + behind;
+                    p.center.x = p.center.x.clamp(20.0, w - 20.0);
+                    self.range.setup.plates.push(p);
+                    let new = self.range.setup.plates.len() - 1;
+                    self.range.selected = Some(new);
+                    self.range.edit_plate(new, &mut self.player);
+                }
+            }
+            Act::Delete => {
+                if let Some(i) = self.plate() {
+                    self.range.remove_plate(i, &mut self.player);
+                    self.range.selected = None;
+                }
+            }
+            Act::RepairAll => {
+                self.range.rebuild(&mut self.player);
+                self.feel.say("plates repaired");
+            }
+            Act::NewPlate(at) => self.place(None, at),
+            Act::Persist => {
+                self.range.persist_damage = !self.range.persist_damage;
+                self.feel.say(if self.range.persist_damage {
+                    "damage persists between shots"
+                } else {
+                    "plates reset before each shot"
+                });
+            }
+            Act::Pause => self.clock.paused = !self.clock.paused,
+            Act::Step => {
+                self.clock.paused = true;
+                self.clock.step_once = true;
+            }
+            Act::Speed(s) => self.clock.speed = s,
+            Act::Replay => {
+                self.feel.replay_in = None;
+                start_replay(&mut self.player, &mut self.feel);
+            }
+            Act::Scrub(share) => {
+                if let Some((from, to)) = self.player.shown().map(|t| t.span()) {
+                    let to = self.player.at() + share * (to - from);
+                    self.player.scrub(to, false);
+                }
+            }
+            Act::StopReplay => self.player.stop_replay(),
+            Act::Shell(i) => {
+                self.ui.popup = None;
+                self.range.shell_idx = i.min(self.range.data.shells.len() - 1);
+                self.range.solve_aim();
+            }
+            Act::NextShell(by) => {
+                let n = self.range.data.shells.len() as i32;
+                self.range.shell_idx = (self.range.shell_idx as i32 + by).rem_euclid(n) as usize;
+                self.range.solve_aim();
+            }
+            Act::Range(by) => {
+                self.range.gun.range_m = (self.range.gun.range_m + by).clamp(10.0, 4000.0);
+                self.range.solve_aim();
+            }
+            Act::Height(by) => {
+                self.range.gun.height_m = (self.range.gun.height_m + by).clamp(0.3, 4.0);
+                self.range.solve_aim();
+            }
+            Act::Aim(by) => {
+                self.range.gun.aim_mm += by;
+                self.range.solve_aim();
+            }
+            Act::Fire => {
+                self.feel.replay_in = None;
+                self.ui.popup = None;
+                if let Err(e) = self.range.fire(&mut self.player) {
+                    self.feel.say(e);
+                }
+            }
+            Act::Resolution(i) => {
+                let res = Resolution::preset(i);
+                if res != self.range.setup.resolution {
+                    self.range.setup.resolution = res;
+                    self.range.rebuild(&mut self.player);
+                    self.range.solve_aim();
+                    self.reset_camera();
+                }
+                let note = self.frames.note(res);
+                self.feel.say(format!("sim resolution: {note}"));
+            }
+            Act::Pixels => {
+                self.settings.pixel_size = match self.settings.pixel_size {
+                    PixelSize::Auto => PixelSize::Fixed(1),
+                    PixelSize::Fixed(4) => PixelSize::Auto,
+                    PixelSize::Fixed(n) => PixelSize::Fixed(n + 1),
+                };
+            }
+            Act::Palette(back) => {
+                self.pal.cycle(back);
+                let name = self.pal.cur().name.clone();
+                self.feel.say(format!("palette: {name}"));
+            }
+            Act::Home => self.reset_camera(),
+            Act::Flag(f) => {
+                let v = f.of_mut(&mut self.settings);
+                *v = !*v;
+                let on = if *v { "on" } else { "off" };
+                self.feel
+                    .say(format!("{}: {on}", f.about().0.to_lowercase()));
+            }
+            Act::Quit => {
+                self.exit.write(AppExit::Success);
+            }
+        }
+    }
+
+    fn reset_camera(&mut self) {
+        self.cam.user_ppc = None;
+        self.cam.center = None;
+    }
+
+    /// Aim through a point of the range.
+    pub fn aim_at(&mut self, world: Vec2) {
+        self.range.gun.aim_x_mm = world.x.max(0.0) as f64;
+        self.range.gun.aim_mm = world.y as f64;
+        self.range.solve_aim();
+        if self.range.entry().is_none() {
+            self.feel
+                .say("cannot reach that point from this gun position");
+        }
+    }
+}

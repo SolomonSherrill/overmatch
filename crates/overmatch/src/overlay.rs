@@ -108,7 +108,7 @@ pub fn draw(
                 }
                 t += cell as f64 * 0.5;
             }
-            let tr = pal.cur().trajectory;
+            let tr = pal.file.ui.white;
             gizmos.line_2d(e, end, faded(tr, 0.55));
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
             gizmos.cross_2d(Isometry2d::from_translation(aim), 8.0 * px, faded(tr, 0.8));
