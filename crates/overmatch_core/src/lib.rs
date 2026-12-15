@@ -35,6 +35,7 @@ pub mod probe;
 pub mod pushed;
 pub mod range;
 pub mod raster;
+pub mod ratings;
 pub mod recording;
 pub mod rest;
 pub mod rng;

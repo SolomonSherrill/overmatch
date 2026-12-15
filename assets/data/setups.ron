@@ -1,0 +1,55 @@
+// Saved setups that come with the game (the "Saved setups" tab of the parts panel). Same
+// format as a setup saved from the range: plates, sim resolution, shell, gun and seed.
+[
+    (
+        name: "Sloped plate",
+        range: (
+            resolution: (cell_mm: 4.0),
+            plates: [
+                (material: "rha", thickness_mm: 80.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 800.0, y: 450.0)),
+            ],
+        ),
+        shell: "ap",
+        fire: Gun((range_m: 500.0, height_m: 1.2, aim_mm: 450.0, aim_x_mm: 800.0, elevation_deg: 0.1694)),
+        seed: 1,
+    ),
+    (
+        name: "Spaced plates",
+        range: (
+            resolution: (cell_mm: 4.0),
+            plates: [
+                (material: "hhs", thickness_mm: 20.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 620.0, y: 450.0)),
+                (material: "rha", thickness_mm: 60.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 800.0, y: 450.0)),
+                (material: "spall_liner", thickness_mm: 20.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 846.2, y: 450.0)),
+            ],
+        ),
+        shell: "ap",
+        fire: Gun((range_m: 500.0, height_m: 1.2, aim_mm: 450.0, aim_x_mm: 800.0, elevation_deg: 0.1694)),
+        seed: 1,
+    ),
+    (
+        name: "Ceramic on steel",
+        range: (
+            resolution: (cell_mm: 4.0),
+            plates: [
+                (material: "ceramic", thickness_mm: 40.0, height_mm: 600.0, angle_deg: 0.0, center: (x: 780.0, y: 450.0)),
+                (material: "rha", thickness_mm: 40.0, height_mm: 600.0, angle_deg: 0.0, center: (x: 820.0, y: 450.0)),
+            ],
+        ),
+        shell: "ap",
+        fire: Gun((range_m: 500.0, height_m: 1.2, aim_mm: 450.0, aim_x_mm: 800.0, elevation_deg: 0.1694)),
+        seed: 1,
+    ),
+    (
+        name: "Steep thin plate",
+        range: (
+            resolution: (cell_mm: 4.0),
+            plates: [
+                (material: "rha", thickness_mm: 40.0, height_mm: 800.0, angle_deg: 70.0, center: (x: 800.0, y: 450.0)),
+            ],
+        ),
+        shell: "ap",
+        fire: Gun((range_m: 500.0, height_m: 1.2, aim_mm: 450.0, aim_x_mm: 800.0, elevation_deg: 0.1694)),
+        seed: 1,
+    ),
+]

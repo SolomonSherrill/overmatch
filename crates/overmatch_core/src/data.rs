@@ -22,6 +22,8 @@ pub struct MaterialDef {
     pub id: String,
     pub name: String,
     pub short: String,
+    /// One line for the player: what it is good and bad at.
+    pub description: String,
     pub category: MaterialCategory,
     /// kg/m^3
     pub density: f32,
@@ -58,6 +60,8 @@ pub struct ShellDef {
     pub id: String,
     pub name: String,
     pub short: String,
+    /// One line for the player: what it is good and bad at.
+    pub description: String,
     pub caliber_mm: f64,
     pub length_mm: f64,
     pub mass_kg: f64,
