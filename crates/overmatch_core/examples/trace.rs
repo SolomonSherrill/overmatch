@@ -17,7 +17,8 @@ fn main() {
     let spec = ScenarioSpec::single_plate(Resolution { cell_mm: cell }, "rha", th, ang, &shell, v);
     let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);
     sim.fire(&spec.fire_command());
-    for _ in 0..20000 {
+    let mut snap_tail = 0u32;
+    for _ in 0..200000 {
         sim.step();
         let from: f64 = std::env::var("OM_FROM_US")
             .ok()
@@ -34,7 +35,102 @@ fn main() {
                 sim.diag.2
             );
         }
-        if sim.steps.is_multiple_of(every) || sim.report.outcome.is_some() {
+        // OM_SNAP=N: ASCII map around the shell nose every N substeps while in contact.
+        // . air  # intact plate  + damaged plate  ~ partly consumed plate
+        // S/s shell core/carrier over air   X shell over intact plate   x over consumed
+        // o loose chunk   * debris
+        if let Some(every_snap) = std::env::var("OM_SNAP").ok().and_then(|s| s.parse::<u64>().ok())
+            && let Some(s) = sim.bodies.iter().find(|b| b.primary && b.alive)
+            && (s.in_contact || snap_tail > 0)
+            && sim.steps.is_multiple_of(every_snap)
+        {
+            snap_tail = if s.in_contact { 3 } else { snap_tail - 1 };
+            let g = &sim.grid;
+            let nose = s.nose_world();
+            let Some((ni, nj)) = g.cell_at(nose.x, nose.y) else { continue };
+            let mut marks = std::collections::BTreeMap::new();
+            for b in sim.bodies.iter().filter(|b| b.alive && !b.exited) {
+                for c in b.cells.iter().filter(|c| c.alive) {
+                    let p = b.cell_world(c);
+                    if let Some(ij) = g.cell_at(p.x, p.y) {
+                        let ch = if b.primary { if c.penetrator { 'S' } else { 's' } } else { 'o' };
+                        marks.entry(ij).or_insert(ch);
+                    }
+                }
+            }
+            for d in sim.debris.iter().filter(|d| d.alive && !d.out_of_slice) {
+                if let Some(ij) = g.cell_at(d.x as f64, d.y as f64) {
+                    marks.entry(ij).or_insert('*');
+                }
+            }
+            let (mut inside, mut deepest) = (0, 0.0f64);
+            let ahead = s.vel * (1.0 / s.speed().max(1e-9));
+            for c in s.cells.iter().filter(|c| c.alive) {
+                let p = s.cell_world(c);
+                if let Some((i, j)) = g.cell_at(p.x, p.y) {
+                    let k = g.idx(i, j);
+                    if g.mat[k] != 0 && g.eat[k] <= 0.0 {
+                        inside += 1;
+                        deepest = deepest.max((p - s.com_world()).dot(ahead));
+                    }
+                }
+            }
+            println!(
+                "snap t={:.2}us step={} v={:.0} shell_cells={} plate_cells={} shell_in_intact={} destroyed={} debris={}",
+                sim.time * 1e6,
+                sim.steps,
+                s.speed(),
+                s.alive_cells(),
+                g.solid_count(),
+                inside,
+                sim.report.cells_destroyed,
+                sim.debris.iter().filter(|d| d.alive).count()
+            );
+            let _ = deepest;
+            for j in (nj.saturating_sub(12)..(nj + 13).min(g.h)).rev() {
+                let mut line = String::new();
+                for i in ni.saturating_sub(45)..(ni + 25).min(g.w) {
+                    let k = g.idx(i, j);
+                    let solid = g.mat[k] != 0;
+                    line.push(match marks.get(&(i, j)) {
+                        Some('S') | Some('s') if solid => if g.eat[k] > 0.0 { 'x' } else { 'X' },
+                        Some(m) => *m,
+                        None if solid && g.eat[k] > 0.0 => '~',
+                        None if solid && g.integ[k] < 0.99 => '+',
+                        None if solid => '#',
+                        None => '.',
+                    });
+                }
+                println!("{line}");
+            }
+        }
+        // OM_WEAR=1: per-step wear of the primary shell's cell layout.
+        if std::env::var("OM_WEAR").is_ok()
+            && let Some(s) = sim.bodies.iter().find(|b| b.primary)
+        {
+            let alive: Vec<_> = s.cells.iter().filter(|c| c.alive).collect();
+            let nose = alive.iter().map(|c| c.a).fold(f64::MIN, f64::max);
+            let min_i = alive.iter().map(|c| c.integ).fold(f32::MAX, f32::min);
+            let worn = alive.iter().filter(|c| c.integ < 0.999).count();
+            if s.in_contact || sim.steps.is_multiple_of(every) {
+                println!(
+                    "wear t={:8.2}us cells={:4} nose_a={:6.1} mass={:.3} pen={:.3} min_integ={:.2} worn={:3} contact={} v={:.0} contacts={} maxP={:.2e} bent={:.2}deg",
+                    sim.time * 1e6,
+                    alive.len(),
+                    nose,
+                    s.mass,
+                    s.pen_mass,
+                    min_i,
+                    worn,
+                    s.in_contact,
+                    s.speed(),
+                    sim.diag.0,
+                    sim.diag.2,
+                    s.bent.to_degrees()
+                );
+            }
+        }
+        if std::env::var("OM_WEAR").is_err() && (sim.steps.is_multiple_of(every) || sim.report.outcome.is_some()) {
             for (i, s) in sim.bodies.iter().enumerate() {
                 if !s.alive {
                     continue;

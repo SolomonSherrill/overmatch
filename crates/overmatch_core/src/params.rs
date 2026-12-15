@@ -80,6 +80,13 @@ pub struct SimParams {
     /// Loose chunks break when their bulk impact stress exceeds this times the UTS
     /// of their weakest material.
     pub chunk_fracture_k: f32,
+    /// Plastic nose wear below the erosion threshold: millimetres of nose worn per
+    /// millimetre of travel, per unit of overpressure (contact pressure / shell yield - 1).
+    pub wear_k: f32,
+    /// Plastic bending rate between yield and fracture, rad/s per unit overstress.
+    pub plastic_bend_rate: f32,
+    /// Largest total plastic bend before the shell is treated as folded, rad.
+    pub max_plastic_bend: f32,
 }
 
 impl Default for SimParams {
@@ -109,6 +116,9 @@ impl Default for SimParams {
             plug_shear_k: 2.9,
             max_chunks: 48,
             chunk_fracture_k: 1.0,
+            wear_k: 0.2,
+            plastic_bend_rate: 300.0,
+            max_plastic_bend: 0.6,
         }
     }
 }

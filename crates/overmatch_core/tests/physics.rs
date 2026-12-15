@@ -214,3 +214,41 @@ fn harder_shells_shatter_less() {
         );
     }
 }
+
+/// The shell's cell layout wears during contact: during a long contact (AP into
+/// 120 mm RHA at 0 degrees) the shell loses cells in several separate substeps, never
+/// gains any, and starts losing them well before the contact ends.
+#[test]
+fn shell_wears_progressively_during_contact() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let spec = ScenarioSpec::single_plate(res, "rha", 120.0, 0.0, "ap", 760.0);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let alive = |s: &Sim| s.bodies.iter().find(|b| b.primary).map(|b| b.alive_cells()).unwrap_or(0);
+        let mut prev = alive(&sim);
+        let (mut t0, mut t1) = (None, 0.0);
+        let mut drops = Vec::new();
+        for _ in 0..2_000_000 {
+            sim.step();
+            let n = alive(&sim);
+            assert!(n <= prev, "{res:?}: cell count rose from {prev} to {n} at {:.1} us", sim.time * 1e6);
+            let in_contact = sim.bodies.iter().any(|b| b.primary && b.in_contact);
+            if in_contact {
+                t0.get_or_insert(sim.time);
+                t1 = sim.time;
+            }
+            if n < prev {
+                drops.push(sim.time);
+            }
+            prev = n;
+            if sim.report.outcome.is_some() && !in_contact {
+                break;
+            }
+        }
+        let t0 = t0.expect("contact");
+        println!("{res:?}: {} separate cell losses, first at {:.0}% of the contact", drops.len(), (drops.first().copied().unwrap_or(t1) - t0) / (t1 - t0) * 100.0);
+        assert!(drops.len() >= 3, "{res:?}: only {} cell-loss substeps", drops.len());
+        assert!(drops[0] < t0 + 0.6 * (t1 - t0), "{res:?}: wear starts too late");
+    }
+}

@@ -30,6 +30,8 @@ pub struct MatProps {
     pub rho: f32,
     /// Quasi-static penetration resistance, Pa.
     pub resist_pa: f32,
+    /// Flow (yield) strength, Pa.
+    pub yield_pa: f32,
     pub hardness: f32,
     pub uts_pa: f32,
     /// Spall threshold, MPa.
@@ -127,6 +129,7 @@ impl Sim {
             props.push(MatProps {
                 rho,
                 resist_pa: params.resist_k * m.yield_mpa * 1e6,
+                yield_pa: m.yield_mpa * 1e6,
                 hardness: m.hardness_bhn,
                 uts_pa: m.uts_mpa * 1e6,
                 spall_mpa: params.spall_factor * m.uts_mpa,

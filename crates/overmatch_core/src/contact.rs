@@ -239,6 +239,15 @@ impl Sim {
                 if c.integ <= 0.0 {
                     shell_failed = true;
                 }
+            } else if c.penetrator && p_rigid > sp_props.yield_pa as f64 {
+                // Below the erosion threshold the nose still flows plastically and wears
+                // away: worn length (mm) = wear_k * overpressure * distance travelled, so
+                // it is the same at every cell size. Fully worn cells become debris.
+                let over = (p_rigid / sp_props.yield_pa as f64 - 1.0).min(4.0);
+                c.integ -= (params.wear_k as f64 * over * vn * dt * 1000.0 / cell) as f32;
+                if c.integ <= 0.0 {
+                    shell_failed = true;
+                }
             }
         }
         let _ = contact_work;
@@ -311,6 +320,27 @@ impl Sim {
                 // Ductile shells have plastic reserve (they bend before they snap).
                 let pp = self.props[pm as usize];
                 let uts = pp.uts_pa as f64 * (1.0 + 3.0 * (1.0 - pp.brittleness as f64));
+                // Between yield and fracture the shell bends plastically: the part ahead
+                // of the critical section (the centre of mass) rotates a little each step.
+                let ys = pp.yield_pa as f64;
+                let room = params.max_plastic_bend as f64 - self.bodies[si].bent.abs();
+                if sigma > ys && sigma <= uts && room > 0.0 && pp.brittleness < 0.9 {
+                    let s = &mut self.bodies[si];
+                    let dth = (s.bend_filt.signum()
+                        * params.plastic_bend_rate as f64
+                        * (sigma / ys - 1.0).min(2.0)
+                        * dt)
+                        .clamp(-room, room);
+                    let pivot = s.com;
+                    let (sn, cs) = dth.sin_cos();
+                    for c in s.cells.iter_mut().filter(|c| c.alive && c.a > pivot.x) {
+                        let (ra, rb) = (c.a - pivot.x, c.b - pivot.y);
+                        c.a = pivot.x + ra * cs - rb * sn;
+                        c.b = pivot.y + ra * sn + rb * cs;
+                    }
+                    s.bent += dth;
+                    s.recompute_mass();
+                }
                 if sigma > uts {
                     if std::env::var("OM_DEBUG").is_ok() {
                         eprintln!(
@@ -400,6 +430,9 @@ impl Sim {
                     params.carrier_bond_factor as f64 * self.props[body_mat as usize].uts_pa as f64;
                 if shear > cap {
                     let dmg = ((shear / cap - 1.0).min(3.0) * dt / 3e-6) as f32;
+                    // The load enters at the front, so the bond lets go from the front
+                    // backwards: the sabot peels off over several substeps.
+                    let pen_front = pen_a.iter().cloned().fold(f64::MIN, f64::max);
                     let pen_cells: Vec<(i32, i32)> = s
                         .cells
                         .iter()
@@ -412,7 +445,8 @@ impl Sim {
                             .iter()
                             .any(|&(a, b)| (a - c.ka).abs() + (b - c.kb).abs() == 1);
                         if touching {
-                            c.integ -= dmg;
+                            let x = ((pen_front - c.a) / len).clamp(0.0, 1.0) as f32;
+                            c.integ -= dmg * (2.0 - x);
                             if c.integ <= 0.0 {
                                 shell_failed = true;
                             }
@@ -560,7 +594,21 @@ impl Sim {
             let s = &mut self.bodies[si];
             s.ever_contact = true;
             s.free_dist_mm = 0.0;
-            if s.speed() < 1.0 {
+            // Stopped once it is nearly still, or once its kinetic energy could not push
+            // it through even a twentieth of another cell of the plate it is touching
+            // (otherwise gravity and contact jitter keep it creeping at a few m/s).
+            let creep_j = {
+                let r = s.penetrator_radius(cell) * 1e-3;
+                0.05 * self.props[first_mat as usize].resist_pa as f64
+                    * std::f64::consts::PI
+                    * r
+                    * r
+                    * cell
+                    * 1e-3
+            };
+            let s = &mut self.bodies[si];
+            let ke = 0.5 * s.mass * s.speed() * s.speed();
+            if s.speed() < 1.0 || (s.speed() < 20.0 && ke < creep_j) {
                 s.stopped = true;
                 s.vel = V2::ZERO;
                 s.omega = 0.0;

@@ -311,6 +311,11 @@ pub struct Body {
     pub load_at: V2,
     /// Time since the current grid contact began (0 when not touching), s.
     pub touch_time: f64,
+    /// Accumulated plastic bend, rad.
+    pub bent: f64,
+    /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
+    /// anything caching the body's shape knows to redraw it.
+    pub shape_version: u32,
 }
 
 impl Body {
@@ -358,6 +363,8 @@ impl Body {
             load_force: V2::ZERO,
             load_at: V2::ZERO,
             touch_time: 0.0,
+            bent: 0.0,
+            shape_version: 0,
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
@@ -395,6 +402,7 @@ impl Body {
         // Add the out-of-plane spread of each strip (a disc slice has r^2/4 about a diameter).
         inertia += m * (self.caliber_mm * 0.5e-3).powi(2) * 0.25 * 0.25;
         self.rebuild_surface();
+        self.shape_version = self.shape_version.wrapping_add(1);
         self.mass = m;
         self.pen_mass = pm;
         self.inertia = inertia.max(1e-9);
@@ -474,6 +482,8 @@ impl Body {
             load_force: V2::ZERO,
             load_at: V2::ZERO,
             touch_time: 0.0,
+            bent: 0.0,
+            shape_version: 0,
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
