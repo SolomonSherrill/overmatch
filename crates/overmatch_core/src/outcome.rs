@@ -64,4 +64,9 @@ pub struct ShotReport {
     pub impact_substeps: u64,
     pub cells_destroyed: usize,
     pub cells_moved: usize,
+    /// Kinetic energy of the shell as fired (translation + spin), J.
+    pub ke_fired_j: f64,
+    /// Heat deposited by contact and fragment work (shell, plate and debris), J. Never
+    /// more than the kinetic energy lost (see `Sim::kinetic_energy_j`).
+    pub heat_j: f64,
 }

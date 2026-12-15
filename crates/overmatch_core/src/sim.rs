@@ -47,6 +47,10 @@ pub struct MatProps {
     pub damping: f32,
     /// 0 = ductile, 1 = shatters.
     pub brittleness: f32,
+    /// Melting point, K.
+    pub melt_k: f32,
+    /// Heat of fusion, J/kg.
+    pub fusion_j: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +179,8 @@ impl Sim {
                 alpha: m.conductivity / (rho * m.heat_capacity),
                 damping: m.damping * 1e6,
                 brittleness: (1.0 - m.elongation / 0.1).clamp(0.0, 1.0),
+                melt_k: m.melt_k,
+                fusion_j: m.fusion_kj_kg * 1e3,
             });
         }
         let mut sim = Sim {
@@ -329,8 +335,13 @@ impl Sim {
         let angle = cmd.vel.angle() + cmd.yaw_deg.to_radians();
         let body = Body::new(&def, &self.data, self.cell_mm, cmd.pos_mm, cmd.vel, angle);
         self.bodies.push(body);
+        let ke_fired_j = {
+            let b = self.bodies.last().unwrap();
+            0.5 * b.mass * b.vel.len2() + 0.5 * b.inertia * b.omega * b.omega
+        };
         self.report = ShotReport {
             impact_velocity: cmd.vel.len(),
+            ke_fired_j,
             ..Default::default()
         };
         self.last_fire = Some((self.time, cmd.pos_mm));
@@ -838,11 +849,11 @@ impl Sim {
                 let dmg_full = (a_f / slab).clamp(1e-3, 1.0);
                 // Destroying the whole cell takes integ / dmg_full such holes.
                 let e_destroy = e_pass * integ / dmg_full;
-                let cell_mass = tp.rho * cover * (cell * 1e-3).powi(2) * 0.02;
+                let cell_mass = (tp.rho * cover * (cell * 1e-3).powi(2) * 0.02) as f64;
                 if ke >= e_destroy {
                     // Breaks clean through: the cell becomes debris, the particle
                     // goes on through the gap with the energy it has left.
-                    self.grid.temp[k] += e_destroy * 0.3 / (cell_mass * tp.cp);
+                    self.heat_grid_cell(k, (e_destroy * 0.3) as f64, cell_mass, cell_mass);
                     self.break_cell(ci, cj, V2::new(d.vx as f64, d.vy as f64) * 0.3);
                     self.fresh_holes.push(k);
                     let s = (1.0 - e_destroy / ke).max(0.0).sqrt();
@@ -853,7 +864,8 @@ impl Sim {
                 // Stopped at this cell's face.
                 let used = ke.min(e_pass);
                 self.grid.integ[k] -= dmg_full * used / e_pass.max(1e-9);
-                self.grid.temp[k] += used * 0.3 / (cell_mass * tp.cp);
+                let molten = self.heat_grid_cell(k, (used * 0.3) as f64, cell_mass, cell_mass);
+                self.grid.integ[k] -= molten as f32;
                 self.grid.heat_flag(ci, cj);
                 self.grid.touch(ci, cj);
                 if self.grid.integ[k] <= 0.0 {
@@ -1459,5 +1471,88 @@ impl Sim {
     /// Chunk index helper for renderers.
     pub fn chunk_size() -> usize {
         CHUNK
+    }
+}
+
+impl Sim {
+    /// Kinetic energy of every live body (shell pieces and plate chunks), J.
+    pub fn kinetic_energy_j(&self) -> f64 {
+        self.bodies
+            .iter()
+            .filter(|b| b.alive)
+            .map(|b| 0.5 * b.mass * b.vel.len2() + 0.5 * b.inertia * b.omega * b.omega)
+            .sum()
+    }
+
+    /// Adds `q` joules of heat to grid cell `k`, whose heated mass is `m_heat` kg
+    /// (`m_cell` is the mass of the whole cell). The cell gets no hotter than its melting
+    /// point; heat beyond that melts it. Returns the share of the cell melted (0 if none).
+    pub(crate) fn heat_grid_cell(&mut self, k: usize, q: f64, m_heat: f64, m_cell: f64) -> f64 {
+        let m = self.grid.mat[k];
+        if m == AIR || q <= 0.0 || m_heat <= 0.0 {
+            return 0.0;
+        }
+        let tp = self.props[m as usize];
+        self.report.heat_j += q;
+        let t = self.grid.temp[k] as f64 + q / (m_heat * tp.cp as f64);
+        let melt = tp.melt_k as f64;
+        if t <= melt {
+            self.grid.temp[k] = t as f32;
+            return 0.0;
+        }
+        self.grid.temp[k] = tp.melt_k;
+        let excess = (t - melt) * m_heat * tp.cp as f64;
+        excess / (m_cell.max(1e-12) * tp.fusion_j.max(1.0) as f64)
+    }
+
+    /// Adds `q` joules of heat to cell `ci` of body `si`, capped at its melting point.
+    /// Heat beyond that melts mass off the cell's surface: the molten film is wiped off
+    /// as droplets (molten debris) and the cell gets lighter, keeping its shape until
+    /// most of it is gone. True once it has melted through.
+    /// `at`: where the film leaves the body (the plate cell it is rubbing on).
+    pub(crate) fn heat_body_cell(&mut self, si: usize, ci: usize, q: f64, at: V2) -> bool {
+        if q <= 0.0 {
+            return false;
+        }
+        let c = &mut self.bodies[si].cells[ci];
+        let tp = self.props[c.mat as usize];
+        self.report.heat_j += q;
+        let t = c.temp as f64 + q / (c.mass * tp.cp as f64);
+        let melt = tp.melt_k as f64;
+        if t <= melt {
+            c.temp = t as f32;
+            return false;
+        }
+        c.temp = tp.melt_k;
+        let excess = (t - melt) * c.mass * tp.cp as f64;
+        let original = c.mass / (1.0 - c.melted as f64).max(1e-6);
+        let off = (excess / tp.fusion_j.max(1.0) as f64).min(c.mass);
+        c.mass -= off;
+        c.melted = (1.0 - c.mass / original) as f32;
+        let gone = c.melted >= 0.8;
+        if gone {
+            c.integ = 0.0;
+        }
+        let (mat, pos) = (c.mat, at);
+        let s = &mut self.bodies[si];
+        s.molten_kg += off;
+        // Throw the film off as droplets of about a gram (3D). The plate holds the film
+        // back, so it leaves backward out of the crater like other ejecta (never ahead of
+        // the nose, where it would settle in the shell's path).
+        if s.molten_kg >= 1e-3 {
+            let m = s.molten_kg;
+            s.molten_kg = 0.0;
+            let vel = -s.dir() * (0.15 * s.speed());
+            s.recompute_mass();
+            self.spawn_debris(
+                pos,
+                vel,
+                m as f32,
+                mat,
+                tp.melt_k,
+                crate::debris::DebrisKind::ShellFragment,
+            );
+        }
+        gone
     }
 }

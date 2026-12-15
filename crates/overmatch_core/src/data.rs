@@ -40,6 +40,10 @@ pub struct MaterialDef {
     pub conductivity: f32,
     /// Extra stress-wave damping, 1/us.
     pub damping: f32,
+    /// Melting (or decomposition) temperature, K.
+    pub melt_k: f32,
+    /// Heat of fusion, kJ/kg.
+    pub fusion_kj_kg: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

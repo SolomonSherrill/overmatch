@@ -6,56 +6,69 @@
 // conductivity W/(m K). "yield_mpa" is the flow / compressive strength that resists
 // penetration; "uts_mpa" is tensile strength (spall and cracking); "elongation" is the
 // strain at failure (low = brittle). "damping" is the extra stress-wave damping (1/us).
+// "melt_k" is the melting (or, for rubber and aramid, decomposition) temperature, K, and
+// "fusion_kj_kg" the heat that melts a kilogram once it is there: cells never get hotter
+// than melt_k, extra heat melts them away instead.
 // Display colours live in palettes.ron (visual only).
 [
     (
         id: "mild_steel", name: "Mild steel", short: "MS", category: Armor,
         density: 7850.0, hardness_bhn: 130.0, yield_mpa: 280.0, uts_mpa: 420.0, elongation: 0.25,
         wave_speed: 5900.0, heat_capacity: 490.0, conductivity: 50.0, damping: 0.0,
+        melt_k: 1790.0, fusion_kj_kg: 270.0,
     ),
     (
         id: "rha", name: "Rolled homogeneous armor", short: "RHA", category: Armor,
         density: 7850.0, hardness_bhn: 280.0, yield_mpa: 950.0, uts_mpa: 1050.0, elongation: 0.15,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0,
     ),
     (
         id: "hhs", name: "High-hardness steel", short: "HHS", category: Armor,
         density: 7850.0, hardness_bhn: 500.0, yield_mpa: 1400.0, uts_mpa: 1700.0, elongation: 0.08,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
+        melt_k: 1760.0, fusion_kj_kg: 270.0,
     ),
     (
         id: "cast_steel", name: "Cast steel armor", short: "CAST", category: Armor,
         density: 7800.0, hardness_bhn: 240.0, yield_mpa: 700.0, uts_mpa: 800.0, elongation: 0.07,
         wave_speed: 5800.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0,
     ),
     (
         id: "rubber", name: "Rubber spacer", short: "RUB", category: Armor,
         density: 1200.0, hardness_bhn: 2.0, yield_mpa: 15.0, uts_mpa: 20.0, elongation: 4.0,
         wave_speed: 1500.0, heat_capacity: 1900.0, conductivity: 0.15, damping: 0.05,
+        melt_k: 600.0, fusion_kj_kg: 150.0,
     ),
     (
         id: "ceramic", name: "Ceramic composite (alumina)", short: "CER", category: Armor,
         density: 3800.0, hardness_bhn: 1500.0, yield_mpa: 2600.0, uts_mpa: 300.0, elongation: 0.002,
         wave_speed: 10000.0, heat_capacity: 880.0, conductivity: 30.0, damping: 0.0,
+        melt_k: 2345.0, fusion_kj_kg: 1070.0,
     ),
     (
         id: "spall_liner", name: "Spall liner (aramid)", short: "LINER", category: Armor,
         density: 1400.0, hardness_bhn: 30.0, yield_mpa: 400.0, uts_mpa: 2000.0, elongation: 0.035,
         wave_speed: 3000.0, heat_capacity: 1400.0, conductivity: 0.04, damping: 0.02,
+        melt_k: 800.0, fusion_kj_kg: 300.0,
     ),
     (
         id: "ap_steel", name: "Hardened AP steel", short: "APS", category: Projectile,
         density: 7850.0, hardness_bhn: 550.0, yield_mpa: 1700.0, uts_mpa: 2000.0, elongation: 0.06,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
+        melt_k: 1760.0, fusion_kj_kg: 270.0,
     ),
     (
         id: "tungsten_carbide", name: "Tungsten carbide", short: "WC", category: Projectile,
         density: 15000.0, hardness_bhn: 1600.0, yield_mpa: 4500.0, uts_mpa: 1800.0, elongation: 0.003,
         wave_speed: 6900.0, heat_capacity: 200.0, conductivity: 80.0, damping: 0.0,
+        melt_k: 3100.0, fusion_kj_kg: 330.0,
     ),
     (
         id: "aluminium", name: "Aluminium alloy", short: "AL", category: Projectile,
         density: 2800.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 450.0, elongation: 0.10,
         wave_speed: 6300.0, heat_capacity: 900.0, conductivity: 150.0, damping: 0.0,
+        melt_k: 900.0, fusion_kj_kg: 390.0,
     ),
 ]

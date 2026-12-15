@@ -595,3 +595,70 @@ fn plug_forms_progressively_and_leaves_as_a_chunk() {
         assert!(chunks >= 1, "{res:?}: the plug should leave as a chunk");
     }
 }
+
+/// Energy sanity: the heat deposited by contact and fragment work never exceeds the
+/// kinetic energy the shell has lost, and nothing is ever hotter than its melting point.
+#[test]
+fn heat_never_exceeds_kinetic_energy_lost() {
+    let data = GameData::embedded();
+    let melt: Vec<f32> = std::iter::once(f32::MAX)
+        .chain(data.materials.iter().map(|m| m.melt_k))
+        .collect();
+    let cases = [
+        ("rha", 80.0, 0.0, "ap"),
+        ("rha", 80.0, 30.0, "ap"),
+        ("rha", 150.0, 0.0, "ap"),
+        ("rha", 60.0, 0.0, "apcr"),
+        ("ceramic", 40.0, 0.0, "ap"),
+    ];
+    for res in presets() {
+        for &(mat, t, ang, shell) in &cases {
+            let spec = ScenarioSpec::single_plate(res, mat, t, ang, shell, 760.0);
+            let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+            sim.fire(&spec.fire_command());
+            let mut until = f64::MAX;
+            let mut worst = f64::MIN;
+            while sim.time < until && sim.time < 0.03 {
+                sim.step();
+                if let Some(t) = sim.report.decided_at_s {
+                    until = until.min(t + 3e-3);
+                }
+                let lost = sim.report.ke_fired_j - sim.kinetic_energy_j();
+                let excess = sim.report.heat_j - lost;
+                worst = worst.max(excess / sim.report.ke_fired_j);
+                assert!(
+                    excess <= 0.01 * sim.report.ke_fired_j,
+                    "{res:?} {shell} into {t} mm {mat} at {ang} deg: heat {:.0} J > KE lost {lost:.0} J",
+                    sim.report.heat_j
+                );
+            }
+            let g = &sim.grid;
+            for k in 0..g.mat.len() {
+                assert!(
+                    g.temp[k] <= melt[g.mat[k] as usize] + 0.5,
+                    "{res:?}: grid cell above melting"
+                );
+            }
+            for b in &sim.bodies {
+                for c in b.cells.iter().filter(|c| c.alive) {
+                    assert!(
+                        c.temp <= melt[c.mat as usize] + 0.5,
+                        "{res:?}: body cell above melting"
+                    );
+                }
+            }
+            for d in sim.debris.iter().filter(|d| d.alive) {
+                assert!(
+                    d.temp <= melt[d.mat as usize] + 0.5,
+                    "{res:?}: debris above melting"
+                );
+            }
+            println!(
+                "{res:?} {shell} into {t} mm {mat} at {ang} deg: KE lost {:.0} kJ, heat {:.0} kJ, worst margin {:+.2}% of KE",
+                (sim.report.ke_fired_j - sim.kinetic_energy_j()) / 1e3,
+                sim.report.heat_j / 1e3,
+                worst * 100.0
+            );
+        }
+    }
+}

@@ -234,7 +234,9 @@ impl Sim {
             torque += r.cross(f);
             let lever = (p_world - com).dot(axis) * 1e-3;
             bend += lever * f.dot(side);
-            let work = p_iface * area * vn * dt;
+            // Mechanical work drawn from the body through this contact (normal push plus
+            // sliding friction): the budget every bit of contact heat is paid from.
+            let work = fmag * (vn + 0.08 * vt_len) * dt;
             contact_work += work;
 
             // Stress source: drive the contact cell toward the interface pressure.
@@ -243,21 +245,38 @@ impl Sim {
             *gp += (p_mpa - *gp) * 0.5;
             self.grid.activate(i, j);
 
-            // Heat: part of the work warms the crater wall (3x3 around the contact),
-            // computed for a thin physical layer so it is resolution independent.
-            let heat = work * params.heat_fraction as f64;
-            let layer = (cell.min(2.0)) * 1e-3;
-            let wall_mass = tp.rho as f64 * area.max(1e-8) * layer * 3.0;
-            let dtemp = (heat / (wall_mass * tp.cp as f64)) as f32;
-            for dj in -1i32..=1 {
-                for di in -1i32..=1 {
-                    let kk = (k as isize + dj as isize * w as isize + di as isize) as usize;
-                    if self.grid.mat[kk] != AIR {
-                        self.grid.temp[kk] = (self.grid.temp[kk] + dtemp / 3.0).min(2200.0);
-                    }
-                }
-            }
+            // Heat, paid out of the contact work. The plate's share goes partly into the
+            // cell being cut (it leaves as hot ejecta) and partly into the crater wall
+            // beside the nose (spent by the crater response, where the wall yields). It is
+            // held in a thin physical layer, so temperatures do not depend on cell size.
+            // Heat past the melting point melts the cell instead of heating it.
+            let q_plate = work * params.heat_fraction.min(0.5) as f64;
+            let q_wall = q_plate * params.wall_heat_share as f64;
+            let layer = cell.min(2.0) * 1e-3;
+            let m_heat = tp.rho as f64 * area.max(1e-8) * layer;
+            let m_cell = tp.rho as f64 * cover.max(0.05) * area.max(1e-8) * cell * 1e-3;
+            // (Melting the cell being cut just turns it into molten ejecta; it is cut at the
+            // interface rate either way.)
+            let _molten = self.heat_grid_cell(k, q_plate - q_wall, m_heat, m_cell);
+            self.bodies[si].heat_wall_j += q_wall;
             self.grid.heat_flag(i, j);
+            // The shell heats by its own plastic work (where it erodes, or wears below
+            // the erosion threshold) and half the sliding friction; the rest of the
+            // contact work is the plate's.
+            let shell_plastic = if eroding {
+                yp * area * (vn - u) * dt
+            } else if self.bodies[si].cells[ci].penetrator && p_rigid > sp_props.yield_pa as f64 {
+                let over = (p_rigid / sp_props.yield_pa as f64 - 1.0).min(4.0);
+                sp_props.yield_pa as f64 * area * params.wear_k as f64 * over * vn * dt
+            } else {
+                0.0
+            };
+            let q_shell = (params.shell_heat_fraction as f64
+                * (shell_plastic + 0.5 * 0.08 * fmag * vt_len * dt))
+                .min(0.5 * work);
+            if self.heat_body_cell(si, ci, q_shell, self.grid.center_mm(i, j)) {
+                shell_failed = true;
+            }
 
             // Consume the target cell as the interface advances through it.
             self.grid.eat[k] += (u * dt * 1000.0 / cell) as f32;
@@ -269,7 +288,6 @@ impl Sim {
             // Erode the shell cell at the rate the interface lags the shell.
             let s = &mut self.bodies[si];
             let c = &mut s.cells[ci];
-            c.temp = (c.temp + (work * 0.05 / (c.mass * sp_props.cp as f64)) as f32).min(2000.0);
             if eroding {
                 c.integ -= ((vn - u) * dt * 1000.0 / cell) as f32;
                 if c.integ <= 0.0 {
@@ -555,9 +573,14 @@ impl Sim {
             self.removed_since_islands += 1;
             removed_any = true;
             let s = &mut self.bodies[si];
-            s.pool_mass += mass * push;
+            // Pushed-ahead material keeps its (mass-weighted) heat.
+            let add = mass * push;
+            if s.pool_mass + add > 0.0 {
+                s.pool_temp = ((s.pool_temp as f64 * s.pool_mass + temp as f64 * add)
+                    / (s.pool_mass + add)) as f32;
+            }
+            s.pool_mass += add;
             s.pool_count += 1;
-            s.pool_temp = s.pool_temp.max(temp + 400.0);
             // Back-splash: a share of consumed cells throw sparks back out of the crater.
             if self.rng.f32() < 0.35 {
                 // Back out of the crater, never forward into the plate.
@@ -569,7 +592,7 @@ impl Sim {
                     v,
                     (mass * (1.0 - push) / 0.35) as f32,
                     m,
-                    temp + 600.0,
+                    temp,
                     DebrisKind::Ejecta,
                 );
             }
@@ -740,9 +763,9 @@ impl Sim {
             self.bodies[si].cells[ci].alive = false;
             let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64)
                 * (20.0 + 60.0 * brit as f64);
-            // Eroded shell cells are hot from contact work; cracked-off chunk cells are not.
+            // Eroded shell cells carry the heat the contact work put in them.
             let (temp, kind) = if self.bodies[si].kind == crate::shell::BodyKind::Shell {
-                (temp.max(900.0), DebrisKind::ShellFragment)
+                (temp, DebrisKind::ShellFragment)
             } else {
                 (temp, DebrisKind::Ejecta)
             };
@@ -869,7 +892,7 @@ impl Sim {
                             vel + jitter,
                             mass as f32,
                             mat,
-                            temp.max(700.0),
+                            temp,
                             DebrisKind::ShellFragment,
                         );
                     }

@@ -57,8 +57,15 @@ pub struct SimParams {
     pub fragment_r0_mm: f32,
     /// Surface cooling time constant, s.
     pub cool_time_s: f32,
-    /// Fraction of contact work deposited as heat in the crater wall.
+    /// Fraction of contact work that heats the plate (plastic work turned to heat). At
+    /// most 0.5: the shell's heat comes out of the other half.
     pub heat_fraction: f32,
+    /// Share of the plate's heat that stays in the crater wall beside the nose; the rest
+    /// heats the material being cut, which leaves as hot ejecta.
+    pub wall_heat_share: f32,
+    /// Share of the shell's own plastic work (erosion, wear) and its half of the
+    /// sliding friction that turns into heat in its contact cells (Taylor-Quinney).
+    pub shell_heat_fraction: f32,
     pub max_debris: usize,
     /// Courant number for the stress solver.
     pub cfl: f32,
@@ -109,7 +116,9 @@ impl Default for SimParams {
             strain_factor: 20.0,
             fragment_r0_mm: 60.0,
             cool_time_s: 2.0,
-            heat_fraction: 0.15,
+            heat_fraction: 0.5,
+            wall_heat_share: 0.5,
+            shell_heat_fraction: 0.9,
             max_debris: 30_000,
             cfl: 0.6,
             push_ahead_fraction: 0.6,

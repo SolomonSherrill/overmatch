@@ -23,6 +23,8 @@ impl Sim {
     /// Plate response around body `si`'s nose for one substep. `p_c`: peak contact
     /// pressure this substep, Pa.
     pub(crate) fn crater_response(&mut self, si: usize, p_c: f64, dt: f64) {
+        // Contact heat owed to the wall this substep (spent below on the yielding wall).
+        let q_wall = std::mem::take(&mut self.bodies[si].heat_wall_j);
         if p_c <= 0.0 {
             return;
         }
@@ -72,6 +74,8 @@ impl Sim {
         let lat_of = |rel: V2| (rel - vh * rel.dot(vh)).len();
         let mut breaks: Vec<(usize, usize, V2)> = Vec::new();
         let mut moves: Vec<(usize, usize)> = Vec::new();
+        // Wall cells beside the nose that yield this substep, weighted by plastic work.
+        let mut heated: Vec<(usize, usize, f64)> = Vec::new();
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let k = self.grid.idx(i, j);
@@ -175,6 +179,11 @@ impl Sim {
                 if in_path {
                     continue;
                 }
+                // Plastic work heats the wall beside the nose (cells ahead are about to
+                // be cut and are heated by the contact itself).
+                if cos_t < 0.6 {
+                    heated.push((i, j, flow * de * self.grid.cover[k] as f64));
+                }
                 // Material near the nose moves at most as far as the nose does (the
                 // displacement field of an expanding cavity falls off as (a/r)^2):
                 // otherwise cells ahead outrun the nose and pile up as a snowplough.
@@ -228,6 +237,33 @@ impl Sim {
             self.grid.recompute_normals(from % w, from / w, 2);
             self.grid.recompute_normals(to % w, to / w, 1);
             self.report.cells_moved += 1;
+        }
+        // Spend the wall's share of the contact heat, in proportion to plastic work. Each
+        // wall cell stands for a strip of the hole's lining: one cell long, a thin layer
+        // deep, half the circumference round (each side of the slice owns half).
+        let total_w: f64 = heated.iter().map(|h| h.2).sum();
+        if q_wall > 0.0 && total_w > 0.0 {
+            let layer = cell.min(2.0);
+            let lining = std::f64::consts::PI * a;
+            for (i, j, wgt) in heated {
+                let k = self.grid.idx(i, j);
+                let m = self.grid.mat[k];
+                if m == AIR {
+                    continue;
+                }
+                let rho = self.props[m as usize].rho as f64;
+                let cover = self.grid.cover[k].max(0.05) as f64;
+                let m_heat = rho * cover * layer * cell * lining * 1e-9;
+                let m_cell = rho * cover * cell * cell * lining * 1e-9;
+                let molten = self.heat_grid_cell(k, q_wall * wgt / total_w, m_heat, m_cell);
+                self.grid.heat_flag(i, j);
+                if molten > 0.0 {
+                    self.grid.integ[k] -= molten as f32;
+                    if self.grid.integ[k] <= 0.0 {
+                        breaks.push((i, j, V2::ZERO));
+                    }
+                }
+            }
         }
         for (i, j, vel) in breaks {
             if self.grid.mat[self.grid.idx(i, j)] != AIR {

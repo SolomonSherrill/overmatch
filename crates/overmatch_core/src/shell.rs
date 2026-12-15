@@ -26,6 +26,8 @@ pub struct ShellCell {
     pub alive: bool,
     /// Plate the material came from (0 for shell material).
     pub owner: u16,
+    /// Share of the cell's original mass melted off its surface (0..1).
+    pub melted: f32,
 }
 
 /// Strip integral of a circle of radius r: area of the part of the disc with lateral
@@ -187,6 +189,7 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
                 mat,
                 mass,
                 area_mm2: frontal,
+                melted: 0.0,
                 penetrator,
                 integ: 1.0,
                 temp: crate::grid::AMBIENT_K,
@@ -297,6 +300,10 @@ pub struct Body {
     /// Plate material pushed ahead of the nose (kg) and its temperature.
     pub pool_mass: f64,
     pub pool_temp: f32,
+    /// Contact heat owed to the crater wall this substep, J (spent by the crater response).
+    pub heat_wall_j: f64,
+    /// Molten shell material not yet thrown off as droplets, kg.
+    pub molten_kg: f64,
     pub pool_count: u32,
     pub ever_contact: bool,
     /// Low-pass filtered side-load bending moment, N m (a shell responds on the
@@ -362,6 +369,8 @@ impl Body {
             path_mm: 0.0,
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
+            heat_wall_j: 0.0,
+            molten_kg: 0.0,
             pool_count: 0,
             ever_contact: false,
             bend_filt: 0.0,
@@ -453,6 +462,7 @@ impl Body {
                     temp,
                     alive: true,
                     owner,
+                    melted: 0.0,
                 },
             )
             .collect();
@@ -484,6 +494,8 @@ impl Body {
             path_mm: 0.0,
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
+            heat_wall_j: 0.0,
+            molten_kg: 0.0,
             pool_count: 0,
             ever_contact: false,
             bend_filt: 0.0,
