@@ -157,9 +157,13 @@ pub fn mouse(
             drag.moved = true;
         }
     }
-    if buttons.just_released(MouseButton::Left) && drag.plate.take().is_some() && drag.moved {
+    if buttons.just_released(MouseButton::Left)
+        && let Some((i, _)) = drag.plate.take()
+        && drag.moved
+    {
+        // Only the dragged plate is re-rasterized; the others keep their damage.
         replay.sim = None;
-        range.rebuild();
+        range.edit_plate(i);
     }
 
     // Right: aim through the cursor.
@@ -273,8 +277,10 @@ pub fn keyboard(
     if aim {
         range.solve_aim();
     }
-    // Plates.
+    // Plates. Editing one plate re-rasterizes only that plate (the others keep their
+    // damage); R repairs everything.
     let mut edited = false;
+    let mut repair = false;
     if let Some(i) = range.selected.filter(|&i| i < range.setup.plates.len()) {
         let fine = if shift { 0.2 } else { 1.0 };
         let p = &mut range.setup.plates[i];
@@ -319,23 +325,27 @@ pub fn keyboard(
             .clone();
             edited = true;
         }
+        if edited {
+            replay.sim = None;
+            range.edit_plate(i);
+        }
         if jp(KeyCode::Delete) || jp(KeyCode::Backspace) {
-            range.setup.plates.remove(i);
+            replay.sim = None;
+            range.remove_plate(i);
             range.selected = None;
-            edited = true;
         }
     }
     if jp(KeyCode::KeyN)
         && let Some(w) = hover.world
     {
+        replay.sim = None;
         range.add_plate(from_v2(w));
-        edited = true;
     }
     if jp(KeyCode::KeyR) {
-        edited = true;
+        repair = true;
         feel.say("plates repaired");
     }
-    if edited {
+    if repair {
         replay.sim = None;
         range.rebuild();
     }

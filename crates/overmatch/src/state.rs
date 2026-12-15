@@ -286,6 +286,24 @@ impl Range {
         }
     }
 
+    /// Apply an edit of plate `i` (already changed in the setup) to the live sim,
+    /// keeping the damage on every other plate.
+    pub fn edit_plate(&mut self, i: usize) {
+        if let Some(spec) = self.setup.plates.get(i).cloned() {
+            self.sim.set_plate(i, Some(spec));
+            self.generation += 1;
+        }
+    }
+
+    /// Remove plate `i` from the setup and the live sim (other plates keep damage).
+    pub fn remove_plate(&mut self, i: usize) {
+        if i < self.setup.plates.len() {
+            self.setup.plates.remove(i);
+            self.sim.set_plate(i, None);
+            self.generation += 1;
+        }
+    }
+
     pub fn add_plate(&mut self, at: V2) {
         let material = self
             .selected
@@ -299,7 +317,9 @@ impl Range {
             angle_deg: 0.0,
             center: at,
         });
-        self.selected = Some(self.setup.plates.len() - 1);
+        let i = self.setup.plates.len() - 1;
+        self.selected = Some(i);
+        self.edit_plate(i);
     }
 }
 
