@@ -51,7 +51,7 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
 impl Sim {
     pub(crate) fn step_bodies(&mut self, dt: f64) {
         for si in 0..self.bodies.len() {
-            if !self.bodies[si].alive || self.bodies[si].stopped || self.bodies[si].exited {
+            if !self.bodies[si].alive || self.bodies[si].asleep || self.bodies[si].exited {
                 continue;
             }
             self.step_body(si, dt);
@@ -107,6 +107,7 @@ impl Sim {
                 .fold(f64::MIN, f64::max);
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
+        let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
@@ -166,8 +167,9 @@ impl Sim {
             if vn <= 0.0 {
                 // Overlapping a cell it is sliding past or moving away from (say, a hole
                 // narrower than the body): ream it out with a shearing drag instead of
-                // passing through it.
-                if sp > 1e-6 {
+                // passing through it. (A loose chunk lifting off a surface it lay against is
+                // free to go.)
+                if sp > 1e-6 && !(chunk && -vn > 0.3 * sp) {
                     let tp_r = self.props[m as usize];
                     let rt = self.grid.cover[k] as f64
                         * self.grid.integ[k].max(0.0) as f64
@@ -566,6 +568,7 @@ impl Sim {
             };
             let mass = tp.rho as f64 * self.grid.cover[k] as f64 * carea * cell * 1e-9;
             let temp = self.grid.temp[k];
+            let owner = self.grid.owner[k];
             let pos = self.grid.center_mm(i, j);
             self.grid.clear_cell(i, j);
             self.grid.recompute_normals(i, j, 2);
@@ -579,6 +582,10 @@ impl Sim {
                 s.pool_temp = ((s.pool_temp as f64 * s.pool_mass + temp as f64 * add)
                     / (s.pool_mass + add)) as f32;
             }
+            // The plate's material, not rubble picked up on the way.
+            if owner > 0 || s.pool_mat == AIR {
+                s.pool_mat = m;
+            }
             s.pool_mass += add;
             s.pool_count += 1;
             // Back-splash: a share of consumed cells throw sparks back out of the crater.
@@ -587,7 +594,7 @@ impl Sim {
                 let spread = (self.rng.normal() as f64 * 0.7).clamp(-1.2, 1.2);
                 let speed = vel.len() * (0.08 + 0.25 * self.rng.f64());
                 let v = (-dir).rotate(spread) * speed;
-                self.spawn_debris(
+                self.shed(
                     pos,
                     v,
                     (mass * (1.0 - push) / 0.35) as f32,
@@ -625,10 +632,16 @@ impl Sim {
             s.contact_time += dt;
             // Brushing loose rubble (owner 0) inside a hole is not a new plate: keep
             // judging the episode against the plate the shell is going through.
-            if !s.in_contact && owner == 0 && s.contact_owner > 0 {
+            // Likewise when it touches that plate again before it has left it (the nose broke
+            // into the open and the body brushed the rim of the hole).
+            if !s.in_contact
+                && s.contact_owner > 0
+                && (owner == 0 || (owner == s.contact_owner && s.episode_open))
+            {
                 s.in_contact = true;
             } else if !s.in_contact {
                 s.in_contact = true;
+                s.episode_open = true;
                 s.contact_owner = owner;
                 // The plate's own face normal where the nose touched (the grid normal of
                 // a single corner cell can point anywhere at coarse resolution).
@@ -688,15 +701,15 @@ impl Sim {
             let s = &mut self.bodies[si];
             let ke = 0.5 * s.mass * s.speed() * s.speed();
             if s.speed() < 1.0 || (s.speed() < 20.0 && ke < creep_j) {
-                s.stopped = true;
-                s.vel = V2::ZERO;
-                s.omega = 0.0;
+                let first = !std::mem::replace(&mut s.embedded, true);
                 let p = s.com_world();
-                if s.kind == crate::shell::BodyKind::Shell {
+                let shell = s.kind == crate::shell::BodyKind::Shell;
+                self.sleep_body(si);
+                if shell && first {
                     self.emit(p, crate::events::EventKind::Embedded { owner });
                 }
                 let s = &self.bodies[si];
-                if s.primary {
+                if s.primary && self.report.outcome.is_none() {
                     let path = s.path_mm;
                     let entry = s.contact_entry;
                     self.report.interactions.push(crate::outcome::Interaction {
@@ -769,7 +782,7 @@ impl Sim {
             } else {
                 (temp, DebrisKind::Ejecta)
             };
-            self.spawn_debris(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind);
+            self.shed(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind);
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -867,6 +880,8 @@ impl Sim {
                         nb_body.cells[q].alive = true;
                     }
                     nb_body.primary = false;
+                    nb_body.plug = false;
+                    nb_body.embedded = false;
                     nb_body.kind = crate::shell::BodyKind::Chunk;
                     nb_body.in_contact = false;
                     nb_body.pool_mass = 0.0;
@@ -887,7 +902,7 @@ impl Sim {
                         self.bodies[si].cells[q].alive = false;
                         let jitter =
                             V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 30.0;
-                        self.spawn_debris(
+                        self.shed(
                             pos,
                             vel + jitter,
                             mass as f32,

@@ -521,7 +521,9 @@ impl Sim {
                         } else {
                             nt -= (nt - AMBIENT_K) * cool * 0.1;
                         }
-                        g.temp[k] = nt;
+                        // (A hotter neighbour of another metal cannot heat it past its own
+                        // melting point.)
+                        g.temp[k] = nt.min(self.props[m as usize].melt_k);
                     }
                 }
             }

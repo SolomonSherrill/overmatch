@@ -263,6 +263,12 @@ impl Frame {
         let r = (w - self.com) * 1e-3;
         self.vel + r.perp() * self.omega
     }
+    /// World point to body-frame (a, b).
+    #[inline]
+    pub fn local(&self, w: V2) -> (f64, f64) {
+        let r = w - self.pos;
+        (r.dot(self.d), r.dot(self.p))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +277,38 @@ pub enum BodyKind {
     Shell,
     /// Detached material: plugs, plate pieces, shell fragments.
     Chunk,
+}
+
+/// A body's cells as an occupancy grid in its own frame, for collisions with other
+/// bodies and debris.
+#[derive(Clone, Debug, Default)]
+pub struct BodyShape {
+    amin: f64,
+    bmin: f64,
+    na: usize,
+    nb: usize,
+    occ: Vec<bool>,
+    /// Cells on the outline (a lattice neighbour is missing).
+    pub rim: Vec<u32>,
+    /// Distance from the centre of mass to the farthest cell centre, mm.
+    radius: f64,
+}
+
+impl BodyShape {
+    /// Is the body-frame point (a, b) inside a live cell?
+    #[inline]
+    pub fn contains(&self, a: f64, b: f64, cell: f64) -> bool {
+        let ia = ((a - self.amin) / cell + 0.5).floor();
+        let ib = ((b - self.bmin) / cell + 0.5).floor();
+        if ia < 0.0 || ib < 0.0 || ia as usize >= self.na || ib as usize >= self.nb {
+            return false;
+        }
+        self.occ[ib as usize * self.na + ia as usize]
+    }
+    /// Cells across the body, perpendicular to its axis.
+    pub fn width_cells(&self) -> usize {
+        self.nb
+    }
 }
 
 /// A rigid body made of cells: a shell, a broken-off piece of one, or a chunk of plate.
@@ -299,11 +337,30 @@ pub struct Body {
     pub initial_pen_mass: f64,
     pub alive: bool,
     pub primary: bool,
-    pub stopped: bool,
+    /// At rest: not integrated and held in place until something hits it hard enough or
+    /// takes away what it rests on. It stays a rigid body (see `rest.rs`).
+    pub asleep: bool,
     pub exited: bool,
+    /// A shear plug punched out whole (it never settles into the grid, whatever its size).
+    pub plug: bool,
+    /// Has come to a stop inside a plate (so waking and stopping again is not reported twice).
+    pub embedded: bool,
+    /// Time spent nearly still while touching something, s.
+    pub rest_time: f64,
+    /// Touched the ground or another body this step.
+    pub touching: bool,
+    /// Some cells are above ambient temperature (the body still has to cool).
+    pub hot: bool,
+    /// Size of one lattice cell, mm.
+    pub cell_mm: f64,
+    /// Outline and occupancy in the body frame, rebuilt with the mass.
+    pub shape: BodyShape,
     // Outcome tracking.
     pub in_contact: bool,
     pub contact_owner: u16,
+    /// The contact with plate `contact_owner` has not been judged yet (it has neither
+    /// gone through nor glanced off).
+    pub episode_open: bool,
     pub contact_entry: V2,
     pub contact_dir: V2,
     pub contact_speed: f64,
@@ -312,6 +369,7 @@ pub struct Body {
     /// Plate material pushed ahead of the nose (kg) and its temperature.
     pub pool_mass: f64,
     pub pool_temp: f32,
+    pub pool_mat: MatId,
     /// Contact heat owed to the crater wall this substep, J (spent by the crater response).
     pub heat_wall_j: f64,
     /// Molten shell material not yet thrown off as droplets, kg.
@@ -370,10 +428,18 @@ impl Body {
             initial_pen_mass: 0.0,
             alive: true,
             primary: true,
-            stopped: false,
+            asleep: false,
             exited: false,
+            plug: false,
+            embedded: false,
+            rest_time: 0.0,
+            touching: false,
+            hot: false,
+            cell_mm,
+            shape: BodyShape::default(),
             in_contact: false,
             contact_owner: 0,
+            episode_open: false,
             contact_entry: V2::ZERO,
             contact_dir: V2::ZERO,
             contact_speed: 0.0,
@@ -381,6 +447,7 @@ impl Body {
             path_mm: 0.0,
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
+            pool_mat: crate::data::AIR,
             heat_wall_j: 0.0,
             molten_kg: 0.0,
             pool_count: 0,
@@ -432,6 +499,7 @@ impl Body {
         // Add the out-of-plane spread of each strip (a disc slice has r^2/4 about a diameter).
         inertia += m * (self.caliber_mm * 0.5e-3).powi(2) * 0.25 * 0.25;
         self.rebuild_surface();
+        self.rebuild_shape(com);
         self.shape_version = self.shape_version.wrapping_add(1);
         self.mass = m;
         self.pen_mass = pm;
@@ -450,6 +518,7 @@ impl Body {
         vel: V2,
         omega: f64,
         caliber_mm: f64,
+        cell_mm: f64,
     ) -> Self {
         let mut m = 0.0;
         let mut c = V2::ZERO;
@@ -496,10 +565,18 @@ impl Body {
             initial_pen_mass: 0.0,
             alive: true,
             primary: false,
-            stopped: false,
+            asleep: false,
             exited: false,
+            plug: false,
+            embedded: false,
+            rest_time: 0.0,
+            touching: false,
+            hot: false,
+            cell_mm,
+            shape: BodyShape::default(),
             in_contact: false,
             contact_owner: 0,
+            episode_open: false,
             contact_entry: V2::ZERO,
             contact_dir: V2::ZERO,
             contact_speed: 0.0,
@@ -507,6 +584,7 @@ impl Body {
             path_mm: 0.0,
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
+            pool_mat: crate::data::AIR,
             heat_wall_j: 0.0,
             molten_kg: 0.0,
             pool_count: 0,
@@ -522,9 +600,59 @@ impl Body {
             plug_progress: 0.0,
             shape_version: 0,
         };
+        b.hot = b
+            .cells
+            .iter()
+            .any(|c| c.temp > crate::grid::AMBIENT_K + 5.0);
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
         b
+    }
+
+    fn rebuild_shape(&mut self, com: V2) {
+        let cell = self.cell_mm;
+        let s = &mut self.shape;
+        s.occ.clear();
+        s.rim.clear();
+        s.radius = 0.0;
+        let (mut amin, mut amax, mut bmin, mut bmax) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for c in self.cells.iter().filter(|c| c.alive) {
+            amin = amin.min(c.a);
+            amax = amax.max(c.a);
+            bmin = bmin.min(c.b);
+            bmax = bmax.max(c.b);
+            s.radius = s.radius.max((V2::new(c.a, c.b) - com).len2());
+        }
+        s.radius = s.radius.sqrt();
+        s.amin = amin;
+        s.bmin = bmin;
+        s.na = ((amax - amin) / cell).round() as usize + 1;
+        s.nb = ((bmax - bmin) / cell).round() as usize + 1;
+        s.occ.resize(s.na * s.nb, false);
+        let slot = |c: &ShellCell| {
+            let ia = (((c.a - amin) / cell).round() as usize).min(s.na - 1);
+            let ib = (((c.b - bmin) / cell).round() as usize).min(s.nb - 1);
+            (ia, ib)
+        };
+        for c in self.cells.iter().filter(|c| c.alive) {
+            let (ia, ib) = slot(c);
+            s.occ[ib * s.na + ia] = true;
+        }
+        // Of the near-surface cells, the outermost ones.
+        for &ci in &self.surface {
+            let (ia, ib) = slot(&self.cells[ci as usize]);
+            let edge = ia == 0
+                || ib == 0
+                || ia + 1 == s.na
+                || ib + 1 == s.nb
+                || !s.occ[ib * s.na + ia - 1]
+                || !s.occ[ib * s.na + ia + 1]
+                || !s.occ[(ib - 1) * s.na + ia]
+                || !s.occ[(ib + 1) * s.na + ia];
+            if edge {
+                s.rim.push(ci);
+            }
+        }
     }
 
     fn rebuild_surface(&mut self) {
@@ -569,17 +697,6 @@ impl Body {
                 self.surface.push(ci as u32);
             }
         }
-    }
-
-    /// Resting on the ground (lowest cell within two cells of y = 0).
-    pub fn ground_rest(&self) -> bool {
-        let lowest = self
-            .cells
-            .iter()
-            .filter(|c| c.alive)
-            .map(|c| self.cell_world(c).y)
-            .fold(f64::MAX, f64::min);
-        lowest < 20.0
     }
 
     pub fn alive_cells(&self) -> usize {
@@ -632,14 +749,38 @@ impl Body {
             .fold(f64::MIN, f64::max);
         self.pos + self.body_to_world_vec(V2::new(max_a, self.com.y))
     }
-    /// Bounding radius around the centre of mass, mm.
+    /// Bounding radius around the centre of mass, mm (cached by `recompute_mass`).
+    #[inline]
     pub fn radius(&self) -> f64 {
-        self.cells
+        self.shape.radius
+    }
+    /// Slice area of the body's material, mm^2.
+    pub fn area_mm2(&self) -> f64 {
+        let n: f64 = self
+            .cells
             .iter()
             .filter(|c| c.alive)
-            .map(|c| (V2::new(c.a, c.b) - self.com).len2())
-            .fold(0.0, f64::max)
-            .sqrt()
+            .map(|c| c.slice_area() as f64)
+            .sum();
+        n * self.cell_mm * self.cell_mm
+    }
+    /// Is the world point inside the body (given its current frame)?
+    #[inline]
+    pub fn covers(&self, fr: &Frame, w: V2) -> bool {
+        let (a, b) = fr.local(w);
+        self.shape.contains(a, b, self.cell_mm)
+    }
+    /// Change in velocity of the contact point, along unit vector `n`, per unit of
+    /// impulse along `n` applied at `w` (1/kg).
+    pub fn inv_mass_at(&self, w: V2, n: V2) -> f64 {
+        let rn = ((w - self.com_world()) * 1e-3).cross(n);
+        1.0 / self.mass + rn * rn / self.inertia
+    }
+    /// Apply impulse `j` (N s) at world point `w`.
+    pub fn apply_impulse(&mut self, w: V2, j: V2) {
+        let r = (w - self.com_world()) * 1e-3;
+        self.vel = self.vel + j * (1.0 / self.mass);
+        self.omega += r.cross(j) / self.inertia;
     }
     pub fn speed(&self) -> f64 {
         self.vel.len()

@@ -95,7 +95,7 @@ fn main() {
                     }
                     println!("   {row}");
                 }
-                println!("   in_contact={} stopped={}", s.in_contact, s.stopped);
+                println!("   in_contact={} asleep={}", s.in_contact, s.asleep);
                 let mut ps = String::new();
                 let mut is = String::new();
                 for dx in 0..16 {

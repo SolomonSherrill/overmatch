@@ -22,7 +22,7 @@ fn main() {
             let (r, sim) = run_with(&data, &SimParams::default(), &spec);
             let s = sim.bodies.iter().find(|b| b.primary).unwrap();
             println!(
-                "{angle} k={k}: {:?} at {:?}us v=({:.0},{:.0}) com=({:.0},{:.0}) alive={} stopped={} interactions={:?}",
+                "{angle} k={k}: {:?} at {:?}us v=({:.0},{:.0}) com=({:.0},{:.0}) alive={} asleep={} interactions={:?}",
                 r.outcome,
                 r.decided_at_s.map(|t| (t * 1e6) as i64),
                 s.vel.x,
@@ -30,7 +30,7 @@ fn main() {
                 s.com_world().x,
                 s.com_world().y,
                 s.alive,
-                s.stopped,
+                s.asleep,
                 r.interactions
                     .iter()
                     .map(|i| (i.owner, i.kind))

@@ -235,7 +235,8 @@ impl Sim {
             vel + vsum * (1.0 / ks.len() as f64)
         };
         let spin = (self.rng.f64() - 0.5) * 200.0;
-        let body = Body::chunk(&cells, v, spin, 2.0 * cell);
+        let mut body = Body::chunk(&cells, v, spin, 2.0 * cell, cell);
+        body.plug = plug_axis.is_some();
         for &k in ks {
             self.grid.clear_cell(k % w, k / w);
             self.removed_since_islands += 1;
@@ -250,9 +251,11 @@ impl Sim {
     /// Per-step housekeeping for bodies: ground contact, settling, removal.
     #[inline(never)]
     pub(crate) fn maintain_bodies(&mut self, dt: f64) {
-        let decided = self.report.outcome.is_some();
         for si in 0..self.bodies.len() {
-            if !self.bodies[si].alive || self.bodies[si].exited {
+            let b = &self.bodies[si];
+            // Asleep already: nothing to do (but one that stopped this very step may be
+            // small enough to settle).
+            if !b.alive || b.exited || (b.asleep && b.keeps_body()) {
                 continue;
             }
             self.ground_contact(si, dt);
@@ -260,19 +263,8 @@ impl Sim {
             if !self.bodies[si].alive {
                 continue;
             }
-            let b = &self.bodies[si];
-            let can_settle = b.kind == BodyKind::Chunk || !b.primary || decided;
-            if !can_settle {
-                continue;
-            }
-            let sp = b.speed();
-            let settle = b.stopped
-                || (b.in_contact && sp < 5.0)
-                || (b.contact_time > 3e-3 && sp < 30.0)
-                || (b.ground_rest() && sp < 3.0);
-            if settle {
-                self.settle_body(si);
-            }
+            self.rest_body(si, dt);
+            self.bodies[si].touching = false;
         }
         // Drop dead bodies, but keep the primary for the report.
         if self.bodies.len() > 8
@@ -282,42 +274,38 @@ impl Sim {
         }
     }
 
-    fn ground_contact(&mut self, si: usize, _dt: f64) {
+    fn ground_contact(&mut self, si: usize, dt: f64) {
+        let floor = self.cell_mm * 1.5;
         let b = &self.bodies[si];
+        let fr = b.frame();
+        if fr.com.y - b.radius() >= floor {
+            return;
+        }
         let mut lowest = f64::MAX;
         let mut lp = V2::ZERO;
-        for c in b.cells.iter().filter(|c| c.alive) {
-            let p = b.cell_world(c);
+        for &ci in &b.shape.rim {
+            let p = fr.world(&b.cells[ci as usize]);
             if p.y < lowest {
                 lowest = p.y;
                 lp = p;
             }
         }
-        let floor = self.cell_mm * 1.5;
         if lowest >= floor {
             return;
         }
-        let vp = b.point_vel(lp);
         let n = V2::new(0.0, 1.0);
+        let vp = b.point_vel(lp);
         let vn = vp.dot(n);
-        let r = (lp - b.com_world()) * 1e-3;
-        // Impact force for fracture: the impulse acts over the elastic wave transit
-        // time across the body (gives the classic rho * c * dv / 2 impact stress).
-        let (size_m, c_wave) = {
-            let b = &self.bodies[si];
-            let m = b.cells.iter().find(|c| c.alive).map(|c| c.mat).unwrap_or(0);
-            (
-                2.0 * b.radius().max(self.cell_mm) * 1e-3,
-                self.prop(m).c.max(100.0) as f64,
-            )
-        };
+        let inv = b.inv_mass_at(lp, n);
+        let transit = self.transit_time(si);
         let b = &mut self.bodies[si];
+        b.touching = true;
         b.pos.y += floor - lowest;
         if vn < 0.0 {
-            let e = 0.2;
-            let rn = r.cross(n);
-            let j = -(1.0 + e) * vn / (1.0 / b.mass + rn * rn / b.inertia);
-            let f = j / (2.0 * size_m / c_wave);
+            // A knock bounces a little and loses spin; lying or rocking does not bounce.
+            let knock = vn < -1.0;
+            let j = -(if knock { 1.2 } else { 1.0 }) * vn / inv;
+            let f = j / transit;
             if f > b.load_force.len() {
                 b.load_force = n * f;
                 b.load_at = lp;
@@ -328,9 +316,8 @@ impl Sim {
             if tl > 1e-6 {
                 imp = imp - t * ((0.5 * j).min(tl * b.mass) / tl);
             }
-            b.vel = b.vel + imp * (1.0 / b.mass);
-            b.omega += r.cross(imp) / b.inertia;
-            b.omega *= 0.9;
+            b.apply_impulse(lp, imp);
+            b.omega *= if knock { 0.9 } else { (-dt / 0.1).exp() };
         }
     }
 
@@ -549,7 +536,7 @@ impl Sim {
             self.grid.owner[k] = owner;
             self.grid.cover[k] = cv as f32;
             self.grid.integ[k] = integ.max(0.05);
-            self.grid.temp[k] = r.temp;
+            self.grid.temp[k] = r.temp.min(self.props[m as usize].melt_k);
             if r.temp > crate::grid::AMBIENT_K + 3.0 {
                 self.grid.heat_flag(i, j);
             }

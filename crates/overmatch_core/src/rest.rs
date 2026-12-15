@@ -1,0 +1,516 @@
+//! How bodies come to rest.
+//!
+//! Small pieces settle into the grid as cells (`settle_body`). Shells, plugs and large
+//! chunks never do: when they stop they sleep as rigid bodies, keep their rotated look
+//! and their own heat (no exchange with the grid), and wake when something hits them or
+//! when what they rest on is gone.
+
+use crate::data::AIR;
+use crate::geom::V2;
+use crate::grid::AMBIENT_K;
+use crate::shell::{Body, BodyKind};
+use crate::sim::Sim;
+
+/// Loose pieces with at least this slice area stay rigid bodies; smaller ones settle
+/// into the grid. About a 14 mm square: 50 cells at 2 mm, 12 at 4 mm, 3 at 8 mm.
+pub const LARGE_CHUNK_MM2: f64 = 200.0;
+
+/// A body counts as still below this speed of its fastest point, m/s.
+const STILL_M_S: f64 = 0.3;
+/// How long it has to be still before it sleeps, s.
+const STILL_S: f64 = 5e-3;
+/// ...and when it is balanced on a point (it would otherwise tip over), s.
+const BALANCED_S: f64 = 0.5;
+
+impl Body {
+    /// Stays a rigid body for good (as opposed to small debris that settles).
+    pub fn keeps_body(&self) -> bool {
+        self.kind == BodyKind::Shell || self.plug || self.area_mm2() >= LARGE_CHUNK_MM2
+    }
+}
+
+impl Sim {
+    /// Put a body to sleep where it is.
+    pub(crate) fn sleep_body(&mut self, si: usize) {
+        let b = &mut self.bodies[si];
+        b.asleep = true;
+        b.vel = V2::ZERO;
+        b.omega = 0.0;
+        b.rest_time = 0.0;
+        b.load_force = V2::ZERO;
+    }
+
+    pub(crate) fn wake_body(&mut self, si: usize) {
+        let b = &mut self.bodies[si];
+        if b.asleep {
+            b.asleep = false;
+            b.rest_time = 0.0;
+            b.contact_time = 0.0;
+            b.touch_time = 0.0;
+        }
+    }
+
+    /// Decide whether body `si` has come to rest, and if so settle it or let it sleep.
+    pub(crate) fn rest_body(&mut self, si: usize, dt: f64) {
+        let b = &self.bodies[si];
+        // A shot that is still being judged only stops by the contact rule (`step_body`)
+        // or by coming to lie on the ground.
+        let judged = !b.primary || self.report.outcome.is_some();
+        let edge = b.speed() + b.omega.abs() * b.radius() * 1e-3;
+        let in_plate = judged
+            && b.in_contact
+            && ((edge < 5.0 && b.contact_time > 2e-4) || (b.contact_time > 3e-3 && edge < 30.0));
+        let still = b.touching && edge < STILL_M_S;
+        let b = &mut self.bodies[si];
+        b.rest_time = if still { b.rest_time + dt } else { 0.0 };
+        let rest_time = b.rest_time;
+        let lying = rest_time >= STILL_S && (rest_time >= BALANCED_S || self.is_stable(si));
+        if !(self.bodies[si].asleep || in_plate || lying) {
+            return;
+        }
+        // Small pieces become cells, but only against something fixed: one lying on a
+        // sleeping body must be able to move with it.
+        if !self.bodies[si].keeps_body() && self.touches_fixed(si) {
+            self.settle_body(si);
+        } else {
+            self.sleep_body(si);
+        }
+    }
+
+    /// Standing on the ground with its centre of mass over its footprint (or held by
+    /// another body, which needs no such check).
+    fn is_stable(&self, si: usize) -> bool {
+        let b = &self.bodies[si];
+        let fr = b.frame();
+        let top = self.cell_mm * 2.5;
+        let (mut x0, mut x1) = (f64::MAX, f64::MIN);
+        for &ci in &b.shape.rim {
+            let p = fr.world(&b.cells[ci as usize]);
+            if p.y < top {
+                x0 = x0.min(p.x);
+                x1 = x1.max(p.x);
+            }
+        }
+        let half = 0.5 * self.cell_mm;
+        x0 > x1 || (x0 - half <= fr.com.x && fr.com.x <= x1 + half)
+    }
+
+    /// Touching the ground or a solid grid cell (in or next to its outline cells).
+    pub(crate) fn touches_fixed(&self, si: usize) -> bool {
+        let cell = self.cell_mm;
+        let b = &self.bodies[si];
+        let fr = b.frame();
+        b.shape.rim.iter().any(|&ci| {
+            let p = fr.world(&b.cells[ci as usize]);
+            p.y < 2.0 * cell
+                || [
+                    (0.0, 0.0),
+                    (cell, 0.0),
+                    (-cell, 0.0),
+                    (0.0, cell),
+                    (0.0, -cell),
+                ]
+                .iter()
+                .any(|&(dx, dy)| {
+                    self.grid
+                        .cell_at(p.x + dx, p.y + dy)
+                        .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] != AIR)
+                })
+        })
+    }
+
+    /// Do the outlines of two bodies touch (within a cell)?
+    fn bodies_touch(&self, i: usize, j: usize) -> bool {
+        let cell = self.cell_mm;
+        let (a, b) = (&self.bodies[i], &self.bodies[j]);
+        let r = a.radius() + b.radius() + 2.0 * cell;
+        if (a.com_world() - b.com_world()).len2() > r * r {
+            return false;
+        }
+        let (fa, fb) = (a.frame(), b.frame());
+        a.shape.rim.iter().any(|&ci| {
+            let p = fa.world(&a.cells[ci as usize]);
+            [
+                (0.0, 0.0),
+                (cell, 0.0),
+                (-cell, 0.0),
+                (0.0, cell),
+                (0.0, -cell),
+            ]
+            .iter()
+            .any(|&(dx, dy)| b.covers(&fb, p + V2::new(dx, dy)))
+        })
+    }
+
+    /// Wake sleeping bodies that nothing holds up any more: neither the ground nor a
+    /// grid cell, directly or through other sleeping bodies.
+    #[inline(never)]
+    pub(crate) fn wake_unsupported(&mut self) {
+        let mut loose: Vec<usize> = (0..self.bodies.len())
+            .filter(|&si| {
+                let b = &self.bodies[si];
+                b.alive && !b.exited && b.asleep
+            })
+            .collect();
+        if loose.is_empty() {
+            return;
+        }
+        let mut held: Vec<usize> = Vec::new();
+        loose.retain(|&si| {
+            let fixed = self.touches_fixed(si);
+            if fixed {
+                held.push(si);
+            }
+            !fixed
+        });
+        let mut next = 0;
+        while next < held.len() && !loose.is_empty() {
+            let h = held[next];
+            next += 1;
+            loose.retain(|&si| {
+                let on = self.bodies_touch(si, h);
+                if on {
+                    held.push(si);
+                }
+                !on
+            });
+        }
+        for si in loose {
+            self.wake_body(si);
+        }
+    }
+
+    /// Bodies lose their heat slowly to the air.
+    pub(crate) fn cool_bodies(&mut self, dt: f64) {
+        let f = (-dt / self.params.body_cool_time_s as f64).exp() as f32;
+        for b in self.bodies.iter_mut().filter(|b| b.alive && b.hot) {
+            let mut top = 0.0f32;
+            for c in b.cells.iter_mut().filter(|c| c.alive) {
+                c.temp = AMBIENT_K + (c.temp - AMBIENT_K) * f;
+                top = top.max(c.temp);
+            }
+            b.hot = top > AMBIENT_K + 5.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::debris::DebrisKind;
+    use crate::events::EventKind;
+    use crate::geom::V2;
+    use crate::params::{Resolution, SimParams};
+    use crate::range::{PlateSpec, RangeSetup};
+    use crate::sim::FireCommand;
+    use crate::{AIR, BodyKind, GameData, Sim};
+
+    const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+
+    fn plate(thick: f64, height: f64, center: V2) -> PlateSpec {
+        PlateSpec {
+            material: "rha".into(),
+            thickness_mm: thick,
+            height_mm: height,
+            angle_deg: 0.0,
+            center,
+        }
+    }
+
+    fn world(cell: f32, plates: Vec<PlateSpec>) -> Sim {
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: cell },
+            plates,
+        };
+        Sim::new(&GameData::embedded(), SimParams::default(), &setup, 3)
+    }
+
+    /// Cut plate `owner` loose as one chunk.
+    fn cut(sim: &mut Sim, owner: u16, vel: V2) -> usize {
+        let ks: Vec<usize> = (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.mat[k] != AIR && sim.grid.owner[k] == owner)
+            .collect();
+        sim.cells_to_chunk(&ks, None, vel);
+        sim.bodies.len() - 1
+    }
+
+    fn grid_kg(sim: &Sim) -> f64 {
+        let cell = sim.cell_mm * 1e-3;
+        (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.mat[k] != AIR)
+            .map(|k| {
+                sim.prop(sim.grid.mat[k]).rho as f64
+                    * sim.grid.cover[k] as f64
+                    * cell
+                    * cell
+                    * Sim::DEBRIS_DEPTH_MM as f64
+                    * 1e-3
+            })
+            .sum()
+    }
+
+    fn run_until(sim: &mut Sim, max_s: f64, mut done: impl FnMut(&Sim) -> bool) -> bool {
+        let end = sim.time + max_s;
+        while sim.time < end {
+            sim.step();
+            if done(sim) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A block lying asleep on the ground.
+    fn sleeping_block(cell: f32) -> Sim {
+        let mut sim = world(cell, vec![plate(48.0, 48.0, V2::new(800.0, 60.0))]);
+        let si = cut(&mut sim, 1, V2::ZERO);
+        sim.bodies[si].omega = 0.0;
+        assert!(
+            run_until(&mut sim, 2.0, |s| s.bodies[si].asleep),
+            "{cell} mm: the block never came to rest"
+        );
+        sim
+    }
+
+    #[test]
+    fn large_chunk_sleeps_as_a_body_and_keeps_its_mass() {
+        for cell in CELLS {
+            let mut sim = world(cell, vec![plate(48.0, 48.0, V2::new(800.0, 90.0))]);
+            let si = cut(&mut sim, 1, V2::new(1.0, 0.0));
+            let (kg, grid) = (sim.bodies[si].mass, grid_kg(&sim));
+            assert!(run_until(&mut sim, 2.0, |s| s.bodies[si].asleep));
+            let b = &sim.bodies[si];
+            assert!(b.alive && b.vel == V2::ZERO && b.omega == 0.0);
+            assert_eq!(b.mass, kg, "{cell} mm: mass changed by falling asleep");
+            assert_eq!(grid_kg(&sim), grid, "{cell} mm: it leaked into the grid");
+            // ...and stays put while asleep.
+            let at = (b.pos, b.angle);
+            for _ in 0..200 {
+                sim.step();
+            }
+            assert_eq!((sim.bodies[si].pos, sim.bodies[si].angle), at);
+            sim.wake_body(si);
+            assert!(run_until(&mut sim, 2.0, |s| s.bodies[si].asleep));
+            assert_eq!(sim.bodies[si].mass, kg, "{cell} mm: mass changed by waking");
+            assert_eq!(grid_kg(&sim), grid);
+        }
+    }
+
+    #[test]
+    fn small_chunk_settles_into_the_grid_with_its_mass() {
+        for cell in CELLS {
+            // Two cells wide at the coarsest preset: 128 mm^2, below the threshold.
+            let mut sim = world(cell, vec![plate(16.0, 8.0, V2::new(800.0, 60.0))]);
+            let kg = grid_kg(&sim);
+            let si = cut(&mut sim, 1, V2::ZERO);
+            assert!(!sim.bodies[si].keeps_body());
+            assert!(run_until(&mut sim, 2.0, |s| !s.bodies[si].alive));
+            let after = grid_kg(&sim);
+            assert!(
+                (after / kg - 1.0).abs() < 0.02,
+                "{cell} mm: {kg:.4} kg settled as {after:.4} kg"
+            );
+        }
+    }
+
+    #[test]
+    fn stopped_plug_stays_a_body_whatever_its_size() {
+        for cell in CELLS {
+            let mut sim = world(cell, vec![plate(8.0, 16.0, V2::new(800.0, 60.0))]);
+            let ks: Vec<usize> = (0..sim.grid.mat.len())
+                .filter(|&k| sim.grid.mat[k] != AIR)
+                .collect();
+            let axis = (V2::new(796.0, 60.0), V2::new(1.0, 0.0), 8.0);
+            sim.cells_to_chunk(&ks, Some(axis), V2::new(2.0, 0.0));
+            let si = sim.bodies.len() - 1;
+            let cells = sim.bodies[si].alive_cells();
+            assert!(sim.bodies[si].area_mm2() < super::LARGE_CHUNK_MM2);
+            assert!(run_until(&mut sim, 2.0, |s| s.bodies[si].asleep));
+            assert!(sim.bodies[si].alive, "{cell} mm: the plug settled");
+            assert_eq!(sim.bodies[si].alive_cells(), cells);
+            assert_eq!(sim.grid.solid_count(), 0);
+        }
+    }
+
+    #[test]
+    fn debris_wakes_and_moves_a_sleeping_chunk() {
+        for cell in CELLS {
+            let mut sim = sleeping_block(cell);
+            let steel = sim.data.material_id("rha").unwrap();
+            let x0 = sim.bodies[0].com_world().x;
+            let y = sim.bodies[0].com_world().y;
+            let kg = sim.bodies[0].mass;
+            // A crumb at walking pace does not disturb it.
+            let left = V2::new(x0 - 80.0, y);
+            sim.spawn_debris(
+                left,
+                V2::new(20.0, 0.0),
+                2e-4,
+                steel,
+                300.0,
+                DebrisKind::Spall,
+            );
+            run_until(&mut sim, 0.02, |s| {
+                assert!(s.bodies[0].asleep, "{cell} mm: woken by a crumb");
+                false
+            });
+            // A 12 g fragment at 100 m/s carries 1.2 N s.
+            sim.spawn_debris(
+                left,
+                V2::new(100.0, 0.0),
+                0.012,
+                steel,
+                300.0,
+                DebrisKind::Spall,
+            );
+            sim.debris.last_mut().unwrap().leave_dist = 1e9;
+            assert!(
+                run_until(&mut sim, 1e-3, |s| !s.bodies[0].asleep),
+                "{cell} mm: not woken"
+            );
+            let v = sim.bodies[0].vel.x;
+            assert!(
+                v > 0.5 * 1.2 / kg && v < 1.5 * 1.2 / kg,
+                "{cell} mm: {v:.1} m/s after the hit"
+            );
+            assert!(run_until(&mut sim, 5.0, |s| s.bodies[0].asleep));
+            let moved = sim.bodies[0].com_world().x - x0;
+            assert!(moved > 5.0, "{cell} mm: moved only {moved:.1} mm");
+            assert_eq!(sim.bodies[0].mass, kg);
+        }
+    }
+
+    #[test]
+    fn gentle_body_contact_does_no_damage_and_stacks() {
+        for cell in CELLS {
+            let mut sim = world(
+                cell,
+                vec![
+                    plate(64.0, 48.0, V2::new(800.0, 60.0)),
+                    plate(48.0, 48.0, V2::new(800.0, 160.0)),
+                ],
+            );
+            let low = cut(&mut sim, 1, V2::ZERO);
+            sim.bodies[low].omega = 0.0;
+            assert!(run_until(&mut sim, 2.0, |s| s.bodies[low].asleep));
+            let top = cut(&mut sim, 2, V2::new(0.0, -1.0));
+            sim.bodies[top].omega = 0.0;
+            let (n0, n1) = (sim.bodies[low].alive_cells(), sim.bodies[top].alive_cells());
+            assert!(
+                run_until(&mut sim, 2.0, |s| s.bodies[low].asleep
+                    && s.bodies[top].asleep),
+                "{cell} mm: never came to rest"
+            );
+            assert_eq!(sim.bodies[low].alive_cells(), n0);
+            assert_eq!(sim.bodies[top].alive_cells(), n1);
+            let gap = sim.bodies[top].com_world().y - sim.bodies[low].com_world().y;
+            assert!(
+                (gap - 48.0).abs() < 1.5 * cell as f64 + 1.0,
+                "{cell} mm: centres {gap:.1} mm apart, 48 expected"
+            );
+        }
+    }
+
+    /// The second shot of a persistent range hits what the first left behind: it may not
+    /// pass through a sleeping chunk, and the books still balance.
+    #[test]
+    fn shell_hits_a_sleeping_chunk_hard() {
+        for cell in CELLS {
+            let mut sim = sleeping_block(cell);
+            let fire = FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(500.0, sim.bodies[0].com_world().y + 24.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            };
+            sim.fire(&fire);
+            let cracked = |s: &Sim| {
+                s.events
+                    .iter()
+                    .any(|e| matches!(e.kind, EventKind::ChunkFracture { .. }))
+            };
+            run_until(&mut sim, 2e-3, |s| {
+                let lost = s.report.ke_fired_j - s.kinetic_energy_j();
+                assert!(
+                    s.report.heat_j - lost <= 0.01 * s.report.ke_fired_j,
+                    "{cell} mm: energy from nowhere"
+                );
+                false
+            });
+            assert!(cracked(&sim), "{cell} mm: a 760 m/s hit should crack it");
+            let shell = sim.bodies.iter().find(|b| b.primary).unwrap();
+            assert!(
+                shell.vel.x < 755.0,
+                "{cell} mm: the shell went through it untouched ({:.0} m/s)",
+                shell.vel.x
+            );
+        }
+    }
+
+    #[test]
+    fn stopped_shell_stays_a_body_and_wakes_when_its_plate_goes() {
+        for cell in CELLS {
+            let mut sim = world(cell, vec![plate(150.0, 500.0, V2::new(800.0, 450.0))]);
+            sim.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(400.0, 450.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            });
+            assert!(run_until(&mut sim, 5e-3, |s| s.bodies[0].asleep));
+            let kg = sim.bodies[0].mass;
+            run_until(&mut sim, 5e-3, |_| false);
+            let b = &sim.bodies[0];
+            assert!(b.alive && b.asleep && b.kind == BodyKind::Shell);
+            assert_eq!(b.mass, kg);
+            assert!(b.hot, "{cell} mm: it should still be hot");
+            let hottest = |s: &Sim| {
+                s.bodies[0]
+                    .cells
+                    .iter()
+                    .filter(|c| c.alive)
+                    .map(|c| c.temp)
+                    .fold(0.0, f32::max)
+            };
+            let t0 = hottest(&sim);
+            run_until(&mut sim, 0.4, |_| false);
+            let t1 = hottest(&sim);
+            assert!(
+                t1 < t0 && t1 > 0.8 * t0,
+                "{cell} mm: {t0:.0} K to {t1:.0} K"
+            );
+            // Take the plate away: it falls to the ground and sleeps there.
+            sim.set_plate(0, None);
+            assert!(
+                run_until(&mut sim, 0.5, |s| !s.bodies[0].asleep),
+                "{cell} mm: hanging in the air"
+            );
+            assert!(run_until(&mut sim, 5.0, |s| s.bodies[0].asleep));
+            assert!(sim.bodies[0].com_world().y < 150.0);
+        }
+    }
+
+    #[test]
+    fn heavy_debris_settles_over_several_cells_with_its_mass() {
+        for cell in CELLS {
+            let mut sim = world(cell, vec![plate(40.0, 200.0, V2::new(800.0, 100.0))]);
+            let steel = sim.data.material_id("rha").unwrap();
+            let before = grid_kg(&sim);
+            let at = V2::new(780.0 - 0.5 * cell as f64, 120.0);
+            sim.spawn_debris(at, V2::new(1.0, 0.0), 0.03, steel, 300.0, DebrisKind::Spall);
+            run_until(&mut sim, 5e-3, |_| false);
+            let left: f64 = sim
+                .debris
+                .iter()
+                .filter(|d| d.alive)
+                .map(|d| d.mass as f64)
+                .sum();
+            let got = grid_kg(&sim) - before + left;
+            assert!(
+                (got / 0.03 - 1.0).abs() < 0.02,
+                "{cell} mm: 30 g became {:.1} g",
+                got * 1e3
+            );
+            assert!(left < 0.01, "{cell} mm: it did not settle");
+        }
+    }
+}

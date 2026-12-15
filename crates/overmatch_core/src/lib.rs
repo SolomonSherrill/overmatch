@@ -13,6 +13,7 @@
 
 pub mod calibration;
 mod chunks;
+mod collide;
 pub mod cost;
 mod crater;
 pub mod data;
@@ -26,6 +27,7 @@ pub mod outcome;
 pub mod params;
 pub mod range;
 pub mod raster;
+pub mod rest;
 pub mod rng;
 pub mod scenario;
 pub mod shell;

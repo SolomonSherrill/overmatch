@@ -13,7 +13,7 @@
 //! are, so the step sequence is independent of the frame rate.
 
 use crate::data::{AIR, GameData, MatId};
-use crate::debris::{Debris, DebrisKind};
+use crate::debris::{Debris, DebrisKind, Shed};
 use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
@@ -83,36 +83,6 @@ const THERMAL_MIN_DT: f64 = 50e-6;
 /// Integrity left in crushed brittle material (comminuted but confined).
 pub const RUBBLE_INTEG: f32 = 0.15;
 
-/// A body's cells as a little occupancy grid in its own frame, for debris collision.
-struct BodyOcc {
-    frame: crate::shell::Frame,
-    /// Bounding circle (world, mm).
-    cx: f32,
-    cy: f32,
-    r2: f32,
-    amin: f64,
-    bmin: f64,
-    na: usize,
-    nb: usize,
-    occ: Vec<bool>,
-}
-
-impl BodyOcc {
-    fn contains(&self, x: f32, y: f32, cell: f64) -> bool {
-        let (dx, dy) = (x - self.cx, y - self.cy);
-        if dx * dx + dy * dy > self.r2 {
-            return false;
-        }
-        let rel = V2::new(x as f64, y as f64) - self.frame.pos;
-        let ia = ((rel.dot(self.frame.d) - self.amin) / cell + 0.5).floor();
-        let ib = ((rel.dot(self.frame.p) - self.bmin) / cell + 0.5).floor();
-        if ia < 0.0 || ib < 0.0 || ia as usize >= self.na || ib as usize >= self.nb {
-            return false;
-        }
-        self.occ[ib as usize * self.na + ia as usize]
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Sim {
     /// Cells broken by debris during the current debris step (scratch).
@@ -155,6 +125,8 @@ pub struct Sim {
     /// Append-only deterministic event stream.
     pub events: Vec<SimEvent>,
     pub(crate) spall_this_step: (u32, V2),
+    /// Material broken off but not yet thrown as a particle (see `shed`).
+    pub(crate) shed: Vec<Shed>,
 }
 
 impl Sim {
@@ -217,6 +189,7 @@ impl Sim {
             stress_source: None,
             events: Vec::new(),
             spall_this_step: (0, V2::ZERO),
+            shed: Vec::new(),
         };
         sim.set_plates(&setup.plates);
         sim
@@ -304,6 +277,9 @@ impl Sim {
         for v in self.grid.chunk_version.iter_mut() {
             *v = v.wrapping_add(1);
         }
+        // Rubble that clung to the plate comes loose with it.
+        self.removed_since_islands += cleared.len();
+        self.wake_unsupported();
         self.update_dt_fine();
     }
 
@@ -334,6 +310,10 @@ impl Sim {
         };
         let angle = cmd.vel.angle() + cmd.yaw_deg.to_radians();
         let body = Body::new(&def, &self.data, self.cell_mm, cmd.pos_mm, cmd.vel, angle);
+        // Earlier shots still lying about are no longer the one being judged.
+        for b in &mut self.bodies {
+            b.primary = false;
+        }
         self.bodies.push(body);
         let ke_fired_j = {
             let b = self.bodies.last().unwrap();
@@ -374,7 +354,13 @@ impl Sim {
     pub fn any_shell_moving(&self) -> bool {
         self.bodies
             .iter()
-            .any(|s| s.alive && !s.stopped && !s.exited)
+            .any(|s| s.alive && !s.asleep && !s.exited)
+    }
+
+    /// Anything still cooling: grid cells or bodies.
+    fn any_heat(&self) -> bool {
+        self.grid.chunk_hot.iter().any(|&h| h)
+            || self.bodies.iter().any(|b| b.alive && !b.exited && b.hot)
     }
 
     pub fn phase(&self) -> SimPhase {
@@ -382,13 +368,14 @@ impl Sim {
             || self
                 .bodies
                 .iter()
-                .any(|s| s.alive && s.in_contact && !s.stopped)
+                .any(|s| s.alive && s.in_contact && !s.asleep && !s.exited)
         {
             SimPhase::Impact
         } else if self.any_shell_moving() {
             SimPhase::Flight
         } else if self.debris.iter().any(|d| d.alive && !d.resting)
-            || self.grid.chunk_hot.iter().any(|&h| h)
+            || self.any_heat()
+            || self.removed_since_islands > 0
         {
             SimPhase::Settling
         } else {
@@ -405,12 +392,7 @@ impl Sim {
         }
         let d = v * (1.0 / sp);
         let cell = self.cell_mm;
-        let half_len = s
-            .cells
-            .iter()
-            .filter(|c| c.alive)
-            .map(|c| (V2::new(c.a, c.b) - s.com).len())
-            .fold(0.0, f64::max);
+        let half_len = s.radius();
         let com = s.com_world();
         let max = 400.0;
         let mut best = max;
@@ -440,8 +422,11 @@ impl Sim {
     #[inline(never)]
     pub fn choose_dt(&self) -> f64 {
         let fine = self.dt_fine;
+        if self.any_mech_active() {
+            return fine;
+        }
         let mut dt: f64 = 10e-3;
-        if self.grid.chunk_hot.iter().any(|&h| h) {
+        if self.any_heat() {
             dt = dt.min(5e-3);
         }
         let mut vmax: f32 = 0.0;
@@ -455,18 +440,13 @@ impl Sim {
             dt = dt.min(((4.0 * cell * 1e-3 / vmax) as f64).clamp(2e-6, 2e-3));
         }
         for s in &self.bodies {
-            if !s.alive || s.stopped || s.exited {
+            if !s.alive || s.asleep || s.exited {
                 continue;
             }
             if s.in_contact {
                 return fine;
             }
-            let half_len = s
-                .cells
-                .iter()
-                .filter(|c| c.alive)
-                .map(|c| (V2::new(c.a, c.b) - s.com).len())
-                .fold(0.0, f64::max);
+            let half_len = s.radius();
             let vcell = s.speed() + s.omega.abs() * half_len * 1e-3;
             let free = self.free_distance(s);
             let dts = (0.5 * free * 1e-3 / vcell.max(1.0)).clamp(fine, 50e-6);
@@ -474,25 +454,20 @@ impl Sim {
             let near = 0.4 * self.cell_mm * 1e-3 / vcell.max(1.0);
             dt = dt.min(if free <= 0.0 { near.max(fine) } else { dts });
         }
-        if self.any_mech_active() {
-            dt = dt.min(fine);
-        }
-        dt.max(fine * 0.25)
+        dt.min(self.body_pair_dt()).max(fine)
     }
 
     /// Advance one step. Returns the step size used.
     pub fn step(&mut self) -> f64 {
         let dt = self.choose_dt();
         self.step_bodies(dt);
+        self.collide_bodies(dt);
         self.maintain_bodies(dt);
         self.spall_this_step = (0, V2::ZERO);
         if self.any_mech_active() {
-            // The stress solver must respect its CFL limit even if contact began on a
-            // coarser step.
-            let n = (dt / self.dt_fine - 1e-9).ceil().max(1.0) as usize;
-            for _ in 0..n {
-                self.step_fields(dt / n as f64);
-            }
+            // A coarser step can only be the one on which contact began, somewhere in its
+            // span: the waves start at its end (one step within the solver's CFL limit).
+            self.step_fields(dt.min(self.dt_fine));
         }
         self.debris_acc += dt;
         let fine_mode = dt <= self.dt_fine * 1.0001;
@@ -506,6 +481,10 @@ impl Sim {
             let a = self.thermal_acc;
             self.thermal_acc = 0.0;
             self.step_thermal(a);
+            self.cool_bodies(a);
+        }
+        if self.steps.is_multiple_of(32) {
+            self.wake_unsupported();
         }
         self.steps_since_islands += 1;
         if self.removed_since_islands > 0 && (self.steps_since_islands >= 64 || !fine_mode) {
@@ -515,6 +494,7 @@ impl Sim {
             let (n, p) = self.spall_this_step;
             self.emit(p * (1.0 / n as f64), EventKind::SpallBurst { cells: n });
         }
+        self.throw_shed(!fine_mode);
         self.eject_debris_from_material();
         self.time += dt;
         self.steps += 1;
@@ -630,51 +610,8 @@ impl Sim {
     /// and deposits damage and heat in the cell. Particles that have left the slice
     /// collide exactly like the rest; they only fade out.
     #[inline(never)]
-    /// Occupancy grids of the bodies debris can run into.
-    fn body_occupancy(&self) -> Vec<BodyOcc> {
-        let cell = self.cell_mm;
-        let mut out = Vec::new();
-        for b in &self.bodies {
-            if !b.alive || b.exited {
-                continue;
-            }
-            let (mut amin, mut amax, mut bmin, mut bmax) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-            for c in b.cells.iter().filter(|c| c.alive) {
-                amin = amin.min(c.a);
-                amax = amax.max(c.a);
-                bmin = bmin.min(c.b);
-                bmax = bmax.max(c.b);
-            }
-            if amin > amax {
-                continue;
-            }
-            let na = ((amax - amin) / cell).round() as usize + 1;
-            let nb = ((bmax - bmin) / cell).round() as usize + 1;
-            let mut occ = vec![false; na * nb];
-            for c in b.cells.iter().filter(|c| c.alive) {
-                let ia = (((c.a - amin) / cell).round() as usize).min(na - 1);
-                let ib = (((c.b - bmin) / cell).round() as usize).min(nb - 1);
-                occ[ib * na + ia] = true;
-            }
-            let frame = b.frame();
-            let r = b.radius() + cell;
-            out.push(BodyOcc {
-                frame,
-                cx: frame.com.x as f32,
-                cy: frame.com.y as f32,
-                r2: (r * r) as f32,
-                amin,
-                bmin,
-                na,
-                nb,
-                occ,
-            });
-        }
-        out
-    }
-
     fn step_debris(&mut self, dt: f64) {
-        let occ = self.body_occupancy();
+        let mut bodies = self.debris_targets();
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
         let g = 9.81f32;
@@ -718,8 +655,18 @@ impl Sim {
                         })
                 });
                 let under_body =
-                    !d.out_of_slice && occ.iter().any(|o| o.contains(d.x, d.y, self.cell_mm));
-                if supported && !under_body {
+                    !d.out_of_slice && bodies.iter().any(|o| self.in_target(o, d.x, d.y));
+                // ...or lying on a sleeping body.
+                let on_body = || {
+                    !d.out_of_slice
+                        && bodies.iter().any(|o| {
+                            self.bodies[o.si].asleep
+                                && [(cell, 0.0), (-cell, 0.0), (0.0, cell), (0.0, -cell)]
+                                    .iter()
+                                    .any(|&(dx, dy)| self.in_target(o, d.x + dx, d.y + dy))
+                        })
+                };
+                if !under_body && (supported || on_body()) {
                     if d.age > 4.0 {
                         d.alive = false;
                     }
@@ -915,26 +862,20 @@ impl Sim {
                 d.x = x0 + dx;
                 d.y = y0 + dy;
             }
-            // Bodies are solid too: a particle that runs into a shell or chunk (say, sabot
-            // fragments following a core down its hole) is crushed against it and moves
-            // with it; it cannot pass through. Its momentum is dropped rather than given to
-            // the body: in 3D most such fragments would miss a narrow body, and pushing
-            // light chunks around with the 2D slice's concentrated debris is not physical.
+            // Bodies are solid too: a particle that runs into a shell or chunk bounces off
+            // it and pushes it (see `debris_hits_body`); it cannot pass through.
             // (A particle that has left the slice still meets plates, which extend through
             // the slice's depth, but passes by shells and chunks, which do not.)
-            if let Some(o) = occ
-                .iter()
-                .find(|o| !d.out_of_slice && o.contains(d.x, d.y, self.cell_mm))
+            if !d.out_of_slice
+                && let Some((ti, hx, hy)) = self.first_body_hit(&bodies, &d, x0, y0)
             {
-                let p = V2::new(d.x as f64, d.y as f64);
-                if !o.contains(x0, y0, self.cell_mm) {
-                    // Arrived from outside: stops against the body, moving with it.
-                    let vb = o.frame.point_vel(p);
-                    d.vx = vb.x as f32;
-                    d.vy = vb.y as f32;
-                    d.x = x0;
-                    d.y = y0;
+                let o = &mut bodies[ti];
+                if !self.in_target(o, x0, y0) {
+                    d.x = hx;
+                    d.y = hy;
+                    self.debris_hits_body(o, &mut d);
                 } else {
+                    let p = V2::new(d.x as f64, d.y as f64);
                     // Was already inside (spawned from the body's own eroded cells, or
                     // the body moved onto it): swept aside to the body's flank, moving
                     // with it plus a little outward. Never left sitting inside it.
@@ -946,9 +887,10 @@ impl Sim {
                     };
                     let step = o.frame.p * (side * 0.5 * self.cell_mm);
                     let mut q = p;
-                    for _ in 0..(2 * o.nb + 4) {
+                    let width = self.bodies[o.si].shape.width_cells();
+                    for _ in 0..(2 * width + 4) {
                         q = q + step;
-                        if !o.contains(q.x as f32, q.y as f32, self.cell_mm) {
+                        if !self.in_target(o, q.x as f32, q.y as f32) {
                             break;
                         }
                     }
@@ -966,7 +908,7 @@ impl Sim {
                         .grid
                         .cell_at(q.x, q.y)
                         .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] == AIR);
-                    if !open || o.contains(d.x, d.y, self.cell_mm) {
+                    if !open || self.in_target(o, d.x, d.y) {
                         d.alive = false;
                     }
                 }
@@ -1031,61 +973,91 @@ impl Sim {
     }
 
     /// A particle that came to rest against solid material (embedded in a wall, or
-    /// lying on a plate or on settled rubble) settles into the grid as a rubble cell
-    /// of its own material. One resting on open ground stays a resting particle.
-    /// Particles that left the slice never settle (they are not in this slice).
+    /// lying on a plate or on settled rubble) settles into the grid as rubble of its own
+    /// material: as many connected cells as its mass fills, each covered by its share, so
+    /// mass is conserved. What finds no room stays a (lighter) resting particle, as does
+    /// one resting on open ground. Particles that left the slice never settle (they are
+    /// not in this slice).
     fn settle_debris(&mut self, d: &mut Debris) {
         if d.out_of_slice {
             return;
         }
-        let g = &self.grid;
-        let Some((i, j)) = g.cell_at(d.x as f64, d.y as f64) else {
+        let Some((i, j)) = self.grid.cell_at(d.x as f64, d.y as f64) else {
             return;
         };
-        if i < 1 || j < 1 || i + 1 >= g.w || j + 1 >= g.h {
+        if !self.open_for_rubble(i, j) {
             return;
         }
-        let k = g.idx(i, j);
-        if g.mat[k] != AIR || self.fresh_holes.contains(&k) {
-            return;
-        }
-        let w = g.w;
+        let w = self.grid.w;
+        let k = self.grid.idx(i, j);
         if [k - 1, k + 1, k - w, k + w]
             .iter()
-            .all(|&q| g.mat[q] == AIR)
+            .all(|&q| self.grid.mat[q] == AIR)
         {
             return;
-        }
-        // Not where a body is (that space is taken).
-        let c = g.center_mm(i, j);
-        let cell = self.cell_mm;
-        for b in self.bodies.iter().filter(|b| b.alive && !b.exited) {
-            let r = b.radius() + cell;
-            if (b.com_world() - c).len2() > r * r {
-                continue;
-            }
-            if b.cells
-                .iter()
-                .filter(|q| q.alive)
-                .any(|q| (b.cell_world(q) - c).len2() < cell * cell)
-            {
-                return;
-            }
         }
         let cell_mass = self.props[d.mat as usize].rho
             * (self.cell_mm as f32 * 1e-3).powi(2)
             * Self::DEBRIS_DEPTH_MM
             * 1e-3;
-        let cover = (d.mass / cell_mass).min(1.0);
-        if cover < 0.25 {
+        let cells = d.mass / cell_mass;
+        if cells < 0.25 {
             return;
         }
-        self.grid.place_rubble(i, j, d.mat, cover, d.temp);
-        self.grid.recompute_normals(i, j, 2);
-        if self.grid.temp[k] > 600.0 {
-            self.grid.heat_flag(i, j);
+        // Breadth first from where it lies, downward before sideways before up.
+        let want = cells.ceil() as usize;
+        let mut spots = vec![(i, j)];
+        let mut next = 0;
+        while next < spots.len() && spots.len() < want {
+            let (ci, cj) = spots[next];
+            next += 1;
+            for (ni, nj) in [(ci, cj - 1), (ci - 1, cj), (ci + 1, cj), (ci, cj + 1)] {
+                if spots.len() < want && !spots.contains(&(ni, nj)) && self.open_for_rubble(ni, nj)
+                {
+                    spots.push((ni, nj));
+                }
+            }
         }
-        d.alive = false;
+        let cover = cells / want as f32;
+        let placed = spots.len();
+        for &(ci, cj) in &spots {
+            self.grid.place_rubble(ci, cj, d.mat, cover, d.temp);
+        }
+        for (ci, cj) in spots {
+            self.grid.recompute_normals(ci, cj, 1);
+            if d.temp > 600.0 {
+                self.grid.heat_flag(ci, cj);
+            }
+        }
+        if placed == want {
+            d.alive = false;
+        } else {
+            d.mass -= placed as f32 * cover * cell_mass;
+        }
+    }
+
+    /// Can settling debris fill this cell? Empty, not a hole broken this very step, and
+    /// not where a body is.
+    fn open_for_rubble(&self, i: usize, j: usize) -> bool {
+        let g = &self.grid;
+        if i < 1 || j < 1 || i + 1 >= g.w || j + 1 >= g.h {
+            return false;
+        }
+        let k = g.idx(i, j);
+        if g.mat[k] != AIR || self.fresh_holes.contains(&k) {
+            return false;
+        }
+        let c = g.center_mm(i, j);
+        let cell = self.cell_mm;
+        !self.bodies.iter().any(|b| {
+            let r = b.radius() + cell;
+            b.alive
+                && !b.exited
+                && (b.com_world() - c).len2() <= r * r
+                && b.cells
+                    .iter()
+                    .any(|q| q.alive && (b.cell_world(q) - c).len2() < cell * cell)
+        })
     }
 
     /// Debris depth: out-of-plane extent of material represented by one broken cell, mm.
@@ -1115,7 +1087,7 @@ impl Sim {
         self.report.cells_destroyed += 1;
         self.spall_this_step.0 += 1;
         self.spall_this_step.1 = self.spall_this_step.1 + c;
-        self.spawn_debris(c, vel, mass, m, temp, DebrisKind::Spall);
+        self.shed(c, vel, mass, m, temp, DebrisKind::Spall);
     }
 
     /// Small pieces of plate cut off from everything else become debris.
@@ -1126,6 +1098,7 @@ impl Sim {
         let (w, h) = (self.grid.w, self.grid.h);
         let labels = &mut self.scratch_u;
         labels.iter_mut().for_each(|l| *l = 0);
+        // Islands lying on the ground stay where they are.
         let mut sizes: Vec<u32> = vec![0];
         let mut stack: Vec<usize> = Vec::new();
         let mut next = 1u32;
@@ -1134,10 +1107,12 @@ impl Sim {
                 continue;
             }
             let mut count = 0u32;
+            let mut grounded = false;
             labels[k] = next;
             stack.push(k);
             while let Some(q) = stack.pop() {
                 count += 1;
+                grounded |= q / w <= 1;
                 for nb in [q - 1, q + 1, q - w, q + w] {
                     if self.grid.mat[nb] != AIR && labels[nb] == 0 {
                         labels[nb] = next;
@@ -1145,7 +1120,7 @@ impl Sim {
                     }
                 }
             }
-            sizes.push(count);
+            sizes.push(if grounded { u32::MAX } else { count });
             next += 1;
         }
         let cell2 = (self.cell_mm * self.cell_mm) as f32;
@@ -1165,7 +1140,7 @@ impl Sim {
             let alive_chunks = self
                 .bodies
                 .iter()
-                .filter(|b| b.alive && b.kind == crate::shell::BodyKind::Chunk)
+                .filter(|b| b.alive && !b.asleep && b.kind == crate::shell::BodyKind::Chunk)
                 .count();
             if n >= 2 && alive_chunks < self.params.max_chunks {
                 let c = self.grid.center_mm(cells[0] % w, cells[0] / w);
@@ -1259,7 +1234,7 @@ impl Sim {
                 let o = s.contact_owner;
                 self.through_plate(pi) || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
             };
-        let finished = !s.alive || s.stopped || s.exited || decided_free;
+        let finished = !s.alive || s.asleep || s.exited || decided_free;
         let timeout = self
             .report
             .first_contact_s
@@ -1267,21 +1242,21 @@ impl Sim {
         if !(finished || timeout) {
             return;
         }
-        if !s.ever_contact && s.alive && !s.exited && !timeout {
+        if !s.ever_contact && s.alive && !s.exited && !s.asleep && !timeout {
             return;
         }
         let last = self.report.interactions.last().map(|i| i.kind);
         let outcome = if !s.ever_contact {
             Outcome::Miss
         } else if s.alive
-            && !s.stopped
+            && !s.asleep
             && (last == Some(InteractionKind::Perforated)
                 || (last.is_none() && self.through_plate(pi)))
         {
             Outcome::Penetrated
         } else if self.report.shattered {
             Outcome::Shattered
-        } else if s.alive && !s.stopped {
+        } else if s.alive && !s.asleep {
             // Free and moving after contact without perforating: it glanced off.
             Outcome::Ricochet
         } else {
@@ -1332,6 +1307,8 @@ impl Sim {
             self.bodies[si].in_contact = false;
             return;
         }
+        self.bodies[si].episode_open = false;
+        let s = &self.bodies[si];
         let kind = if perforated {
             InteractionKind::Perforated
         } else {
@@ -1371,11 +1348,12 @@ impl Sim {
 
     /// Plate material pushed ahead of the shell leaves as behind-armor debris.
     fn release_pool(&mut self, si: usize) {
-        let (mass, count, temp, nose, vel, dir, cal) = {
+        let (mass, count, mat, temp, nose, vel, dir, cal) = {
             let s = &self.bodies[si];
             (
                 s.pool_mass,
                 s.pool_count,
+                s.pool_mat,
                 s.pool_temp,
                 s.nose_world(),
                 s.vel,
@@ -1386,8 +1364,11 @@ impl Sim {
         if mass <= 0.0 || count == 0 {
             return;
         }
-        let n = count.min(160) as usize;
-        let mat = self.plate_material_near(nose);
+        // As many pieces as the mass makes at the usual particle mass.
+        let n = (mass / self.params.debris_mass_kg as f64).ceil() as usize;
+        let n = n.clamp(1, 160);
+        // (Rubble of another metal mixed in can be hotter than this one melts.)
+        let temp = temp.min(self.prop(mat).melt_k);
         for _ in 0..n {
             let lat = (self.rng.f64() - 0.5) * cal;
             let spread = self.rng.normal() as f64 * 0.25;
@@ -1399,31 +1380,6 @@ impl Sim {
         let s = &mut self.bodies[si];
         s.pool_mass = 0.0;
         s.pool_count = 0;
-    }
-
-    fn plate_material_near(&self, p: V2) -> MatId {
-        let r = (3.0 * self.cell_mm.max(8.0) / self.cell_mm) as isize;
-        if let Some((ci, cj)) = self.grid.cell_at(p.x, p.y) {
-            for rr in 0..=r * 4 {
-                for dj in -rr..=rr {
-                    for di in -rr..=rr {
-                        let i = ci as isize + di;
-                        let j = cj as isize + dj;
-                        if i > 0
-                            && j > 0
-                            && (i as usize) < self.grid.w
-                            && (j as usize) < self.grid.h
-                        {
-                            let m = self.grid.mat[self.grid.idx(i as usize, j as usize)];
-                            if m != AIR {
-                                return m;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        self.data.material_id("rha").unwrap_or(1)
     }
 
     /// Hash of the full sim state (for determinism and replay checks).
@@ -1450,9 +1406,11 @@ impl Sim {
             h.f64(s.vel.y);
             h.f64(s.angle);
             h.f64(s.omega);
+            h.u64(s.asleep as u64);
             for c in &s.cells {
                 h.f32(c.integ);
                 h.u64(c.alive as u64);
+                h.f32(c.temp);
             }
         }
         h.u64(self.debris.len() as u64);
@@ -1520,9 +1478,12 @@ impl Sim {
         let melt = tp.melt_k as f64;
         if t <= melt {
             c.temp = t as f32;
+            self.bodies[si].hot = true;
             return false;
         }
         c.temp = tp.melt_k;
+        self.bodies[si].hot = true;
+        let c = &mut self.bodies[si].cells[ci];
         let excess = (t - melt) * c.mass * tp.cp as f64;
         let original = c.mass / (1.0 - c.melted as f64).max(1e-6);
         let off = (excess / tp.fusion_j.max(1.0) as f64).min(c.mass);

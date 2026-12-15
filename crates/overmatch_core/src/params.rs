@@ -67,6 +67,9 @@ pub struct SimParams {
     /// sliding friction that turns into heat in its contact cells (Taylor-Quinney).
     pub shell_heat_fraction: f32,
     pub max_debris: usize,
+    /// Usual mass of a debris particle, kg: lighter bits are thrown together (about an
+    /// 11 mm steel cube).
+    pub debris_mass_kg: f32,
     /// Courant number for the stress solver.
     pub cfl: f32,
     /// Fraction of consumed plate material pushed ahead of the shell (released as
@@ -82,7 +85,12 @@ pub struct SimParams {
     pub carrier_bond_factor: f32,
     /// Dynamic shear strength for plugging = plug_shear_k * yield strength.
     pub plug_shear_k: f32,
-    /// Maximum number of rigid chunks alive at once (beyond that, debris particles).
+    /// A hit wakes a sleeping body if it would change its speed (at the point hit) by
+    /// more than this, m/s.
+    pub wake_dv: f32,
+    /// Cooling time constant of shells and chunks, s.
+    pub body_cool_time_s: f32,
+    /// Maximum number of rigid chunks awake at once (beyond that, debris particles).
     pub max_chunks: usize,
     /// Loose chunks break when their bulk impact stress exceeds this times the UTS
     /// of their weakest material.
@@ -120,11 +128,14 @@ impl Default for SimParams {
             wall_heat_share: 0.5,
             shell_heat_fraction: 0.9,
             max_debris: 30_000,
+            debris_mass_kg: 0.012,
+            wake_dv: 0.3,
+            body_cool_time_s: 4.0,
             cfl: 0.6,
             push_ahead_fraction: 0.6,
             bending_k: 1.0,
             size_ref_mm: 76.2,
-            size_exponent: 0.62,
+            size_exponent: 0.65,
             carrier_bond_factor: 0.15,
             plug_shear_k: 2.9,
             max_chunks: 48,

@@ -73,7 +73,7 @@ pub fn display_phase(sim: &Sim) -> DisplayPhase {
         SimPhase::Idle => DisplayPhase::Idle,
         _ => {
             let shell_flying = sim.bodies.iter().any(|b| {
-                b.kind == BodyKind::Shell && b.alive && !b.exited && !b.stopped && b.speed() > 50.0
+                b.kind == BodyKind::Shell && b.alive && !b.exited && !b.asleep && b.speed() > 50.0
             });
             if shell_flying {
                 DisplayPhase::Flight

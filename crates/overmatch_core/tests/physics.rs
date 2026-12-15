@@ -532,7 +532,7 @@ fn plate_gives_way_progressively_ahead_of_the_nose() {
             }
             destroyed = d;
             shell_cells = n;
-            if sim.report.outcome.is_some() && (!s.in_contact || s.stopped) {
+            if sim.report.outcome.is_some() && (!s.in_contact || s.asleep) {
                 break;
             }
         }
@@ -650,7 +650,11 @@ fn heat_never_exceeds_kinetic_energy_lost() {
             for d in sim.debris.iter().filter(|d| d.alive) {
                 assert!(
                     d.temp <= melt[d.mat as usize] + 0.5,
-                    "{res:?}: debris above melting"
+                    "{res:?}: {:?} of material {} at {:.1} K, melts at {:.1} K",
+                    d.kind,
+                    d.mat,
+                    d.temp,
+                    melt[d.mat as usize]
                 );
             }
             println!(
