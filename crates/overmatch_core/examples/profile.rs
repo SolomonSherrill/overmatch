@@ -55,15 +55,19 @@ fn main() {
                 s: [0.0; Part::ALL.len()],
             };
             let mut frames = Vec::new();
+            let mut per_frame = Vec::new();
             // From first contact to half a millisecond after the shell stops.
             while sim.report.decided_at_s.is_none_or(|t| sim.time < t + 5e-4) {
+                let before = laps.s;
                 let start = Instant::now();
                 let end = sim.time + FRAME_S;
                 while sim.time < end {
                     laps.last = Instant::now();
                     sim.step_probed(&mut laps);
                 }
-                frames.push(start.elapsed().as_secs_f64() * 1e3);
+                let ms = start.elapsed().as_secs_f64() * 1e3;
+                frames.push(ms);
+                per_frame.push((ms, std::array::from_fn(|p| laps.s[p] - before[p])));
             }
             let n = (sim.time - t0) / FRAME_S;
             let mean = frames.iter().sum::<f64>() / n;
@@ -77,6 +81,16 @@ fn main() {
             );
             for p in Part::ALL {
                 line += &format!("{:9.3}", laps.s[p as usize] * 1e3 / n);
+            }
+            // The same for the slowest tenth of the frames.
+            per_frame.sort_by(|a: &(f64, [f64; Part::ALL.len()]), b| b.0.total_cmp(&a.0));
+            let slow = &per_frame[..per_frame.len().div_ceil(10)];
+            let avg = |f: &dyn Fn(&(f64, [f64; Part::ALL.len()])) -> f64| {
+                slow.iter().map(f).sum::<f64>() / slow.len() as f64
+            };
+            line += &format!("\n{:>8}{:7.2}{:21}", "slow 10%", avg(&|x| x.0), "");
+            for p in Part::ALL {
+                line += &format!("{:9.3}", avg(&|x| x.1[p as usize]) * 1e3);
             }
             if best.as_ref().is_none_or(|b| mean < b.0) {
                 best = Some((mean, line));

@@ -33,6 +33,7 @@ pub mod rng;
 pub mod scenario;
 pub mod shell;
 pub mod sim;
+mod wave;
 
 mod contact;
 mod fields;

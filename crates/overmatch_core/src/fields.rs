@@ -15,86 +15,71 @@
 use crate::data::{AIR, MatId};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK};
-use crate::sim::{MatProps, Sim};
+use crate::sim::Sim;
+use crate::wave::{self, Coef, Step};
+use std::ops::Range;
 
 #[derive(Clone, Copy)]
 struct Ctx<'a> {
-    w: usize,
-    h: usize,
-    dx: f32,
-    dtf: f32,
-    dt_us: f32,
-    vd: f32,
-    pd: f32,
-    recover: f32,
-    cell_mm: f32,
-    spall_time_us: f32,
+    step: Step,
     /// Discs just ahead of each shell nose in contact (x, y, r^2, mm).
     zones: &'a [(f32, f32, f32)],
-    src: (f32, f32, f32),
+    src: (f32, f32),
     mat: &'a [MatId],
-    props: &'a [MatProps],
+    co: &'a Coef,
     active: &'a [bool],
 }
 
 impl Ctx<'_> {
-    /// Inside the contact zone of a nose: the material there is pressed by the shell, and
-    /// contact and the crater response own its damage. Tension the acoustic field
-    /// shows there is ringing from the moving contact (a real contact cannot pull: it
-    /// would separate), so it does no spall or shear damage.
+    /// Cells of a row inside the contact zone of a nose: the material there is pressed by
+    /// the shell, and contact and the crater response own its damage. Tension the
+    /// acoustic field shows there is ringing from the moving contact (a real contact
+    /// cannot pull: it would separate), so it does no spall or shear damage.
     #[inline]
-    fn in_contact_zone(&self, i: usize, j: usize) -> bool {
-        if self.zones.is_empty() {
-            return false;
+    fn contact_zone(&self, i0: usize, n: usize, j: usize) -> Option<[bool; CHUNK]> {
+        let cell = self.step.cell_mm;
+        let y = (j as f32 + 0.5) * cell;
+        let mut quiet = [false; CHUNK];
+        let mut any = false;
+        for &(zx, zy, r2) in self.zones {
+            let dy2 = (y - zy) * (y - zy);
+            if dy2 > r2 {
+                continue;
+            }
+            for (x, q) in quiet[..n].iter_mut().enumerate() {
+                let dx = ((i0 + x) as f32 + 0.5) * cell - zx;
+                *q |= dx * dx + dy2 <= r2;
+                any |= *q;
+            }
         }
-        let x = (i as f32 + 0.5) * self.cell_mm;
-        let y = (j as f32 + 0.5) * self.cell_mm;
-        self.zones
-            .iter()
-            .any(|&(zx, zy, r2)| (x - zx) * (x - zx) + (y - zy) * (y - zy) <= r2)
+        any.then_some(quiet)
+    }
+    /// Squared distance of column `i` (or row `j`) to the stress source, mm^2.
+    #[inline]
+    fn x2(&self, i: usize) -> f32 {
+        let dx = (i as f32 + 0.5) * self.step.cell_mm - self.src.0;
+        dx * dx
     }
     #[inline]
-    fn geo(&self, i: usize, j: usize, c: f32) -> f32 {
-        let dx = (i as f32 + 0.5) * self.cell_mm - self.src.0;
-        let dy = (j as f32 + 0.5) * self.cell_mm - self.src.1;
-        let r = (dx * dx + dy * dy).sqrt().max(self.src.2);
-        c / (2.0 * r * 1e-3)
+    fn y2(&self, j: usize) -> f32 {
+        let dy = (j as f32 + 0.5) * self.step.cell_mm - self.src.1;
+        dy * dy
     }
+    /// `x2` for a chunk's columns and the one after them.
     #[inline]
-    fn chunk_range(&self, cx: usize, cy: usize) -> (usize, usize, usize, usize) {
-        let i0 = (cx * CHUNK).max(1);
-        let j0 = (cy * CHUNK).max(1);
-        let i1 = ((cx + 1) * CHUNK).min(self.w - 1);
-        let j1 = ((cy + 1) * CHUNK).min(self.h - 1);
-        (i0, j0, i1, j1)
+    fn x2_row(&self, i0: usize) -> [f32; CHUNK + 1] {
+        std::array::from_fn(|x| self.x2(i0 + x))
     }
-    /// New face velocity between cells a (low side) and b (high side).
-    #[inline]
-    fn face(&self, v: f32, a: usize, b: usize, p: &[f32], i: usize, j: usize) -> f32 {
-        let ma = self.mat[a];
-        let mb = self.mat[b];
-        let sa = ma != AIR;
-        let sb = mb != AIR;
-        if !sa && !sb {
-            return 0.0;
-        }
-        let (pa, ra, ca) = if sa {
-            let q = &self.props[ma as usize];
-            (p[a], q.rho, q.c)
-        } else {
-            (0.0, 0.0, 0.0)
-        };
-        let (pb, rb, cb) = if sb {
-            let q = &self.props[mb as usize];
-            (p[b], q.rho, q.c)
-        } else {
-            (0.0, 0.0, 0.0)
-        };
-        let rho = if sa && sb { 0.5 * (ra + rb) } else { ra + rb };
-        let c = if sb { cb } else { ca };
-        let nv = v - self.dtf / rho * (pb - pa) * 1e6 / self.dx;
-        nv * (1.0 - self.dtf * (self.vd + self.geo(i, j, c))).max(0.0)
-    }
+}
+
+/// Cells of a chunk the solver steps (i0, j0, i1, j1): all but the window's border.
+#[inline]
+fn chunk_range(cx: usize, cy: usize, w: usize, h: usize) -> (usize, usize, usize, usize) {
+    let i0 = (cx * CHUNK).max(1);
+    let j0 = (cy * CHUNK).max(1);
+    let i1 = ((cx + 1) * CHUNK).min(w - 1);
+    let j1 = ((cy + 1) * CHUNK).min(h - 1);
+    (i0, j0, i1, j1)
 }
 
 /// One band of the per-cell arrays written by the pressure pass:
@@ -140,6 +125,10 @@ impl Sim {
                 (c.x as f32, c.y as f32, (r * r) as f32)
             })
             .collect();
+        let ranges = |c: usize| {
+            let (cx, cy) = (c % chunks_w, c / chunks_w);
+            chunk_range(cx, cy, w, h)
+        };
         let crate::grid::Grid {
             mat,
             p: gp,
@@ -152,21 +141,34 @@ impl Sim {
             ..
         } = &mut self.grid;
         let mat: &[MatId] = mat;
+        let on = || (0..active_flags.len()).filter(|&c| active_flags[c]);
+        for c in on() {
+            // The chunk and one cell around it.
+            let (i0, j0, i1, j1) = ranges(c);
+            for j in j0 - 1..j1 + 1 {
+                self.coef
+                    .refresh(mat, &self.props, j * w + i0 - 1, j * w + i1 + 1);
+            }
+        }
+        for c in on() {
+            self.coef.update_spans(c, ranges(c));
+        }
         let ctx = Ctx {
-            w,
-            h,
-            dx: self.cell_mm as f32 * 1e-3,
-            dtf,
-            dt_us: dtf * 1e6,
-            vd: self.params.v_damping * 1e6,
-            pd: self.params.p_damping * 1e6,
-            recover: dtf * 1e6 / self.params.elastic_recovery_us,
-            cell_mm: self.cell_mm as f32,
-            spall_time_us: self.params.spall_time_us,
+            step: Step {
+                dx: self.cell_mm as f32 * 1e-3,
+                dtf,
+                dt_us: dtf * 1e6,
+                vd: self.params.v_damping * 1e6,
+                pd: self.params.p_damping * 1e6,
+                recover: dtf * 1e6 / self.params.elastic_recovery_us,
+                cell_mm: self.cell_mm as f32,
+                spall_time_us: self.params.spall_time_us,
+                r_min: r0,
+            },
             zones: &zones,
-            src: (sx, sy, r0),
+            src: (sx, sy),
             mat,
-            props: &self.props,
+            co: &self.coef,
             active: &active_flags,
         };
 
@@ -182,19 +184,32 @@ impl Sim {
                     if !ctx.active[c] {
                         continue;
                     }
-                    let (i0, j0, i1, j1) = ctx.chunk_range(cx, cy);
+                    let (i0, j0, i1, j1) = chunk_range(cx, cy, w, h);
+                    let x2 = ctx.x2_row(i0);
+                    let n = i1 - i0;
+                    // Plus the right-most face if the neighbour is not stepping it.
+                    let nx = n + (i1 < w && (cx + 1 >= chunks_w || !ctx.active[c + 1])) as usize;
+                    let full = ctx.co.full(c);
+                    let run = |v: &mut [f32], ka: usize, kb: usize, r: Range<usize>, y2| {
+                        let (a, x2) = (r.start, &x2[r.clone()]);
+                        wave::faces(&ctx.step, &mut v[r], p, ctx.co, ka + a, kb + a, x2, y2);
+                    };
                     for j in j0..j1 {
-                        let rx = (j - cy * CHUNK) * (w + 1);
-                        let ry = (j - cy * CHUNK) * w;
-                        for i in i0..i1 {
-                            let k = j * w + i;
-                            vxb[rx + i] = ctx.face(vxb[rx + i], k - 1, k, p, i, j);
-                            vyb[ry + i] = ctx.face(vyb[ry + i], k - w, k, p, i, j);
+                        let rx = (j - cy * CHUNK) * (w + 1) + i0;
+                        let ry = (j - cy * CHUNK) * w + i0;
+                        let k = j * w + i0;
+                        let y2 = ctx.y2(j);
+                        let s = ctx.co.spans(c, j - cy * CHUNK);
+                        let (mut fx, mut fy) = (wave::range(s.fx), wave::range(s.fy));
+                        if full {
+                            (fx, fy) = (0..nx, 0..n);
                         }
-                        // Right-most face of this chunk if the neighbour is not stepping it.
-                        if i1 < w && (cx + 1 >= chunks_w || !ctx.active[c + 1]) {
-                            let k = j * w + i1;
-                            vxb[rx + i1] = ctx.face(vxb[rx + i1], k - 1, k, p, i1, j);
+                        fx.end = fx.end.min(nx);
+                        if fx.start < fx.end {
+                            run(&mut vxb[rx..rx + nx], k - 1, k, fx, y2);
+                        }
+                        if !fy.is_empty() {
+                            run(&mut vyb[ry..ry + n], k - w, k, fy, y2);
                         }
                     }
                 }
@@ -210,13 +225,12 @@ impl Sim {
                     if !ctx.active[c] {
                         continue;
                     }
-                    let (i0, _, i1, j1) = ctx.chunk_range(cx, cy);
+                    let (i0, _, i1, j1) = chunk_range(cx, cy, w, h);
                     if j1 < h && (cy + 1 >= chunks_h || !ctx.active[c + chunks_w]) {
-                        for i in i0..i1 {
-                            let k = j1 * w + i;
-                            let fy = j1 * w + i;
-                            gvy[fy] = ctx.face(gvy[fy], k - w, k, p, i, j1);
-                        }
+                        let x2 = ctx.x2_row(i0);
+                        let (k, n) = (j1 * w + i0, i1 - i0);
+                        let y2 = ctx.y2(j1);
+                        wave::faces(&ctx.step, &mut gvy[k..k + n], p, ctx.co, k - w, k, &x2, y2);
                     }
                 }
             }
@@ -228,89 +242,60 @@ impl Sim {
         let work = |(cy, ((((pb, sb), ib), dxb), dyb)): (usize, CellBand)| -> BandOut {
             let mut out = BandOut::default();
             let base = cy * band;
-            let vel = |ii: usize, jj: usize| -> (f32, f32) {
-                let fx = jj * (w + 1) + ii;
-                let fy = jj * w + ii;
-                (0.5 * (vx[fx] + vx[fx + 1]), 0.5 * (vy[fy] + vy[fy + w]))
-            };
+            let half = 0.5 * ctx.step.cell_mm;
             for cx in 0..chunks_w {
                 let c = cy * chunks_w + cx;
                 if !ctx.active[c] {
                     continue;
                 }
-                let (i0, j0, i1, j1) = ctx.chunk_range(cx, cy);
+                let (i0, j0, i1, j1) = chunk_range(cx, cy, w, h);
                 let mut maxp = 0.0f32;
                 let mut maxv = 0.0f32;
                 let mut edge_live = [false; 4];
+                let x2 = ctx.x2_row(i0);
+                let n = i1 - i0;
                 for j in j0..j1 {
-                    for i in i0..i1 {
-                        let k = j * w + i;
-                        let m = ctx.mat[k];
-                        if m == AIR {
+                    let span = wave::range(ctx.co.spans(c, j - cy * CHUNK).cells);
+                    if span.is_empty() {
+                        continue;
+                    }
+                    let k0 = j * w + i0 + span.start;
+                    let len = span.len();
+                    let r = k0 - base..k0 - base + len;
+                    let quiet = ctx.contact_zone(i0 + span.start, len, j);
+                    let row = wave::cells(
+                        &ctx.step,
+                        wave::CellRow {
+                            p: &mut pb[r.clone()],
+                            strain: &mut sb[r.clone()],
+                            integ: &mut ib[r.clone()],
+                            dx: &mut dxb[r.clone()],
+                            dy: &mut dyb[r],
+                        },
+                        vx,
+                        vy,
+                        ctx.co,
+                        k0,
+                        w,
+                        &x2[span.clone()],
+                        ctx.y2(j),
+                        quiet.as_ref(),
+                    );
+                    out.updates += row.solid as u64;
+                    maxp = maxp.max(row.max_p);
+                    maxv = maxv.max(row.max_v);
+                    edge_live[0] |= row.live[1] && span.start == 0;
+                    edge_live[1] |= row.live[2] && span.end == n;
+                    edge_live[2] |= row.live[0] && j == j0;
+                    edge_live[3] |= row.live[0] && j + 1 == j1;
+                    if !row.events {
+                        continue;
+                    }
+                    for k in k0..k0 + len {
+                        if ctx.mat[k] == AIR {
                             continue;
                         }
                         let kl = k - base;
-                        out.updates += 1;
-                        let pr = &ctx.props[m as usize];
-                        let fx = j * (w + 1) + i;
-                        let fy = j * w + i;
-                        let div = (vx[fx + 1] - vx[fx] + vy[fy + w] - vy[fy]) / ctx.dx;
-                        let mut p = pb[kl] - ctx.dtf * pr.bulk_mpa * div;
-                        p *= (1.0 - ctx.dtf * (ctx.pd + pr.damping + ctx.geo(i, j, pr.c))).max(0.0);
-                        pb[kl] = p;
-                        let ap = p.abs();
-                        out.peak = out.peak.max(ap);
-                        let ux = 0.5 * (vx[fx] + vx[fx + 1]);
-                        let uy = 0.5 * (vy[fy] + vy[fy + w]);
-                        maxp = maxp.max(ap);
-                        maxv = maxv.max(ux.abs().max(uy.abs()));
-                        if ap > 1.0 || ux.abs() > 0.05 || uy.abs() > 0.05 {
-                            if i == i0 {
-                                edge_live[0] = true;
-                            }
-                            if i + 1 == i1 {
-                                edge_live[1] = true;
-                            }
-                            if j == j0 {
-                                edge_live[2] = true;
-                            }
-                            if j + 1 == j1 {
-                                edge_live[3] = true;
-                            }
-                        }
-                        let quiet = ctx.in_contact_zone(i, j);
-                        // Spall: tension beyond the dynamic spall strength.
-                        if p < -pr.spall_mpa && !quiet {
-                            let over = (-p / pr.spall_mpa - 1.0).min(3.0);
-                            ib[kl] -= ctx.dt_us / ctx.spall_time_us * over * 0.5;
-                        }
-                        // Shear strain from velocity gradients (interior cells only).
-                        let interior = ctx.mat[k + w] != AIR
-                            && ctx.mat[k - w] != AIR
-                            && ctx.mat[k + 1] != AIR
-                            && ctx.mat[k - 1] != AIR;
-                        let shear = if interior {
-                            ((vel(i, j + 1).0 - vel(i, j - 1).0 + vel(i + 1, j).1
-                                - vel(i - 1, j).1)
-                                / (2.0 * ctx.dx))
-                                .abs()
-                        } else {
-                            0.0
-                        };
-                        if shear > 0.0 && !quiet {
-                            sb[kl] += shear * ctx.dtf;
-                            let lim = pr.strain_fail;
-                            if sb[kl] > lim {
-                                let d = 1.0 - (sb[kl] - lim) / lim;
-                                if d < ib[kl] {
-                                    ib[kl] = d;
-                                }
-                            }
-                        }
-                        // Plastic displacement (bulging): persistent motion beyond elastic recovery.
-                        dxb[kl] += ux * ctx.dtf * 1000.0 - dxb[kl] * ctx.recover;
-                        dyb[kl] += uy * ctx.dtf * 1000.0 - dyb[kl] * ctx.recover;
-                        let half = 0.5 * ctx.cell_mm;
                         if dxb[kl].abs() > half || dyb[kl].abs() > half {
                             let to = if dxb[kl].abs() >= dyb[kl].abs() {
                                 if dxb[kl] > 0.0 { k + 1 } else { k - 1 }
@@ -336,6 +321,7 @@ impl Sim {
                         }
                     }
                 }
+                out.peak = out.peak.max(maxp);
                 if edge_live[0] && cx > 0 {
                     out.wake.push(c - 1);
                 }
