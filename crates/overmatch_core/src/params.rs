@@ -77,6 +77,9 @@ pub struct SimParams {
     pub plug_shear_k: f32,
     /// Maximum number of rigid chunks alive at once (beyond that, debris particles).
     pub max_chunks: usize,
+    /// Loose chunks break when their bulk impact stress exceeds this times the UTS
+    /// of their weakest material.
+    pub chunk_fracture_k: f32,
 }
 
 impl Default for SimParams {
@@ -105,6 +108,7 @@ impl Default for SimParams {
             carrier_bond_factor: 0.15,
             plug_shear_k: 2.9,
             max_chunks: 48,
+            chunk_fracture_k: 1.0,
         }
     }
 }

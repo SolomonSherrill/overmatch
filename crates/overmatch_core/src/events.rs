@@ -48,6 +48,11 @@ pub enum EventKind {
     PlateFracture {
         cells: u32,
     },
+    /// A loose chunk broke apart under impact.
+    ChunkFracture {
+        cells: u32,
+        pieces: u32,
+    },
     /// A chunk came to rest and became solid cells again.
     ChunkSettled {
         cells: u32,

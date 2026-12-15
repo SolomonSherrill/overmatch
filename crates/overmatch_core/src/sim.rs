@@ -310,6 +310,11 @@ impl Sim {
                 t += cell * 0.5;
             }
         }
+        // The ground (y = 0) is an obstacle too.
+        if d.y < -1e-9 {
+            let t_ground = ((com.y - half_len - 1.5 * cell) / -d.y).max(0.0);
+            best = best.min(t_ground);
+        }
         (best - 2.0 * cell).max(0.0)
     }
 

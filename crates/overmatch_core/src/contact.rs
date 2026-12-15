@@ -52,6 +52,9 @@ impl Sim {
         }
         contacts.sort_unstable();
         contacts.dedup_by_key(|c| c.0);
+        if contacts.is_empty() {
+            self.bodies[si].touch_time = 0.0;
+        }
 
         let com = self.bodies[si].com_world();
         let mut force = V2::ZERO;
@@ -241,6 +244,27 @@ impl Sim {
         let _ = contact_work;
         if !contacts.is_empty() {
             self.diag = (contacts.len(), force.len(), contacts_maxp);
+            {
+                let mut c = V2::ZERO;
+                for &(k, _) in &contacts {
+                    c = c + self.grid.center_mm(k as usize % w, k as usize / w);
+                }
+                let c = c * (1.0 / contacts.len() as f64);
+                // Only the impact pulse (about one wave transit after contact begins)
+                // can fracture a loose body; sustained pushing is handled by erosion.
+                let c_wave = {
+                    let b = &self.bodies[si];
+                    let m = b.cells.iter().find(|c| c.alive).map(|c| c.mat).unwrap_or(0);
+                    self.prop(m).c.max(100.0) as f64
+                };
+                let b = &mut self.bodies[si];
+                let pulse = 2.0 * b.radius().max(cell) * 1e-3 / c_wave;
+                if b.touch_time <= pulse && force.len() > b.load_force.len() {
+                    b.load_force = force;
+                    b.load_at = c;
+                }
+                b.touch_time += dt;
+            }
             if self.bodies[si].primary || self.stress_source.is_none() {
                 let mut c = V2::ZERO;
                 for &(k, _) in &contacts {
@@ -568,7 +592,7 @@ impl Sim {
 
     /// Remove failed shell cells (as fragments), spread cracks in brittle material and
     /// split the shell into separate bodies if it broke apart.
-    fn fail_shell_cells(&mut self, si: usize) {
+    pub(crate) fn fail_shell_cells(&mut self, si: usize) {
         let cell = self.cell_mm;
         let mut failed: Vec<usize> = Vec::new();
         for (ci, c) in self.bodies[si].cells.iter().enumerate() {
@@ -612,15 +636,13 @@ impl Sim {
             self.bodies[si].cells[ci].alive = false;
             let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64)
                 * (20.0 + 60.0 * brit as f64);
-            self.spawn_debris(
-                pos,
-                vel * 0.9 + jitter,
-                mass as f32,
-                mat,
-                temp.max(900.0),
-                DebrisKind::ShellFragment,
-                false,
-            );
+            // Eroded shell cells are hot from contact work; cracked-off chunk cells are not.
+            let (temp, kind) = if self.bodies[si].kind == crate::shell::BodyKind::Shell {
+                (temp.max(900.0), DebrisKind::ShellFragment)
+            } else {
+                (temp, DebrisKind::Ejecta)
+            };
+            self.spawn_debris(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind, false);
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {

@@ -305,6 +305,12 @@ pub struct Body {
     /// Cells within two lattice steps of the body's surface: the only ones that can
     /// touch anything. Rebuilt whenever cells are lost.
     pub surface: Vec<u32>,
+    /// Largest contact/impact force on the body this step (N) and where it acted;
+    /// drives chunk fracture. Reset every step.
+    pub load_force: V2,
+    pub load_at: V2,
+    /// Time since the current grid contact began (0 when not touching), s.
+    pub touch_time: f64,
 }
 
 impl Body {
@@ -349,6 +355,9 @@ impl Body {
             ever_contact: false,
             bend_filt: 0.0,
             surface: Vec::new(),
+            load_force: V2::ZERO,
+            load_at: V2::ZERO,
+            touch_time: 0.0,
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
@@ -462,6 +471,9 @@ impl Body {
             ever_contact: false,
             bend_filt: 0.0,
             surface: Vec::new(),
+            load_force: V2::ZERO,
+            load_at: V2::ZERO,
+            touch_time: 0.0,
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;

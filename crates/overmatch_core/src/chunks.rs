@@ -210,6 +210,10 @@ impl Sim {
                 continue;
             }
             self.ground_contact(si, dt);
+            self.maybe_fracture(si);
+            if !self.bodies[si].alive {
+                continue;
+            }
             let b = &self.bodies[si];
             let can_settle = b.kind == BodyKind::Chunk || !b.primary || decided;
             if !can_settle {
@@ -251,12 +255,27 @@ impl Sim {
         let n = V2::new(0.0, 1.0);
         let vn = vp.dot(n);
         let r = (lp - b.com_world()) * 1e-3;
+        // Impact force for fracture: the impulse acts over the elastic wave transit
+        // time across the body (gives the classic rho * c * dv / 2 impact stress).
+        let (size_m, c_wave) = {
+            let b = &self.bodies[si];
+            let m = b.cells.iter().find(|c| c.alive).map(|c| c.mat).unwrap_or(0);
+            (
+                2.0 * b.radius().max(self.cell_mm) * 1e-3,
+                self.prop(m).c.max(100.0) as f64,
+            )
+        };
         let b = &mut self.bodies[si];
         b.pos.y += floor - lowest;
         if vn < 0.0 {
             let e = 0.2;
             let rn = r.cross(n);
             let j = -(1.0 + e) * vn / (1.0 / b.mass + rn * rn / b.inertia);
+            let f = j / (2.0 * size_m / c_wave);
+            if f > b.load_force.len() {
+                b.load_force = n * f;
+                b.load_at = lp;
+            }
             let t = V2::new(vp.x, 0.0);
             let tl = t.len();
             let mut imp = n * j;
@@ -267,6 +286,156 @@ impl Sim {
             b.omega += r.cross(imp) / b.inertia;
             b.omega *= 0.9;
         }
+    }
+
+    /// Loose chunks (and broken-off shell pieces) crack when the bulk stress of the
+    /// latest impact, F * rho * L / m (the force carried through the body's
+    /// cross-section), exceeds the UTS of their weakest material. The crack walks
+    /// from the load point along the load direction through the weakest neighbouring
+    /// cells; the pieces become separate chunks, tiny ones become particles. Later
+    /// impacts can split the pieces again, down to single particles.
+    #[inline(never)]
+    fn maybe_fracture(&mut self, si: usize) {
+        let cell = self.cell_mm;
+        let (f, at) = {
+            let b = &mut self.bodies[si];
+            let r = (b.load_force, b.load_at);
+            b.load_force = V2::ZERO;
+            r
+        };
+        let fl = f.len();
+        let b = &self.bodies[si];
+        if fl <= 0.0 || (b.kind == BodyKind::Shell && b.primary) || !b.alive {
+            return;
+        }
+        let dir = f * (1.0 / fl);
+        let (mut uts_min, mut rho_sum, mut n) = (f64::MAX, 0.0, 0usize);
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for c in b.cells.iter().filter(|c| c.alive) {
+            let pr = self.prop(c.mat);
+            uts_min = uts_min.min(pr.uts_pa as f64 * c.integ.clamp(0.05, 1.0) as f64);
+            rho_sum += pr.rho as f64;
+            n += 1;
+            let s = b.cell_world(c).dot(dir);
+            lo = lo.min(s);
+            hi = hi.max(s);
+        }
+        if n == 0 {
+            return;
+        }
+        let length_m = (hi - lo + cell) * 1e-3;
+        let sigma = fl * (rho_sum / n as f64) * length_m / b.mass.max(1e-9);
+        if sigma <= self.params.chunk_fracture_k as f64 * uts_min {
+            return;
+        }
+        let mut crack: Vec<usize> = Vec::new();
+        if n <= 3 {
+            crack.extend((0..b.cells.len()).filter(|&i| b.cells[i].alive));
+        } else {
+            // Lattice lookup.
+            let (mut amin, mut amax, mut bmin, mut bmax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+            for c in &b.cells {
+                amin = amin.min(c.ka);
+                amax = amax.max(c.ka);
+                bmin = bmin.min(c.kb);
+                bmax = bmax.max(c.kb);
+            }
+            let na = (amax - amin + 1) as usize;
+            let nb = (bmax - bmin + 1) as usize;
+            let mut lut = vec![u32::MAX; na * nb];
+            for (ci, c) in b.cells.iter().enumerate() {
+                if c.alive {
+                    lut[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = ci as u32;
+                }
+            }
+            let at_lat = |a: i32, bb: i32| -> Option<usize> {
+                if a < amin || a > amax || bb < bmin || bb > bmax {
+                    return None;
+                }
+                let v = lut[(a - amin) as usize * nb + (bb - bmin) as usize];
+                (v != u32::MAX).then_some(v as usize)
+            };
+            // Start at the alive cell nearest the load point.
+            let start = (0..b.cells.len())
+                .filter(|&i| b.cells[i].alive)
+                .min_by(|&x, &y| {
+                    let dx = (b.cell_world(&b.cells[x]) - at).len2();
+                    let dy = (b.cell_world(&b.cells[y]) - at).len2();
+                    dx.partial_cmp(&dy).unwrap().then(x.cmp(&y))
+                })
+                .unwrap();
+            // Load direction in the body's lattice frame, jittered.
+            let d = b.dir();
+            let jit = self.rng.normal() as f64 * 0.35;
+            let (ux, uy) = (dir.dot(d), dir.dot(d.perp()));
+            let (s, c) = jit.sin_cos();
+            let u = V2::new(ux * c - uy * s, ux * s + uy * c);
+            let strength = |ci: usize| -> f64 {
+                let c = &b.cells[ci];
+                let h = ((c.ka as u32).wrapping_mul(0x9E37_79B1)
+                    ^ (c.kb as u32).wrapping_mul(0x85EB_CA77))
+                .wrapping_mul(0x2C1B_3C6D)
+                    >> 16;
+                let noise = (h & 0xFFFF) as f64 / 65535.0;
+                self.prop(c.mat).uts_pa as f64 * c.integ.max(0.0) as f64 * (0.7 + 0.6 * noise)
+            };
+            crack.push(start);
+            let max_steps = (na + nb) * 2;
+            for sign in [1.0, -1.0] {
+                let step = u * sign;
+                let side = step.perp();
+                let (mut fa, mut fb) = (b.cells[start].ka as f64, b.cells[start].kb as f64);
+                let mut misses = 0;
+                for _ in 0..max_steps {
+                    fa += step.x;
+                    fb += step.y;
+                    let mut best: Option<(f64, usize)> = None;
+                    for k in [-1.0, 0.0, 1.0] {
+                        let a = (fa + side.x * k).round() as i32;
+                        let bb = (fb + side.y * k).round() as i32;
+                        if let Some(ci) = at_lat(a, bb)
+                            && !crack.contains(&ci)
+                        {
+                            let s = strength(ci);
+                            if best.is_none_or(|(bs, _)| s < bs) {
+                                best = Some((s, ci));
+                            }
+                        }
+                    }
+                    match best {
+                        Some((_, ci)) => {
+                            misses = 0;
+                            crack.push(ci);
+                            fa = 0.5 * (fa + b.cells[ci].ka as f64);
+                            fb = 0.5 * (fb + b.cells[ci].kb as f64);
+                        }
+                        None => {
+                            misses += 1;
+                            if misses >= 2 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let before = self.bodies.len();
+        for &ci in &crack {
+            self.bodies[si].cells[ci].integ = 0.0;
+        }
+        self.fail_shell_cells(si);
+        let pieces =
+            (self.bodies.len() - before) as u32 + self.bodies[si].alive_cells().min(1) as u32;
+        if self.bodies[si].alive_cells() == 0 {
+            self.bodies[si].alive = false;
+        }
+        self.emit(
+            at,
+            EventKind::ChunkFracture {
+                cells: crack.len() as u32,
+                pieces,
+            },
+        );
     }
 
     /// A chunk at rest becomes solid cells again.
@@ -314,5 +483,68 @@ impl Sim {
             self.emit(c, EventKind::ChunkSettled { cells: placed });
         }
         self.bodies[si].alive = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::events::EventKind;
+    use crate::geom::V2;
+    use crate::params::{Resolution, SimParams};
+    use crate::range::{PlateSpec, RangeSetup};
+    use crate::{AIR, GameData, Sim};
+
+    /// Cut a 48 mm block loose and throw it at the ground. Returns (fractures, debris, hash).
+    fn drop_block(material: &str, cell: f32, speed: f64) -> (usize, usize, u64) {
+        let data = GameData::embedded();
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: cell },
+            plates: vec![PlateSpec {
+                material: material.into(),
+                thickness_mm: 48.0,
+                height_mm: 48.0,
+                angle_deg: 0.0,
+                center: V2::new(800.0, 120.0),
+            }],
+        };
+        let mut sim = Sim::new(&data, SimParams::default(), &setup, 3);
+        let ks: Vec<usize> = (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.mat[k] != AIR)
+            .collect();
+        sim.cells_to_chunk(&ks, None, V2::new(0.0, -speed));
+        while sim.time < 0.03 && sim.bodies.iter().any(|b| b.alive && !b.exited) {
+            sim.step();
+        }
+        let fractures = sim
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, EventKind::ChunkFracture { .. }))
+            .count();
+        (fractures, sim.debris.len(), sim.state_hash())
+    }
+
+    #[test]
+    fn chunks_crack_on_hard_impacts_only() {
+        for cell in [2.0, 4.0, 8.0] {
+            assert_eq!(
+                drop_block("rha", cell, 5.0).0,
+                0,
+                "{cell} mm: a 5 m/s drop must not break RHA"
+            );
+            let (fast, debris, h1) = drop_block("rha", cell, 400.0);
+            assert!(
+                fast >= 1 && debris > 0,
+                "{cell} mm: a 400 m/s impact should crack RHA"
+            );
+            assert_eq!(
+                h1,
+                drop_block("rha", cell, 400.0).2,
+                "fracture must be deterministic"
+            );
+            assert!(
+                drop_block("ceramic", cell, 40.0).0 >= 1,
+                "{cell} mm: brittle ceramic should crack at 40 m/s"
+            );
+        }
     }
 }
