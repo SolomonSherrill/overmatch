@@ -489,10 +489,14 @@ pub fn paint(
             }
         }
     }
-    // Lights: hot cells, hot debris, muzzle flash. Quarter resolution, box-blurred.
+    // Lights: hot cells (plate and bodies), hot debris, muzzle flash. Quarter
+    // resolution, box-blurred.
     let lighting = settings.view == View::Normal;
     let hot_debris = sim.debris.iter().any(|d| d.alive && d.temp > GLOW_MIN_K);
-    let any_light = lighting && (g.chunk_hot.iter().any(|&h| h) || hot_debris || feel.flash > 0.02);
+    let live_bodies = || sim.bodies.iter().filter(|b| b.alive && !b.exited);
+    let hot_body = live_bodies().any(|b| b.cells.iter().any(|c| c.alive && c.temp > GLOW_MIN_K));
+    let any_light =
+        lighting && (g.chunk_hot.iter().any(|&h| h) || hot_debris || hot_body || feel.flash > 0.02);
     if !changed && !any_light && !c.had_light {
         return;
     }
@@ -513,6 +517,20 @@ pub fn paint(
             }
         }
         let cell = g.cell_mm;
+        // A hot shell lights its surroundings like hot plate cells do.
+        for b in live_bodies() {
+            for sc in b.cells.iter().filter(|sc| sc.alive && sc.temp > GLOW_MIN_K) {
+                let p = b.cell_world(sc);
+                let (i, j) = ((p.x as f32 / cell) as isize, (p.y as f32 / cell) as isize);
+                if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
+                    let e = glow(sc.temp);
+                    let l = &mut c.light[(j as usize / 4) * lw + i as usize / 4];
+                    for q in 0..3 {
+                        l[q] += e[q] * 0.08;
+                    }
+                }
+            }
+        }
         for d in sim.debris.iter().filter(|d| d.alive && d.temp > GLOW_MIN_K) {
             let (i, j) = ((d.x / cell) as isize, (d.y / cell) as isize);
             if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
