@@ -6,6 +6,7 @@ use crate::geom::V2;
 use crate::outcome::ShotReport;
 use crate::params::{Resolution, SimParams};
 use crate::range::{PlateSpec, RangeSetup};
+use crate::setup::DirectShot;
 use crate::sim::{FireCommand, Sim};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,13 +55,13 @@ impl ScenarioSpec {
     }
 
     pub fn fire_command(&self) -> FireCommand {
-        let d = V2::from_angle(self.direction_deg.to_radians());
-        FireCommand {
-            shell: self.shell.clone(),
-            pos_mm: self.aim - d * 480.0,
-            vel: d * self.velocity,
+        DirectShot {
+            velocity: self.velocity,
+            direction_deg: self.direction_deg,
             yaw_deg: self.yaw_deg,
+            aim: self.aim,
         }
+        .fire_command(&self.shell)
     }
 }
 
@@ -68,17 +69,22 @@ impl ScenarioSpec {
 pub fn run_with(data: &GameData, params: &SimParams, spec: &ScenarioSpec) -> (ShotReport, Sim) {
     let mut sim = Sim::new(data, params.clone(), &spec.setup, spec.seed);
     sim.fire(&spec.fire_command());
+    finish(&mut sim, spec.settle_s);
+    (sim.report.clone(), sim)
+}
+
+/// Run a fired shot until its outcome is decided, plus `settle_s`.
+pub fn finish(sim: &mut Sim, settle_s: f64) {
     let mut decided_at: Option<f64> = None;
     for _ in 0..4_000_000u32 {
         sim.step();
         if let Some(t) = sim.report.decided_at_s {
             let t0 = *decided_at.get_or_insert(t);
-            if sim.time - t0 >= spec.settle_s {
+            if sim.time - t0 >= settle_s {
                 break;
             }
         }
     }
-    (sim.report.clone(), sim)
 }
 
 pub fn run(spec: &ScenarioSpec) -> ShotReport {

@@ -3,9 +3,9 @@
 //! fire commands), steps the core sim, and reads its state.
 
 use bevy::prelude::*;
-use overmatch_core::flight::{FlightResult, fly, solve_elevation};
+use overmatch_core::flight::FlightResult;
 use overmatch_core::{
-    BodyKind, FireCommand, GameData, PlateSpec, RangeSetup, Resolution, Sim, SimParams, V2,
+    BodyKind, FireCommand, GameData, Gun, PlateSpec, RangeSetup, Resolution, Sim, SimParams, V2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,15 +90,6 @@ pub fn phase_rate(p: DisplayPhase) -> f64 {
         DisplayPhase::Settling => RATE_SETTLING,
         DisplayPhase::Idle => RATE_IDLE,
     }
-}
-
-pub struct Gun {
-    pub range_m: f64,
-    pub height_m: f64,
-    /// Height (mm) at which the shell crosses the aim line x = aim_x_mm.
-    pub aim_mm: f64,
-    pub aim_x_mm: f64,
-    pub elevation_deg: f64,
 }
 
 /// One shot: the world before it plus the command. Replays re-run the sim from this.
@@ -201,51 +192,25 @@ impl Range {
     }
 
     pub fn flight(&self) -> FlightResult {
-        let s = self.shell();
-        fly(
-            self.gun.range_m,
-            self.gun.height_m,
-            self.gun.elevation_deg,
-            s.muzzle_velocity,
-            s.mass_kg,
-            s.caliber_mm,
-            s.drag_cd,
-        )
+        self.gun.flight(self.shell())
     }
 
     /// Entry point (window left edge, mm) and velocity of the shell.
     pub fn entry(&self) -> Option<(V2, V2)> {
-        let f = self.flight();
-        let h = f.height_m * 1000.0;
-        if f.grounded || h < 0.0 || h > self.params.window_h_mm as f64 {
-            return None;
-        }
-        Some((V2::new(0.0, h), f.velocity))
+        self.gun.entry(self.shell(), self.params.window_h_mm as f64)
     }
 
     /// Choose the elevation that makes the trajectory pass through (aim_x, aim_mm).
     pub fn solve_aim(&mut self) {
-        let s = self.shell().clone();
-        let mut target = self.gun.aim_mm;
-        for _ in 0..3 {
-            self.gun.elevation_deg = solve_elevation(
-                self.gun.range_m,
-                self.gun.height_m,
-                target * 1e-3,
-                s.muzzle_velocity,
-                s.mass_kg,
-                s.caliber_mm,
-                s.drag_cd,
-            );
-            let f = self.flight();
-            let slope = f.velocity.y / f.velocity.x.max(1.0);
-            let at_aim = f.height_m * 1000.0 + slope * self.gun.aim_x_mm;
-            target += self.gun.aim_mm - at_aim;
-        }
+        self.gun.solve_aim(&self.data.shells[self.shell_idx]);
     }
 
     pub fn fire(&mut self) -> Result<(), String> {
-        let Some((entry, vel)) = self.entry() else {
+        let window_h = self.params.window_h_mm as f64;
+        let Some(cmd) = self
+            .gun
+            .fire_command(self.shell(), window_h, self.cell_mm())
+        else {
             return Err(
                 "the trajectory misses the window: adjust elevation, height or range".into(),
             );
@@ -253,15 +218,6 @@ impl Range {
         if !self.persist_damage {
             self.rebuild();
         }
-        let s = self.shell();
-        let dir = vel * (1.0 / vel.len());
-        let pos = entry + dir * (s.length_mm * 0.5 + 2.0 * self.cell_mm());
-        let cmd = FireCommand {
-            shell: s.id.clone(),
-            pos_mm: pos,
-            vel,
-            yaw_deg: 0.0,
-        };
         self.last_shot = Some(ShotRecord {
             start: self.sim.clone(),
             cmd: cmd.clone(),
@@ -457,4 +413,37 @@ pub fn v2(p: V2) -> Vec2 {
 
 pub fn from_v2(p: Vec2) -> V2 {
     V2::new(p.x as f64, p.y as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use overmatch_core::SavedSetup;
+    use overmatch_core::setup::Fire;
+
+    /// A setup saved from the range, loaded and run headless, is the shot the game fires.
+    #[test]
+    fn a_saved_setup_is_the_shot_the_range_fires() {
+        let mut r = Range::new(GameData::embedded());
+        r.setup.resolution = Resolution { cell_mm: 8.0 };
+        r.rebuild();
+        let saved = SavedSetup {
+            name: "range".into(),
+            range: r.setup.clone(),
+            shell: r.shell().id.clone(),
+            fire: Fire::Gun(r.gun.clone()),
+            seed: r.sim.seed,
+        };
+        r.fire().unwrap();
+        let mut headless = SavedSetup::from_ron(&saved.to_ron())
+            .unwrap()
+            .start(&r.data, r.params.clone())
+            .unwrap();
+        for _ in 0..3000 {
+            r.sim.step();
+            headless.step();
+        }
+        assert!(r.sim.report.first_contact_s.is_some());
+        assert_eq!(r.sim.state_hash(), headless.state_hash());
+    }
 }
