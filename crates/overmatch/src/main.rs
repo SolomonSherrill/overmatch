@@ -7,6 +7,7 @@ mod assets;
 mod autorun;
 mod input;
 mod overlay;
+mod palette;
 mod render;
 mod state;
 mod stepping;
@@ -69,6 +70,7 @@ fn main() {
     )
     .add_plugins(assets::DataPlugin)
     .insert_resource(Range::new(GameData::embedded()))
+    .insert_resource(palette::Palettes::embedded())
     .init_resource::<Settings>()
     .init_resource::<Clock>()
     .init_resource::<Replay>()
@@ -94,6 +96,7 @@ fn main() {
             overlay::draw,
             ui::update,
             autorun::tick,
+            palette::apply,
         )
             .chain(),
     );

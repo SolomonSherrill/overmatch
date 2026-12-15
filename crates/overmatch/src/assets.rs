@@ -37,6 +37,7 @@ impl AssetLoader for RonTextLoader {
 pub struct DataHandles {
     materials: Handle<RonText>,
     shells: Handle<RonText>,
+    palettes: Handle<RonText>,
 }
 
 pub struct DataPlugin;
@@ -46,7 +47,7 @@ impl Plugin for DataPlugin {
         app.init_asset::<RonText>()
             .init_asset_loader::<RonTextLoader>()
             .add_systems(Startup, load)
-            .add_systems(Update, reload);
+            .add_systems(Update, (reload, reload_palettes));
     }
 }
 
@@ -54,6 +55,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(DataHandles {
         materials: server.load("data/materials.ron"),
         shells: server.load("data/shells.ron"),
+        palettes: server.load("data/palettes.ron"),
     });
 }
 
@@ -86,5 +88,35 @@ fn reload(
             }
         }
         Err(e) => feel.say(format!("data file error (keeping old data): {e}")),
+    }
+}
+
+/// Palette file edits apply live (visual only: the range is not reset).
+fn reload_palettes(
+    mut events: MessageReader<AssetEvent<RonText>>,
+    handles: Res<DataHandles>,
+    texts: Res<Assets<RonText>>,
+    mut pal: ResMut<crate::palette::Palettes>,
+    mut feel: ResMut<Feel>,
+) {
+    let id = handles.palettes.id();
+    let changed = events.read().any(|e| match e {
+        AssetEvent::Added { id: i } | AssetEvent::Modified { id: i } => *i == id,
+        _ => false,
+    });
+    if !changed {
+        return;
+    }
+    let Some(t) = texts.get(&handles.palettes) else {
+        return;
+    };
+    match crate::palette::parse(&t.0) {
+        Ok(list) => {
+            if list != pal.list {
+                pal.replace(list);
+                feel.say(format!("palettes reloaded ({})", pal.cur().name));
+            }
+        }
+        Err(e) => feel.say(format!("palettes.ron error (keeping old palettes): {e}")),
     }
 }

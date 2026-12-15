@@ -4,6 +4,7 @@
 use crate::input::{resolution_note, scrub_bar_rect};
 use crate::overlay::Hover;
 use crate::render::{Canvas, displayed};
+use crate::palette::TextRole;
 use crate::state::*;
 use bevy::prelude::*;
 use bevy::text::FontSize;
@@ -36,11 +37,18 @@ PLATE  click select / drag move  Q/E rotate  W/S thickness  A/D length
        M material  N new at cursor  Del delete  R repair  G persist damage
 REPLAY T replay last shot  [ ] scrub (or drag the bar)  Esc skip
 CAMERA wheel zoom  middle-drag pan  Home reset  F7 follow shell
-OTHER  V sim resolution  B display pixel size  K snap chunks  O debug
+OTHER  V sim resolution  B display pixel size  K snap chunks  O debug  P palette
        F3 perf  F5 hit-stop  F6 shake  F8 auto replay  H hide help";
 
-fn label(commands: &mut Commands, marker: impl Component, node: Node, size: f32, color: Color) {
-    commands.spawn((
+fn label(
+    commands: &mut Commands,
+    marker: impl Component,
+    node: Node,
+    size: f32,
+    color: Color,
+    role: Option<TextRole>,
+) {
+    let mut e = commands.spawn((
         Text::new(""),
         TextFont {
             font_size: FontSize::Px(size),
@@ -50,6 +58,9 @@ fn label(commands: &mut Commands, marker: impl Component, node: Node, size: f32,
         node,
         marker,
     ));
+    if let Some(r) = role {
+        e.insert(r);
+    }
 }
 
 pub fn setup(mut commands: Commands) {
@@ -65,6 +76,7 @@ pub fn setup(mut commands: Commands) {
         },
         13.0,
         fg,
+        Some(TextRole::Main),
     );
     label(
         &mut commands,
@@ -77,6 +89,7 @@ pub fn setup(mut commands: Commands) {
         },
         12.0,
         Color::srgb(0.6, 0.66, 0.7),
+        Some(TextRole::Dim),
     );
     label(
         &mut commands,
@@ -89,6 +102,7 @@ pub fn setup(mut commands: Commands) {
         },
         13.0,
         fg,
+        Some(TextRole::Main),
     );
     label(
         &mut commands,
@@ -101,6 +115,7 @@ pub fn setup(mut commands: Commands) {
         },
         12.0,
         Color::srgb(0.55, 0.8, 0.6),
+        None,
     );
     label(
         &mut commands,
@@ -111,6 +126,7 @@ pub fn setup(mut commands: Commands) {
         },
         12.0,
         Color::srgb(0.95, 0.95, 0.85),
+        None,
     );
     label(
         &mut commands,
@@ -123,6 +139,7 @@ pub fn setup(mut commands: Commands) {
         },
         14.0,
         Color::srgb(1.0, 0.85, 0.5),
+        Some(TextRole::Accent),
     );
     commands
         .spawn((

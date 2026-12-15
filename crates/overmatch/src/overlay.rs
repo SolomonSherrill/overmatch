@@ -23,6 +23,7 @@ pub struct Hover {
 }
 
 pub fn draw(
+    pal: Res<crate::palette::Palettes>,
     mut gizmos: Gizmos,
     range: Res<Range>,
     replay: Res<Replay>,
@@ -104,12 +105,13 @@ pub fn draw(
                 }
                 t += cell as f64 * 0.5;
             }
-            gizmos.line_2d(e, end, Color::srgba(1.0, 0.9, 0.4, 0.55));
+            let tr = pal.cur().trajectory;
+            gizmos.line_2d(e, end, Color::srgba(tr.0, tr.1, tr.2, 0.55));
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
             gizmos.cross_2d(
                 Isometry2d::from_translation(aim),
                 8.0 * px,
-                Color::srgba(1.0, 0.9, 0.4, 0.8),
+                Color::srgba(tr.0, tr.1, tr.2, 0.8),
             );
         }
         None => text(

@@ -17,18 +17,6 @@ pub enum MaterialCategory {
     Projectile,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Rgb(pub f32, pub f32, pub f32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Palette {
-    pub base: Rgb,
-    pub dark: Rgb,
-    pub light: Rgb,
-    /// Amplitude of per-cell texture noise.
-    pub noise: f32,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaterialDef {
     pub id: String,
@@ -52,7 +40,6 @@ pub struct MaterialDef {
     pub conductivity: f32,
     /// Extra stress-wave damping, 1/us.
     pub damping: f32,
-    pub palette: Palette,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

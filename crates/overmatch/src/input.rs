@@ -188,6 +188,7 @@ pub fn keyboard(
     mut replay: ResMut<Replay>,
     mut feel: ResMut<Feel>,
     mut cam: ResMut<CamState>,
+    mut pal: ResMut<crate::palette::Palettes>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let jp = |k: KeyCode| keys.just_pressed(k);
@@ -201,6 +202,11 @@ pub fn keyboard(
         if jp(k) {
             settings.view = v;
         }
+    }
+    // Palette (visual only).
+    if jp(KeyCode::KeyP) {
+        pal.cycle(shift);
+        feel.say(format!("palette: {}", pal.cur().name));
     }
     // Time.
     if jp(KeyCode::Space) {

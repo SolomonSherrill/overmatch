@@ -6,6 +6,7 @@
 //! Only chunks whose state changed (version bump), hot chunks, and (in the stress
 //! view) chunks with live waves are recoloured each frame.
 
+use crate::palette::{Ground, MatCols, Palettes};
 use crate::state::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
@@ -21,14 +22,29 @@ use overmatch_core::{AIR, BodyKind, GameData, Grid, Sim};
 
 type C3 = [f32; 3];
 
-pub const BG: C3 = [0.012, 0.016, 0.02];
-const BG_LINE: C3 = [0.022, 0.028, 0.034];
 const AMBIENT: f32 = 0.9;
 const WARM: C3 = [1.0, 0.55, 0.25];
 
-#[inline]
-fn lin(c: overmatch_core::data::Rgb) -> C3 {
-    [srgb(c.0), srgb(c.1), srgb(c.2)]
+/// Palette colours the painter needs this frame (linear).
+pub struct Look {
+    pub mats: Vec<MatCols>,
+    pub bg: C3,
+    pub bg_line: C3,
+}
+
+impl Look {
+    pub fn new(pal: &Palettes, data: &GameData) -> Self {
+        let p = pal.cur();
+        Look {
+            mats: pal.mat_cols(data),
+            bg: p.background.lin(),
+            bg_line: p.grid_line.lin(),
+        }
+    }
+    #[inline]
+    fn mat(&self, m: overmatch_core::MatId) -> &MatCols {
+        &self.mats[(m as usize).min(self.mats.len() - 1)]
+    }
 }
 #[inline]
 fn srgb(v: f32) -> f32 {
@@ -149,7 +165,7 @@ pub struct Canvas {
     emis: Vec<C3>,
     versions: Vec<u32>,
     live_prev: Vec<bool>,
-    key: Option<(View, u64, bool, u32, i32)>,
+    key: Option<(View, (u64, u64), bool, u32, i32)>,
     light: Vec<C3>,
     had_light: bool,
     out: Vec<C3>,
@@ -251,6 +267,7 @@ pub fn setup(
         },
         Anchor::TOP_CENTER,
         Transform::from_xyz(800.0, 0.0, -1.0),
+        Ground,
     ));
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -280,7 +297,7 @@ pub fn setup(
 }
 
 fn cell_colors(
-    data: &GameData,
+    look: &Look,
     sim: &Sim,
     view: View,
     eff: &[f32],
@@ -293,13 +310,13 @@ fn cell_colors(
     if m == AIR {
         let cell = g.cell_mm;
         let line = ((i as f32 * cell) % 100.0) < cell || ((j as f32 * cell) % 100.0) < cell;
-        return (if line { BG_LINE } else { BG }, [0.0; 3]);
+        return (if line { look.bg_line } else { look.bg }, [0.0; 3]);
     }
     let cov = g.cover[k].clamp(0.35, 1.0);
     match view {
         View::Normal => {
-            let pal = &data.mat(m).palette;
-            let (base, dark, light) = (lin(pal.base), lin(pal.dark), lin(pal.light));
+            let pal = look.mat(m);
+            let (base, dark, light) = (pal.base, pal.dark, pal.light);
             let n = hash(i, j);
             let mut c = if n < 0.0 {
                 mix(base, dark, -n * pal.noise)
@@ -326,29 +343,29 @@ fn cell_colors(
                 };
                 c = mix(scale(dark, crack), c, 0.3 + 0.7 * integ);
             }
-            (mix(BG, c, cov), glow(g.temp[k]))
+            (mix(look.bg, c, cov), glow(g.temp[k]))
         }
         View::Stress => {
             let p = g.p[k];
             let lv = level(&STRESS_THR, p.abs());
             let c = if lv == 0 {
-                scale(lin(data.mat(m).palette.dark), 0.5)
+                scale(look.mat(m).dark, 0.5)
             } else if p > 0.0 {
                 ramp(&COMP, lv - 1)
             } else {
                 ramp(&TENS, lv - 1)
             };
-            (mix(BG, c, cov), [0.0; 3])
+            (mix(look.bg, c, cov), [0.0; 3])
         }
         View::Temperature => {
             let t = g.temp[k];
             let lv = level(&TEMP_THR, t);
             let c = if lv == 0 {
-                scale(lin(data.mat(m).palette.dark), 0.5)
+                scale(look.mat(m).dark, 0.5)
             } else {
                 ramp(&HEAT, lv - 1)
             };
-            (mix(BG, c, cov), [0.0; 3])
+            (mix(look.bg, c, cov), [0.0; 3])
         }
         View::Armor => {
             let o = g.owner[k] as usize;
@@ -359,7 +376,7 @@ fn cell_colors(
             let n = hash(i, j) * 0.06;
             (
                 mix(
-                    BG,
+                    look.bg,
                     [c[0] * (1.0 + n), c[1] * (1.0 + n), c[2] * (1.0 + n)],
                     cov,
                 ),
@@ -387,6 +404,7 @@ pub fn displayed<'a>(range: &'a Range, replay: &'a Replay) -> &'a Sim {
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     range: Res<Range>,
+    pal: Res<Palettes>,
     replay: Res<Replay>,
     settings: Res<Settings>,
     feel: Res<Feel>,
@@ -397,7 +415,7 @@ pub fn paint(
 ) {
     let sim = displayed(&range, &replay);
     let g: &Grid = &sim.grid;
-    let data = &range.data;
+    let look = Look::new(&pal, &range.data);
     if g.w != canvas.w || g.h != canvas.h || g.cell_mm != canvas.cell {
         let image = images.add(new_image(g.w, g.h));
         if let Ok(mut s) = sprites.get_mut(canvas.sprite) {
@@ -425,7 +443,7 @@ pub fn paint(
     let dir_key = (dir.y.atan2(dir.x) * 2000.0) as i32;
     let key = (
         settings.view,
-        range.generation,
+        (range.generation, pal.generation),
         replay.active(),
         block,
         if settings.view == View::Armor {
@@ -453,7 +471,7 @@ pub fn paint(
             for j in cy * CHUNK..((cy + 1) * CHUNK).min(g.h) {
                 for i in cx * CHUNK..((cx + 1) * CHUNK).min(g.w) {
                     let k = j * g.w + i;
-                    let (b, e) = cell_colors(data, sim, settings.view, &eff, k, i, j);
+                    let (b, e) = cell_colors(&look, sim, settings.view, &eff, k, i, j);
                     c.base[k] = b;
                     c.emis[k] = e;
                 }
@@ -599,13 +617,14 @@ pub fn paint(
 /// (or snapped to the grid when the snap toggle is on).
 pub fn bodies(
     range: Res<Range>,
+    pal: Res<Palettes>,
     replay: Res<Replay>,
     settings: Res<Settings>,
     mesh: Res<BodyMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let sim = displayed(&range, &replay);
-    let data = &range.data;
+    let look = Look::new(&pal, &range.data);
     let cell = sim.cell_mm as f32;
     let mut pos: Vec<[f32; 3]> = Vec::new();
     let mut col: Vec<[f32; 4]> = Vec::new();
@@ -630,19 +649,19 @@ pub fn bodies(
         for c in b.cells.iter().filter(|c| c.alive) {
             let p = v2(b.cell_world(c));
             let p = if settings.snap_chunks { snap(p) } else { p };
-            let pal = &data.mat(c.mat).palette;
+            let pal = look.mat(c.mat);
             let n = hash(c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
             let mut rgb = if n < 0.0 {
-                mix(lin(pal.base), lin(pal.dark), -n * pal.noise)
+                mix(pal.base, pal.dark, -n * pal.noise)
             } else {
-                mix(lin(pal.base), lin(pal.light), n * pal.noise)
+                mix(pal.base, pal.light, n * pal.noise)
             };
             if b.kind == BodyKind::Shell {
-                rgb = mix(rgb, lin(pal.light), 0.15);
+                rgb = mix(rgb, pal.light, 0.15);
             }
             let g = glow(c.temp);
             let integ = c.integ.clamp(0.0, 1.0);
-            rgb = mix(scale(lin(pal.dark), 0.4), rgb, 0.4 + 0.6 * integ);
+            rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
             quad(
                 p,
                 cell * 0.5,
@@ -654,9 +673,9 @@ pub fn bodies(
     for d in sim.debris.iter().filter(|d| d.alive) {
         let p = Vec2::new(d.x, d.y);
         let p = if settings.snap_chunks { snap(p) } else { p };
-        let pal = &data.mat(d.mat).palette;
+        let pal = look.mat(d.mat);
         let g = glow(d.temp);
-        let rgb = if g[0] > 0.0 { g } else { lin(pal.light) };
+        let rgb = if g[0] > 0.0 { g } else { pal.light };
         let a = if d.out_of_slice {
             d.fade.clamp(0.0, 1.0) * 0.8
         } else {
