@@ -315,7 +315,9 @@ fn cell_colors(
                     mix(c, dark, -l * 0.6)
                 };
             }
-            let integ = g.integ[k].clamp(0.0, 1.0);
+            // Damage darkens a cell: remaining integrity, scaled down further by how
+            // much of it the shell has already eaten.
+            let integ = (g.integ[k] - g.crush[k]).clamp(0.0, 1.0) * (1.0 - g.eat[k].clamp(0.0, 1.0));
             if integ < 0.999 {
                 let crack = if hash(j * 7 + 3, i * 13 + 1) > 0.2 {
                     0.25

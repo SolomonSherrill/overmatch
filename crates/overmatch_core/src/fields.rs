@@ -407,10 +407,21 @@ impl Sim {
             }
             let brit = self.props[self.grid.mat[k] as usize].brittleness;
             let w = self.grid.w;
+            // Crushed brittle rubble has already failed: it cannot fail again in
+            // tension. It stays as confined rubble until the shell eats it or it comes
+            // loose as an island.
+            if brit > 0.5 && self.grid.integ[k] <= crate::sim::RUBBLE_INTEG + 0.05 {
+                continue;
+            }
             if brit > 0.0 {
+                let floor = if brit > 0.5 {
+                    crate::sim::RUBBLE_INTEG
+                } else {
+                    f32::MIN
+                };
                 for nb in [k - 1, k + 1, k - w, k + w] {
                     if self.grid.mat[nb] != AIR {
-                        self.grid.integ[nb] -= 0.3 * brit;
+                        self.grid.integ[nb] = (self.grid.integ[nb] - 0.3 * brit).max(floor);
                     }
                 }
             }

@@ -131,6 +131,24 @@ impl Sim {
                 slot.1 += 1;
             }
             if vn <= 0.0 {
+                // Overlapping a cell it is sliding past or moving away from (say, a hole
+                // narrower than the body): ream it out with a shearing drag instead of
+                // passing through it.
+                if sp > 1e-6 {
+                    let tp_r = self.props[m as usize];
+                    let rt = self.grid.cover[k] as f64
+                        * self.grid.integ[k].max(0.0) as f64
+                        * tp_r.resist_pa as f64
+                        * size_factor;
+                    let f = v_i * (-0.5 * rt * carea * 1e-6 / sp);
+                    force = force + f;
+                    torque += ((p_world - com) * 1e-3).cross(f);
+                    self.grid.eat[k] += (sp * dt * 1000.0 / cell) as f32;
+                    self.grid.touch(i, j);
+                    if self.grid.eat[k] >= 1.0 {
+                        consumed.push((i, j, ci));
+                    }
+                }
                 continue;
             }
             let cover = self.grid.cover[k] as f64;
@@ -226,6 +244,7 @@ impl Sim {
 
             // Consume the target cell as the interface advances through it.
             self.grid.eat[k] += (u * dt * 1000.0 / cell) as f32;
+            self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
                 consumed.push((i, j, ci));
             }
@@ -457,9 +476,14 @@ impl Sim {
         }
         let _ = com_a;
 
+        // ---- the plate yields, cracks and flows around the nose ----
+        if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
+            self.crater_response(si, contacts_maxp, dt);
+        }
+
         // ---- shear plugging ----
         if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
-            self.try_plug(si, force);
+            self.try_plug(si, force, dt);
         }
 
         // ---- integrate the rigid body ----
@@ -569,6 +593,8 @@ impl Sim {
                 // The plate's own face normal where the nose touched (the grid normal of
                 // a single corner cell can point anywhere at coarse resolution).
                 let nose = s.nose_world();
+                s.contact_point = nose;
+                s.plug_progress = 0.0;
                 s.contact_normal = if owner > 0 && (owner as usize) <= self.shapes.len() {
                     self.shapes[owner as usize - 1].outward_normal_near(nose)
                 } else {

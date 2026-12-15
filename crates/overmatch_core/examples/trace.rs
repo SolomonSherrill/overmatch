@@ -14,8 +14,22 @@ fn main() {
         .get(5)
         .map(|s| s.parse().unwrap())
         .unwrap_or(data.shell(&shell).unwrap().muzzle_velocity);
-    let spec = ScenarioSpec::single_plate(Resolution { cell_mm: cell }, "rha", th, ang, &shell, v);
-    let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);
+    let mat = std::env::var("OM_MAT").unwrap_or("rha".into());
+    let spec = ScenarioSpec::single_plate(Resolution { cell_mm: cell }, &mat, th, ang, &shell, v);
+    let params: SimParams = std::env::var("OM_PARAMS")
+        .map(|s| ron::from_str(&s).expect("OM_PARAMS"))
+        .unwrap_or_default();
+    let mut sim = Sim::new(&data, params, &spec.setup, 1);
+    let (mut xf, mut xr) = (f64::MAX, f64::MIN);
+    for j in 2..sim.grid.h {
+        for i in 0..sim.grid.w {
+            if sim.grid.mat[sim.grid.idx(i, j)] != 0 {
+                let c = sim.grid.center_mm(i, j).x;
+                xf = xf.min(c - 0.5 * cell as f64);
+                xr = xr.max(c + 0.5 * cell as f64);
+            }
+        }
+    }
     sim.fire(&spec.fire_command());
     let mut snap_tail = 0u32;
     for _ in 0..200000 {
@@ -218,6 +232,69 @@ fn main() {
         }
         if sim.report.outcome.is_some() {
             println!("{:?} decided at {:?} interactions {:?}", sim.report.outcome, sim.report.decided_at_s.map(|t| t * 1e6), sim.report.interactions);
+    {
+        // Crater metrics (0 degree plates): lip in front of the face, bulge behind it,
+        // entry hole width, integrity histogram of plate cells.
+        let g = &sim.grid;
+        let (mut lip, mut bulge) = (0, 0);
+        let mut hist = [0usize; 5];
+        for j in 2..g.h {
+            for i in 0..g.w {
+                let k = g.idx(i, j);
+                if g.mat[k] == 0 || g.owner[k] != 1 {
+                    continue;
+                }
+                let x = g.center_mm(i, j).x;
+                if x < xf {
+                    lip += 1;
+                } else if x > xr {
+                    bulge += 1;
+                }
+                let it = g.integ[k].clamp(0.0, 0.999);
+                hist[(it * 5.0) as usize] += 1;
+            }
+        }
+        let i_face = ((xf + 0.5 * cell as f64) / cell as f64) as usize;
+        // Within the plate's span (rows where the column 2 cells deeper was ever solid
+        // is unknowable now; use rows within 200 mm of the shot line).
+        let mut open = 0;
+        let j_mid = (450.0 / cell as f64) as usize;
+        let span = (200.0 / cell as f64) as usize;
+        for j in j_mid.saturating_sub(span)..(j_mid + span).min(g.h) {
+            if g.mat[g.idx(i_face, j)] == 0 {
+                open += 1;
+            }
+        }
+        if std::env::var("OM_FINAL").is_ok() {
+            let (ia, ib) = (((xf - 60.0) / cell as f64) as usize, ((xr + 60.0) / cell as f64) as usize);
+            let (ja, jb) = (((450.0 - 90.0) / cell as f64) as usize, ((450.0 + 90.0) / cell as f64) as usize);
+            for j in (ja..jb).rev() {
+                let mut line = String::new();
+                for i in ia..ib {
+                    let k = g.idx(i, j);
+                    line.push(if g.mat[k] == 0 {
+                        '.'
+                    } else if g.owner[k] != 1 {
+                        'r'
+                    } else if g.integ[k] < 0.5 {
+                        '+'
+                    } else if g.integ[k] < 0.99 {
+                        '='
+                    } else {
+                        '#'
+                    });
+                }
+                println!("{line}");
+            }
+        }
+        println!(
+            "crater: moved={} lip_cells={lip} bulge_cells={bulge} entry_open={:.0}mm (shell d={:.0}) integ_hist(0-.2,.2-.4,.4-.6,.6-.8,.8-1)={hist:?} destroyed={}",
+            sim.report.cells_moved,
+            open as f64 * cell as f64,
+            data.shell(&shell).unwrap().caliber_mm,
+            sim.report.cells_destroyed
+        );
+    };
             break;
         }
     }

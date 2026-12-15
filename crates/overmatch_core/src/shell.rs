@@ -315,6 +315,10 @@ pub struct Body {
     pub bent: f64,
     /// Outward surface normal where the current contact episode began.
     pub contact_normal: V2,
+    /// Nose position where the current contact episode began (on the entry face).
+    pub contact_point: V2,
+    /// How far a shear plug ahead of the nose has formed (0..1); cut free at 1.
+    pub plug_progress: f64,
     /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
     /// anything caching the body's shape knows to redraw it.
     pub shape_version: u32,
@@ -367,6 +371,8 @@ impl Body {
             touch_time: 0.0,
             bent: 0.0,
             contact_normal: V2::ZERO,
+            contact_point: V2::ZERO,
+            plug_progress: 0.0,
             shape_version: 0,
         };
         b.recompute_mass();
@@ -487,6 +493,8 @@ impl Body {
             touch_time: 0.0,
             bent: 0.0,
             contact_normal: V2::ZERO,
+            contact_point: V2::ZERO,
+            plug_progress: 0.0,
             shape_version: 0,
         };
         b.recompute_mass();

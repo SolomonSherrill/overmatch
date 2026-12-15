@@ -37,6 +37,10 @@ pub struct Grid {
     pub strain: Vec<f32>,
     /// Progress of a shell consuming this cell (0..1).
     pub eat: Vec<f32>,
+    /// Plastic crushing around a penetrating nose (0..1). Drawn as damage and breaks
+    /// cells off beside the shell's path, but is the work the contact resistance
+    /// already pays for, so it does not weaken the cell against the shell.
+    pub crush: Vec<f32>,
     /// Temperature, K.
     pub temp: Vec<f32>,
     pub chunks_w: usize,
@@ -72,6 +76,7 @@ impl Grid {
             disp_y: vec![0.0; n],
             strain: vec![0.0; n],
             eat: vec![0.0; n],
+            crush: vec![0.0; n],
             temp: vec![AMBIENT_K; n],
             chunks_w,
             chunks_h,
@@ -289,6 +294,7 @@ impl Grid {
         self.p[k] = 0.0;
         self.strain[k] = 0.0;
         self.eat[k] = 0.0;
+        self.crush[k] = 0.0;
         self.disp_x[k] = 0.0;
         self.disp_y[k] = 0.0;
         self.temp[k] = temp;
@@ -305,6 +311,7 @@ impl Grid {
         self.p[k] = 0.0;
         self.strain[k] = 0.0;
         self.eat[k] = 0.0;
+        self.crush[k] = 0.0;
         self.disp_x[k] = 0.0;
         self.disp_y[k] = 0.0;
         self.temp[k] = AMBIENT_K;
@@ -323,6 +330,8 @@ impl Grid {
         self.strain[to] = self.strain[from];
         self.temp[to] = self.temp[from];
         self.eat[to] = 0.0;
+        self.crush[to] = self.crush[from];
+        self.crush[from] = 0.0;
         self.disp_x[to] = 0.0;
         self.disp_y[to] = 0.0;
         let (fi, fj) = (from % self.w, from / self.w);

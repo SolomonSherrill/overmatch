@@ -11,7 +11,7 @@ impl Sim {
     /// Shear plugging: if the shell's push exceeds the shear capacity of the plate
     /// material left ahead of it (tau * pi * d * h), the plug is punched out as a chunk.
     #[inline(never)]
-    pub(crate) fn try_plug(&mut self, si: usize, force: V2) {
+    pub(crate) fn try_plug(&mut self, si: usize, force: V2, dt: f64) {
         let cell = self.cell_mm;
         let (vel, nose, d, m_s) = {
             let s = &self.bodies[si];
@@ -75,6 +75,16 @@ impl Sim {
         if f_ax <= cap {
             return;
         }
+        // The plug does not let go at once: shear bands run round it while the nose
+        // keeps pushing, so it forms over the time the nose takes to advance about a
+        // third of the remaining thickness (faster the harder it is pushed). Until then
+        // the band cells weaken and the crater response bulges the rear face.
+        let rate = (f_ax / cap - 1.0).min(2.0) * sp / (h.max(cell) / 3.0 * 1e-3);
+        let progress = {
+            let s = &mut self.bodies[si];
+            s.plug_progress = (s.plug_progress + rate * dt).min(1.0);
+            s.plug_progress
+        };
         // Collect the plug: cells ahead of the nose within the shell's width.
         let side = vh.perp();
         let r = d * 0.5;
@@ -94,7 +104,12 @@ impl Sim {
         let j0 = ((lo.y / cell).floor().max(1.0)) as usize;
         let i1 = ((hi.x / cell).ceil() as usize).min(self.grid.w - 2);
         let j1 = ((hi.y / cell).ceil() as usize).min(self.grid.h - 2);
+        let i0 = i0.saturating_sub(1).max(1);
+        let j0 = j0.saturating_sub(1).max(1);
+        let i1 = (i1 + 1).min(self.grid.w - 2);
+        let j1 = (j1 + 1).min(self.grid.h - 2);
         let mut ks = Vec::new();
+        let mut band = Vec::new();
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let k = self.grid.idx(i, j);
@@ -104,14 +119,35 @@ impl Sim {
                 let rel = self.grid.center_mm(i, j) - nose;
                 let along = rel.dot(vh);
                 let lat = rel.dot(side);
-                if along >= -cell && along <= reach && lat.abs() <= r {
+                if along < -cell || along > reach {
+                    continue;
+                }
+                if lat.abs() <= r - 0.5 * cell {
                     ks.push(k);
+                } else if lat.abs() <= r + 0.5 * cell {
+                    band.push(k);
                 }
             }
         }
-        if ks.len() < 2 {
+        // The shear band shows as the plug forms (as crushing: it is the work of the
+        // plug forming, not extra weakness against the nose).
+        for &k in &band {
+            let c = progress as f32 * 0.9;
+            if self.grid.crush[k] < c {
+                self.grid.crush[k] = c;
+                self.grid.touch(k % self.grid.w, k / self.grid.w);
+            }
+        }
+        if progress < 1.0 || ks.len() < 2 {
             return;
         }
+        // Cut free: the band breaks up, the plug goes as a chunk.
+        for &k in &band {
+            if self.grid.mat[k] != AIR {
+                self.break_cell(k % self.grid.w, k / self.grid.w, vh * (sp * 0.4));
+            }
+        }
+        self.bodies[si].plug_progress = 0.0;
         // Real 3D plug mass: strip of a cylinder of diameter d through each cell.
         let mut m_p = 0.0;
         for &k in &ks {
@@ -132,7 +168,16 @@ impl Sim {
         self.bodies[si].vel = vel_after;
         let nose_c = nose;
         let plug_vel = vel_after * 1.02;
+        let n_before = self.bodies.len();
         self.cells_to_chunk(&ks, Some((nose_c, vh, r)), plug_vel);
+        // The two sides of the band never let go at exactly the same instant: the plug
+        // leaves with a little spin.
+        if self.bodies.len() > n_before {
+            let spin = self.rng.normal() as f64 * 0.04 * v_after / (d * 1e-3);
+            if let Some(b) = self.bodies.last_mut() {
+                b.omega += spin;
+            }
+        }
         self.emit(
             nose + vh * (h * 0.5),
             EventKind::Plug {

@@ -1,0 +1,220 @@
+//! The plate's response around a penetrating nose, every substep.
+//!
+//! Contact pressure spreads into the plate around the nose like an expanding cavity:
+//! stress falls off as (a / r)^2 from the nose (radius a), and the stress field adds
+//! whatever the waves carry. Where that stress exceeds the material's flow stress the
+//! plate yields, so the size of the damaged zone comes from the material: about
+//! a * sqrt(p / Y). What the yielding does depends on how ductile the material is:
+//!
+//! - ductile steels flow: cells are pushed radially away from the nose, which at a
+//!   free surface means they move out of the plate (a raised lip round the entry
+//!   hole, a bulge and petals at the rear) and lose little integrity;
+//! - harder, less ductile steels crack: damage runs out along a few radial lines;
+//! - brittle ceramics crush: everything in a cone ahead of the nose is comminuted.
+//!
+//! Damage is plastic strain over the material's failure strain, so cells weaken
+//! progressively and break (into debris) a little ahead of the nose. Cells breaking
+//! near the entry face are thrown back out of the hole (splash).
+
+use crate::geom::V2;
+use crate::{AIR, Sim};
+
+impl Sim {
+    /// Plate response around body `si`'s nose for one substep. `p_c`: peak contact
+    /// pressure this substep, Pa.
+    pub(crate) fn crater_response(&mut self, si: usize, p_c: f64, dt: f64) {
+        if p_c <= 0.0 {
+            return;
+        }
+        let cell = self.cell_mm;
+        let (nose, vh, v, a, n_e, face_pt, entry_seed) = {
+            let s = &self.bodies[si];
+            let sp = s.speed();
+            if sp < 1.0 {
+                return;
+            }
+            let vh = s.dir();
+            (
+                s.nose_world(),
+                vh,
+                s.vel.dot(vh).max(0.0),
+                s.penetrator_radius(cell).max(0.5 * cell),
+                s.contact_normal,
+                s.contact_point,
+                (s.contact_point.x * 7.31 + s.contact_point.y * 3.17).to_bits(),
+            )
+        };
+        if v <= 0.0 {
+            return;
+        }
+        // Centre of the nose's rounded tip.
+        let c0 = nose - vh * a;
+        let travel_mm = v * dt * 1000.0;
+        let reach = 3.5 * a + cell;
+        let g = &self.grid;
+        let i0 = (((c0.x - reach) / cell).floor().max(1.0)) as usize;
+        let j0 = (((c0.y - reach) / cell).floor().max(1.0)) as usize;
+        let i1 = (((c0.x + reach) / cell).ceil() as usize).min(g.w - 2);
+        let j1 = (((c0.y + reach) / cell).ceil() as usize).min(g.h - 2);
+        // Crack directions for this contact episode (fixed per impact point).
+        let mut h = entry_seed ^ 0x9e37_79b9_7f4a_7c15;
+        let mut cracks = [0.0f64; 5];
+        for c in cracks.iter_mut() {
+            h ^= h << 13;
+            h ^= h >> 7;
+            h ^= h << 17;
+            // Forward half-plane: cracks run on into the plate and out to the sides.
+            *c = ((h % 10_000) as f64 / 10_000.0 - 0.5) * 2.8;
+        }
+        let params = &self.params;
+        let (dmg_k, flow_k) = (params.crater_damage_k as f64, params.crater_flow_k as f64);
+        let half = 0.5 * cell;
+        let lat_of = |rel: V2| (rel - vh * rel.dot(vh)).len();
+        let mut breaks: Vec<(usize, usize, V2)> = Vec::new();
+        let mut moves: Vec<(usize, usize)> = Vec::new();
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let k = self.grid.idx(i, j);
+                let m = self.grid.mat[k];
+                if m == AIR {
+                    continue;
+                }
+                let q = self.grid.center_mm(i, j);
+                let rel = q - c0;
+                let r = rel.len();
+                if r > reach || r < 1e-6 {
+                    continue;
+                }
+                let er = rel * (1.0 / r);
+                let cos_t = er.dot(vh);
+                // Well behind the tip is the hole wall along the body: not loaded here.
+                if cos_t < -0.35 {
+                    continue;
+                }
+                let tp = self.props[m as usize];
+                let b = tp.brittleness as f64;
+                // Brittle materials fail in tension long before they flow.
+                let flow = (1.0 - b) * tp.yield_pa as f64 + b * tp.uts_pa as f64;
+                let sigma_contact = p_c * (a / r.max(a)).powi(2);
+                let sigma_field = self.grid.p[k].abs() as f64 * 1e6;
+                let over = (sigma_contact.max(sigma_field) / flow - 1.0).clamp(0.0, 4.0);
+                if over <= 0.0 {
+                    continue;
+                }
+                // Plastic strain increment for this substep.
+                let de = over * travel_mm / r.max(a);
+                // Where brittle damage goes: a crushed cone for ceramics, radial cracks
+                // for hard steels, everywhere for ductile ones.
+                // Cracks radiate from the impact point, fixed in the plate.
+                let from_hit = q - face_pt;
+                let theta = vh.cross(from_hit).atan2(vh.dot(from_hit));
+                let crack = cracks
+                    .iter()
+                    .map(|&c| (-((theta - c) / 0.12).powi(2)).exp())
+                    .fold(0.0, f64::max);
+                let cone = if cos_t > (65f64).to_radians().cos() { 1.0 } else { 0.1 };
+                let s_cone = ((b - 0.5) / 0.4).clamp(0.0, 1.0);
+                let s_crack = (b / 0.2).clamp(0.0, 1.0) * (1.0 - s_cone);
+                let w = (1.0 - s_crack - s_cone) + s_crack * (0.15 + 0.85 * crack) + s_cone * cone;
+                let dd = dmg_k * de * w / (tp.strain_fail as f64).max(1e-3);
+                // Brittle damage really weakens the material (comminuted ceramic resists
+                // less: dwell, then penetration). Ductile yielding is the work the contact
+                // resistance already pays for, so it is kept apart as `crush`: drawn as
+                // damage, and it breaks cells off beside the path, but it does not make
+                // the cell weaker against the nose. Cells in the path are left for the
+                // nose to eat.
+                let in_path = lat_of(rel) < a - 0.25 * cell && cos_t > 0.0;
+                let integ = &mut self.grid.integ[k];
+                *integ -= (dd * b) as f32;
+                // Crushed brittle material stays where it is as rubble that still resists:
+                // the shell has to eat through it. (Rear-face break-up of the cone is the
+                // stress field's job: spall.)
+                if b > 0.5 {
+                    *integ = integ.max(crate::sim::RUBBLE_INTEG);
+                }
+                let integ_now = *integ;
+                let crush = &mut self.grid.crush[k];
+                *crush = (*crush + (dd * (1.0 - b)) as f32).min(if in_path { 0.9 } else { 1.0 });
+                let broke = !in_path && (integ_now <= 0.0 || integ_now - *crush <= 0.0);
+                self.grid.touch(i, j);
+                if broke {
+                    // Near the entry face material splashes back out of the hole.
+                    let near_face = (q - face_pt).dot(n_e) > -2.0 * cell;
+                    let vel = if near_face {
+                        (n_e + er * 0.7).norm() * (v * 0.12)
+                    } else {
+                        er * (v * (0.03 + 0.15 * b))
+                    };
+                    breaks.push((i, j, vel));
+                    continue;
+                }
+                // Ductile flow. Ahead of the nose material is pushed on radially (at the
+                // rear face that is the bulge); beside it, sideways away from the axis;
+                // near the entry face it is squeezed back out past the free surface,
+                // which raises the lip.
+                let lat_v = rel - vh * rel.dot(vh);
+                let lat = lat_v.len();
+                let e_lat = if lat > 1e-6 { lat_v * (1.0 / lat) } else { er };
+                let depth = -(q - face_pt).dot(n_e);
+                let dir = if cos_t > 0.5 {
+                    er
+                } else if depth < a && n_e.len2() > 0.5 {
+                    (e_lat + n_e * (1.5 * (1.0 - depth.max(0.0) / a))).norm()
+                } else {
+                    e_lat
+                };
+                let du = dir * ((1.0 - b) * flow_k * over * travel_mm * (a / r.max(a)).powi(2));
+                let (dx, dy) = (
+                    self.grid.disp_x[k] + du.x as f32,
+                    self.grid.disp_y[k] + du.y as f32,
+                );
+                self.grid.disp_x[k] = dx.clamp(-(cell as f32), cell as f32);
+                self.grid.disp_y[k] = dy.clamp(-(cell as f32), cell as f32);
+                let (ax, ay) = (dx.abs() as f64, dy.abs() as f64);
+                if ax.max(ay) > half {
+                    let gw = self.grid.w;
+                    let tx = if dx > 0.0 { k + 1 } else { k - 1 };
+                    let ty = if dy > 0.0 { k + gw } else { k - gw };
+                    // Main direction first; if that is blocked, the other one (material
+                    // squeezed sideways out past a free surface: the lip).
+                    let order = if ax >= ay { [tx, ty] } else { [ty, tx] };
+                    for to in order {
+                        // Only out into free space, never toward the shell's axis.
+                        if self.grid.mat[to] == AIR {
+                            let t = self.grid.center_mm(to % gw, to / gw) - c0;
+                            let t_lat = (t - vh * t.dot(vh)).len();
+                            if t_lat >= lat - 1e-6 && (cos_t > 0.5 || t.len() >= r - 1e-6 || t_lat > lat + 0.1) {
+                                moves.push((k, to));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let w = self.grid.w;
+        let cell_f = cell as f32;
+        for (from, to) in moves {
+            if self.grid.mat[to] != AIR || self.grid.mat[from] == AIR {
+                continue;
+            }
+            let (dxm, dym) = (self.grid.disp_x[from], self.grid.disp_y[from]);
+            self.grid.move_cell(from, to);
+            if to == from + 1 || to + 1 == from {
+                self.grid.disp_x[to] = dxm - dxm.signum() * cell_f;
+                self.grid.disp_y[to] = dym.clamp(-0.5 * cell_f, 0.5 * cell_f);
+            } else {
+                self.grid.disp_y[to] = dym - dym.signum() * cell_f;
+                self.grid.disp_x[to] = dxm.clamp(-0.5 * cell_f, 0.5 * cell_f);
+            }
+            self.grid.recompute_normals(from % w, from / w, 2);
+            self.grid.recompute_normals(to % w, to / w, 1);
+            self.report.cells_moved += 1;
+        }
+        for (i, j, vel) in breaks {
+            if self.grid.mat[self.grid.idx(i, j)] != AIR {
+                self.break_cell(i, j, vel);
+            }
+        }
+    }
+}

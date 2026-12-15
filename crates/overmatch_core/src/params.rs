@@ -87,6 +87,10 @@ pub struct SimParams {
     pub plastic_bend_rate: f32,
     /// Largest total plastic bend before the shell is treated as folded, rad.
     pub max_plastic_bend: f32,
+    /// Crater damage: integrity lost per unit plastic strain / failure strain.
+    pub crater_damage_k: f32,
+    /// Crater flow: how far yielding ductile material is pushed per unit strain.
+    pub crater_flow_k: f32,
 }
 
 impl Default for SimParams {
@@ -119,6 +123,8 @@ impl Default for SimParams {
             wear_k: 0.2,
             plastic_bend_rate: 300.0,
             max_plastic_bend: 0.6,
+            crater_damage_k: 1.5,
+            crater_flow_k: 0.6,
         }
     }
 }

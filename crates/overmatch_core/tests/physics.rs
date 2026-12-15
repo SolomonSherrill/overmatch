@@ -439,3 +439,102 @@ fn non_penetrating_hit_only_spalls_from_the_rear_face() {
         println!("{res:?}: {} particles behind the plate, all rear-face spall", behind.len());
     }
 }
+
+/// Through a long contact the plate gives way progressively and only ahead of the
+/// nose: destroyed plate cells and the shell's cell count change monotonically in
+/// many small steps (no single jump at exit), and the nose is never inside an intact
+/// plate cell (one the crater and contact have not touched yet).
+#[test]
+fn plate_gives_way_progressively_ahead_of_the_nose() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let spec = ScenarioSpec::single_plate(res, "rha", 120.0, 0.0, "ap", 760.0);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let cell = res.cell_mm as f64;
+        let (mut destroyed, mut shell_cells) = (0usize, usize::MAX);
+        let mut steps_with_loss = 0;
+        let mut biggest_jump = 0usize;
+        let mut nose_in_intact = 0;
+        let mut contact_steps = 0;
+        for _ in 0..3_000_000 {
+            sim.step();
+            let Some(s) = sim.bodies.iter().find(|b| b.primary) else { break };
+            let d = sim.report.cells_destroyed;
+            assert!(d >= destroyed);
+            let n = s.alive_cells();
+            assert!(n <= shell_cells, "{res:?}: shell gained cells");
+            if s.in_contact {
+                contact_steps += 1;
+                if d > destroyed {
+                    steps_with_loss += 1;
+                    biggest_jump = biggest_jump.max(d - destroyed);
+                }
+                // The nose tip (half a cell back from the very front, inside the shell).
+                let tip = s.nose_world() - s.dir() * (0.5 * cell);
+                if let Some((i, j)) = sim.grid.cell_at(tip.x, tip.y) {
+                    let k = sim.grid.idx(i, j);
+                    if sim.grid.mat[k] != overmatch_core::AIR
+                        && sim.grid.eat[k] <= 0.0
+                        && sim.grid.integ[k] >= 0.999
+                        && sim.grid.crush[k] <= 0.0
+                    {
+                        nose_in_intact += 1;
+                    }
+                }
+            }
+            destroyed = d;
+            shell_cells = n;
+            if sim.report.outcome.is_some() && (!s.in_contact || s.stopped) {
+                break;
+            }
+        }
+        // The plate is 120 mm; a "jump" is more than a fifth of a shell-wide slab
+        // through it vanishing in one step.
+        let slab = (76.2 / cell) * (120.0 / cell);
+        println!(
+            "{res:?}: {steps_with_loss} of {contact_steps} contact steps destroy cells, biggest jump {biggest_jump} (slab {slab:.0}), nose in intact cells {nose_in_intact}"
+        );
+        assert!(steps_with_loss >= 20, "{res:?}: plate gave way in too few steps");
+        assert!((biggest_jump as f64) < 0.2 * slab, "{res:?}: plate cells vanished in one jump");
+        assert_eq!(nose_in_intact, 0, "{res:?}: nose inside intact plate cells");
+    }
+}
+
+/// A perforating shot pushes a plug out progressively: its shear band forms over many
+/// substeps before it breaks free, and it leaves as a rigid chunk, not as debris.
+#[test]
+fn plug_forms_progressively_and_leaves_as_a_chunk() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let spec = ScenarioSpec::single_plate(res, "rha", 80.0, 0.0, "ap", 760.0);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let mut forming = 0;
+        let mut plugged = false;
+        for _ in 0..1_000_000 {
+            sim.step();
+            let Some(s) = sim.bodies.iter().find(|b| b.primary) else { break };
+            if s.plug_progress > 0.0 && s.plug_progress < 1.0 {
+                forming += 1;
+            }
+            plugged |= sim
+                .events
+                .iter()
+                .any(|e| matches!(e.kind, overmatch_core::events::EventKind::Plug { .. }));
+            if sim.report.outcome.is_some() {
+                break;
+            }
+        }
+        let chunks = sim
+            .bodies
+            .iter()
+            .filter(|b| b.kind == overmatch_core::shell::BodyKind::Chunk)
+            .count();
+        println!("{res:?}: plug formed over {forming} substeps, plugged={plugged}, chunks={chunks}");
+        assert_eq!(sim.report.outcome, Some(Outcome::Penetrated), "{res:?}");
+        assert!(plugged, "{res:?}: expected a plug");
+        assert!(forming >= 5, "{res:?}: plug formed in {forming} substeps");
+        assert!(chunks >= 1, "{res:?}: the plug should leave as a chunk");
+    }
+}

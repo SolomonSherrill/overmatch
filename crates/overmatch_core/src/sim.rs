@@ -76,6 +76,9 @@ pub enum SimPhase {
 const DEBRIS_MIN_DT: f64 = 2e-6;
 const THERMAL_MIN_DT: f64 = 50e-6;
 
+/// Integrity left in crushed brittle material (comminuted but confined).
+pub const RUBBLE_INTEG: f32 = 0.15;
+
 #[derive(Clone, Debug)]
 pub struct Sim {
     /// Cells broken by debris during the current debris step (scratch).
@@ -1114,6 +1117,7 @@ impl Sim {
     pub(crate) fn is_behind(&self, owner: u16, p: V2, dir: V2) -> bool {
         owner > 0
             && (owner as usize) <= self.shapes.len()
+            && !self.shapes[owner as usize - 1].contains(p)
             && self.shapes[owner as usize - 1].ray_hit(p, -dir).is_some()
     }
 
@@ -1247,6 +1251,7 @@ impl Sim {
         h.f32s(&g.disp_x);
         h.f32s(&g.disp_y);
         h.f32s(&g.strain);
+        h.f32s(&g.crush);
         for s in &self.bodies {
             h.f64(s.pos.x);
             h.f64(s.pos.y);
