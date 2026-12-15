@@ -56,6 +56,35 @@ pub fn perforates(
     r.outcome == Some(Outcome::Penetrated)
 }
 
+/// Do most of three slightly different shots (seed, a fraction of a degree of yaw
+/// and a few mm of aim) perforate? Near the limit single outcomes flip on details
+/// such as whether the last layer plugs out; the majority is the ballistic limit.
+pub fn perforates_mostly(
+    data: &GameData,
+    params: &SimParams,
+    res: Resolution,
+    shell: &str,
+    v: f64,
+    t_mm: f64,
+) -> bool {
+    let mut yes = 0;
+    for k in 0..3u64 {
+        let mut spec = ScenarioSpec::single_plate(res, "rha", t_mm, 0.0, shell, v);
+        spec.seed = 1 + k;
+        spec.yaw_deg = (k as f64 - 1.0) * 0.4;
+        spec.aim.y += (k as f64 - 1.0) * 3.0;
+        let (r, _) = run_with(data, params, &spec);
+        if r.outcome == Some(Outcome::Penetrated) {
+            yes += 1;
+        }
+        // Decided early.
+        if yes >= 2 || (k + 1 - yes) >= 2 {
+            break;
+        }
+    }
+    yes >= 2
+}
+
 /// Sim ballistic limit thickness (mm) by bisection between lo and hi.
 pub fn ballistic_limit(
     data: &GameData,
@@ -70,7 +99,7 @@ pub fn ballistic_limit(
     let (mut lo, mut hi) = (lo, hi);
     for _ in 0..iters {
         let mid = 0.5 * (lo + hi);
-        if perforates(data, params, res, shell, v, mid, 1) {
+        if perforates_mostly(data, params, res, shell, v, mid) {
             lo = mid;
         } else {
             hi = mid;
