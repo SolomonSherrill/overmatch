@@ -1,15 +1,16 @@
 //! Text panels: status, help, shot report, hover info, performance, toasts, scrub bar.
 //! Layout is a placeholder.
 
-use crate::input::{resolution_note, scrub_bar_rect};
+use crate::input::scrub_bar_rect;
 use crate::overlay::Hover;
 use crate::palette::TextRole;
-use crate::render::{Canvas, displayed};
+use crate::player::Player;
+use crate::render::Canvas;
 use crate::state::*;
 use bevy::prelude::*;
 use bevy::text::FontSize;
 use overmatch_core::outcome::InteractionKind;
-use overmatch_core::{AIR, Sim};
+use overmatch_core::recording::{Motion, heat_kelvin, stress_mpa};
 
 #[derive(Component)]
 pub struct StatusText;
@@ -38,7 +39,7 @@ PLATE  click select / drag move  Q/E rotate  W/S thickness  A/D length
 REPLAY T replay last shot  [ ] scrub (or drag the bar)  Esc skip
 CAMERA wheel zoom  middle-drag pan  Home reset  F7 follow shell
 OTHER  V sim resolution  B display pixel size  K snap chunks  O debug  P palette
-       F3 perf  F5 hit-stop  F6 shake  F8 auto replay  H hide help";
+       F3 perf  F6 shake  F8 auto replay  H hide help";
 
 fn label(
     commands: &mut Commands,
@@ -166,8 +167,8 @@ pub fn setup(mut commands: Commands) {
         ));
 }
 
-fn plate_name(range: &Range, sim: &Sim, owner: u16) -> String {
-    match sim.plates.get((owner as usize).wrapping_sub(1)) {
+fn plate_name(range: &Range, owner: u16) -> String {
+    match range.setup.plates.get((owner as usize).wrapping_sub(1)) {
         Some(p) => {
             let m = range
                 .data
@@ -183,11 +184,12 @@ fn plate_name(range: &Range, sim: &Sim, owner: u16) -> String {
     }
 }
 
-fn report(range: &Range, replay: &Replay) -> String {
-    let sim = displayed(range, replay);
-    let r = &sim.report;
+fn report(range: &Range, player: &Player) -> String {
+    let (Some(r), Some(take)) = (player.report(), player.shown()) else {
+        return String::new();
+    };
     let Some(outcome) = r.outcome else {
-        return if sim.bodies.iter().any(|b| b.primary && b.alive && !b.exited) {
+        return if player.scene.bodies.iter().any(|b| b.primary) {
             "shot in flight...".into()
         } else {
             String::new()
@@ -195,7 +197,11 @@ fn report(range: &Range, replay: &Replay) -> String {
     };
     let mut s = format!(
         "{}SHOT REPORT: {}\n",
-        if replay.active() { "[REPLAY] " } else { "" },
+        if player.replay.is_some() {
+            "[REPLAY] "
+        } else {
+            ""
+        },
         outcome.label().to_uppercase()
     );
     s += &format!(
@@ -210,7 +216,7 @@ fn report(range: &Range, replay: &Replay) -> String {
         };
         s += &format!(
             "  {what} {}: {:.0} -> {:.0} m/s (lost {:.0})\n",
-            plate_name(range, sim, it.owner),
+            plate_name(range, it.owner),
             it.entry_speed,
             it.exit_speed,
             (it.entry_speed - it.exit_speed).max(0.0)
@@ -224,18 +230,48 @@ fn report(range: &Range, replay: &Replay) -> String {
         r.debris_left_slice,
         r.peak_stress_mpa
     );
-    match replay.verified {
-        Some(true) => s += "\nreplay re-simulated from seed + inputs: identical",
+    match take.verified {
+        Some(true) => s += "\nreplay re-simulated from seed + inputs: identical (full state)",
         Some(false) => s += "\nWARNING: replay diverged",
         None => {}
     }
     s
 }
 
+fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
+    let mb = player
+        .take
+        .as_ref()
+        .map_or(0.0, |t| t.rec.bytes as f64 / 1e6);
+    let lead = &player.lead;
+    format!(
+        "frame {:.2} ms ({:.0} fps)   paint {:.2} ms   bodies {:.2} ms   {:.0} kB to the GPU\nsim {} {:.2} s ahead of the display   recording {mb:.0} MB\nleast lead during the impact {}   waited for the sim {}x, {:.0} ms\nsim time {:.4} ms   {:?}",
+        clock.frame_ms,
+        1000.0 / clock.frame_ms.max(0.01),
+        times.paint_ms,
+        times.mesh_ms,
+        times.sent as f64 / 1024.0,
+        if player.computing() {
+            "running,"
+        } else {
+            "done,"
+        },
+        player.ahead_s(),
+        lead.least_s
+            .map_or("-".into(), |s| format!("{:.0} ms", s * 1e3)),
+        lead.stalls,
+        lead.stalled_s * 1e3,
+        player.scene.time * 1e3,
+        player.scene.motion.unwrap_or(Motion::Idle),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     range: Res<Range>,
-    replay: Res<Replay>,
+    player: Res<Player>,
+    times: Res<DrawTimes>,
+    frames: Res<FrameTimes>,
     settings: Res<Settings>,
     clock: Res<Clock>,
     feel: Res<Feel>,
@@ -253,7 +289,8 @@ pub fn update(
     mut bar: Single<&mut Visibility, With<ScrubBar>>,
     mut fill: Single<&mut Node, (With<ScrubFill>, Without<HoverText>)>,
 ) {
-    let sim = displayed(&range, &replay);
+    let scene = &player.scene;
+    let motion = scene.motion.unwrap_or(Motion::Idle);
     let s = range.shell();
     let f = range.flight();
     let mut st = format!(
@@ -308,19 +345,15 @@ pub fn update(
         settings.view.label(),
         clock.speed.label(),
         if clock.paused { " PAUSED" } else { "" },
-        sim_time(RATE_IMPACT * k),
-        sim_time(RATE_SETTLING * k),
-        if (RATE_IDLE * k - 1.0).abs() < 1e-9 {
-            "real time".to_string()
-        } else {
-            sim_time(RATE_IDLE * k)
-        },
+        sim_time(Motion::Impact.rate() * k),
+        sim_time(Motion::Settling.rate() * k),
+        sim_time(Motion::Idle.rate() * k),
         if clock.paused {
             "0 s".to_string()
         } else {
-            sim_time(clock.rate * k)
+            sim_time(motion.rate() * k)
         },
-        resolution_note(range.setup.resolution)
+        frames.note(range.setup.resolution)
     );
     texts.p0().0 = st;
     texts.p1().0 = if settings.help {
@@ -328,66 +361,50 @@ pub fn update(
     } else {
         "H: help".into()
     };
-    texts.p2().0 = report(&range, &replay);
+    texts.p2().0 = report(&range, &player);
     texts.p3().0 = if settings.perf_overlay {
-        format!(
-            "frame {:.2} ms ({:.0} fps)   sim {:.2} ms, {} steps this frame{}\nsim time {:.4} ms   phase {:?}   display rate {:.4} sim-s per s",
-            clock.frame_ms,
-            1000.0 / clock.frame_ms.max(0.01),
-            clock.sim_wall_ms,
-            clock.steps_last_frame,
-            if clock.budget_hit {
-                "   BUDGET HIT: display slowed"
-            } else {
-                ""
-            },
-            sim.time * 1e3,
-            display_phase(sim),
-            clock.rate * clock.speed.factor()
-        )
+        perf(&clock, &times, &player)
     } else {
         String::new()
     };
     // Hover info.
     let mut ht = String::new();
-    if let Some(w) = hover.world {
-        let g = &sim.grid;
-        if let Some((i, j)) = g.cell_at(w.x as f64, w.y as f64) {
-            let k = g.idx(i, j);
-            if settings.view == View::Armor {
-                if let Some(p) = sim
-                    .plates
-                    .get((g.owner[k] as usize).wrapping_sub(1))
-                    .or(hover.plate.and_then(|i| range.setup.plates.get(i)))
-                {
-                    let dir = range.shot_dir();
-                    let cosv = p.front_normal().dot(dir).abs().clamp(0.0, 1.0);
-                    let m = range
-                        .data
-                        .material_id(&p.material)
-                        .map(|m| range.data.mat(m).name.clone())
-                        .unwrap_or_default();
-                    let origin = from_v2(w) - dir * 1000.0;
-                    let los =
-                        g.los_thickness(origin, dir, 2000.0, Some(g.owner[k]).filter(|&o| o > 0));
-                    ht = format!(
-                        "{m}\nnominal {:.0} mm\nangle vs shot {:.1} deg\neffective {:.0} mm (t / cos)\nalong this line now {:.0} mm",
-                        p.thickness_mm,
-                        cosv.acos().to_degrees(),
-                        p.thickness_mm / cosv.max(0.03),
-                        los
-                    );
-                }
-            } else if g.mat[k] != AIR {
-                let m = range.data.mat(g.mat[k]);
+    if let Some(w) = hover.world
+        && let Some(k) = scene.cell_at(w.x, w.y).filter(|_| scene.w > 0)
+    {
+        let c = scene.cells[k];
+        if settings.view == View::Armor {
+            let plates = &range.setup.plates;
+            if let Some(p) = plates
+                .get((c.owner as usize).wrapping_sub(1))
+                .or(hover.plate.and_then(|i| plates.get(i)))
+            {
+                let dir = range.shot_dir();
+                let cosv = p.front_normal().dot(dir).abs().clamp(0.0, 1.0);
+                let m = range
+                    .data
+                    .material_id(&p.material)
+                    .map(|m| range.data.mat(m).name.clone())
+                    .unwrap_or_default();
+                let origin = from_v2(w) - dir * 1000.0;
+                let owner = Some(c.owner).filter(|&o| o > 0);
+                let los = scene.los_thickness(origin, dir, 2000.0, owner);
                 ht = format!(
-                    "{}\nintegrity {:.0}%\n{:.0} C\nstress {:.0} MPa",
-                    m.name,
-                    g.integ[k] * 100.0,
-                    g.temp[k] - 273.15,
-                    g.p[k]
+                    "{m}\nnominal {:.0} mm\nangle vs shot {:.1} deg\neffective {:.0} mm (t / cos)\nalong this line now {:.0} mm",
+                    p.thickness_mm,
+                    cosv.acos().to_degrees(),
+                    p.effective_mm(dir),
+                    los
                 );
             }
+        } else if !scene.is_air(k) {
+            ht = format!(
+                "{}\nintegrity {:.0}%\n{:.0} C\nstress {:.0} MPa",
+                range.data.mat(c.mat).name,
+                c.sound() * 100.0,
+                heat_kelvin(scene.heat[k]) - 273.15,
+                stress_mpa(scene.stress[k])
+            );
         }
     }
     {
@@ -404,14 +421,14 @@ pub fn update(
         .as_ref()
         .map(|(s, _)| s.clone())
         .unwrap_or_default();
-    **bar = if replay.active() {
+    let span = player.shown().map(|t| t.span());
+    **bar = if player.replay.is_some() {
         Visibility::Visible
     } else {
         Visibility::Hidden
     };
-    if let Some(r) = replay.sim.as_ref() {
-        let f = ((r.time - replay.t_start) / (replay.t_end - replay.t_start).max(1e-12))
-            .clamp(0.0, 1.0);
+    if let Some((from, to)) = span {
+        let f = ((player.at() - from) / (to - from).max(1e-12)).clamp(0.0, 1.0);
         fill.width = percent((f * 100.0) as f32);
     }
     let _ = windows.single().map(scrub_bar_rect);

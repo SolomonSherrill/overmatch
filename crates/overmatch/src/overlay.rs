@@ -1,7 +1,9 @@
 //! Screen-resolution line overlays: trajectory, tank, selection, tracer trail, labels
 //! and the developer debug overlay.
 
-use crate::render::{CamState, displayed, plate_eff};
+use crate::palette::Rgb;
+use crate::player::Player;
+use crate::render::{CamState, plate_eff};
 use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::{BodyKind, Shape};
@@ -26,13 +28,15 @@ pub fn draw(
     pal: Res<crate::palette::Palettes>,
     mut gizmos: Gizmos,
     range: Res<Range>,
-    replay: Res<Replay>,
+    player: Res<Player>,
     settings: Res<Settings>,
     feel: Res<Feel>,
     cam: Res<CamState>,
     hover: Res<Hover>,
 ) {
-    let sim = displayed(&range, &replay);
+    let scene = &player.scene;
+    let cols = &pal.file.scene;
+    let faded = |c: Rgb, a: f32| Color::srgba(c.0, c.1, c.2, a);
     let cell = range.cell_mm() as f32;
     let px = cell / cam.ppc as f32 * cam.scale_factor; // mm per logical pixel
     let text = |g: &mut Gizmos, at: Vec2, s: &str, size_px: f32, color: Color| {
@@ -54,7 +58,7 @@ pub fn draw(
         tank + Vec2::new(-120.0, 60.0),
         tank + Vec2::new(-110.0, 8.0),
     ];
-    let grey = Color::srgb(0.45, 0.5, 0.52);
+    let grey = cols.tank.color();
     gizmos.linestrip_2d(hull, grey);
     let turret = [
         tank + Vec2::new(-60.0, 60.0),
@@ -72,7 +76,7 @@ pub fn draw(
         gizmos.circle_2d(
             Isometry2d::from_translation(tank + Vec2::new(-80.0 + k as f32 * 45.0, 20.0)),
             14.0,
-            Color::srgb(0.3, 0.33, 0.35),
+            cols.tank_wheel.color(),
         );
     }
     text(
@@ -80,7 +84,7 @@ pub fn draw(
         tank + Vec2::new(0.0, 140.0),
         &format!("{:.0} m", range.gun.range_m),
         13.0,
-        Color::srgb(0.7, 0.75, 0.8),
+        cols.label.color(),
     );
 
     // Trajectory across the window.
@@ -88,14 +92,13 @@ pub fn draw(
         Some((entry, vel)) => {
             let d = vel * (1.0 / vel.len());
             let e = v2(entry);
-            gizmos.line_2d(muzzle, e, Color::srgba(0.6, 0.6, 0.5, 0.25));
-            let g = &sim.grid;
+            gizmos.line_2d(muzzle, e, faded(cols.flight, 0.25));
             let mut t = 0.0f64;
             let mut end = e;
             while t < 2400.0 {
                 let p = entry + d * t;
-                match g.cell_at(p.x, p.y) {
-                    Some((i, j)) if g.mat[g.idx(i, j)] == overmatch_core::AIR => end = v2(p),
+                match scene.cell_at(p.x as f32, p.y as f32) {
+                    Some(k) if scene.is_air(k) => end = v2(p),
                     Some(_) => break,
                     None => {
                         if p.x > 10.0 {
@@ -106,29 +109,25 @@ pub fn draw(
                 t += cell as f64 * 0.5;
             }
             let tr = pal.cur().trajectory;
-            gizmos.line_2d(e, end, Color::srgba(tr.0, tr.1, tr.2, 0.55));
+            gizmos.line_2d(e, end, faded(tr, 0.55));
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
-            gizmos.cross_2d(
-                Isometry2d::from_translation(aim),
-                8.0 * px,
-                Color::srgba(tr.0, tr.1, tr.2, 0.8),
-            );
+            gizmos.cross_2d(Isometry2d::from_translation(aim), 8.0 * px, faded(tr, 0.8));
         }
         None => text(
             &mut gizmos,
             Vec2::new(200.0, 860.0),
             "trajectory misses the window",
             14.0,
-            Color::srgb(1.0, 0.4, 0.3),
+            cols.warning.color(),
         ),
     }
 
     // Plates: selection and hover outlines.
     for (i, p) in range.setup.plates.iter().enumerate() {
         if Some(i) == range.selected {
-            outline(&mut gizmos, &p.shape(), Color::srgb(0.3, 0.9, 1.0));
+            outline(&mut gizmos, &p.shape(), pal.file.ui.brass.color());
         } else if Some(i) == hover.plate {
-            outline(&mut gizmos, &p.shape(), Color::srgba(0.6, 0.8, 0.9, 0.45));
+            outline(&mut gizmos, &p.shape(), faded(cols.hover, 0.45));
         }
     }
 
@@ -144,8 +143,8 @@ pub fn draw(
 
     // Effective-armor labels.
     if settings.view == View::Armor && settings.label_all {
-        let eff = plate_eff(sim, range.shot_dir());
-        for (i, p) in sim.plates.iter().enumerate() {
+        let eff = plate_eff(&range.setup.plates, range.shot_dir());
+        for (i, p) in range.setup.plates.iter().enumerate() {
             let name = range
                 .data
                 .material_id(&p.material)
@@ -167,31 +166,29 @@ pub fn draw(
                 v2(p.center) + Vec2::new(0.0, (p.height_mm * 0.5) as f32 + 18.0 * px),
                 &s,
                 12.0,
-                Color::WHITE,
+                cols.label.color(),
             );
         }
     }
 
     if settings.debug_overlay {
-        let g = &sim.grid;
         // Surface normals.
         let step = (8.0 / cell).ceil().max(1.0) as usize;
-        for j in (0..g.h).step_by(step) {
-            for i in (0..g.w).step_by(step) {
-                let k = g.idx(i, j);
-                if g.mat[k] != overmatch_core::AIR && (g.nx[k] != 0.0 || g.ny[k] != 0.0) {
-                    let c = v2(g.center_mm(i, j));
+        for j in (0..scene.h).step_by(step) {
+            for i in (0..scene.w).step_by(step) {
+                if let Some((nx, ny)) = scene.cells[j * scene.w + i].normal() {
+                    let c = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * cell;
                     gizmos.line_2d(
                         c,
-                        c + Vec2::new(g.nx[k], g.ny[k]) * cell * 2.5,
-                        Color::srgba(0.4, 1.0, 0.5, 0.6),
+                        c + Vec2::new(nx, ny) * cell * 2.5,
+                        faded(cols.debug_normal, 0.6),
                     );
                 }
             }
         }
-        for b in sim.bodies.iter().filter(|b| b.alive && !b.exited) {
+        for b in &scene.bodies {
             let com = v2(b.com_world());
-            gizmos.arrow_2d(com, com + v2(b.vel) * 0.12, Color::srgb(1.0, 0.3, 0.9));
+            gizmos.arrow_2d(com, com + v2(b.vel) * 0.12, cols.debug_velocity.color());
             if b.kind == BodyKind::Chunk || !b.primary {
                 let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
                 for c in b.cells.iter().filter(|c| c.alive) {
@@ -202,11 +199,7 @@ pub fn draw(
                 let size = hi - lo + Vec2::splat(cell);
                 let rot = Rot2::radians(b.angle as f32);
                 let centre = v2(b.pos) + rot * mid;
-                gizmos.rect_2d(
-                    Isometry2d::new(centre, rot),
-                    size,
-                    Color::srgb(1.0, 0.8, 0.2),
-                );
+                gizmos.rect_2d(Isometry2d::new(centre, rot), size, cols.debug_box.color());
             }
         }
     }

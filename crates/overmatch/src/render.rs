@@ -3,11 +3,13 @@
 //! the camera upscales by an integer factor with nearest filtering. Moving bodies and
 //! debris are a per-frame vertex-coloured mesh drawn at screen resolution.
 //!
-//! Only chunks whose state changed (version bump), hot chunks, and (in the stress
-//! view) chunks with live waves are recoloured each frame.
+//! Only chunks whose cells or light changed are painted, and only those are sent to the
+//! GPU (`upload`).
 
 use crate::palette::{Ground, MatCols, Palettes};
+use crate::player::Player;
 use crate::state::*;
+use crate::upload::{CanvasPatches, Patch};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
 use bevy::image::ImageSampler;
@@ -19,38 +21,74 @@ use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
 use half::{f16, slice::HalfFloatSliceExt};
 use overmatch_core::grid::CHUNK;
+use overmatch_core::recording::{CellLook, Scene, heat_kelvin, stress_mpa};
 use overmatch_core::shell::ShellCell;
-use overmatch_core::{AIR, Body, BodyKind, GameData, Grid, Sim};
+use overmatch_core::{Body, BodyKind, GameData, PlateSpec};
 
-type C3 = [f32; 3];
+pub type C3 = [f32; 3];
 
+/// Light with nothing in the way, and inside (behind armor), as a share of full colour.
 const AMBIENT: f32 = 0.9;
+const INTERIOR: f32 = 0.42;
 const WARM: C3 = [1.0, 0.55, 0.25];
 
-/// Palette colours the painter needs this frame (linear).
+/// Palette colours the painter needs this frame (linear), with the data views' steps laid
+/// out for every stored stress and heat value.
 pub struct Look {
     pub mats: Vec<MatCols>,
     pub bg: C3,
     pub bg_line: C3,
+    /// By stress code (as u8); none below the first step.
+    stress: Vec<Option<C3>>,
+    /// By heat code.
+    temperature: Vec<Option<C3>>,
+    glow: Vec<C3>,
+    armor: Vec<C3>,
+    other: C3,
 }
 
 impl Look {
     pub fn new(pal: &Palettes, data: &GameData) -> Self {
         let p = pal.cur();
+        let r = &pal.file.ramps;
+        let step = |ramp: &[crate::palette::Rgb], thr: &[f32], v: f32| {
+            let l = level(thr, v).checked_sub(1)?;
+            Some(ramp[l.min(ramp.len() - 1)].lin())
+        };
+        let stress = |c: u8| {
+            let p = stress_mpa(c as i8);
+            let ramp = if p > 0.0 { &r.compression } else { &r.tension };
+            step(ramp, &STRESS_THR, p.abs())
+        };
         Look {
             mats: pal.mat_cols(data),
             bg: p.background.lin(),
             bg_line: p.grid_line.lin(),
+            stress: (0..=255).map(stress).collect(),
+            temperature: (0..=255)
+                .map(|c| step(&r.temperature, &TEMP_THR, heat_kelvin(c)))
+                .collect(),
+            glow: (0..=255).map(|c| glow(heat_kelvin(c))).collect(),
+            armor: r.armor.iter().map(|c| c.lin()).collect(),
+            other: r.other.lin(),
         }
     }
     #[inline]
     fn mat(&self, m: overmatch_core::MatId) -> &MatCols {
         &self.mats[(m as usize).min(self.mats.len() - 1)]
     }
-}
-#[inline]
-fn srgb(v: f32) -> f32 {
-    v.max(0.0).powf(2.2)
+    /// What a material looks like in a data view where it shows nothing.
+    fn idle(&self, m: overmatch_core::MatId) -> C3 {
+        scale(self.mat(m).dark, 0.5)
+    }
+    fn stress(&self, m: overmatch_core::MatId, mpa: f32) -> C3 {
+        let code = overmatch_core::recording::stress_code(mpa) as u8;
+        self.stress[code as usize].unwrap_or_else(|| self.idle(m))
+    }
+    fn temperature(&self, m: overmatch_core::MatId, kelvin: f32) -> C3 {
+        let code = overmatch_core::recording::heat_code(kelvin);
+        self.temperature[code as usize].unwrap_or_else(|| self.idle(m))
+    }
 }
 #[inline]
 fn mix(a: C3, b: C3, t: f32) -> C3 {
@@ -73,63 +111,11 @@ fn hash(i: usize, j: usize) -> f32 {
     (h & 0xFFFF) as f32 / 32767.5 - 1.0
 }
 
-/// Hard-stepped ramp: `stops` are sRGB colours, `level` 0..stops.len().
-fn ramp(stops: &[[f32; 3]], level: usize) -> C3 {
-    let c = stops[level.min(stops.len() - 1)];
-    [srgb(c[0]), srgb(c[1]), srgb(c[2])]
-}
-
 const STRESS_THR: [f32; 9] = [2.0, 10.0, 30.0, 80.0, 150.0, 300.0, 600.0, 1200.0, 2500.0];
-const COMP: [[f32; 3]; 9] = [
-    [0.30, 0.10, 0.10],
-    [0.45, 0.12, 0.10],
-    [0.60, 0.15, 0.10],
-    [0.75, 0.22, 0.10],
-    [0.88, 0.35, 0.12],
-    [0.96, 0.52, 0.18],
-    [1.00, 0.70, 0.30],
-    [1.00, 0.85, 0.50],
-    [1.00, 0.97, 0.80],
-];
-const TENS: [[f32; 3]; 9] = [
-    [0.10, 0.14, 0.30],
-    [0.10, 0.18, 0.45],
-    [0.10, 0.25, 0.60],
-    [0.12, 0.35, 0.75],
-    [0.15, 0.48, 0.86],
-    [0.22, 0.62, 0.94],
-    [0.38, 0.76, 1.00],
-    [0.60, 0.88, 1.00],
-    [0.85, 0.97, 1.00],
-];
 const TEMP_THR: [f32; 9] = [
     305.0, 340.0, 400.0, 500.0, 620.0, 780.0, 950.0, 1150.0, 1400.0,
 ];
-const HEAT: [[f32; 3]; 9] = [
-    [0.18, 0.08, 0.28],
-    [0.32, 0.08, 0.36],
-    [0.50, 0.08, 0.30],
-    [0.68, 0.12, 0.18],
-    [0.84, 0.25, 0.08],
-    [0.95, 0.45, 0.05],
-    [1.00, 0.65, 0.10],
-    [1.00, 0.85, 0.35],
-    [1.00, 1.00, 0.85],
-];
 const ARMOR_THR: [f32; 9] = [15.0, 30.0, 50.0, 75.0, 100.0, 140.0, 190.0, 250.0, 330.0];
-const ARMOR: [[f32; 3]; 10] = [
-    [0.15, 0.40, 0.30],
-    [0.20, 0.55, 0.30],
-    [0.40, 0.68, 0.25],
-    [0.62, 0.76, 0.22],
-    [0.85, 0.80, 0.20],
-    [0.95, 0.65, 0.18],
-    [0.96, 0.48, 0.16],
-    [0.92, 0.30, 0.18],
-    [0.85, 0.20, 0.35],
-    [0.75, 0.25, 0.65],
-];
-const DIM: C3 = [0.025, 0.028, 0.032];
 
 /// Below this nothing glows (K).
 pub const GLOW_MIN_K: f32 = 750.0;
@@ -166,6 +152,9 @@ fn level(thr: &[f32], v: f32) -> usize {
     thr.iter().take_while(|&&t| v >= t).count()
 }
 
+/// What the whole picture depends on: view, palette, display block, plate colours.
+type Key = (View, u64, u32, Vec<i32>);
+
 #[derive(Resource)]
 pub struct Canvas {
     pub image: Handle<Image>,
@@ -173,22 +162,76 @@ pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub cell: f32,
+    pub block: u32,
     base: Vec<C3>,
     emis: Vec<C3>,
-    versions: Vec<u32>,
-    live_prev: Vec<bool>,
-    key: Option<(View, (u64, u64), bool, u32, i32)>,
+    out: Vec<C3>,
+    /// Scene versions painted, per chunk.
+    versions: Vec<(u32, u32)>,
+    key: Option<Key>,
     /// Light at a quarter of the cell resolution, and a buffer for blurring it.
     light: Vec<C3>,
     blur: Vec<C3>,
-    out: Vec<C3>,
+    /// Solid share of each quarter cell, and the ambient light there.
+    solid: Vec<f32>,
+    ambient: Vec<f32>,
     /// Per chunk: to repaint this frame; has glowing cells; was lit last frame.
     dirty: Vec<bool>,
     glows: Vec<bool>,
     lit_prev: Vec<bool>,
     /// Scratch for one row of texels.
     texels: (Vec<f32>, Vec<f16>),
-    pub block: u32,
+}
+
+impl Canvas {
+    /// For a scene of this size.
+    fn new(image: Handle<Image>, sprite: Entity, (w, h, cell): (usize, usize, f32)) -> Self {
+        let chunks = w.div_ceil(CHUNK) * h.div_ceil(CHUNK);
+        let quarters = w.div_ceil(4) * h.div_ceil(4);
+        Canvas {
+            image,
+            sprite,
+            w,
+            h,
+            cell,
+            block: 1,
+            base: vec![[0.0; 3]; w * h],
+            emis: vec![[0.0; 3]; w * h],
+            out: vec![[0.0; 3]; w * h],
+            versions: vec![(u32::MAX, u32::MAX); chunks],
+            key: None,
+            light: vec![[0.0; 3]; quarters],
+            blur: Vec::new(),
+            solid: vec![0.0; quarters],
+            ambient: vec![AMBIENT; quarters],
+            dirty: vec![true; chunks],
+            glows: vec![false; chunks],
+            lit_prev: vec![false; chunks],
+            texels: Default::default(),
+        }
+    }
+
+    /// Light falling on a point (world mm) outside the grid texture: bodies and debris.
+    pub fn light_on(&self, p: Vec2) -> C3 {
+        if self.w == 0 {
+            return [AMBIENT; 3];
+        }
+        let (lw, lh) = (self.w.div_ceil(4), self.h.div_ceil(4));
+        let at = |v: f32, n: usize| ((v / self.cell).max(0.0) as usize).min(n - 1);
+        let (i, j) = (at(p.x, self.w), at(p.y, self.h));
+        let l = light_at(&self.light, lw, lh, i, j);
+        let a = light_at(&self.ambient, lw, lh, i, j);
+        [l[0] + a, l[1] + a, l[2] + a]
+    }
+}
+
+/// A surface colour in the given light. Lit surfaces stay at or below 1 whatever shines on
+/// them (keeping their hue), so that only what glows itself blooms.
+#[inline]
+fn lit(c: C3, light: C3) -> C3 {
+    let v = [c[0] * light[0], c[1] * light[1], c[2] * light[2]];
+    let top = v[0].max(v[1]).max(v[2]);
+    if top > 1.0 { scale(v, 1.0 / top) } else { v }
 }
 
 #[derive(Resource)]
@@ -213,7 +256,8 @@ fn new_image(w: usize, h: usize) -> Image {
         TextureDimension::D2,
         &[0u8; 8],
         TextureFormat::Rgba16Float,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        // (Painted chunks go to the GPU directly; the main world needs no copy.)
+        RenderAssetUsages::RENDER_WORLD,
     );
     img.sampler = ImageSampler::nearest();
     img
@@ -221,7 +265,6 @@ fn new_image(w: usize, h: usize) -> Image {
 
 pub fn setup(
     mut commands: Commands,
-    range: Res<Range>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -229,7 +272,7 @@ pub fn setup(
     commands.spawn((
         Camera2d,
         Camera {
-            clear_color: ClearColorConfig::Custom(Color::srgb(0.008, 0.01, 0.012)),
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
             ..default()
         },
         bevy::camera::Hdr,
@@ -247,44 +290,24 @@ pub fn setup(
             ..OrthographicProjection::default_2d()
         }),
     ));
-    let g = &range.sim.grid;
-    let image = images.add(new_image(g.w, g.h));
-    let cell = g.cell_mm;
+    // (Sized when the first scene arrives.)
+    let image = images.add(new_image(1, 1));
     let sprite = commands
         .spawn((
             Sprite {
                 image: image.clone(),
-                custom_size: Some(Vec2::new(g.w as f32 * cell, g.h as f32 * cell)),
+                custom_size: Some(Vec2::ONE),
                 ..default()
             },
             Anchor::BOTTOM_LEFT,
             Transform::from_xyz(0.0, 0.0, 0.0),
         ))
         .id();
-    commands.insert_resource(Canvas {
-        image,
-        sprite,
-        w: g.w,
-        h: g.h,
-        cell,
-        base: vec![[0.0; 3]; g.w * g.h],
-        emis: vec![[0.0; 3]; g.w * g.h],
-        versions: vec![u32::MAX; g.chunk_version.len()],
-        live_prev: vec![true; g.chunk_version.len()],
-        key: None,
-        light: Vec::new(),
-        blur: Vec::new(),
-        dirty: vec![true; g.chunk_version.len()],
-        glows: vec![false; g.chunk_version.len()],
-        lit_prev: vec![false; g.chunk_version.len()],
-        texels: Default::default(),
-        out: vec![[0.0; 3]; g.w * g.h],
-        block: 1,
-    });
+    commands.insert_resource(Canvas::new(image, sprite, (0, 0, 1.0)));
     // Ground below the window.
     commands.spawn((
         Sprite {
-            color: Color::srgb(0.045, 0.04, 0.035),
+            color: Color::BLACK,
             custom_size: Some(Vec2::new(4000.0, 300.0)),
             ..default()
         },
@@ -319,124 +342,105 @@ pub fn setup(
     });
 }
 
+/// Surface colour and glow of grid cell `k`.
 fn cell_colors(
     look: &Look,
-    sim: &Sim,
+    s: &Scene,
     view: View,
-    eff: &[f32],
+    plates: &[C3],
     k: usize,
     i: usize,
     j: usize,
 ) -> (C3, C3) {
-    let g = &sim.grid;
-    let m = g.mat[k];
-    if m == AIR {
-        let cell = g.cell_mm;
+    const NONE: C3 = [0.0; 3];
+    let c: CellLook = s.cells[k];
+    if s.is_air(k) {
+        let cell = s.cell_mm;
         let line = ((i as f32 * cell) % 100.0) < cell || ((j as f32 * cell) % 100.0) < cell;
-        return (if line { look.bg_line } else { look.bg }, [0.0; 3]);
+        return (if line { look.bg_line } else { look.bg }, NONE);
     }
-    let cov = g.cover[k].clamp(0.35, 1.0);
+    let cov = c.cover().clamp(0.35, 1.0);
     match view {
         View::Normal => {
-            let pal = look.mat(m);
+            let pal = look.mat(c.mat);
             let (base, dark, light) = (pal.base, pal.dark, pal.light);
             let n = hash(i, j);
-            let mut c = if n < 0.0 {
+            let mut rgb = if n < 0.0 {
                 mix(base, dark, -n * pal.noise)
             } else {
                 mix(base, light, n * pal.noise)
             };
-            let (nx, ny) = (g.nx[k], g.ny[k]);
-            if nx != 0.0 || ny != 0.0 {
+            if let Some((nx, ny)) = c.normal() {
                 let l = -0.55 * nx + 0.83 * ny;
-                c = if l > 0.0 {
-                    mix(c, light, l * 0.55)
+                rgb = if l > 0.0 {
+                    mix(rgb, light, l * 0.55)
                 } else {
-                    mix(c, dark, -l * 0.6)
+                    mix(rgb, dark, -l * 0.6)
                 };
             }
-            // Damage darkens a cell: remaining integrity, scaled down further by how
-            // much of it the shell has already eaten.
-            let integ =
-                (g.integ[k] - g.crush[k]).clamp(0.0, 1.0) * (1.0 - g.eat[k].clamp(0.0, 1.0));
-            if integ < 0.999 {
+            // Damage darkens a cell.
+            let sound = c.sound();
+            if sound < 0.999 {
                 let crack = if hash(j * 7 + 3, i * 13 + 1) > 0.2 {
                     0.25
                 } else {
                     0.5
                 };
-                c = mix(scale(dark, crack), c, 0.3 + 0.7 * integ);
+                rgb = mix(scale(dark, crack), rgb, 0.3 + 0.7 * sound);
             }
-            (mix(look.bg, c, cov), glow(g.temp[k]))
+            (mix(look.bg, rgb, cov), look.glow[s.heat[k] as usize])
         }
         View::Stress => {
-            let p = g.p[k];
-            let lv = level(&STRESS_THR, p.abs());
-            let c = if lv == 0 {
-                scale(look.mat(m).dark, 0.5)
-            } else if p > 0.0 {
-                ramp(&COMP, lv - 1)
-            } else {
-                ramp(&TENS, lv - 1)
-            };
-            (mix(look.bg, c, cov), [0.0; 3])
+            let rgb = look.stress[s.stress[k] as u8 as usize].unwrap_or_else(|| look.idle(c.mat));
+            (mix(look.bg, rgb, cov), NONE)
         }
         View::Temperature => {
-            let t = g.temp[k];
-            let lv = level(&TEMP_THR, t);
-            let c = if lv == 0 {
-                scale(look.mat(m).dark, 0.5)
-            } else {
-                ramp(&HEAT, lv - 1)
-            };
-            (mix(look.bg, c, cov), [0.0; 3])
+            let rgb = look.temperature[s.heat[k] as usize].unwrap_or_else(|| look.idle(c.mat));
+            (mix(look.bg, rgb, cov), NONE)
         }
         View::Armor => {
-            let o = g.owner[k] as usize;
-            let c = match eff.get(o.wrapping_sub(1)) {
-                Some(&e) if o > 0 => ramp(&ARMOR, level(&ARMOR_THR, e)),
-                _ => DIM,
-            };
-            let n = hash(i, j) * 0.06;
-            (
-                mix(
-                    look.bg,
-                    [c[0] * (1.0 + n), c[1] * (1.0 + n), c[2] * (1.0 + n)],
-                    cov,
-                ),
-                [0.0; 3],
-            )
+            let o = (c.owner as usize).wrapping_sub(1);
+            let rgb = plates.get(o).copied().unwrap_or(look.other);
+            let n = 1.0 + hash(i, j) * 0.06;
+            (mix(look.bg, scale(rgb, n), cov), NONE)
         }
     }
 }
 
-/// Effective thickness of each plate of `sim` along direction `dir`.
-pub fn plate_eff(sim: &Sim, dir: overmatch_core::V2) -> Vec<f32> {
-    sim.plates
-        .iter()
-        .map(|p| {
-            let c = p.front_normal().dot(dir).abs().max(0.03);
-            (p.thickness_mm / c) as f32
-        })
-        .collect()
+/// Effective thickness of each plate along direction `dir`, mm.
+pub fn plate_eff(plates: &[PlateSpec], dir: overmatch_core::V2) -> Vec<f32> {
+    plates.iter().map(|p| p.effective_mm(dir) as f32).collect()
 }
 
-pub fn displayed<'a>(range: &'a Range, replay: &'a Replay) -> &'a Sim {
-    replay.sim.as_ref().unwrap_or(&range.sim)
+/// A value that light can be made of.
+trait Blend: Copy {
+    fn mix(self, to: Self, t: f32) -> Self;
+}
+impl Blend for f32 {
+    #[inline]
+    fn mix(self, to: f32, t: f32) -> f32 {
+        self + (to - self) * t
+    }
+}
+impl Blend for C3 {
+    #[inline]
+    fn mix(self, to: C3, t: f32) -> C3 {
+        mix(self, to, t)
+    }
 }
 
-/// The quarter-resolution light map at cell (i, j), interpolated between texel
-/// centres so light falls off smoothly instead of in 4x4 blocks.
+/// A quarter-resolution map at cell (i, j), interpolated between texel centres so light
+/// falls off smoothly instead of in 4x4 blocks.
 #[inline]
-fn light_at(light: &[C3], lw: usize, lh: usize, i: usize, j: usize) -> C3 {
+fn light_at<T: Blend>(light: &[T], lw: usize, lh: usize, i: usize, j: usize) -> T {
     let u = ((i as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (lw - 1) as f32);
     let v = ((j as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (lh - 1) as f32);
     let (i0, j0) = (u.floor() as usize, v.floor() as usize);
     let (i1, j1) = ((i0 + 1).min(lw - 1), (j0 + 1).min(lh - 1));
     let (fx, fy) = (u - i0 as f32, v - j0 as f32);
-    let top = mix(light[j0 * lw + i0], light[j0 * lw + i1], fx);
-    let bot = mix(light[j1 * lw + i0], light[j1 * lw + i1], fx);
-    mix(top, bot, fy)
+    let top = light[j0 * lw + i0].mix(light[j0 * lw + i1], fx);
+    let bot = light[j1 * lw + i0].mix(light[j1 * lw + i1], fx);
+    top.mix(bot, fy)
 }
 
 /// Blur the light inside `area` (x0, y0, x1, y1), which includes everything it spreads to.
@@ -471,199 +475,250 @@ fn blur(
     }
 }
 
+/// Ambient light: full where nothing stands between a place and the open side (left, where
+/// the gun is), dim behind armor, with a soft edge. A hole lets the light through.
+fn ambient_light(solid: &[f32], (lw, lh): (usize, usize)) -> Vec<f32> {
+    let mut shade = vec![0.0f32; lw * lh];
+    for j in 0..lh {
+        // Most solid quarter cell of the plates passed so far, and of the one being crossed.
+        let (mut behind, mut plate) = (0.0f32, 0.0f32);
+        for i in 0..lw {
+            let s = solid[j * lw + i];
+            if s > 0.25 {
+                plate = plate.max(s);
+            } else {
+                behind = behind.max(plate);
+                plate = 0.0;
+            }
+            shade[j * lw + i] = behind;
+        }
+    }
+    // Two box blurs each way.
+    const R: i32 = 4;
+    let mut tmp = shade.clone();
+    for _ in 0..2 {
+        for (dx, dy) in [(1i32, 0i32), (0, 1)] {
+            let n = (if dx > 0 { lw } else { lh }) as i32;
+            for j in 0..lh {
+                for i in 0..lw {
+                    let at = if dx > 0 { i } else { j } as i32;
+                    let sum: f32 = (-R..=R)
+                        .map(|d| {
+                            let q = (at + d).clamp(0, n - 1) - at;
+                            let x = (i as i32 + q * dx) as usize;
+                            let y = (j as i32 + q * dy) as usize;
+                            shade[y * lw + x]
+                        })
+                        .sum();
+                    tmp[j * lw + i] = sum / (2 * R + 1) as f32;
+                }
+            }
+            std::mem::swap(&mut shade, &mut tmp);
+        }
+    }
+    for s in &mut shade {
+        *s = AMBIENT + (INTERIOR - AMBIENT) * *s;
+    }
+    shade
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     range: Res<Range>,
     pal: Res<Palettes>,
-    replay: Res<Replay>,
+    player: Res<Player>,
     settings: Res<Settings>,
     feel: Res<Feel>,
     cam: Res<CamState>,
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<&mut Sprite>,
+    mut patches: ResMut<CanvasPatches>,
     mut times: ResMut<DrawTimes>,
 ) {
     let start = Instant::now();
     times.paint_ms = 0.0;
-    let sim = displayed(&range, &replay);
-    let g: &Grid = &sim.grid;
-    let look = Look::new(&pal, &range.data);
-    if g.w != canvas.w || g.h != canvas.h || g.cell_mm != canvas.cell {
-        let image = images.add(new_image(g.w, g.h));
-        if let Ok(mut s) = sprites.get_mut(canvas.sprite) {
-            s.image = image.clone();
-            s.custom_size = Some(Vec2::new(g.w as f32 * g.cell_mm, g.h as f32 * g.cell_mm));
-        }
-        let n = g.w * g.h;
-        let c = &mut *canvas;
-        c.image = image;
-        c.w = g.w;
-        c.h = g.h;
-        c.cell = g.cell_mm;
-        c.base = vec![[0.0; 3]; n];
-        c.emis = vec![[0.0; 3]; n];
-        c.out = vec![[0.0; 3]; n];
-        c.versions = vec![u32::MAX; g.chunk_version.len()];
-        c.live_prev = vec![true; g.chunk_version.len()];
-        c.dirty = vec![true; g.chunk_version.len()];
-        c.glows = vec![false; g.chunk_version.len()];
-        c.lit_prev = vec![false; g.chunk_version.len()];
-        c.key = None;
+    times.sent = 0;
+    let s = &player.scene;
+    if s.w == 0 {
+        return;
     }
+    let (w, h) = (s.w, s.h);
+    if (w, h, s.cell_mm) != (canvas.w, canvas.h, canvas.cell) {
+        let image = images.add(new_image(w, h));
+        if let Ok(mut sp) = sprites.get_mut(canvas.sprite) {
+            sp.image = image.clone();
+            sp.custom_size = Some(Vec2::new(w as f32 * s.cell_mm, h as f32 * s.cell_mm));
+        }
+        *canvas = Canvas::new(image, canvas.sprite, (w, h, s.cell_mm));
+    }
+    let look = Look::new(&pal, &range.data);
+    let view = settings.view;
     let block = match settings.pixel_size {
         PixelSize::Fixed(n) => n,
         PixelSize::Auto => ((cam.ppc as f32 / 6.0).round() as u32).clamp(1, 4),
     };
-    let dir = range.shot_dir();
-    let dir_key = (dir.y.atan2(dir.x) * 2000.0) as i32;
-    let key = (
-        settings.view,
-        (range.generation, pal.generation),
-        replay.active(),
-        block,
-        if settings.view == View::Armor {
-            dir_key
-        } else {
-            0
-        },
-    );
-    let force = canvas.key != Some(key);
+    let plates: Vec<usize> = plate_eff(&range.setup.plates, range.shot_dir())
+        .iter()
+        .map(|&e| level(&ARMOR_THR, e))
+        .collect();
+    let plate_cols: Vec<C3> = plates.iter().map(|&l| look.armor[l]).collect();
+    let plate_key = match view {
+        View::Armor => plates.iter().map(|&l| l as i32).collect(),
+        _ => Vec::new(),
+    };
+    let key = (view, pal.generation, block, plate_key);
+    let force = canvas.key.as_ref() != Some(&key);
     canvas.key = Some(key);
     canvas.block = block;
-    let eff = plate_eff(sim, dir);
     let c = &mut *canvas;
-    for cy in 0..g.chunks_h {
-        for cx in 0..g.chunks_w {
-            let ci = cy * g.chunks_w + cx;
-            let live = g.chunk_hot[ci] || (settings.view == View::Stress && g.chunk_active[ci]);
-            c.dirty[ci] = force || g.chunk_version[ci] != c.versions[ci] || live || c.live_prev[ci];
-            if !c.dirty[ci] {
-                continue;
-            }
-            c.versions[ci] = g.chunk_version[ci];
-            c.live_prev[ci] = live;
-            let mut glows = false;
-            for j in cy * CHUNK..((cy + 1) * CHUNK).min(g.h) {
-                for i in cx * CHUNK..((cx + 1) * CHUNK).min(g.w) {
-                    let k = j * g.w + i;
-                    let (b, e) = cell_colors(&look, sim, settings.view, &eff, k, i, j);
-                    c.base[k] = b;
-                    c.emis[k] = e;
-                    glows |= e[0] > 0.0;
-                }
-            }
-            c.glows[ci] = glows;
+    let (lw, lh) = (w.div_ceil(4), h.div_ceil(4));
+    let mut reshaped = false;
+    for ci in 0..c.dirty.len() {
+        // (Stress is only drawn in its own view.)
+        let now = (
+            s.version[ci],
+            match view {
+                View::Stress => s.stress_version[ci],
+                _ => 0,
+            },
+        );
+        c.dirty[ci] = force || now != c.versions[ci];
+        if !c.dirty[ci] {
+            continue;
         }
+        reshaped |= now.0 != c.versions[ci].0;
+        c.versions[ci] = now;
+        let (x0, y0) = (ci % s.chunks_w * CHUNK, ci / s.chunks_w * CHUNK);
+        let mut glows = false;
+        for j in y0..(y0 + CHUNK).min(h) {
+            for i in x0..(x0 + CHUNK).min(w) {
+                let k = j * w + i;
+                let (b, e) = cell_colors(&look, s, view, &plate_cols, k, i, j);
+                c.base[k] = b;
+                c.emis[k] = e;
+                glows |= e[0] > 0.0;
+            }
+        }
+        c.glows[ci] = glows;
+        for qj in y0 / 4..((y0 + CHUNK) / 4).min(lh) {
+            for qi in x0 / 4..((x0 + CHUNK) / 4).min(lw) {
+                let mut sum = 0.0;
+                for j in qj * 4..(qj * 4 + 4).min(h) {
+                    for i in qi * 4..(qi * 4 + 4).min(w) {
+                        let k = j * w + i;
+                        sum += if s.is_air(k) { 0.0 } else { s.cells[k].cover() };
+                    }
+                }
+                c.solid[qj * lw + qi] = sum / 16.0;
+            }
+        }
+    }
+    let lighting = view == View::Normal;
+    const MARGIN: usize = 2;
+    let q = CHUNK / 4;
+    if lighting && reshaped {
+        let new = ambient_light(&c.solid, (lw, lh));
+        for ci in 0..c.dirty.len() {
+            let (cx, cy) = (ci % s.chunks_w * q, ci / s.chunks_w * q);
+            let differs = |j: usize| {
+                let (a, b) = (
+                    j * lw + cx.saturating_sub(MARGIN),
+                    j * lw + (cx + q + MARGIN).min(lw),
+                );
+                new[a..b]
+                    .iter()
+                    .zip(&c.ambient[a..b])
+                    .any(|(n, o)| (n - o).abs() > 2e-3)
+            };
+            if !c.dirty[ci] {
+                c.dirty[ci] = (cy.saturating_sub(MARGIN)..(cy + q + MARGIN).min(lh)).any(differs);
+            }
+        }
+        c.ambient = new;
     }
     // Lights: hot cells (plate and bodies), hot debris, muzzle flash. Quarter
     // resolution, box-blurred.
-    let lighting = settings.view == View::Normal;
-    let hot_debris = sim.debris.iter().any(|d| d.alive && d.temp > GLOW_MIN_K);
-    let live_bodies = || sim.bodies.iter().filter(|b| b.alive && !b.exited);
-    let hot_body = live_bodies().any(|b| b.cells.iter().any(|c| c.alive && c.temp > GLOW_MIN_K));
-    let any_light =
-        lighting && (c.glows.contains(&true) || hot_debris || hot_body || feel.flash > 0.02);
-    let (w, h) = (g.w, g.h);
-    let (lw, lh) = (w.div_ceil(4), h.div_ceil(4));
-    c.light.clear();
-    c.light.resize(lw * lh, [0.0; 3]);
-    // Where light falls, in quarter cells (x0, y0, x1, y1; end exclusive).
-    let mut lit = (usize::MAX, usize::MAX, 0, 0);
-    if any_light {
-        let mut add = |light: &mut [C3], i: usize, j: usize, e: C3, s: f32| {
-            let (i, j) = (i / 4, j / 4);
-            lit = (
-                lit.0.min(i),
-                lit.1.min(j),
-                lit.2.max(i + 1),
-                lit.3.max(j + 1),
+    let cell = c.cell;
+    // Light was left from the last frame, in (x0, y0)..(x1, y1) quarter cells.
+    c.light.fill([0.0; 3]);
+    let mut area = (lw, lh, 0usize, 0usize);
+    if lighting {
+        let light = &mut c.light;
+        let mut add = |i: usize, j: usize, e: C3, k: f32| {
+            let (li, lj) = (i / 4, j / 4);
+            let l = &mut light[lj * lw + li];
+            *l = [l[0] + e[0] * k, l[1] + e[1] * k, l[2] + e[2] * k];
+            area = (
+                area.0.min(li),
+                area.1.min(lj),
+                area.2.max(li + 1),
+                area.3.max(lj + 1),
             );
-            let l = &mut light[j * lw + i];
-            for q in 0..3 {
-                l[q] += e[q] * s;
-            }
         };
         for ci in (0..c.glows.len()).filter(|&ci| c.glows[ci]) {
-            let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
-            for j in cy * CHUNK..((cy + 1) * CHUNK).min(h) {
-                for i in cx * CHUNK..((cx + 1) * CHUNK).min(w) {
+            let (x0, y0) = (ci % s.chunks_w * CHUNK, ci / s.chunks_w * CHUNK);
+            for j in y0..(y0 + CHUNK).min(h) {
+                for i in x0..(x0 + CHUNK).min(w) {
                     let e = c.emis[j * w + i];
                     if e[0] > 0.0 {
-                        add(&mut c.light, i, j, e, 0.08);
+                        add(i, j, e, 1.0 / 16.0);
                     }
                 }
             }
         }
-        let cell = g.cell_mm;
-        // A hot shell lights its surroundings like hot plate cells do.
-        for b in live_bodies() {
-            for sc in b.cells.iter().filter(|sc| sc.alive && sc.temp > GLOW_MIN_K) {
-                let p = b.cell_world(sc);
-                let (i, j) = ((p.x as f32 / cell) as isize, (p.y as f32 / cell) as isize);
-                if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
-                    add(&mut c.light, i as usize, j as usize, glow(sc.temp), 0.08);
+        let inside = |p: Vec2| {
+            let (x, y) = (p.x / cell, p.y / cell);
+            (x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32)
+                .then_some((x as usize, y as usize))
+        };
+        for b in &s.bodies {
+            for bc in b.cells.iter().filter(|c| c.alive && c.temp > GLOW_MIN_K) {
+                let p = v2(b.pos + b.body_to_world_vec(overmatch_core::V2::new(bc.a, bc.b)));
+                if let Some((i, j)) = inside(p) {
+                    add(i, j, glow(bc.temp), 1.0 / 16.0);
                 }
             }
         }
-        for d in sim.debris.iter().filter(|d| d.alive && d.temp > GLOW_MIN_K) {
-            let (i, j) = ((d.x / cell) as isize, (d.y / cell) as isize);
-            if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
-                add(
-                    &mut c.light,
-                    i as usize,
-                    j as usize,
-                    glow(d.temp),
-                    0.3 * d.fade,
-                );
+        for (d, (x, y)) in s.debris() {
+            if d.temp() > GLOW_MIN_K
+                && let Some((i, j)) = inside(Vec2::new(x, y))
+            {
+                add(i, j, glow(d.temp()), d.alpha() / 8.0);
             }
         }
         if feel.flash > 0.02
-            && let Some((_, p)) = sim.last_fire
+            && let Some((i, j)) = feel.muzzle.and_then(inside)
         {
-            let (i, j) = ((p.x as f32 / cell) as usize, (p.y as f32 / cell) as usize);
-            if i < w && j < h {
-                add(&mut c.light, i, j, WARM, 40.0 * feel.flash);
-            }
+            add(i, j, WARM, 40.0 * feel.flash);
         }
         // Three box-blur passes (radius 2) approximate a soft falloff. Each spreads the
         // light by two quarter cells; beyond that there is none.
-        if lit.0 < lit.2 {
-            lit = (
-                lit.0.saturating_sub(6),
-                lit.1.saturating_sub(6),
-                (lit.2 + 6).min(lw),
-                (lit.3 + 6).min(lh),
+        if area.0 < area.2 {
+            area = (
+                area.0.saturating_sub(6),
+                area.1.saturating_sub(6),
+                (area.2 + 6).min(lw),
+                (area.3 + 6).min(lh),
             );
-            blur(&mut c.light, &mut c.blur, (lw, lh), lit);
+            blur(&mut c.light, &mut c.blur, (lw, lh), area);
         }
     }
     // Repaint the chunks whose cells changed, and those lit now or last frame. (Texels
     // take light from the next quarter cell too, and display blocks can overlap a chunk.)
-    const MARGIN: usize = 2;
     let n = block as usize;
-    let q = CHUNK / 4;
     for ci in 0..c.dirty.len() {
-        let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
-        let is_lit = lit.0 < lit.2
-            && cx * q < lit.2 + MARGIN
-            && lit.0 < (cx + 1) * q + MARGIN
-            && cy * q < lit.3 + MARGIN
-            && lit.1 < (cy + 1) * q + MARGIN;
+        let (cx, cy) = (ci % s.chunks_w, ci / s.chunks_w);
+        let is_lit = area.0 < area.2
+            && cx * q < area.2 + MARGIN
+            && area.0 < (cx + 1) * q + MARGIN
+            && cy * q < area.3 + MARGIN
+            && area.1 < (cy + 1) * q + MARGIN;
         c.dirty[ci] |= is_lit || c.lit_prev[ci];
         c.lit_prev[ci] = is_lit;
     }
-    if !c.dirty.contains(&true) {
-        return;
-    }
-    let Some(mut img) = images.get_mut(&c.image) else {
-        return;
-    };
-    let Some(bytes) = img.data.as_mut() else {
-        return;
-    };
     for ci in (0..c.dirty.len()).filter(|&ci| c.dirty[ci]) {
-        let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
+        let (cx, cy) = (ci % s.chunks_w, ci / s.chunks_w);
         // Whole display blocks that overlap the chunk.
         let (i0, j0) = (cx * CHUNK / n * n, cy * CHUNK / n * n);
         let i1 = ((cx + 1) * CHUNK).next_multiple_of(n).min(w);
@@ -672,11 +727,15 @@ pub fn paint(
             for i in i0..i1 {
                 let k = j * w + i;
                 let (b, e) = (c.base[k], c.emis[k]);
-                c.out[k] = if c.lit_prev[ci] {
-                    let l = light_at(&c.light, lw, lh, i, j);
-                    std::array::from_fn(|q| b[q] * (AMBIENT + l[q]) + e[q])
-                } else if lighting {
-                    std::array::from_fn(|q| b[q] * AMBIENT + e[q])
+                c.out[k] = if lighting {
+                    let a = light_at(&c.ambient, lw, lh, i, j);
+                    let mut l = [a; 3];
+                    if c.lit_prev[ci] {
+                        let x = light_at(&c.light, lw, lh, i, j);
+                        l = [a + x[0], a + x[1], a + x[2]];
+                    }
+                    let v = lit(b, l);
+                    [v[0] + e[0], v[1] + e[1], v[2] + e[2]]
                 } else {
                     b
                 };
@@ -686,23 +745,25 @@ pub fn paint(
         if n > 1 {
             for bj in (j0..j1).step_by(n) {
                 for bi in (i0..i1).step_by(n) {
-                    let mut s = [0.0; 3];
+                    let mut sum = [0.0; 3];
                     let mut cnt = 0.0;
                     for j in bj..(bj + n).min(h) {
                         for v in &c.out[j * w + bi..j * w + (bi + n).min(w)] {
-                            s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+                            sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
                             cnt += 1.0;
                         }
                     }
-                    let a = scale(s, 1.0 / cnt);
+                    let a = scale(sum, 1.0 / cnt);
                     for j in bj..(bj + n).min(h) {
                         c.out[j * w + bi..j * w + (bi + n).min(w)].fill(a);
                     }
                 }
             }
         }
+        // Rows top down, as the texture has them.
+        let mut bytes = Vec::with_capacity((i1 - i0) * (j1 - j0) * 8);
         let (texels, half) = &mut c.texels;
-        for j in j0..j1 {
+        for j in (j0..j1).rev() {
             texels.clear();
             for v in &c.out[j * w + i0..j * w + i1] {
                 texels.extend([v[0], v[1], v[2], 1.0]);
@@ -711,18 +772,74 @@ pub fn paint(
             // each call.)
             half.resize(texels.len(), f16::ZERO);
             half.convert_from_f32_slice(texels);
-            let o = ((h - 1 - j) * w + i0) * 8;
-            let row = &mut bytes[o..o + half.len() * 2];
-            for (b, v) in row.as_chunks_mut::<2>().0.iter_mut().zip(half.iter()) {
-                *b = v.to_le_bytes();
-            }
+            bytes.extend(half.iter().flat_map(|v| v.to_le_bytes()));
         }
+        times.sent += bytes.len();
+        patches.0.push(Patch {
+            image: c.image.id(),
+            x: i0 as u32,
+            y: (h - j1) as u32,
+            w: (i1 - i0) as u32,
+            h: (j1 - j0) as u32,
+            bytes,
+        });
     }
     times.paint_ms = start.elapsed().as_secs_f64() * 1e3;
 }
 
-/// Colour of one body cell (linear, glow added).
-fn body_cell_color(look: &Look, b: &Body, c: &ShellCell) -> C3 {
+/// Stress in a body's cells, MPa. The sim keeps no stress field in bodies; this is what
+/// follows from the force a plate pushes it with: highest where it touches, falling to
+/// nothing at the far end as there is less and less mass left to slow down.
+struct BodyLoad {
+    /// Unit vector (body frame) toward the loaded end.
+    dir: Vec2,
+    far: f32,
+    near: f32,
+    mpa: f32,
+}
+
+impl BodyLoad {
+    fn of(b: &Body) -> Option<BodyLoad> {
+        let force = b.push.len();
+        if force <= 0.0 {
+            return None;
+        }
+        let to_contact = v2(b.push) * (-1.0 / force as f32);
+        let dir = Vec2::from_angle(-b.angle as f32).rotate(to_contact);
+        let along = |c: &ShellCell| dir.dot(Vec2::new(c.a as f32, c.b as f32));
+        let live = || b.cells.iter().filter(|c| c.alive);
+        let far = live().map(along).fold(f32::MAX, f32::min);
+        let near = live().map(along).fold(f32::MIN, f32::max);
+        let r = b.penetrator_radius();
+        Some(BodyLoad {
+            dir,
+            far,
+            near,
+            mpa: (force / (std::f64::consts::PI * r * r).max(1.0)) as f32,
+        })
+    }
+    fn at(&self, c: &ShellCell) -> f32 {
+        let x = self.dir.dot(Vec2::new(c.a as f32, c.b as f32));
+        self.mpa * ((x - self.far) / (self.near - self.far).max(1e-3)).clamp(0.0, 1.0)
+    }
+}
+
+/// Surface colour and glow of one body cell.
+fn body_cell_colors(
+    look: &Look,
+    view: View,
+    b: &Body,
+    load: Option<&BodyLoad>,
+    c: &ShellCell,
+) -> (C3, C3) {
+    match view {
+        View::Stress => {
+            let mpa = load.map_or(0.0, |l| l.at(c));
+            return (look.stress(c.mat, mpa), [0.0; 3]);
+        }
+        View::Temperature => return (look.temperature(c.mat, c.temp), [0.0; 3]),
+        View::Normal | View::Armor => {}
+    }
     let pal = look.mat(c.mat);
     let n = hash(c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
     let mut rgb = if n < 0.0 {
@@ -735,19 +852,19 @@ fn body_cell_color(look: &Look, b: &Body, c: &ShellCell) -> C3 {
     }
     let integ = c.integ.clamp(0.0, 1.0);
     rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
-    let g = glow(c.temp);
-    [rgb[0] + g[0], rgb[1] + g[1], rgb[2] + g[2]]
+    (rgb, glow(c.temp))
 }
 
 /// Rebuild the body/debris mesh. Everything shares the canvas's pixel grid: one world
 /// pixel is one cell times the display pixel size. Bodies are drawn as rotated
 /// squares of that size (or rasterized onto the grid when the snap toggle is on), and
-/// debris as squares of that size on the grid.
+/// debris as squares of that size on the grid. In the normal view they stand in the same
+/// light as the plates.
 #[allow(clippy::too_many_arguments)]
 pub fn bodies(
     range: Res<Range>,
     pal: Res<Palettes>,
-    replay: Res<Replay>,
+    player: Res<Player>,
     settings: Res<Settings>,
     canvas: Res<Canvas>,
     mesh: Res<BodyMesh>,
@@ -755,85 +872,98 @@ pub fn bodies(
     mut times: ResMut<DrawTimes>,
 ) {
     let start = Instant::now();
-    let sim = displayed(&range, &replay);
+    let s = &player.scene;
+    let view = settings.view;
     let look = Look::new(&pal, &range.data);
-    let cell = sim.cell_mm as f32;
+    let cell = s.cell_mm;
     let n = canvas.block.max(1) as i32;
     let px = cell * n as f32;
     let mut pos: Vec<[f32; 3]> = Vec::new();
     let mut col: Vec<[f32; 4]> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
-    let mut poly = |corners: [Vec2; 4], color: [f32; 4]| {
+    let mut poly = |corners: [Vec2; 4], color: C3, alpha: f32| {
         let base = pos.len() as u32;
         for p in corners {
             pos.push([p.x, p.y, 0.0]);
-            col.push(color);
+            col.push([color[0], color[1], color[2], alpha]);
         }
         idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     };
-    let quad = |c: Vec2, half: f32, rot: Vec2| -> [Vec2; 4] {
-        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(sx, sy)| {
-            let l = Vec2::new(sx * half, sy * half);
-            c + Vec2::new(l.x * rot.x - l.y * rot.y, l.x * rot.y + l.y * rot.x)
-        })
+    let square = |c: Vec2| {
+        let r = px * 0.5;
+        [(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| c + Vec2::new(x, y))
+    };
+    // A block's colour at a place: the mean of its cells, in the light there.
+    let shown = |surface: C3, glow: C3, k: f32, at: Vec2| {
+        let c = scale(surface, k);
+        let c = match view {
+            View::Normal => lit(c, canvas.light_on(at)),
+            _ => c,
+        };
+        [c[0] + glow[0] * k, c[1] + glow[1] * k, c[2] + glow[2] * k]
     };
     let full = (n * n) as f32;
     // Subtle, stable shade per drawn block (visual only) so a moving body reads as
     // pixels rather than a smooth slab.
-    let shade =
-        |a: i32, b: i32| 1.0 + 0.07 * hash(a as usize & 0xFFFF, (b as usize & 0xFFFF) ^ 0x5A5A);
-    for b in sim.bodies.iter().filter(|b| b.alive && !b.exited) {
+    let shade = |a: i32, b: i32| match view {
+        View::Normal | View::Armor => {
+            1.0 + 0.07 * hash(a as usize & 0xFFFF, (b as usize & 0xFFFF) ^ 0x5A5A)
+        }
+        _ => 1.0,
+    };
+    let add = |a: &mut C3, b: C3, k: f32| *a = [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+    for b in &s.bodies {
+        let load = match view {
+            View::Stress => BodyLoad::of(b),
+            _ => None,
+        };
+        let cell_colors = |ci: usize| body_cell_colors(&look, view, b, load.as_ref(), &b.cells[ci]);
         if settings.snap_chunks {
             // Exactly what settling would put into the grid, averaged into blocks.
-            let mut blocks: std::collections::BTreeMap<(i32, i32), (C3, f32)> = Default::default();
-            for r in b.raster(sim.cell_mm, sim.grid.w, sim.grid.h) {
-                let rgb = body_cell_color(&look, b, &b.cells[r.cell]);
+            let mut blocks: std::collections::BTreeMap<(i32, i32), (C3, C3, f32)> =
+                Default::default();
+            for r in b.raster(cell as f64, s.w, s.h) {
+                let (surface, glow) = cell_colors(r.cell);
                 let e = blocks
                     .entry((r.i as i32 / n, r.j as i32 / n))
-                    .or_insert(([0.0; 3], 0.0));
-                e.0 = [
-                    e.0[0] + rgb[0] * r.cover,
-                    e.0[1] + rgb[1] * r.cover,
-                    e.0[2] + rgb[2] * r.cover,
-                ];
-                e.1 += r.cover;
+                    .or_insert(([0.0; 3], [0.0; 3], 0.0));
+                add(&mut e.0, surface, r.cover);
+                add(&mut e.1, glow, r.cover);
+                e.2 += r.cover;
             }
-            for ((bi, bj), (s, cv)) in blocks {
+            for ((bi, bj), (surface, glow, cover)) in blocks {
                 let p = Vec2::new((bi as f32 + 0.5) * px, (bj as f32 + 0.5) * px);
-                let a = (cv / full).min(1.0);
-                poly(
-                    quad(p, px * 0.5, Vec2::X),
-                    [s[0] / cv, s[1] / cv, s[2] / cv, a],
-                );
+                let c = shown(surface, glow, 1.0 / cover, p);
+                poly(square(p), c, (cover / full).min(1.0));
             }
         } else {
             // The live cells' seamless quad mesh (bent, worn and hot as they are now),
             // n x n cells per quad.
-            for q in b.block_quads(sim.cell_mm, n) {
-                let mut s = [0.0f32; 3];
+            for q in b.block_quads(cell as f64, n) {
+                let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
                 for &ci in &q.members {
-                    let rgb = body_cell_color(&look, b, &b.cells[ci]);
-                    s = [s[0] + rgb[0], s[1] + rgb[1], s[2] + rgb[2]];
+                    let (a, e) = cell_colors(ci);
+                    add(&mut surface, a, 1.0);
+                    add(&mut glow, e, 1.0);
                 }
                 let cnt = q.members.len() as f32;
-                let k = shade(q.key.0, q.key.1) / cnt;
-                let a = (cnt / full).min(1.0);
-                poly(q.corners.map(v2), [s[0] * k, s[1] * k, s[2] * k, a]);
+                let corners = q.corners.map(v2);
+                let mid = (corners[0] + corners[2]) * 0.5;
+                let c = shown(surface, glow, shade(q.key.0, q.key.1) / cnt, mid);
+                poly(corners, c, (cnt / full).min(1.0));
             }
         }
     }
     // Debris: one world pixel each, on the grid.
-    for d in sim.debris.iter().filter(|d| d.alive) {
-        let p = ((Vec2::new(d.x, d.y) / px).floor() + Vec2::splat(0.5)) * px;
-        let pal = look.mat(d.mat);
-        let g = glow(d.temp);
-        let rgb = if g[0] > 0.0 { g } else { pal.light };
-        let a = if d.out_of_slice {
-            d.fade.clamp(0.0, 1.0) * 0.8
-        } else {
-            1.0
+    for (d, (x, y)) in s.debris() {
+        let p = ((Vec2::new(x, y) / px).floor() + Vec2::splat(0.5)) * px;
+        let c = match view {
+            // (Free particles carry no load.)
+            View::Stress => look.stress(d.mat, 0.0),
+            View::Temperature => look.temperature(d.mat, d.temp()),
+            _ => shown(look.mat(d.mat).light, glow(d.temp()), 1.0, p),
         };
-        poly(quad(p, px * 0.5, Vec2::X), [rgb[0], rgb[1], rgb[2], a]);
+        poly(square(p), c, d.alpha());
     }
     if idx.is_empty() {
         pos = vec![[0.0; 3]; 3];
@@ -852,7 +982,7 @@ pub fn bodies(
 pub fn camera(
     windows: Query<&Window>,
     range: Res<Range>,
-    replay: Res<Replay>,
+    player: Res<Player>,
     settings: Res<Settings>,
     feel: Res<Feel>,
     mut cam: ResMut<CamState>,
@@ -870,23 +1000,20 @@ pub fn camera(
     cam.fit_ppc = fit;
     cam.scale_factor = sf;
     let default_center = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - 30.0);
-    let (ppc, mut center) = if replay.active() && cam.user_ppc.is_none() {
+    let focus = player.replay.as_ref().and_then(|r| r.focus);
+    let (ppc, mut center) = if let Some(focus) = focus
+        && cam.user_ppc.is_none()
+    {
         // Impact camera: 4-8 screen pixels per cell around the impact.
-        let ppc = fit.max(6);
-        let focus = replay.focus.unwrap_or(default_center);
-        (ppc, focus)
+        (fit.max(6), focus)
     } else {
         let ppc = cam.user_ppc.unwrap_or(fit);
         let mut c = cam.center.unwrap_or(default_center);
-        if settings.follow && ppc > fit {
-            let sim = displayed(&range, &replay);
-            if let Some(b) = sim
-                .bodies
-                .iter()
-                .find(|b| b.primary && b.alive && !b.exited)
-            {
-                c = v2(b.com_world());
-            }
+        if settings.follow
+            && ppc > fit
+            && let Some(b) = player.scene.bodies.iter().find(|b| b.primary)
+        {
+            c = v2(b.com_world());
         }
         (ppc, c)
     };
@@ -930,5 +1057,68 @@ mod tests {
         // White near melting: all channels high.
         let c = glow(1800.0);
         assert!(c[2] > 0.6 * c[0] && c[0] > 2.0);
+    }
+
+    /// However strong the light, a lit surface never gets bright enough to bloom, and it
+    /// keeps its hue.
+    #[test]
+    fn lit_surfaces_never_bloom() {
+        let pal = Palettes::embedded();
+        let data = GameData::embedded();
+        for p in 0..pal.file.palettes.len() {
+            let pal = Palettes {
+                current: p,
+                ..Palettes::embedded()
+            };
+            for m in Look::new(&pal, &data).mats {
+                for light in [[0.9; 3], [3.0, 1.8, 1.0], [80.0, 45.0, 20.0]] {
+                    let c = lit(m.light, light);
+                    assert!(c.iter().all(|&v| v <= 1.0), "{c:?}");
+                }
+            }
+        }
+        let c = lit([0.8, 0.4, 0.2], [5.0; 3]);
+        assert!((c[0] - 1.0).abs() < 1e-6 && (c[1] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn it_is_dim_behind_a_plate_except_behind_a_hole() {
+        let (lw, lh) = (60, 60);
+        let mut solid = vec![0.0; lw * lh];
+        for j in 0..lh {
+            for i in 20..24 {
+                solid[j * lw + i] = if (25..40).contains(&j) { 0.0 } else { 1.0 };
+            }
+        }
+        let a = ambient_light(&solid, (lw, lh));
+        let at = |i: usize, j: usize| a[j * lw + i];
+        assert!((at(5, 5) - AMBIENT).abs() < 1e-3, "in front");
+        assert!((at(50, 5) - INTERIOR).abs() < 1e-3, "behind");
+        assert!((at(50, 32) - AMBIENT).abs() < 0.02, "behind the hole");
+        // No hard edges.
+        for j in 0..lh {
+            for i in 1..lw {
+                assert!((at(i, j) - at(i - 1, j)).abs() < 0.08);
+            }
+        }
+    }
+
+    /// A shell pushed back by a plate is under load at the nose and not at the tail.
+    #[test]
+    fn body_stress_is_highest_at_the_contact() {
+        let data = GameData::embedded();
+        let vel = overmatch_core::V2::new(700.0, 0.0);
+        let at = overmatch_core::V2::new(100.0, 100.0);
+        let mut b = Body::new(data.shell("ap").unwrap(), &data, 4.0, at, vel, 0.3);
+        assert!(BodyLoad::of(&b).is_none());
+        b.push = overmatch_core::V2::from_angle(0.3) * -5e6;
+        let load = BodyLoad::of(&b).unwrap();
+        let by_a = |x: &&ShellCell, y: &&ShellCell| x.a.total_cmp(&y.a);
+        let (nose, tail) = (
+            load.at(b.cells.iter().max_by(by_a).unwrap()),
+            load.at(b.cells.iter().min_by(by_a).unwrap()),
+        );
+        assert!(tail < 0.05 * nose, "{nose} {tail}");
+        assert!(nose > 500.0 && nose < 5000.0, "{nose} MPa");
     }
 }

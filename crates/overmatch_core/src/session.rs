@@ -107,7 +107,8 @@ impl Session {
         self.input(Input::SetPlate { index, spec });
     }
 
-    fn input(&mut self, input: Input) {
+    /// Do something to the sim and log it.
+    pub fn input(&mut self, input: Input) {
         apply(&mut self.sim, &input);
         self.log.inputs.push((self.sim.steps, input));
     }

@@ -2,7 +2,8 @@
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
-use crate::state::{Feel, Range, Replay};
+use crate::player::Player;
+use crate::state::{Feel, Range};
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::*;
@@ -64,7 +65,7 @@ fn reload(
     handles: Res<DataHandles>,
     texts: Res<Assets<RonText>>,
     mut range: ResMut<Range>,
-    mut replay: ResMut<Replay>,
+    mut player: ResMut<Player>,
     mut feel: ResMut<Feel>,
 ) {
     let ids = [handles.materials.id(), handles.shells.id()];
@@ -81,9 +82,7 @@ fn reload(
     match GameData::from_ron(&m.0, &s.0) {
         Ok(data) => {
             if data != range.data {
-                replay.sim = None;
-                replay.keyframes.clear();
-                range.set_data(data);
+                range.set_data(data, &mut player);
                 feel.say("data files changed: range reset with the new data");
             }
         }
@@ -111,9 +110,9 @@ fn reload_palettes(
         return;
     };
     match crate::palette::parse(&t.0) {
-        Ok(list) => {
-            if list != pal.list {
-                pal.replace(list);
+        Ok(file) => {
+            if file != pal.file {
+                pal.replace(file);
                 feel.say(format!("palettes reloaded ({})", pal.cur().name));
             }
         }

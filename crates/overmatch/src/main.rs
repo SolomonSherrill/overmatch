@@ -8,10 +8,13 @@ mod autorun;
 mod input;
 mod overlay;
 mod palette;
+mod player;
 mod render;
 mod state;
 mod stepping;
 mod ui;
+mod upload;
+mod worker;
 
 use bevy::prelude::*;
 use bevy::window::PresentMode;
@@ -68,13 +71,14 @@ fn main() {
                 ..default()
             }),
     )
-    .add_plugins(assets::DataPlugin)
+    .add_plugins((assets::DataPlugin, upload::UploadPlugin))
     .insert_resource(Range::new(GameData::embedded()))
     .insert_resource(palette::Palettes::embedded())
     .init_resource::<Settings>()
     .init_resource::<Clock>()
     .init_resource::<DrawTimes>()
-    .init_resource::<Replay>()
+    .init_resource::<FrameTimes>()
+    .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
     .add_systems(
@@ -89,7 +93,6 @@ fn main() {
             input::mouse,
             stepping::advance,
             stepping::handle_events,
-            stepping::replay_bookkeeping,
             stepping::feel_tick,
             render::camera,
             render::paint,

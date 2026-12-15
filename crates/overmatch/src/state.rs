@@ -1,12 +1,11 @@
-//! Game-side state: the test range (setup + live sim), display settings, the display
-//! clock and the replay. The game never computes outcomes: it builds inputs (plates,
-//! fire commands), steps the core sim, and reads its state.
+//! Game-side state: the test range (what is set up, and how it is fired at), display
+//! settings and the display clock. The game never computes outcomes: it builds inputs
+//! (plates, fire commands) for the sim and reads what comes out (see `player`).
 
+use crate::player::Player;
 use bevy::prelude::*;
 use overmatch_core::flight::FlightResult;
-use overmatch_core::{
-    BodyKind, FireCommand, GameData, Gun, PlateSpec, RangeSetup, Resolution, Sim, SimParams, V2,
-};
+use overmatch_core::{GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SimParams, V2};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -51,71 +50,18 @@ impl Speed {
     }
 }
 
-/// How fast sim time runs per display second at 1x, by what is happening.
-/// Impacts last microseconds, so they run 1000x slower than settling debris.
-pub const RATE_IMPACT: f64 = 1e-3;
-pub const RATE_SETTLING: f64 = 0.2;
-pub const RATE_IDLE: f64 = 1.0;
-
-/// The display-side reading of the sim's phase (only used to pick a display rate).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DisplayPhase {
-    Idle,
-    Flight,
-    Impact,
-    Settling,
-}
-
-pub fn display_phase(sim: &Sim) -> DisplayPhase {
-    use overmatch_core::SimPhase;
-    match sim.phase() {
-        SimPhase::Impact => DisplayPhase::Impact,
-        SimPhase::Idle => DisplayPhase::Idle,
-        _ => {
-            let shell_flying = sim.bodies.iter().any(|b| {
-                b.kind == BodyKind::Shell && b.alive && !b.exited && !b.asleep && b.speed() > 50.0
-            });
-            if shell_flying {
-                DisplayPhase::Flight
-            } else {
-                DisplayPhase::Settling
-            }
-        }
-    }
-}
-
-pub fn phase_rate(p: DisplayPhase) -> f64 {
-    match p {
-        DisplayPhase::Impact | DisplayPhase::Flight => RATE_IMPACT,
-        DisplayPhase::Settling => RATE_SETTLING,
-        DisplayPhase::Idle => RATE_IDLE,
-    }
-}
-
-/// One shot: the world before it plus the command. Replays re-run the sim from this.
-#[derive(Clone)]
-pub struct ShotRecord {
-    pub start: Sim,
-    pub cmd: FireCommand,
-}
-
 #[derive(Resource)]
 pub struct Range {
     pub data: GameData,
     pub params: SimParams,
     pub setup: RangeSetup,
-    pub sim: Sim,
     pub seed: u64,
     pub shell_idx: usize,
     pub gun: Gun,
     pub selected: Option<usize>,
     pub persist_damage: bool,
-    pub last_shot: Option<ShotRecord>,
+    /// Shots fired; each world gets a seed of its own from it.
     pub shots: u64,
-    /// Index into sim.events already handled by the game-feel/report systems.
-    pub events_seen: usize,
-    /// Bumped whenever the sim is rebuilt (renderer invalidation).
-    pub generation: u64,
 }
 
 pub const DEFAULT_SEED: u64 = 0x0E7A_A7C4;
@@ -124,13 +70,11 @@ impl Range {
     pub fn new(data: GameData) -> Self {
         let params = SimParams::default();
         let setup = RangeSetup::single_plate(Resolution::DEFAULT, "rha", 80.0, 30.0);
-        let sim = Sim::new(&data, params.clone(), &setup, DEFAULT_SEED);
         let shell_idx = data.shells.iter().position(|s| s.id == "ap").unwrap_or(0);
         let mut r = Range {
             data,
             params,
             setup,
-            sim,
             seed: DEFAULT_SEED,
             shell_idx,
             gun: Gun {
@@ -142,10 +86,7 @@ impl Range {
             },
             selected: Some(0),
             persist_damage: false,
-            last_shot: None,
             shots: 0,
-            events_seen: 0,
-            generation: 0,
         };
         r.solve_aim();
         r
@@ -155,19 +96,17 @@ impl Range {
         self.setup.resolution.cell_mm as f64
     }
 
-    /// Rebuild the sim from the setup (re-rasterizes plates; damage and debris are lost).
-    pub fn rebuild(&mut self) {
-        self.sim = Sim::new(
-            &self.data,
-            self.params.clone(),
-            &self.setup,
-            self.seed.wrapping_add(self.shots),
-        );
-        self.events_seen = 0;
-        self.generation += 1;
+    /// Set the range up anew (damage and debris are lost).
+    pub fn rebuild(&self, player: &mut Player) {
+        self.start(player, Vec::new());
     }
 
-    pub fn set_data(&mut self, data: GameData) {
+    fn start(&self, player: &mut Player, inputs: Vec<Input>) {
+        let seed = self.seed.wrapping_add(self.shots);
+        player.fresh(&self.setup, &self.params, seed, inputs);
+    }
+
+    pub fn set_data(&mut self, data: GameData, player: &mut Player) {
         self.data = data;
         if self.shell_idx >= self.data.shells.len() {
             self.shell_idx = 0;
@@ -182,8 +121,8 @@ impl Range {
                     .unwrap_or_default();
             }
         }
-        self.last_shot = None;
-        self.rebuild();
+        player.set_data(&self.data);
+        self.rebuild(player);
         self.solve_aim();
     }
 
@@ -205,7 +144,7 @@ impl Range {
         self.gun.solve_aim(&self.data.shells[self.shell_idx]);
     }
 
-    pub fn fire(&mut self) -> Result<(), String> {
+    pub fn fire(&mut self, player: &mut Player) -> Result<(), String> {
         let window_h = self.params.window_h_mm as f64;
         let Some(cmd) = self
             .gun
@@ -215,14 +154,11 @@ impl Range {
                 "the trajectory misses the window: adjust elevation, height or range".into(),
             );
         };
-        if !self.persist_damage {
-            self.rebuild();
+        if self.persist_damage {
+            player.input(Input::Fire(cmd));
+        } else {
+            self.start(player, vec![Input::Fire(cmd)]);
         }
-        self.last_shot = Some(ShotRecord {
-            start: self.sim.clone(),
-            cmd: cmd.clone(),
-        });
-        self.sim.fire(&cmd);
         self.shots += 1;
         Ok(())
     }
@@ -242,25 +178,29 @@ impl Range {
         }
     }
 
-    /// Apply an edit of plate `i` (already changed in the setup) to the live sim,
-    /// keeping the damage on every other plate.
-    pub fn edit_plate(&mut self, i: usize) {
+    /// Apply an edit of plate `i` (already changed in the setup) to the world, keeping the
+    /// damage on every other plate.
+    pub fn edit_plate(&self, i: usize, player: &mut Player) {
         if let Some(spec) = self.setup.plates.get(i).cloned() {
-            self.sim.set_plate(i, Some(spec));
-            self.generation += 1;
+            player.input(Input::SetPlate {
+                index: i,
+                spec: Some(spec),
+            });
         }
     }
 
-    /// Remove plate `i` from the setup and the live sim (other plates keep damage).
-    pub fn remove_plate(&mut self, i: usize) {
+    /// Remove plate `i` from the setup and the world (other plates keep damage).
+    pub fn remove_plate(&mut self, i: usize, player: &mut Player) {
         if i < self.setup.plates.len() {
             self.setup.plates.remove(i);
-            self.sim.set_plate(i, None);
-            self.generation += 1;
+            player.input(Input::SetPlate {
+                index: i,
+                spec: None,
+            });
         }
     }
 
-    pub fn add_plate(&mut self, at: V2) {
+    pub fn add_plate(&mut self, at: V2, player: &mut Player) {
         let material = self
             .selected
             .and_then(|i| self.setup.plates.get(i))
@@ -275,7 +215,7 @@ impl Range {
         });
         let i = self.setup.plates.len() - 1;
         self.selected = Some(i);
-        self.edit_plate(i);
+        self.edit_plate(i, player);
     }
 }
 
@@ -294,7 +234,6 @@ pub struct Settings {
     pub debug_overlay: bool,
     pub perf_overlay: bool,
     pub help: bool,
-    pub hit_stop: bool,
     pub shake: bool,
     pub follow: bool,
     pub auto_replay: bool,
@@ -310,7 +249,6 @@ impl Default for Settings {
             debug_overlay: false,
             perf_overlay: true,
             help: true,
-            hit_stop: true,
             shake: true,
             follow: false,
             auto_replay: false,
@@ -318,36 +256,13 @@ impl Default for Settings {
     }
 }
 
-/// Wall-clock time the sim may use per display frame, s. Of the 8.3 ms a 120 fps frame
-/// has, the rest is for painting, the body mesh and Bevy.
-pub const SIM_BUDGET_S: f64 = 0.0065;
-
-/// Display clock: maps frame time to sim time. Never touches the sim's own stepping rule.
+/// Display clock: how fast the recording is played.
 #[derive(Resource)]
 pub struct Clock {
     pub speed: Speed,
     pub paused: bool,
     pub step_once: bool,
-    /// Display seconds owed to the sim.
-    pub acc: f64,
-    /// Current display rate (sim s per display s at 1x), smoothed when speeding up.
-    pub rate: f64,
-    pub hitstop: f64,
-    /// Wall-clock budget for sim work per frame, s.
-    pub budget_s: f64,
-    pub budget_hit: bool,
-    pub steps_last_frame: u64,
-    pub sim_wall_ms: f64,
     pub frame_ms: f64,
-}
-
-/// CPU time spent drawing the last frame, ms.
-#[derive(Resource, Default)]
-pub struct DrawTimes {
-    /// Painting and lighting the cell texture.
-    pub paint_ms: f64,
-    /// Building the body and debris mesh.
-    pub mesh_ms: f64,
 }
 
 impl Default for Clock {
@@ -356,39 +271,89 @@ impl Default for Clock {
             speed: Speed::X1,
             paused: false,
             step_once: false,
-            acc: 0.0,
-            rate: RATE_IMPACT,
-            hitstop: 0.0,
-            budget_s: SIM_BUDGET_S,
-            budget_hit: false,
-            steps_last_frame: 0,
-            sim_wall_ms: 0.0,
             frame_ms: 0.0,
         }
     }
 }
 
+/// CPU time spent drawing the last frame.
 #[derive(Resource, Default)]
-pub struct Replay {
-    pub sim: Option<Sim>,
-    pub keyframes: Vec<Sim>,
-    pub kf_interval: f64,
-    pub t_start: f64,
-    pub t_end: f64,
-    /// Seconds until the automatic replay starts (counts down after a decided shot).
-    pub pending: Option<f64>,
-    /// Replay ended with the same report as the live run.
-    pub verified: Option<bool>,
-    pub live_report: Option<overmatch_core::ShotReport>,
-    /// Scrub request: sim time to jump to.
-    pub seek: Option<f64>,
-    /// Where the impact camera looks.
-    pub focus: Option<Vec2>,
+pub struct DrawTimes {
+    /// Painting and lighting the cell texture, ms.
+    pub paint_ms: f64,
+    /// Building the body and debris mesh, ms.
+    pub mesh_ms: f64,
+    /// Texture data sent to the GPU, bytes.
+    pub sent: usize,
 }
 
-impl Replay {
-    pub fn active(&self) -> bool {
-        self.sim.is_some()
+/// Frame times measured while something moved, for each resolution preset.
+#[derive(Resource, Default)]
+pub struct FrameTimes {
+    recent: [std::collections::VecDeque<f32>; Resolution::PRESETS.len()],
+    /// Time between two refreshes of the display, ms (if known).
+    pub refresh_ms: Option<f64>,
+}
+
+/// What 120 fps leaves for a frame, ms.
+pub const FRAME_BUDGET_MS: f64 = 1000.0 / 120.0;
+/// Frames looked back on, and needed for a first statement.
+const FRAMES_KEPT: usize = 1200;
+const FRAMES_NEEDED: usize = 120;
+
+impl FrameTimes {
+    fn preset(cell_mm: f32) -> Option<usize> {
+        Resolution::PRESETS.iter().position(|p| p.1 == cell_mm)
+    }
+
+    pub fn add(&mut self, cell_mm: f32, ms: f64) {
+        if let Some(i) = Self::preset(cell_mm) {
+            let q = &mut self.recent[i];
+            q.push_back(ms as f32);
+            if q.len() > FRAMES_KEPT {
+                q.pop_front();
+            }
+        }
+    }
+
+    /// Typical frame time and that of the slowest twentieth, ms; none until enough has
+    /// been seen at this resolution.
+    pub fn measured(&self, cell_mm: f32) -> Option<(f64, f64)> {
+        let mut v: Vec<f32> = self.recent[Self::preset(cell_mm)?]
+            .iter()
+            .copied()
+            .collect();
+        if v.len() < FRAMES_NEEDED {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize] as f64;
+        Some((at(0.5), at(0.95)))
+    }
+
+    /// Frames take noticeably longer than 120 fps allows. (A slower display cannot show
+    /// that; there, longer than one refresh.)
+    pub fn too_slow(&self, cell_mm: f32) -> bool {
+        let allowed = FRAME_BUDGET_MS.max(self.refresh_ms.unwrap_or(0.0)) * 1.2;
+        self.measured(cell_mm)
+            .is_some_and(|(_, slow)| slow > allowed)
+    }
+
+    pub fn note(&self, res: Resolution) -> String {
+        let cell = res.cell_mm;
+        let name = Self::preset(cell).map_or("custom", |i| Resolution::PRESETS[i].0);
+        let head = format!("{name}, {cell} mm cells");
+        match self.measured(cell) {
+            None => format!("{head}: frame time not measured yet, fire a shot"),
+            Some((mid, slow)) => {
+                let warn = if self.too_slow(cell) {
+                    "  (misses 120 fps)"
+                } else {
+                    ""
+                };
+                format!("{head}: {mid:.1} ms per frame, {slow:.1} ms at worst{warn}")
+            }
+        }
     }
 }
 
@@ -399,6 +364,10 @@ pub struct Feel {
     pub trail: Vec<Vec2>,
     pub toast: Option<(String, f64)>,
     pub flash: f32,
+    /// Where the last shell came in.
+    pub muzzle: Option<Vec2>,
+    /// Seconds until the automatic replay starts.
+    pub replay_in: Option<f64>,
 }
 
 impl Feel {
@@ -418,32 +387,18 @@ pub fn from_v2(p: Vec2) -> V2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use overmatch_core::SavedSetup;
-    use overmatch_core::setup::Fire;
 
-    /// A setup saved from the range, loaded and run headless, is the shot the game fires.
     #[test]
-    fn a_saved_setup_is_the_shot_the_range_fires() {
-        let mut r = Range::new(GameData::embedded());
-        r.setup.resolution = Resolution { cell_mm: 8.0 };
-        r.rebuild();
-        let saved = SavedSetup {
-            name: "range".into(),
-            range: r.setup.clone(),
-            shell: r.shell().id.clone(),
-            fire: Fire::Gun(r.gun.clone()),
-            seed: r.sim.seed,
-        };
-        r.fire().unwrap();
-        let mut headless = SavedSetup::from_ron(&saved.to_ron())
-            .unwrap()
-            .start(&r.data, r.params.clone())
-            .unwrap();
-        for _ in 0..3000 {
-            r.sim.step();
-            headless.step();
+    fn the_resolution_warning_goes_by_measured_frames() {
+        let mut t = FrameTimes::default();
+        assert!(t.measured(2.0).is_none() && !t.too_slow(2.0));
+        for i in 0..400 {
+            t.add(2.0, if i % 10 == 0 { 14.0 } else { 8.4 });
+            t.add(4.0, 8.4);
         }
-        assert!(r.sim.report.first_contact_s.is_some());
-        assert_eq!(r.sim.state_hash(), headless.state_hash());
+        assert!(t.too_slow(2.0) && !t.too_slow(4.0) && !t.too_slow(8.0));
+        // On a 60 Hz display 16.7 ms is as fast as it gets.
+        t.refresh_ms = Some(1000.0 / 60.0);
+        assert!(!t.too_slow(2.0));
     }
 }

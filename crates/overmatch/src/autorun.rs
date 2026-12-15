@@ -1,145 +1,174 @@
 //! Unattended runs for measuring: `OM_AUTORUN=seconds` fires a shot every few seconds,
 //! logs frame and sim timings once per second, and quits. `OM_VIEW=2` picks a view,
-//! `OM_CELL=2|4|8` the sim resolution.
+//! `OM_CELL=2|4|8` the sim resolution, `OM_SETUP=file.ron` a saved setup (plates and
+//! shell).
 
+use crate::player::Player;
 use crate::state::*;
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use overmatch_core::Resolution;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct AutoRun {
     pub until: f64,
     next_fire: f64,
     next_log: f64,
+    shots: u32,
+    second: Second,
+    /// Frame times while something moves, ms; and the slowest second of them.
+    moving: Vec<f64>,
+    slowest_s: f64,
+    /// Over all shots: smallest lead, most memory.
+    least_lead_s: f64,
+    most_bytes: usize,
+}
+
+#[derive(Default)]
+struct Second {
     frames: u32,
     sum_ms: f64,
     max_ms: f64,
-    sim_ms: f64,
-    max_sim_ms: f64,
     paint_ms: f64,
     max_paint_ms: f64,
     mesh_ms: f64,
-    max_mesh_ms: f64,
-    budget_hits: u32,
-    all: Vec<f64>,
+    sent: usize,
 }
 
 pub fn from_env() -> Option<AutoRun> {
-    let until: f64 = std::env::var("OM_AUTORUN").ok()?.parse().ok()?;
+    let secs: f64 = std::env::var("OM_AUTORUN").ok()?.parse().ok()?;
     Some(AutoRun {
-        until,
-        next_fire: 1.5,
-        next_log: 1.0,
-        frames: 0,
-        sum_ms: 0.0,
-        max_ms: 0.0,
-        sim_ms: 0.0,
-        max_sim_ms: 0.0,
-        paint_ms: 0.0,
-        max_paint_ms: 0.0,
-        mesh_ms: 0.0,
-        max_mesh_ms: 0.0,
-        budget_hits: 0,
-        all: Vec::new(),
+        until: secs,
+        next_fire: 1.0,
+        next_log: 1.5,
+        least_lead_s: f64::MAX,
+        ..default()
     })
 }
 
-pub fn configure(mut range: ResMut<Range>, mut settings: ResMut<Settings>) {
-    if let Ok(v) = std::env::var("OM_VIEW") {
-        settings.view = match v.as_str() {
-            "2" => View::Stress,
-            "3" => View::Temperature,
-            "4" => View::Armor,
-            _ => View::Normal,
-        };
-    }
-    if let Some(c) = std::env::var("OM_CELL")
-        .ok()
-        .and_then(|c| c.parse::<f32>().ok())
-    {
-        range.setup.resolution = Resolution { cell_mm: c };
-        range.rebuild();
+pub fn configure(
+    auto: Option<Res<AutoRun>>,
+    mut range: ResMut<Range>,
+    mut player: ResMut<Player>,
+    mut settings: ResMut<Settings>,
+) {
+    if auto.is_some() {
+        match std::env::var("OM_VIEW").as_deref() {
+            Ok("2") => settings.view = View::Stress,
+            Ok("3") => settings.view = View::Temperature,
+            Ok("4") => settings.view = View::Armor,
+            _ => {}
+        }
+        #[cfg(feature = "native")]
+        if let Ok(path) = std::env::var("OM_SETUP") {
+            match std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|t| overmatch_core::SavedSetup::from_ron(&t))
+            {
+                Ok(s) => {
+                    range.setup = s.range;
+                    let shell = range.data.shells.iter().position(|d| d.id == s.shell);
+                    range.shell_idx = shell.unwrap_or(0);
+                }
+                Err(e) => error!("{path}: {e}"),
+            }
+        }
+        let cell = std::env::var("OM_CELL").ok().and_then(|s| s.parse().ok());
+        if let Some(cell_mm) = cell {
+            range.setup.resolution = Resolution { cell_mm };
+        }
         range.solve_aim();
     }
+    range.rebuild(&mut player);
 }
 
 pub fn tick(
     time: Res<Time>,
     auto: Option<ResMut<AutoRun>>,
     mut range: ResMut<Range>,
-    clock: Res<Clock>,
+    mut player: ResMut<Player>,
     times: Res<DrawTimes>,
-    replay: Res<Replay>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    use overmatch_core::recording::Motion;
     let Some(mut a) = auto else { return };
     let t = time.elapsed_secs_f64();
     let ms = time.delta_secs_f64() * 1e3;
-    if t > 0.5 {
-        a.frames += 1;
-        a.sum_ms += ms;
-        a.max_ms = a.max_ms.max(ms);
-        a.sim_ms += clock.sim_wall_ms;
-        a.max_sim_ms = a.max_sim_ms.max(clock.sim_wall_ms);
-        a.paint_ms += times.paint_ms;
-        a.max_paint_ms = a.max_paint_ms.max(times.paint_ms);
-        a.mesh_ms += times.mesh_ms;
-        a.max_mesh_ms = a.max_mesh_ms.max(times.mesh_ms);
-        a.budget_hits += clock.budget_hit as u32;
-        a.all.push(ms);
+    let s = &mut a.second;
+    s.frames += 1;
+    s.sum_ms += ms;
+    s.max_ms = s.max_ms.max(ms);
+    s.paint_ms += times.paint_ms;
+    s.max_paint_ms = s.max_paint_ms.max(times.paint_ms);
+    s.mesh_ms += times.mesh_ms;
+    s.sent += times.sent;
+    let motion = player.scene.motion.unwrap_or(Motion::Idle);
+    let moving = !matches!(motion, Motion::Idle | Motion::Cooling);
+    if moving && a.shots > 0 {
+        a.moving.push(ms);
+        // The last second's worth of frames in which something moved.
+        let (mut sum, mut n) = (0.0, 0);
+        for m in a.moving.iter().rev() {
+            sum += m;
+            n += 1;
+            if sum >= 1000.0 {
+                a.slowest_s = a.slowest_s.max(sum / n as f64);
+                break;
+            }
+        }
     }
-    if t >= a.next_fire && !replay.active() && replay.pending.is_none() {
-        a.next_fire = t + 6.0;
-        match range.fire() {
+    if let Some(s) = player.lead.least_s {
+        a.least_lead_s = a.least_lead_s.min(s);
+    }
+    let bytes = player.take.as_ref().map_or(0, |t| t.rec.bytes);
+    a.most_bytes = a.most_bytes.max(bytes);
+    if t >= a.next_fire && player.replay.is_none() {
+        a.next_fire = t + 8.0;
+        a.shots += 1;
+        match range.fire(&mut player) {
             Ok(()) => info!("autorun: fired {}", range.shell().id),
             Err(e) => info!("autorun: {e}"),
         }
     }
-    if t >= a.next_log && a.frames > 0 {
+    if t >= a.next_log && a.second.frames > 0 {
         a.next_log = t + 1.0;
-        let sim = replay.sim.as_ref().unwrap_or(&range.sim);
+        let s = std::mem::take(&mut a.second);
+        let n = s.frames as f64;
+        let lead = player.lead;
         info!(
-            "autorun t={:.1}s frames={} avg={:.2}ms max={:.2}ms sim_avg={:.2}ms sim_max={:.2}ms paint={:.2}/{:.2}ms mesh={:.2}/{:.2}ms budget_hits={} phase={:?} replay={} sim_t={:.3}ms outcome={:?}",
-            t,
-            a.frames,
-            a.sum_ms / a.frames as f64,
-            a.max_ms,
-            a.sim_ms / a.frames as f64,
-            a.max_sim_ms,
-            a.paint_ms / a.frames as f64,
-            a.max_paint_ms,
-            a.mesh_ms / a.frames as f64,
-            a.max_mesh_ms,
-            a.budget_hits,
-            display_phase(sim),
-            replay.active(),
-            sim.time * 1e3,
-            sim.report.outcome
+            "autorun t={t:.1}s fps={:.0} max={:.2}ms paint={:.2}/{:.2}ms mesh={:.2}ms gpu={:.0}kB/frame ahead={:.2}s least_lead={:.0}ms stalls={} rec={:.0}MB {motion:?} sim_t={:.3}ms outcome={:?}",
+            1000.0 * n / s.sum_ms,
+            s.max_ms,
+            s.paint_ms / n,
+            s.max_paint_ms,
+            s.mesh_ms / n,
+            s.sent as f64 / n / 1024.0,
+            player.ahead_s(),
+            lead.least_s.unwrap_or(0.0) * 1e3,
+            lead.stalls,
+            bytes as f64 / 1e6,
+            player.scene.time * 1e3,
+            player.report().and_then(|r| r.outcome),
         );
-        a.frames = 0;
-        a.sum_ms = 0.0;
-        a.max_ms = 0.0;
-        a.sim_ms = 0.0;
-        a.max_sim_ms = 0.0;
-        a.paint_ms = 0.0;
-        a.max_paint_ms = 0.0;
-        a.mesh_ms = 0.0;
-        a.max_mesh_ms = 0.0;
-        a.budget_hits = 0;
     }
     if t >= a.until {
-        let mut v = a.all.clone();
-        v.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        let mut v = a.moving.clone();
+        v.sort_by(f64::total_cmp);
         if !v.is_empty() {
             let p = |q: f64| v[((v.len() - 1) as f64 * q) as usize];
             info!(
-                "autorun summary: {} frames, median {:.2}ms, p95 {:.2}ms, p99 {:.2}ms, max {:.2}ms",
+                "autorun summary: {} shots, {} frames with something moving: median {:.2}ms, p95 {:.2}ms, p99 {:.2}ms, max {:.2}ms, slowest second {:.1} fps; least lead {:.0}ms, stalls {} ({:.0}ms), recording up to {:.0}MB",
+                a.shots,
                 v.len(),
                 p(0.5),
                 p(0.95),
                 p(0.99),
-                v[v.len() - 1]
+                v[v.len() - 1],
+                1000.0 / a.slowest_s.max(1e-9),
+                a.least_lead_s * 1e3,
+                player.total_stalls + player.lead.stalls,
+                (player.total_stalled_s + player.lead.stalled_s) * 1e3,
+                a.most_bytes as f64 / 1e6,
             );
         }
         exit.write(AppExit::Success);

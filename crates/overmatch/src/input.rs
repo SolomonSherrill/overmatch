@@ -1,32 +1,13 @@
 //! Keyboard and mouse. Bindings are placeholders (see the help panel, H).
 
 use crate::overlay::Hover;
+use crate::player::Player;
 use crate::render::CamState;
 use crate::state::*;
 use crate::stepping::start_replay;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use overmatch_core::Resolution;
-
-/// Sim wall time per 120 fps frame while an impact plays at 1x: the average and the
-/// slowest tenth of the frames, for the most expensive setup of the benchmark suite
-/// (`cargo run --release -p overmatch_core --example profile 2 4 8`, on an M4).
-const EST_FRAME_MS: [(f32, f32); 3] = [(5.1, 12.0), (0.7, 1.7), (0.13, 0.3)];
-
-pub fn resolution_note(res: Resolution) -> String {
-    let i = Resolution::PRESETS
-        .iter()
-        .position(|p| p.1 == res.cell_mm)
-        .unwrap_or(1);
-    let (name, cell) = Resolution::PRESETS[i];
-    let (est, peak) = EST_FRAME_MS[i];
-    let warn = if peak as f64 > SIM_BUDGET_S * 1e3 {
-        "  (the heaviest moments miss the 120 fps budget and play slower than 1x; results unchanged)"
-    } else {
-        ""
-    };
-    format!("{name} {cell} mm cells, about {est:.1} ms of sim per frame during impacts{warn}")
-}
 
 pub fn hover(
     windows: Query<&Window>,
@@ -67,7 +48,7 @@ pub fn mouse(
     mut wheel: MessageReader<MouseWheel>,
     hover: Res<Hover>,
     mut range: ResMut<Range>,
-    mut replay: ResMut<Replay>,
+    mut player: ResMut<Player>,
     mut cam: ResMut<CamState>,
     mut feel: ResMut<Feel>,
     mut drag: Local<DragState>,
@@ -130,7 +111,7 @@ pub fn mouse(
     // Left: scrub bar, else select / drag plates.
     if buttons.just_pressed(MouseButton::Left) {
         let bar = scrub_bar(win);
-        if replay.active() && bar.contains(screen) {
+        if player.replay.is_some() && bar.contains(screen) {
             drag.plate = None;
         } else {
             range.selected = hover.plate;
@@ -142,9 +123,11 @@ pub fn mouse(
     }
     if buttons.pressed(MouseButton::Left) {
         let bar = scrub_bar(win);
-        if replay.active() && bar.contains(screen) && drag.plate.is_none() {
+        if player.replay.is_some() && bar.contains(screen) && drag.plate.is_none() {
             let f = ((screen.x - bar.min.x) / bar.width()).clamp(0.0, 1.0) as f64;
-            replay.seek = Some(replay.t_start + f * (replay.t_end - replay.t_start));
+            if let Some((from, to)) = player.shown().map(|t| t.span()) {
+                player.scrub(from + f * (to - from), true);
+            }
         } else if let Some((i, off)) = drag.plate
             && i < range.setup.plates.len()
         {
@@ -159,12 +142,16 @@ pub fn mouse(
         }
     }
     if buttons.just_released(MouseButton::Left)
+        && let Some(r) = player.replay.as_mut()
+    {
+        r.held = false;
+    }
+    if buttons.just_released(MouseButton::Left)
         && let Some((i, _)) = drag.plate.take()
         && drag.moved
     {
         // Only the dragged plate is re-rasterized; the others keep their damage.
-        replay.sim = None;
-        range.edit_plate(i);
+        range.edit_plate(i, &mut player);
     }
 
     // Right: aim through the cursor.
@@ -186,7 +173,8 @@ pub fn keyboard(
     mut range: ResMut<Range>,
     mut settings: ResMut<Settings>,
     mut clock: ResMut<Clock>,
-    mut replay: ResMut<Replay>,
+    mut player: ResMut<Player>,
+    frames: Res<FrameTimes>,
     mut feel: ResMut<Feel>,
     mut cam: ResMut<CamState>,
     mut pal: ResMut<crate::palette::Palettes>,
@@ -227,38 +215,27 @@ pub fn keyboard(
         clock.speed = Speed::Twentieth;
     }
     // Replay.
-    if jp(KeyCode::Escape) && replay.active() {
-        replay.sim = None;
-        replay.keyframes.clear();
+    if jp(KeyCode::Escape) {
+        player.stop_replay();
     }
     // Manual replay of the last shot, any time once it has been decided (with or
     // without automatic replay); scrub with [ ] or the bar.
     if jp(KeyCode::KeyT) {
-        replay.pending = None;
-        if range.last_shot.is_none() {
-            feel.say("no shot to replay yet");
-        } else if replay.live_report.is_none() {
-            feel.say("replay is ready once the shot is decided");
-        } else {
-            start_replay(&range, &mut replay, &mut feel);
-        }
+        feel.replay_in = None;
+        start_replay(&mut player, &mut feel);
     }
-    if replay.active() {
-        let span = (replay.t_end - replay.t_start) / 40.0;
-        let now = replay.sim.as_ref().map(|s| s.time).unwrap_or(0.0);
-        if jp(KeyCode::BracketLeft) {
-            replay.seek = Some((now - span).max(replay.t_start));
-        }
-        if jp(KeyCode::BracketRight) {
-            replay.seek = Some((now + span).min(replay.t_end));
+    for (key, way) in [(KeyCode::BracketLeft, -1.0), (KeyCode::BracketRight, 1.0)] {
+        if jp(key)
+            && let Some((from, to)) = player.shown().map(|t| t.span())
+        {
+            let to = player.at() + way * (to - from) / 40.0;
+            player.scrub(to, false);
         }
     }
     // Fire.
     if jp(KeyCode::KeyF) {
-        replay.sim = None;
-        replay.pending = None;
-        replay.live_report = None;
-        if let Err(e) = range.fire() {
+        feel.replay_in = None;
+        if let Err(e) = range.fire(&mut player) {
             feel.say(e);
         }
     }
@@ -341,28 +318,24 @@ pub fn keyboard(
             edited = true;
         }
         if edited {
-            replay.sim = None;
-            range.edit_plate(i);
+            range.edit_plate(i, &mut player);
         }
         if jp(KeyCode::Delete) || jp(KeyCode::Backspace) {
-            replay.sim = None;
-            range.remove_plate(i);
+            range.remove_plate(i, &mut player);
             range.selected = None;
         }
     }
     if jp(KeyCode::KeyN)
         && let Some(w) = hover.world
     {
-        replay.sim = None;
-        range.add_plate(from_v2(w));
+        range.add_plate(from_v2(w), &mut player);
     }
     if jp(KeyCode::KeyR) {
         repair = true;
         feel.say("plates repaired");
     }
     if repair {
-        replay.sim = None;
-        range.rebuild();
+        range.rebuild(&mut player);
     }
     if jp(KeyCode::KeyG) {
         range.persist_damage = !range.persist_damage;
@@ -381,15 +354,13 @@ pub fn keyboard(
         let n = Resolution::PRESETS.len();
         let next = if shift { (i + n - 1) % n } else { (i + 1) % n };
         range.setup.resolution = Resolution::preset(next);
-        replay.sim = None;
-        range.last_shot = None;
-        range.rebuild();
+        range.rebuild(&mut player);
         range.solve_aim();
         cam.user_ppc = None;
         cam.center = None;
         feel.say(format!(
             "sim resolution: {}",
-            resolution_note(range.setup.resolution)
+            frames.note(range.setup.resolution)
         ));
     }
     // Display.
@@ -404,7 +375,7 @@ pub fn keyboard(
         cam.user_ppc = None;
         cam.center = None;
     }
-    let toggles: [(KeyCode, fn(&mut Settings) -> &mut bool, &str); 9] = [
+    let toggles: [(KeyCode, fn(&mut Settings) -> &mut bool, &str); 8] = [
         (
             KeyCode::KeyK,
             |s| &mut s.snap_chunks,
@@ -418,7 +389,6 @@ pub fn keyboard(
         (KeyCode::KeyO, |s| &mut s.debug_overlay, "debug overlay"),
         (KeyCode::F3, |s| &mut s.perf_overlay, "performance overlay"),
         (KeyCode::KeyH, |s| &mut s.help, "help"),
-        (KeyCode::F5, |s| &mut s.hit_stop, "hit-stop"),
         (KeyCode::F6, |s| &mut s.shake, "screen shake"),
         (KeyCode::F7, |s| &mut s.follow, "follow-shell camera"),
         (KeyCode::F8, |s| &mut s.auto_replay, "automatic replay"),

@@ -1,80 +1,130 @@
-// Display palettes (purely visual: never touch the simulation). P cycles them in the
-// game, and edits to this file hot-reload on native builds.
+// Colours (purely visual: never touch the simulation). P cycles the palettes in the game,
+// and edits to this file hot-reload on native builds.
 //
 // Colours are sRGB 0..1. Per material: "base" plus texture "noise"; "dark" and "light"
 // (used for shading, damage and edges) are derived from base unless given.
 // Non-emissive colours stay at or below 1.0 so only glowing things bloom.
-[
-    (
-        id: "blueprint",
-        name: "A: Blueprint",
-        background: (0.134, 0.153, 0.169),
-        grid_line: (0.176, 0.197, 0.215),
-        ground: (0.045, 0.040, 0.035),
-        clear: (0.008, 0.010, 0.012),
-        text: (0.78, 0.84, 0.88),
-        text_dim: (0.60, 0.66, 0.70),
-        accent: (1.00, 0.85, 0.50),
-        trajectory: (1.00, 0.90, 0.40),
-        materials: [
-            (material: "mild_steel", base: (0.36, 0.37, 0.38), noise: 0.05, dark: Some((0.24, 0.25, 0.26)), light: Some((0.46, 0.47, 0.48))),
-            (material: "rha", base: (0.30, 0.34, 0.31), noise: 0.06, dark: Some((0.20, 0.23, 0.21)), light: Some((0.40, 0.44, 0.40))),
-            (material: "hhs", base: (0.32, 0.33, 0.40), noise: 0.05, dark: Some((0.21, 0.22, 0.28)), light: Some((0.43, 0.44, 0.52))),
-            (material: "cast_steel", base: (0.35, 0.31, 0.27), noise: 0.12, dark: Some((0.24, 0.21, 0.18)), light: Some((0.45, 0.40, 0.35))),
-            (material: "rubber", base: (0.12, 0.12, 0.12), noise: 0.03, dark: Some((0.08, 0.08, 0.08)), light: Some((0.17, 0.17, 0.16))),
-            (material: "ceramic", base: (0.62, 0.60, 0.53), noise: 0.04, dark: Some((0.50, 0.48, 0.42)), light: Some((0.72, 0.70, 0.63))),
-            (material: "spall_liner", base: (0.55, 0.48, 0.20), noise: 0.07, dark: Some((0.43, 0.37, 0.14)), light: Some((0.64, 0.57, 0.27))),
-            (material: "ap_steel", base: (0.70, 0.66, 0.58), noise: 0.03, dark: Some((0.55, 0.51, 0.44)), light: Some((0.82, 0.78, 0.70))),
-            (material: "tungsten_carbide", base: (0.50, 0.52, 0.58), noise: 0.03, dark: Some((0.38, 0.40, 0.45)), light: Some((0.62, 0.64, 0.70))),
-            (material: "aluminium", base: (0.66, 0.68, 0.70), noise: 0.03, dark: Some((0.52, 0.54, 0.56)), light: Some((0.78, 0.80, 0.82))),
-        ],
+(
+    // Palette at start (id).
+    default: "high_contrast",
+
+    // Hard steps of the data views, from low to high.
+    ramps: (
+        compression: [(0.30, 0.10, 0.10), (0.45, 0.12, 0.10), (0.60, 0.15, 0.10), (0.75, 0.22, 0.10), (0.88, 0.35, 0.12), (0.96, 0.52, 0.18), (1.00, 0.70, 0.30), (1.00, 0.85, 0.50), (1.00, 0.97, 0.80)],
+        tension: [(0.10, 0.14, 0.30), (0.10, 0.18, 0.45), (0.10, 0.25, 0.60), (0.12, 0.35, 0.75), (0.15, 0.48, 0.86), (0.22, 0.62, 0.94), (0.38, 0.76, 1.00), (0.60, 0.88, 1.00), (0.85, 0.97, 1.00)],
+        temperature: [(0.18, 0.08, 0.28), (0.32, 0.08, 0.36), (0.50, 0.08, 0.30), (0.68, 0.12, 0.18), (0.84, 0.25, 0.08), (0.95, 0.45, 0.05), (1.00, 0.65, 0.10), (1.00, 0.85, 0.35), (1.00, 1.00, 0.85)],
+        armor: [(0.15, 0.40, 0.30), (0.20, 0.55, 0.30), (0.40, 0.68, 0.25), (0.62, 0.76, 0.22), (0.85, 0.80, 0.20), (0.95, 0.65, 0.18), (0.96, 0.48, 0.16), (0.92, 0.30, 0.18), (0.85, 0.20, 0.35), (0.75, 0.25, 0.65)],
+        // Armor view: whatever belongs to no plate.
+        other: (0.187, 0.197, 0.209),
     ),
-    (
-        id: "workshop",
-        name: "B: Workshop",
-        background: (0.150, 0.130, 0.110),
-        grid_line: (0.195, 0.170, 0.145),
-        ground: (0.070, 0.055, 0.040),
-        clear: (0.014, 0.011, 0.008),
-        text: (0.90, 0.84, 0.74),
-        text_dim: (0.70, 0.63, 0.54),
-        accent: (1.00, 0.70, 0.35),
-        trajectory: (1.00, 0.78, 0.35),
-        materials: [
-            (material: "mild_steel", base: (0.42, 0.38, 0.34), noise: 0.06),
-            (material: "rha", base: (0.36, 0.38, 0.30), noise: 0.07),
-            (material: "hhs", base: (0.34, 0.35, 0.40), noise: 0.05),
-            (material: "cast_steel", base: (0.46, 0.36, 0.26), noise: 0.13),
-            (material: "rubber", base: (0.14, 0.12, 0.11), noise: 0.04),
-            (material: "ceramic", base: (0.72, 0.66, 0.54), noise: 0.05),
-            (material: "spall_liner", base: (0.66, 0.52, 0.18), noise: 0.08),
-            (material: "ap_steel", base: (0.78, 0.70, 0.56), noise: 0.03),
-            (material: "tungsten_carbide", base: (0.56, 0.56, 0.58), noise: 0.03),
-            (material: "aluminium", base: (0.74, 0.72, 0.68), noise: 0.03),
-        ],
+
+    // Lines drawn over the range.
+    scene: (
+        tank: (0.45, 0.50, 0.52),
+        tank_wheel: (0.30, 0.33, 0.35),
+        flight: (0.60, 0.60, 0.50),
+        hover: (0.60, 0.80, 0.90),
+        warning: (1.00, 0.40, 0.30),
+        label: (1.00, 1.00, 1.00),
+        debug_normal: (0.40, 1.00, 0.50),
+        debug_velocity: (1.00, 0.30, 0.90),
+        debug_box: (1.00, 0.80, 0.20),
     ),
-    (
-        id: "high_contrast",
-        name: "C: High contrast",
-        background: (0.040, 0.040, 0.045),
-        grid_line: (0.110, 0.110, 0.125),
-        ground: (0.020, 0.020, 0.020),
-        clear: (0.000, 0.000, 0.000),
-        text: (1.00, 1.00, 1.00),
-        text_dim: (0.80, 0.80, 0.80),
-        accent: (1.00, 0.90, 0.20),
-        trajectory: (0.30, 1.00, 1.00),
-        materials: [
-            (material: "mild_steel", base: (0.62, 0.62, 0.62), noise: 0.04),
-            (material: "rha", base: (0.22, 0.62, 0.34), noise: 0.05),
-            (material: "hhs", base: (0.26, 0.42, 0.85), noise: 0.05),
-            (material: "cast_steel", base: (0.80, 0.46, 0.16), noise: 0.08),
-            (material: "rubber", base: (0.40, 0.20, 0.46), noise: 0.03),
-            (material: "ceramic", base: (0.92, 0.90, 0.80), noise: 0.03),
-            (material: "spall_liner", base: (0.95, 0.80, 0.10), noise: 0.05),
-            (material: "ap_steel", base: (0.95, 0.60, 0.55), noise: 0.02),
-            (material: "tungsten_carbide", base: (0.85, 0.88, 0.95), noise: 0.02),
-            (material: "aluminium", base: (0.55, 0.82, 0.90), noise: 0.02),
-        ],
+
+    // Panels and buttons.
+    ui: (
+        panel: (0.125, 0.129, 0.141), // #202124
+        button: (0.180, 0.188, 0.204), // #2E3034
+        slot: (0.078, 0.082, 0.086), // #141516
+        line: (0.227, 0.239, 0.259), // #3A3D42
+        outline: (0.0, 0.0, 0.0),
+        bevel_light: (0.290, 0.302, 0.325),
+        bevel_dark: (0.067, 0.071, 0.078),
+        text: (0.925, 0.929, 0.933), // #ECEDEE
+        text_dim: (0.627, 0.643, 0.667), // #A0A4AA
+        // Active tabs and the selected item only, with the text on it.
+        brass: (0.788, 0.702, 0.494), // #C9B37E
+        brass_text: (0.090, 0.078, 0.047), // #17140C
+        // Slider fills, active speed, timeline, selected slot, aim line.
+        white: (0.910, 0.914, 0.918), // #E8E9EA
+        // The FIRE button only.
+        fire: (0.886, 0.439, 0.184), // #E2702F
+        // Delete icons only.
+        danger: (0.820, 0.240, 0.210),
     ),
-]
+
+    palettes: [
+        (
+            id: "blueprint",
+            name: "A: Blueprint",
+            background: (0.134, 0.153, 0.169),
+            grid_line: (0.176, 0.197, 0.215),
+            ground: (0.045, 0.040, 0.035),
+            clear: (0.008, 0.010, 0.012),
+            text: (0.78, 0.84, 0.88),
+            text_dim: (0.60, 0.66, 0.70),
+            accent: (1.00, 0.85, 0.50),
+            trajectory: (1.00, 0.90, 0.40),
+            materials: [
+                (material: "mild_steel", base: (0.36, 0.37, 0.38), noise: 0.05, dark: Some((0.24, 0.25, 0.26)), light: Some((0.46, 0.47, 0.48))),
+                (material: "rha", base: (0.30, 0.34, 0.31), noise: 0.06, dark: Some((0.20, 0.23, 0.21)), light: Some((0.40, 0.44, 0.40))),
+                (material: "hhs", base: (0.32, 0.33, 0.40), noise: 0.05, dark: Some((0.21, 0.22, 0.28)), light: Some((0.43, 0.44, 0.52))),
+                (material: "cast_steel", base: (0.35, 0.31, 0.27), noise: 0.12, dark: Some((0.24, 0.21, 0.18)), light: Some((0.45, 0.40, 0.35))),
+                (material: "rubber", base: (0.12, 0.12, 0.12), noise: 0.03, dark: Some((0.08, 0.08, 0.08)), light: Some((0.17, 0.17, 0.16))),
+                (material: "ceramic", base: (0.62, 0.60, 0.53), noise: 0.04, dark: Some((0.50, 0.48, 0.42)), light: Some((0.72, 0.70, 0.63))),
+                (material: "spall_liner", base: (0.55, 0.48, 0.20), noise: 0.07, dark: Some((0.43, 0.37, 0.14)), light: Some((0.64, 0.57, 0.27))),
+                (material: "ap_steel", base: (0.70, 0.66, 0.58), noise: 0.03, dark: Some((0.55, 0.51, 0.44)), light: Some((0.82, 0.78, 0.70))),
+                (material: "tungsten_carbide", base: (0.50, 0.52, 0.58), noise: 0.03, dark: Some((0.38, 0.40, 0.45)), light: Some((0.62, 0.64, 0.70))),
+                (material: "aluminium", base: (0.66, 0.68, 0.70), noise: 0.03, dark: Some((0.52, 0.54, 0.56)), light: Some((0.78, 0.80, 0.82))),
+            ],
+        ),
+        (
+            id: "workshop",
+            name: "B: Workshop",
+            background: (0.150, 0.130, 0.110),
+            grid_line: (0.195, 0.170, 0.145),
+            ground: (0.070, 0.055, 0.040),
+            clear: (0.014, 0.011, 0.008),
+            text: (0.90, 0.84, 0.74),
+            text_dim: (0.70, 0.63, 0.54),
+            accent: (1.00, 0.70, 0.35),
+            trajectory: (1.00, 0.78, 0.35),
+            materials: [
+                (material: "mild_steel", base: (0.42, 0.38, 0.34), noise: 0.06),
+                (material: "rha", base: (0.36, 0.38, 0.30), noise: 0.07),
+                (material: "hhs", base: (0.34, 0.35, 0.40), noise: 0.05),
+                (material: "cast_steel", base: (0.46, 0.36, 0.26), noise: 0.13),
+                (material: "rubber", base: (0.14, 0.12, 0.11), noise: 0.04),
+                (material: "ceramic", base: (0.72, 0.66, 0.54), noise: 0.05),
+                (material: "spall_liner", base: (0.66, 0.52, 0.18), noise: 0.08),
+                (material: "ap_steel", base: (0.78, 0.70, 0.56), noise: 0.03),
+                (material: "tungsten_carbide", base: (0.56, 0.56, 0.58), noise: 0.03),
+                (material: "aluminium", base: (0.74, 0.72, 0.68), noise: 0.03),
+            ],
+        ),
+        (
+            id: "high_contrast",
+            name: "C: High contrast",
+            background: (0.040, 0.040, 0.045),
+            grid_line: (0.110, 0.110, 0.125),
+            ground: (0.020, 0.020, 0.020),
+            clear: (0.000, 0.000, 0.000),
+            text: (1.00, 1.00, 1.00),
+            text_dim: (0.80, 0.80, 0.80),
+            accent: (1.00, 0.90, 0.20),
+            trajectory: (0.30, 1.00, 1.00),
+            materials: [
+                (material: "mild_steel", base: (0.62, 0.62, 0.62), noise: 0.04),
+                (material: "rha", base: (0.22, 0.62, 0.34), noise: 0.05),
+                (material: "hhs", base: (0.26, 0.42, 0.85), noise: 0.05),
+                (material: "cast_steel", base: (0.80, 0.46, 0.16), noise: 0.08),
+                (material: "rubber", base: (0.40, 0.20, 0.46), noise: 0.03),
+                (material: "ceramic", base: (0.92, 0.90, 0.80), noise: 0.03),
+                (material: "spall_liner", base: (0.95, 0.80, 0.10), noise: 0.05),
+                (material: "ap_steel", base: (0.95, 0.60, 0.55), noise: 0.02),
+                (material: "tungsten_carbide", base: (0.85, 0.88, 0.95), noise: 0.02),
+                (material: "aluminium", base: (0.55, 0.82, 0.90), noise: 0.02),
+            ],
+        ),
+    ],
+)

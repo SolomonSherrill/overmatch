@@ -28,6 +28,10 @@ impl PlateSpec {
         let a = self.angle_deg.to_radians();
         V2::new(-a.cos(), a.sin())
     }
+    /// Line-of-sight thickness for a shot in direction `dir` (unit vector), mm.
+    pub fn effective_mm(&self, dir: V2) -> f64 {
+        self.thickness_mm / self.front_normal().dot(dir).abs().max(0.03)
+    }
     pub fn shape(&self) -> Shape {
         let f = self.face_dir() * (self.height_mm * 0.5);
         let n = self.front_normal() * (self.thickness_mm * 0.5);

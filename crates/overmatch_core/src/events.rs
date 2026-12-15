@@ -1,5 +1,5 @@
 //! Deterministic event stream. The sim appends events in step order; the game reads
-//! them for game feel (hit-stop, shake), the shot report and (later) sound. Events
+//! them for game feel (screen shake), the shot report and (later) sound. Events
 //! never feed back into the simulation.
 
 use crate::data::MatId;

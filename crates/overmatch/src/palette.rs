@@ -32,6 +32,58 @@ pub struct MatColor {
     pub light: Option<Rgb>,
 }
 
+/// Steps of the data views, low to high.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Ramps {
+    pub compression: Vec<Rgb>,
+    pub tension: Vec<Rgb>,
+    pub temperature: Vec<Rgb>,
+    pub armor: Vec<Rgb>,
+    pub other: Rgb,
+}
+
+/// Lines over the range.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SceneCols {
+    pub tank: Rgb,
+    pub tank_wheel: Rgb,
+    pub flight: Rgb,
+    pub hover: Rgb,
+    pub warning: Rgb,
+    pub label: Rgb,
+    pub debug_normal: Rgb,
+    pub debug_velocity: Rgb,
+    pub debug_box: Rgb,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct UiCols {
+    pub panel: Rgb,
+    pub button: Rgb,
+    pub slot: Rgb,
+    pub line: Rgb,
+    pub outline: Rgb,
+    pub bevel_light: Rgb,
+    pub bevel_dark: Rgb,
+    pub text: Rgb,
+    pub text_dim: Rgb,
+    pub brass: Rgb,
+    pub brass_text: Rgb,
+    pub white: Rgb,
+    pub fire: Rgb,
+    pub danger: Rgb,
+}
+
+/// palettes.ron.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Colours {
+    pub default: String,
+    pub ramps: Ramps,
+    pub scene: SceneCols,
+    pub ui: UiCols,
+    pub palettes: Vec<PaletteDef>,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct PaletteDef {
     pub id: String,
@@ -58,7 +110,7 @@ pub struct MatCols {
 
 #[derive(Resource)]
 pub struct Palettes {
-    pub list: Vec<PaletteDef>,
+    pub file: Colours,
     pub current: usize,
     /// Bumped on any change (cycle or reload): the canvas repaints in full.
     pub generation: u64,
@@ -68,19 +120,20 @@ pub const EMBEDDED: &str = include_str!("../../../assets/data/palettes.ron");
 
 impl Palettes {
     pub fn embedded() -> Self {
+        let file = parse(EMBEDDED).expect("embedded palettes.ron must parse");
         Palettes {
-            list: parse(EMBEDDED).expect("embedded palettes.ron must parse"),
-            current: 0,
+            current: index(&file, &file.default),
+            file,
             generation: 0,
         }
     }
 
     pub fn cur(&self) -> &PaletteDef {
-        &self.list[self.current.min(self.list.len() - 1)]
+        &self.file.palettes[self.current.min(self.file.palettes.len() - 1)]
     }
 
     pub fn cycle(&mut self, back: bool) {
-        let n = self.list.len();
+        let n = self.file.palettes.len();
         self.current = if back {
             (self.current + n - 1) % n
         } else {
@@ -89,11 +142,10 @@ impl Palettes {
         self.generation += 1;
     }
 
-    /// Replace the list (hot reload), keeping the current palette by id.
-    pub fn replace(&mut self, list: Vec<PaletteDef>) {
-        let id = self.cur().id.clone();
-        self.current = list.iter().position(|p| p.id == id).unwrap_or(0);
-        self.list = list;
+    /// Replace all colours (hot reload), keeping the current palette by id.
+    pub fn replace(&mut self, file: Colours) {
+        self.current = index(&file, &self.cur().id);
+        self.file = file;
         self.generation += 1;
     }
 
@@ -112,12 +164,27 @@ impl Palettes {
     }
 }
 
-pub fn parse(text: &str) -> Result<Vec<PaletteDef>, String> {
-    let list: Vec<PaletteDef> = ron::from_str(text).map_err(|e| e.to_string())?;
-    if list.is_empty() {
+fn index(file: &Colours, id: &str) -> usize {
+    file.palettes.iter().position(|p| p.id == id).unwrap_or(0)
+}
+
+pub fn parse(text: &str) -> Result<Colours, String> {
+    let file: Colours = ron::from_str(text).map_err(|e| e.to_string())?;
+    if file.palettes.is_empty() {
         return Err("no palettes".into());
     }
-    Ok(list)
+    let r = &file.ramps;
+    for (name, ramp, steps) in [
+        ("compression", &r.compression, 9),
+        ("tension", &r.tension, 9),
+        ("temperature", &r.temperature, 9),
+        ("armor", &r.armor, 10),
+    ] {
+        if ramp.len() != steps {
+            return Err(format!("the {name} ramp needs {steps} colours"));
+        }
+    }
+    Ok(file)
 }
 
 fn neutral() -> MatCols {
@@ -193,8 +260,9 @@ mod tests {
     fn embedded_palettes_cover_every_material() {
         let p = Palettes::embedded();
         let data = GameData::embedded();
-        assert!(p.list.len() >= 3);
-        for pal in &p.list {
+        assert!(p.file.palettes.len() >= 3);
+        assert_eq!(p.cur().id, p.file.default);
+        for pal in &p.file.palettes {
             for m in &data.materials {
                 assert!(
                     pal.materials.iter().any(|c| c.material == m.id),
