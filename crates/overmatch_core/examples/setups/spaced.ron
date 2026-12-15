@@ -1,0 +1,15 @@
+// Several plates, fired by the gun from 500 m like a shot in the game.
+(
+    name: "20 HHS + 60 RHA + liner at 30, AP",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "hhs", thickness_mm: 20.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 620.0, y: 450.0)),
+            (material: "rha", thickness_mm: 60.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 800.0, y: 450.0)),
+            (material: "spall_liner", thickness_mm: 20.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 846.2, y: 450.0)),
+        ],
+    ),
+    shell: "ap",
+    fire: Gun((range_m: 500.0, height_m: 1.2, aim_mm: 450.0, aim_x_mm: 800.0, elevation_deg: 0.1694)),
+    seed: 1,
+)

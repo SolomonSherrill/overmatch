@@ -1,9 +1,25 @@
-//! Where the time goes in one impact, per display frame at 1x (8.3 us of impact time).
-//! usage: profile [cell_mm...]   (default: every preset)
+//! Where the time goes in an impact, per display frame at 1x (8.3 us of impact time).
+//! usage: profile [SETUP.ron | cell_mm]...
+//! Without files it runs the benchmark suite in examples/setups. Cell sizes replace the
+//! resolution stored in the setups.
 use overmatch_core::probe::{Part, Probe};
-use overmatch_core::scenario::ScenarioSpec;
-use overmatch_core::{GameData, Resolution, Sim, SimParams};
+use overmatch_core::{GameData, Resolution, SavedSetup, SimParams};
 use std::time::Instant;
+
+/// The benchmark suite. Keep these files as they are, so timings stay comparable.
+const SUITE: [(&str, &str); 7] = [
+    ("medium.ron", include_str!("setups/medium.ron")),
+    ("thick.ron", include_str!("setups/thick.ron")),
+    ("thick_apcr.ron", include_str!("setups/thick_apcr.ron")),
+    ("steep.ron", include_str!("setups/steep.ron")),
+    ("steep_thin.ron", include_str!("setups/steep_thin.ron")),
+    ("ceramic.ron", include_str!("setups/ceramic.ron")),
+    ("spaced.ron", include_str!("setups/spaced.ron")),
+];
+
+const FRAME_S: f64 = 1e-3 / 120.0;
+/// Runs per setup; the fastest counts, to keep other programs out of the numbers.
+const RUNS: usize = 5;
 
 struct Laps {
     last: Instant,
@@ -18,21 +34,81 @@ impl Probe for Laps {
     }
 }
 
-/// Total and per-part time of one display frame.
+/// Total and per-part time of one display frame, ms.
 type Frame = (f64, [f64; Part::ALL.len()]);
 
-fn main() {
-    let args: Vec<f32> = std::env::args()
-        .skip(1)
-        .map(|a| a.parse().unwrap())
-        .collect();
-    let cells = if args.is_empty() {
-        Resolution::PRESETS.iter().map(|p| p.1).collect()
-    } else {
-        args
+/// Mean frame time (ms) and the printed lines of one run.
+fn run(data: &GameData, setup: &SavedSetup) -> Result<(f64, String), String> {
+    let mut sim = setup.start(data, SimParams::default())?;
+    while sim.report.first_contact_s.is_none() {
+        if sim.report.outcome.is_some() {
+            return Err("the shot hits nothing".into());
+        }
+        sim.step();
+    }
+    let (t0, n0) = (sim.time, sim.steps);
+    let mut laps = Laps {
+        last: Instant::now(),
+        s: [0.0; Part::ALL.len()],
     };
+    let mut frames: Vec<Frame> = Vec::new();
+    // From first contact to half a millisecond after the outcome is decided.
+    while sim.report.decided_at_s.is_none_or(|t| sim.time < t + 5e-4) {
+        let before = laps.s;
+        let start = Instant::now();
+        let end = sim.time + FRAME_S;
+        while sim.time < end {
+            laps.last = Instant::now();
+            sim.step_probed(&mut laps);
+        }
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        let parts = std::array::from_fn(|p| (laps.s[p] - before[p]) * 1e3);
+        frames.push((ms, parts));
+    }
+    // (The last frame can overrun: count display frames by sim time.)
+    let n = (sim.time - t0) / FRAME_S;
+    let mean = frames.iter().map(|f| f.0).sum::<f64>() / n;
+    frames.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut line = format!(
+        "{:5.0} mm{mean:7.2}{:7.2}{:7.2}{:7.0}",
+        sim.cell_mm,
+        frames[frames.len() * 5 / 100].0,
+        frames[0].0,
+        (sim.steps - n0) as f64 / n
+    );
+    for p in Part::ALL {
+        line += &format!("{:9.3}", laps.s[p as usize] * 1e3 / n);
+    }
+    let outcome = sim.report.outcome.map_or("undecided", |o| o.label());
+    line += &format!(
+        "   {outcome}, {n:.0} frames, state {:016x}",
+        sim.state_hash()
+    );
+    // The same for the slowest tenth of the frames.
+    let slow = &frames[..frames.len().div_ceil(10)];
+    let avg = |f: &dyn Fn(&Frame) -> f64| slow.iter().map(f).sum::<f64>() / slow.len() as f64;
+    line += &format!("\n{:>8}{:7.2}{:21}", "slow 10%", avg(&|x| x.0), "");
+    for p in Part::ALL {
+        line += &format!("{:9.3}", avg(&|x| x.1[p as usize]));
+    }
+    Ok((mean, line))
+}
+
+fn main() {
+    let (mut cells, mut setups) = (Vec::new(), Vec::new());
+    for a in std::env::args().skip(1) {
+        match a.parse::<f32>() {
+            Ok(c) => cells.push(c),
+            Err(_) => {
+                let text = std::fs::read_to_string(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
+                setups.push((a, text));
+            }
+        }
+    }
+    if setups.is_empty() {
+        setups = SUITE.map(|(f, t)| (f.into(), t.into())).into();
+    }
     let data = GameData::embedded();
-    const FRAME_S: f64 = 1e-3 / 120.0;
     print!(
         "{:8}{:>7}{:>7}{:>7}{:>7}",
         "cell", "frame", "p95", "max", "steps"
@@ -41,63 +117,17 @@ fn main() {
         print!("{:>9}", format!("{p:?}"));
     }
     println!("   (ms per frame at 1x)");
-    for cell in cells {
-        // Best of five runs, to keep other programs out of the numbers.
-        let mut best: Option<(f64, String)> = None;
-        for _ in 0..5 {
-            let res = Resolution { cell_mm: cell };
-            let spec = ScenarioSpec::single_plate(res, "rha", 80.0, 30.0, "ap", 760.0);
-            let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);
-            sim.fire(&spec.fire_command());
-            while sim.report.first_contact_s.is_none() {
-                sim.step();
-            }
-            let (t0, n0) = (sim.time, sim.steps);
-            let mut laps = Laps {
-                last: Instant::now(),
-                s: [0.0; Part::ALL.len()],
-            };
-            let mut frames = Vec::new();
-            let mut per_frame = Vec::new();
-            // From first contact to half a millisecond after the shell stops.
-            while sim.report.decided_at_s.is_none_or(|t| sim.time < t + 5e-4) {
-                let before = laps.s;
-                let start = Instant::now();
-                let end = sim.time + FRAME_S;
-                while sim.time < end {
-                    laps.last = Instant::now();
-                    sim.step_probed(&mut laps);
-                }
-                let ms = start.elapsed().as_secs_f64() * 1e3;
-                frames.push(ms);
-                per_frame.push((ms, std::array::from_fn(|p| laps.s[p] - before[p])));
-            }
-            let n = (sim.time - t0) / FRAME_S;
-            let mean = frames.iter().sum::<f64>() / n;
-            frames.sort_by(f64::total_cmp);
-            let mut line = format!(
-                "{:5.0} mm{mean:7.2}{:7.2}{:7.2}{:7.0}",
-                cell,
-                frames[frames.len() * 95 / 100],
-                frames[frames.len() - 1],
-                (sim.steps - n0) as f64 / n
-            );
-            for p in Part::ALL {
-                line += &format!("{:9.3}", laps.s[p as usize] * 1e3 / n);
-            }
-            // The same for the slowest tenth of the frames.
-            per_frame.sort_by(|a: &Frame, b| b.0.total_cmp(&a.0));
-            let slow = &per_frame[..per_frame.len().div_ceil(10)];
-            let avg =
-                |f: &dyn Fn(&Frame) -> f64| slow.iter().map(f).sum::<f64>() / slow.len() as f64;
-            line += &format!("\n{:>8}{:7.2}{:21}", "slow 10%", avg(&|x| x.0), "");
-            for p in Part::ALL {
-                line += &format!("{:9.3}", avg(&|x| x.1[p as usize]) * 1e3);
-            }
-            if best.as_ref().is_none_or(|b| mean < b.0) {
-                best = Some((mean, line));
-            }
+    for (file, text) in setups {
+        let mut setup = SavedSetup::from_ron(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        println!("{file}: {}", setup.name);
+        let own = [setup.range.resolution.cell_mm];
+        for &cell in if cells.is_empty() { &own[..] } else { &cells } {
+            setup.range.resolution = Resolution { cell_mm: cell };
+            let best = (0..RUNS)
+                .map(|_| run(&data, &setup).unwrap_or_else(|e| panic!("{file}: {e}")))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap();
+            println!("{}", best.1);
         }
-        println!("{}", best.unwrap().1);
     }
 }

@@ -1,0 +1,13 @@
+// Long sliding contact with a lot of plate under stress.
+(
+    name: "80 mm RHA at 60, AP",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 80.0, height_mm: 600.0, angle_deg: 60.0, center: (x: 800.0, y: 450.0)),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 760.0, aim: (x: 800.0, y: 450.0))),
+    seed: 1,
+)
