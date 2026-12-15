@@ -311,6 +311,55 @@ impl BodyShape {
     }
 }
 
+/// Where each cell of a body sits in its lattice. Cells never change lattice place.
+#[derive(Clone, Debug, Default)]
+pub struct Lattice {
+    amin: i32,
+    bmin: i32,
+    na: i32,
+    nb: i32,
+    /// Cell index per place; u32::MAX where there never was a cell.
+    cell: Vec<u32>,
+}
+
+impl Lattice {
+    fn new(cells: &[ShellCell]) -> Self {
+        let (mut amin, mut amax, mut bmin, mut bmax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for c in cells {
+            amin = amin.min(c.ka);
+            amax = amax.max(c.ka);
+            bmin = bmin.min(c.kb);
+            bmax = bmax.max(c.kb);
+        }
+        if cells.is_empty() {
+            return Self::default();
+        }
+        let (na, nb) = (amax - amin + 1, bmax - bmin + 1);
+        let mut l = Self {
+            amin,
+            bmin,
+            na,
+            nb,
+            cell: vec![u32::MAX; (na * nb) as usize],
+        };
+        for (ci, c) in cells.iter().enumerate() {
+            l.cell[((c.ka - amin) * nb + c.kb - bmin) as usize] = ci as u32;
+        }
+        l
+    }
+
+    /// The cell at lattice place (ka, kb), dead or alive.
+    #[inline]
+    pub fn get(&self, ka: i32, kb: i32) -> Option<usize> {
+        let (a, b) = (ka - self.amin, kb - self.bmin);
+        if a < 0 || b < 0 || a >= self.na || b >= self.nb {
+            return None;
+        }
+        let c = self.cell[(a * self.nb + b) as usize];
+        (c != u32::MAX).then_some(c as usize)
+    }
+}
+
 /// Extents and first materials of a body's live cells, read many times every substep.
 /// Kept up to date by `recompute_mass` and `recompute_motion`.
 #[derive(Clone, Debug, Default)]
@@ -377,6 +426,11 @@ pub struct Body {
     pub shape: BodyShape,
     /// The cells have moved (bending) since `shape` was built.
     shape_stale: bool,
+    pub lattice: Lattice,
+    /// The live cells are known to hang together (a shell may be built with stray cells).
+    pub joined: bool,
+    /// Per cell: it is in `surface`.
+    near_surface: Vec<bool>,
     pub extent: Extent,
     /// Some live cell may have no integrity left and must be broken off.
     pub cracked: bool,
@@ -463,6 +517,9 @@ impl Body {
             cell_mm,
             shape: BodyShape::default(),
             shape_stale: false,
+            lattice: Lattice::default(),
+            joined: false,
+            near_surface: Vec::new(),
             extent: Extent::default(),
             cracked: false,
             in_contact: false,
@@ -504,6 +561,66 @@ impl Body {
             self.rebuild_surface();
             self.rebuild_shape();
         }
+    }
+
+    /// `recompute_mass` after losing just the cells `lost` (now dead): only cells close to
+    /// one of them can have become part of the surface.
+    pub fn recompute_after_loss(&mut self, lost: &[usize]) {
+        self.recompute_motion();
+        if !self.alive {
+            return;
+        }
+        for &l in lost {
+            self.near_surface[l] = false;
+            let (ka, kb) = (self.cells[l].ka, self.cells[l].kb);
+            for da in -SURFACE_DEPTH..=SURFACE_DEPTH {
+                let reach = SURFACE_DEPTH - da.abs();
+                for db in -reach..=reach {
+                    if let Some(q) = self.lattice.get(ka + da, kb + db)
+                        && self.cells[q].alive
+                    {
+                        self.near_surface[q] = true;
+                    }
+                }
+            }
+        }
+        self.surface.clear();
+        let near = self.near_surface.iter().enumerate();
+        self.surface
+            .extend(near.filter(|(_, n)| **n).map(|(ci, _)| ci as u32));
+        self.rebuild_shape();
+    }
+
+    /// Whether losing cell `ci` (already dead) certainly leaves the body in one piece: its
+    /// live neighbours are joined through the eight places around it.
+    pub fn loss_is_harmless(&self, ci: usize) -> bool {
+        const RING: [(i32, i32); 8] = [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ];
+        let (ka, kb) = (self.cells[ci].ka, self.cells[ci].kb);
+        let live = RING.map(|(a, b)| {
+            self.lattice
+                .get(ka + a, kb + b)
+                .is_some_and(|q| self.cells[q].alive)
+        });
+        // Runs of live places around the ring that contain a face neighbour (the even
+        // ones): more than one run means the neighbours may only have met here.
+        let mut runs = 0;
+        for x in 0..8 {
+            if live[x] && !live[(x + 7) % 8] {
+                let len = (0..8).take_while(|d| live[(x + d) % 8]).count();
+                runs += (0..len).any(|d| (x + d) % 2 == 0) as u32;
+            }
+        }
+        // A lone cell (no live neighbour) is not harmless: nothing may be left.
+        runs == 1 || live == [true; 8]
     }
 
     /// `recompute_mass` for when the cells only moved or got lighter: the set of live
@@ -642,6 +759,9 @@ impl Body {
             cell_mm,
             shape: BodyShape::default(),
             shape_stale: false,
+            lattice: Lattice::default(),
+            joined: false,
+            near_surface: Vec::new(),
             extent: Extent::default(),
             cracked: false,
             in_contact: false,
@@ -740,6 +860,11 @@ impl Body {
             bmax = bmax.max(c.kb);
         }
         self.surface.clear();
+        if self.lattice.cell.is_empty() {
+            self.lattice = Lattice::new(&self.cells);
+        }
+        self.near_surface.clear();
+        self.near_surface.resize(self.cells.len(), false);
         if amin > amax {
             return;
         }
@@ -765,6 +890,7 @@ impl Body {
         for (ci, c) in self.cells.iter().enumerate() {
             if c.alive && dist[slot(c)] <= SURFACE_DEPTH as u16 {
                 self.surface.push(ci as u32);
+                self.near_surface[ci] = true;
             }
         }
     }

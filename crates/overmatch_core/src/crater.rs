@@ -71,13 +71,13 @@ impl Sim {
         let params = &self.params;
         let (dmg_k, flow_k) = (params.crater_damage_k as f64, params.crater_flow_k as f64);
         let half = 0.5 * cell;
-        let lat_of = |rel: V2| (rel - vh * rel.dot(vh)).len();
         let mut breaks: Vec<(usize, usize, V2)> = Vec::new();
         let mut moves: Vec<(usize, usize)> = Vec::new();
         // Wall cells beside the nose that yield this substep, weighted by plastic work.
         let mut heated: Vec<(usize, usize, f64)> = Vec::new();
         let gw = self.grid.w;
         let mut yields = vec![false; (i1 + 1).saturating_sub(i0)];
+        let mut row: Vec<usize> = Vec::with_capacity(yields.len());
         for j in j0..=j1 {
             if i0 > i1 {
                 break;
@@ -99,10 +99,16 @@ impl Sim {
                         (p[x].abs() * 1e6 >= bound) | (pa2 >= bound * (dx * dx + dy * dy).max(a2));
                 }
             }
-            for i in i0..=i1 {
-                if !yields[i - i0] {
+            row.clear();
+            for (b, block) in yields.chunks(8).enumerate() {
+                // (Compared as one word: most blocks have none.)
+                if block.as_array() == Some(&[false; 8]) {
                     continue;
                 }
+                let on = block.iter().enumerate().filter(|(_, y)| **y);
+                row.extend(on.map(|(x, _)| i0 + b * 8 + x));
+            }
+            for &i in &row {
                 let k = self.grid.idx(i, j);
                 let m = self.grid.mat[k];
                 if m == AIR {
@@ -164,7 +170,9 @@ impl Sim {
                 // coarse grid the edge cells sit at different fractions on each side;
                 // breaking them on one side only would leave lopsided resistance and yaw
                 // the shell).
-                let in_path = lat_of(rel) < a + 0.5 * cell && cos_t > 0.0;
+                let lat_v = rel - vh * rel.dot(vh);
+                let lat = lat_v.len();
+                let in_path = lat < a + 0.5 * cell && cos_t > 0.0;
                 let integ = &mut self.grid.integ[k];
                 *integ -= (dd * b) as f32;
                 // Crushed brittle material stays where it is as rubble that still resists:
@@ -193,8 +201,6 @@ impl Sim {
                 // rear face that is the bulge); beside it, sideways away from the axis;
                 // near the entry face it is squeezed back out past the free surface,
                 // which raises the lip.
-                let lat_v = rel - vh * rel.dot(vh);
-                let lat = lat_v.len();
                 let e_lat = if lat > 1e-6 { lat_v * (1.0 / lat) } else { er };
                 let depth = -(q - face_pt).dot(n_e);
                 let dir = if cos_t > 0.5 {

@@ -150,9 +150,7 @@ impl Sim {
                     .refresh(mat, &self.props, j * w + i0 - 1, j * w + i1 + 1);
             }
         }
-        for c in on() {
-            self.coef.update_chunk(c, ranges(c), gvx, gvy);
-        }
+        self.coef.settle_changes(gvx, gvy);
         let ctx = Ctx {
             step: Step::new(dtf, self.cell_mm, r0, &self.params),
             cell_mm: self.cell_mm as f32,

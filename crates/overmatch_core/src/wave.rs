@@ -34,9 +34,10 @@ pub(crate) struct Coef {
     chunks_w: usize,
     /// The part of each chunk row that has material, CHUNK rows per chunk.
     spans: Vec<Spans>,
-    /// Chunks whose material, or that of a cell next to them, changed since
-    /// `update_chunk`.
-    changed: Vec<bool>,
+    /// Cells whose material changed since `settle_changes`.
+    changed: Vec<usize>,
+    /// Scratch: chunk rows with a change (index into `spans`).
+    rows: Vec<usize>,
 }
 
 /// Ranges of columns, relative to the chunk's first one, in whole blocks. The window is
@@ -75,7 +76,8 @@ impl Coef {
             w,
             chunks_w,
             spans: vec![Spans::default(); chunks * CHUNK],
-            changed: vec![true; chunks],
+            changed: Vec::new(),
+            rows: Vec::new(),
             seen: vec![AIR; n],
             rho: crate::field::Field::new(n, 0.0, 7),
             c: crate::field::Field::new(n, 0.0, 8),
@@ -105,19 +107,7 @@ impl Coef {
             }
             self.seen[k] = m;
             let (i, j) = (k % self.w, k / self.w);
-            let near = |x: usize| [x.saturating_sub(1) / CHUNK, (x + 1) / CHUNK];
-            for (cx, cy) in [
-                (near(i)[0], j / CHUNK),
-                (near(i)[1], j / CHUNK),
-                (i / CHUNK, near(j)[0]),
-                (i / CHUNK, near(j)[1]),
-            ] {
-                if cx < self.chunks_w
-                    && let Some(c) = self.changed.get_mut(cy * self.chunks_w + cx)
-                {
-                    *c = true;
-                }
-            }
+            self.changed.push(k);
             if m == AIR {
                 self.rho[k] = 0.0;
                 self.c[k] = 0.0;
@@ -148,62 +138,74 @@ impl Coef {
         self.spans[chunk * CHUNK + row]
     }
 
-    /// Once all active chunks are refreshed: if a chunk's material changed, recompute its
-    /// faces, interior mask and spans, and stop faces that now lie between two air cells.
-    /// Its cells are `i0..i1` by `j0..j1`.
-    pub fn update_chunk(
-        &mut self,
-        chunk: usize,
-        (i0, j0, i1, j1): (usize, usize, usize, usize),
-        vx: &mut [f32],
-        vy: &mut [f32],
-    ) {
-        if !std::mem::take(&mut self.changed[chunk]) {
-            return;
-        }
-        let w = self.w;
-        // Density and wave speed of the face between two cells.
-        let face = |co: &Self, a: usize, b: usize| {
-            let (ra, rb) = (co.rho[a], co.rho[b]);
-            let sum = ra + rb;
-            let rho = if ra > 0.0 && rb > 0.0 { 0.5 * sum } else { sum };
-            (rho, if rb > 0.0 { co.c[b] } else { co.c[a] })
-        };
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                let k = j * w + i;
-                if j < j1 {
-                    let f = face(self, k - 1, k);
-                    (self.rho_x[k], self.c_x[k]) = f;
-                    if f.0 == 0.0 {
+    /// Once all active chunks are refreshed: update the faces, interior mask and spans
+    /// around changed cells, and stop faces that now lie between two air cells.
+    pub fn settle_changes(&mut self, vx: &mut [f32], vy: &mut [f32]) {
+        let (w, h) = (self.w, self.seen.len() / self.w);
+        let changed = std::mem::take(&mut self.changed);
+        self.rows.clear();
+        for &k in &changed {
+            let (i, j) = (k % w, k / w);
+            let steps = |i: usize, j: usize| i > 0 && j > 0 && i + 1 < w && j + 1 < h;
+            for (i, k) in [(i, k), (i + 1, k + 1)] {
+                if i > 0 && i < w && j > 0 && j + 1 < h {
+                    (self.rho_x[k], self.c_x[k]) = self.face(k - 1, k);
+                    if self.rho_x[k] == 0.0 {
                         vx[k + j] = 0.0;
                     }
                 }
-                if i < i1 {
-                    let f = face(self, k - w, k);
-                    (self.rho_y[k], self.c_y[k]) = f;
-                    if f.0 == 0.0 {
+            }
+            for (j, k) in [(j, k), (j + 1, k + w)] {
+                if j > 0 && j < h && i > 0 && i + 1 < w {
+                    (self.rho_y[k], self.c_y[k]) = self.face(k - w, k);
+                    if self.rho_y[k] == 0.0 {
                         vy[k] = 0.0;
                     }
                 }
-                if i < i1 && j < j1 {
+            }
+            for (di, dj) in [(0i32, 0i32), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (i, j) = (
+                    i.wrapping_add_signed(di as isize),
+                    j.wrapping_add_signed(dj as isize),
+                );
+                if i < w && j < h && steps(i, j) {
+                    let k = j * w + i;
                     let inside = [k, k - 1, k + 1, k - w, k + w]
                         .iter()
                         .all(|&q| self.rho[q] > 0.0);
                     self.inside[k] = inside as u32 as f32;
                 }
             }
+            for (i, j) in [(i, j), (i + 1, j), (i, j + 1)] {
+                if i < w && j < h {
+                    let chunk = j / CHUNK * self.chunks_w + i / CHUNK;
+                    self.rows.push(chunk * CHUNK + j % CHUNK);
+                }
+            }
         }
-        let first = i0 / CHUNK * CHUNK;
-        let n = (w - first).min(CHUNK);
-        for j in j0..j1 {
-            let k = j * w + first;
-            self.spans[chunk * CHUNK + j % CHUNK] = Spans {
+        self.rows.sort_unstable();
+        self.rows.dedup();
+        for &r in &self.rows {
+            let chunk = r / CHUNK;
+            let first = chunk % self.chunks_w * CHUNK;
+            let k = (chunk / self.chunks_w * CHUNK + r % CHUNK) * w + first;
+            let n = (w - first).min(CHUNK);
+            self.spans[r] = Spans {
                 cells: span(n, |x| self.bulk[k + x] > 0.0),
                 fx: span(n, |x| self.rho_x[k + x] > 0.0),
                 fy: span(n, |x| self.rho_y[k + x] > 0.0),
             };
         }
+        self.changed = changed;
+        self.changed.clear();
+    }
+
+    /// Density and wave speed of the face between cells `a` (low side) and `b`.
+    fn face(&self, a: usize, b: usize) -> (f32, f32) {
+        let (ra, rb) = (self.rho[a], self.rho[b]);
+        let sum = ra + rb;
+        let rho = if ra > 0.0 && rb > 0.0 { 0.5 * sum } else { sum };
+        (rho, if rb > 0.0 { self.c[b] } else { self.c[a] })
     }
 }
 

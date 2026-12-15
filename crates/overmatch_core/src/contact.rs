@@ -701,20 +701,7 @@ impl Sim {
         if failed.is_empty() {
             return;
         }
-        // Lattice lookup for neighbours.
-        let (mut amin, mut amax, mut bmin, mut bmax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for c in &self.bodies[si].cells {
-            amin = amin.min(c.ka);
-            amax = amax.max(c.ka);
-            bmin = bmin.min(c.kb);
-            bmax = bmax.max(c.kb);
-        }
-        let na = (amax - amin + 1) as usize;
-        let nb = (bmax - bmin + 1) as usize;
-        let mut lut = vec![u32::MAX; na * nb];
-        for (ci, c) in self.bodies[si].cells.iter().enumerate() {
-            lut[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = ci as u32;
-        }
+        let mut in_one_piece = self.bodies[si].joined;
         let mut cracked = false;
         for &ci in &failed {
             let (pos, vel, mass, mat, temp, ka, kb, brit) = {
@@ -733,6 +720,7 @@ impl Sim {
                 )
             };
             self.bodies[si].cells[ci].alive = false;
+            in_one_piece &= self.bodies[si].loss_is_harmless(ci);
             let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64)
                 * (20.0 + 60.0 * brit as f64);
             // Eroded shell cells carry the heat the contact work put in them.
@@ -745,14 +733,8 @@ impl Sim {
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let a = ka + da - amin;
-                    let b = kb + db - bmin;
-                    if a < 0 || b < 0 || a as usize >= na || b as usize >= nb {
-                        continue;
-                    }
-                    let n = lut[a as usize * nb + b as usize];
-                    if n != u32::MAX {
-                        let c = &mut self.bodies[si].cells[n as usize];
+                    if let Some(n) = self.bodies[si].lattice.get(ka + da, kb + db) {
+                        let c = &mut self.bodies[si].cells[n];
                         if c.alive {
                             c.integ -= 0.35 * brit;
                             cracked |= c.integ <= 0.0;
@@ -762,6 +744,10 @@ impl Sim {
             }
         }
         self.bodies[si].cracked = cracked;
+        if in_one_piece {
+            self.bodies[si].recompute_after_loss(&failed);
+            return;
+        }
         // Connectivity: split into components.
         let cells_len = self.bodies[si].cells.len();
         let mut comp = vec![u32::MAX; cells_len];
@@ -784,23 +770,19 @@ impl Sim {
                     pm += c.mass;
                 }
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let a = c.ka + da - amin;
-                    let b = c.kb + db - bmin;
-                    if a < 0 || b < 0 || a as usize >= na || b as usize >= nb {
-                        continue;
-                    }
-                    let n = lut[a as usize * nb + b as usize];
-                    if n != u32::MAX
-                        && self.bodies[si].cells[n as usize].alive
-                        && comp[n as usize] == u32::MAX
+                    if let Some(n) = self.bodies[si].lattice.get(c.ka + da, c.kb + db)
+                        && self.bodies[si].cells[n].alive
+                        && comp[n] == u32::MAX
                     {
-                        comp[n as usize] = id;
-                        stack.push(n as usize);
+                        comp[n] = id;
+                        stack.push(n);
                     }
                 }
             }
             comps.push((pm, m, list));
         }
+        // (One piece, or about to be: the others are split off below.)
+        self.bodies[si].joined = true;
         if comps.len() > 1 {
             // Keep the component with the most penetrator (then mass) in this body.
             let keep = (0..comps.len())
