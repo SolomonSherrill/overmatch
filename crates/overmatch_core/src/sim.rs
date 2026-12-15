@@ -193,6 +193,75 @@ impl Sim {
         self.update_dt_fine();
     }
 
+    /// Edit one plate without touching the others' damage. `index` < len replaces
+    /// plate `index`; `index` == len appends; `spec` = None removes it (later plates
+    /// are renumbered). The edited plate's old cells (including its settled pieces) are
+    /// cleared and its new shape is rasterized fresh.
+    pub fn set_plate(&mut self, index: usize, spec: Option<PlateSpec>) {
+        let owner = (index + 1) as u16;
+        let (w, h) = (self.grid.w, self.grid.h);
+        let mut cleared = Vec::new();
+        if index < self.plates.len() {
+            for k in 0..w * h {
+                if self.grid.mat[k] != AIR && self.grid.owner[k] == owner {
+                    self.grid.clear_cell(k % w, k / w);
+                    cleared.push(k);
+                }
+            }
+        }
+        // Neighbouring plates that lost contact with the cleared cells get new normals.
+        for &k in &cleared {
+            let (i, j) = (k % w, k / w);
+            for dj in -1i32..=1 {
+                for di in -1i32..=1 {
+                    let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                    if ni > 0 && nj > 0 && (ni as usize) < w - 1 && (nj as usize) < h - 1 {
+                        let nk = self.grid.idx(ni as usize, nj as usize);
+                        if self.grid.mat[nk] != AIR {
+                            self.grid.recompute_normals(ni as usize, nj as usize, 0);
+                        }
+                    }
+                }
+            }
+        }
+        match spec {
+            Some(spec) => {
+                if index < self.plates.len() {
+                    self.plates[index] = spec.clone();
+                    self.shapes[index] = spec.shape();
+                } else {
+                    self.plates.push(spec.clone());
+                    self.shapes.push(spec.shape());
+                }
+                if let Some(m) = self.data.material_id(&spec.material) {
+                    self.grid.rasterize(&[(spec.shape(), m, owner)]);
+                }
+            }
+            None => {
+                if index < self.plates.len() {
+                    self.plates.remove(index);
+                    self.shapes.remove(index);
+                    for o in self.grid.owner.iter_mut() {
+                        if *o > owner {
+                            *o -= 1;
+                        }
+                    }
+                    for b in self.bodies.iter_mut() {
+                        for c in b.cells.iter_mut() {
+                            if c.owner > owner {
+                                c.owner -= 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for v in self.grid.chunk_version.iter_mut() {
+            *v = v.wrapping_add(1);
+        }
+        self.update_dt_fine();
+    }
+
     pub(crate) fn update_dt_fine(&mut self) {
         let mut c_max: f32 = 1000.0;
         let mut seen = [false; 256];
