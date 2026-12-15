@@ -1,0 +1,59 @@
+//! Calibration against empirical penetration estimates at 0 degrees.
+//!
+//! Reference: the De Marre formula, the classic empirical estimate for kinetic
+//! penetrators against rolled homogeneous armor:
+//!     v = K * t^0.7 * d^0.75 / m^0.5   (t, d in dm, m in kg, v in m/s, K = 2400)
+//! applied to the penetrator (the whole shot for AP, the tungsten carbide core for APCR).
+//! The sim's ballistic limit thickness (thickest RHA plate it still perforates) is found
+//! by bisection and compared with the formula.
+
+use crate::data::GameData;
+use crate::outcome::Outcome;
+use crate::params::{Resolution, SimParams};
+use crate::scenario::{ScenarioSpec, run_with};
+use crate::shell::build_cells;
+
+pub const DEMARRE_K: f64 = 2400.0;
+
+/// Penetrator diameter (mm) and mass (kg) as the formula sees them.
+pub fn penetrator_of(data: &GameData, shell: &str) -> (f64, f64) {
+    let def = data.shell(shell).expect("shell");
+    let has_body = def.legend.iter().any(|e| !e.penetrator);
+    if !has_body {
+        return (def.caliber_mm, def.mass_kg);
+    }
+    // Geometric core: fine resolution build.
+    let cells = build_cells(def, data, 0.5);
+    let m: f64 = cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum();
+    let r = cells.iter().filter(|c| c.penetrator).map(|c| c.b.abs() + 0.25).fold(0.0, f64::max);
+    (2.0 * r, m)
+}
+
+/// De Marre penetration estimate (mm of RHA at 0 degrees).
+pub fn demarre_mm(diameter_mm: f64, mass_kg: f64, v: f64) -> f64 {
+    let d = diameter_mm / 100.0;
+    let t = (v * mass_kg.sqrt() / (DEMARRE_K * d.powf(0.75))).powf(1.0 / 0.7);
+    t * 100.0
+}
+
+/// Does the shell perforate an RHA plate of this thickness at 0 degrees?
+pub fn perforates(data: &GameData, params: &SimParams, res: Resolution, shell: &str, v: f64, t_mm: f64, seed: u64) -> bool {
+    let mut spec = ScenarioSpec::single_plate(res, "rha", t_mm, 0.0, shell, v);
+    spec.seed = seed;
+    let (r, _) = run_with(data, params, &spec);
+    r.outcome == Some(Outcome::Penetrated)
+}
+
+/// Sim ballistic limit thickness (mm) by bisection between lo and hi.
+pub fn ballistic_limit(data: &GameData, params: &SimParams, res: Resolution, shell: &str, v: f64, lo: f64, hi: f64, iters: usize) -> f64 {
+    let (mut lo, mut hi) = (lo, hi);
+    for _ in 0..iters {
+        let mid = 0.5 * (lo + hi);
+        if perforates(data, params, res, shell, v, mid, 1) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}

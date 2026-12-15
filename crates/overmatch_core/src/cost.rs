@@ -1,0 +1,57 @@
+//! The single cost formula. Every price in the game is derived here from physical
+//! parameters, never hand-picked per item, so a future shell builder can reuse it.
+
+use crate::data::{GameData, MaterialDef, ShellDef};
+
+/// Price per kilogram of a material. Driven by how much it resists penetration
+/// (flow strength) and tensile strength, with a bonus for toughness.
+pub fn material_price_per_kg(m: &MaterialDef) -> f64 {
+    let strength = (m.yield_mpa as f64 + 0.5 * m.uts_mpa as f64) / 1000.0;
+    let toughness = 1.0 + 2.0 * (m.elongation as f64).min(0.5);
+    1.0 + 4.0 * strength.powf(1.1) * toughness
+}
+
+/// Assumed out-of-plane depth of a plate for weight and price, mm.
+pub const PLATE_DEPTH_MM: f64 = 1000.0;
+
+/// Price of a plate from its material and 2D cross-section area (mm^2), using
+/// [`PLATE_DEPTH_MM`] as the out-of-plane depth.
+pub fn plate_price(m: &MaterialDef, area_mm2: f64) -> f64 {
+    let mass = m.density as f64 * area_mm2 * 1e-6 * PLATE_DEPTH_MM * 1e-3;
+    (mass * material_price_per_kg(m)).round()
+}
+
+pub fn plate_mass_kg(m: &MaterialDef, area_mm2: f64) -> f64 {
+    m.density as f64 * area_mm2 * 1e-6 * PLATE_DEPTH_MM * 1e-3
+}
+
+/// Price of one shell: muzzle energy plus the material value of what it is made of.
+pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
+    let energy_mj = 0.5 * s.mass_kg * s.muzzle_velocity * s.muzzle_velocity / 1e6;
+    // Material value: weight each legend material by its share of layout cells.
+    let mut counts = vec![0usize; s.legend.len()];
+    let mut total = 0usize;
+    for row in &s.layout {
+        for ch in row.chars() {
+            if let Some(i) = s.legend.iter().position(|e| e.ch == ch) {
+                counts[i] += 1;
+                total += 1;
+            }
+        }
+    }
+    let mut per_kg = 0.0;
+    for (i, e) in s.legend.iter().enumerate() {
+        if let Some(id) = data.material_id(&e.material) {
+            let m = data.mat(id);
+            per_kg += material_price_per_kg(m) * counts[i] as f64 * m.density as f64;
+        }
+    }
+    let mut dens = 0.0;
+    for (i, e) in s.legend.iter().enumerate() {
+        if let Some(id) = data.material_id(&e.material) {
+            dens += counts[i] as f64 * data.mat(id).density as f64;
+        }
+    }
+    let avg_per_kg = if total > 0 && dens > 0.0 { per_kg / dens } else { 1.0 };
+    (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg).round()
+}

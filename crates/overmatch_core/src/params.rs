@@ -1,0 +1,101 @@
+//! Simulation resolution and tuning constants.
+
+use serde::{Deserialize, Serialize};
+
+/// Sim resolution: the size of one cell in millimetres. This changes the physics
+/// (it is a sim input), so replays, saved setups and prediction caches store it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub cell_mm: f32,
+}
+
+impl Resolution {
+    /// Presets offered to the player: (label, cell size mm). Values picked by benchmark.
+    pub const PRESETS: [(&'static str, f32); 3] = [("Fine", 2.0), ("Standard", 4.0), ("Coarse", 8.0)];
+    pub const DEFAULT: Resolution = Resolution { cell_mm: 4.0 };
+
+    pub fn preset(i: usize) -> Resolution {
+        Resolution { cell_mm: Self::PRESETS[i.min(Self::PRESETS.len() - 1)].1 }
+    }
+}
+
+impl Default for Resolution {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Physics tuning constants. These are code, not player data: they calibrate the model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimParams {
+    /// Size of the simulated window, mm.
+    pub window_w_mm: f32,
+    pub window_h_mm: f32,
+    /// Quasi-static penetration resistance R = resist_k * yield strength.
+    pub resist_k: f32,
+    /// Dynamic resistance term coefficient: P = R + dyn_coeff * 0.5 * rho * v^2.
+    pub dyn_coeff: f32,
+    /// How fast a shell cell erodes once contact pressure exceeds its own strength.
+    pub erosion_rate: f32,
+    /// Dynamic spall strength = spall_factor * uts.
+    pub spall_factor: f32,
+    /// Time for tension above spall strength to break a cell, us.
+    pub spall_time_us: f32,
+    /// Stress / velocity damping, 1/us.
+    pub p_damping: f32,
+    pub v_damping: f32,
+    /// Elastic recovery time of displacement, us. Persistent motion beyond this
+    /// becomes plastic flow (bulging).
+    pub elastic_recovery_us: f32,
+    /// Shear strain at failure = elongation * strain_factor.
+    pub strain_factor: f32,
+    /// Fragments stay in the 2D slice with probability r0 / distance (3D cone thinning).
+    pub fragment_r0_mm: f32,
+    /// Surface cooling time constant, s.
+    pub cool_time_s: f32,
+    /// Fraction of contact work deposited as heat in the crater wall.
+    pub heat_fraction: f32,
+    pub max_debris: usize,
+    /// Courant number for the stress solver.
+    pub cfl: f32,
+    /// Fraction of consumed plate material pushed ahead of the shell (released as
+    /// behind-armor debris on exit); the rest splashes back out of the crater.
+    pub push_ahead_fraction: f32,
+    /// Bending stress multiplier for shell fracture under side load.
+    pub bending_k: f32,
+    /// Size effect: target resistance scales with (d_ref / d)^size_exponent, where d is
+    /// the penetrator diameter (smaller penetrators meet stronger material response).
+    pub size_ref_mm: f32,
+    pub size_exponent: f32,
+    /// Core-to-carrier bond shear strength as a fraction of the carrier's tensile strength.
+    pub carrier_bond_factor: f32,
+}
+
+impl Default for SimParams {
+    fn default() -> Self {
+        SimParams {
+            window_w_mm: 1600.0,
+            window_h_mm: 900.0,
+            resist_k: 2.7,
+            dyn_coeff: 1.0,
+            erosion_rate: 0.6,
+            spall_factor: 2.5,
+            spall_time_us: 2.0,
+            p_damping: 0.004,
+            v_damping: 0.004,
+            elastic_recovery_us: 40.0,
+            strain_factor: 20.0,
+            fragment_r0_mm: 60.0,
+            cool_time_s: 2.0,
+            heat_fraction: 0.15,
+            max_debris: 30_000,
+            cfl: 0.6,
+            push_ahead_fraction: 0.6,
+            bending_k: 1.0,
+            size_ref_mm: 76.2,
+            size_exponent: 0.75,
+            carrier_bond_factor: 0.15,
+        }
+    }
+}

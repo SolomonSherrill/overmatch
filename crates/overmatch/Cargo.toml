@@ -1,0 +1,15 @@
+[package]
+name = "overmatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["native"]
+native = ["overmatch_core/native"]
+
+[dependencies]
+overmatch_core.workspace = true
+bevy.workspace = true
+serde.workspace = true
+ron.workspace = true

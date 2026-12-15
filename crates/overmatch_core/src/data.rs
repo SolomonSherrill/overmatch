@@ -1,0 +1,170 @@
+//! Material and shell data, loaded from RON.
+//!
+//! The game loads the same RON text through Bevy's asset system; core tests and headless
+//! runs use the copies embedded at compile time by [`GameData::embedded`].
+
+use serde::{Deserialize, Serialize};
+
+/// Index into [`GameData::materials`] plus one. `0` is air (empty cell).
+pub type MatId = u8;
+pub const AIR: MatId = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaterialCategory {
+    /// Offered for plates and tanks.
+    Armor,
+    /// Only used inside shells.
+    Projectile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rgb(pub f32, pub f32, pub f32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Palette {
+    pub base: Rgb,
+    pub dark: Rgb,
+    pub light: Rgb,
+    /// Amplitude of per-cell texture noise.
+    pub noise: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialDef {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub category: MaterialCategory,
+    /// kg/m^3
+    pub density: f32,
+    pub hardness_bhn: f32,
+    /// Flow / compressive strength resisting penetration, MPa.
+    pub yield_mpa: f32,
+    /// Tensile strength, MPa.
+    pub uts_mpa: f32,
+    /// Failure strain (0.15 = 15%).
+    pub elongation: f32,
+    /// Longitudinal wave speed, m/s.
+    pub wave_speed: f32,
+    /// J/(kg K)
+    pub heat_capacity: f32,
+    /// W/(m K)
+    pub conductivity: f32,
+    /// Extra stress-wave damping, 1/us.
+    pub damping: f32,
+    pub palette: Palette,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LegendEntry {
+    pub ch: char,
+    pub material: String,
+    pub penetrator: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShellDef {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub caliber_mm: f64,
+    pub length_mm: f64,
+    pub mass_kg: f64,
+    pub muzzle_velocity: f64,
+    pub drag_cd: f64,
+    pub legend: Vec<LegendEntry>,
+    /// Longitudinal section: rows across the calibre, columns tail -> nose.
+    pub layout: Vec<String>,
+}
+
+impl ShellDef {
+    pub fn legend_for(&self, ch: char) -> Option<&LegendEntry> {
+        self.legend.iter().find(|e| e.ch == ch)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameData {
+    pub materials: Vec<MaterialDef>,
+    pub shells: Vec<ShellDef>,
+}
+
+pub const EMBEDDED_MATERIALS: &str = include_str!("../../../assets/data/materials.ron");
+pub const EMBEDDED_SHELLS: &str = include_str!("../../../assets/data/shells.ron");
+
+impl GameData {
+    pub fn from_ron(materials: &str, shells: &str) -> Result<Self, String> {
+        let materials: Vec<MaterialDef> =
+            ron::from_str(materials).map_err(|e| format!("materials.ron: {e}"))?;
+        let shells: Vec<ShellDef> = ron::from_str(shells).map_err(|e| format!("shells.ron: {e}"))?;
+        let data = GameData { materials, shells };
+        data.validate()?;
+        Ok(data)
+    }
+
+    /// The data files compiled into the binary.
+    pub fn embedded() -> Self {
+        Self::from_ron(EMBEDDED_MATERIALS, EMBEDDED_SHELLS).expect("embedded data must parse")
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.materials.len() >= 255 {
+            return Err("too many materials (max 254)".into());
+        }
+        for s in &self.shells {
+            if s.layout.is_empty() {
+                return Err(format!("shell {} has an empty layout", s.id));
+            }
+            let w = s.layout[0].chars().count();
+            for row in &s.layout {
+                if row.chars().count() != w {
+                    return Err(format!("shell {}: layout rows differ in length", s.id));
+                }
+                for ch in row.chars() {
+                    if ch != '.' && s.legend_for(ch).is_none() {
+                        return Err(format!("shell {}: layout char '{ch}' not in legend", s.id));
+                    }
+                }
+            }
+            for e in &s.legend {
+                if self.material_id(&e.material).is_none() {
+                    return Err(format!("shell {}: unknown material {}", s.id, e.material));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn material_id(&self, id: &str) -> Option<MatId> {
+        self.materials.iter().position(|m| m.id == id).map(|i| (i + 1) as MatId)
+    }
+
+    /// Material for a non-air id.
+    pub fn mat(&self, id: MatId) -> &MaterialDef {
+        &self.materials[id as usize - 1]
+    }
+
+    pub fn shell(&self, id: &str) -> Option<&ShellDef> {
+        self.shells.iter().find(|s| s.id == id)
+    }
+
+    pub fn armor_materials(&self) -> impl Iterator<Item = (MatId, &MaterialDef)> {
+        self.materials
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.category == MaterialCategory::Armor)
+            .map(|(i, m)| ((i + 1) as MatId, m))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn embedded_data_parses() {
+        let d = GameData::embedded();
+        assert!(d.material_id("rha").is_some());
+        assert!(d.shell("ap").is_some());
+        assert!(d.shell("apcr").is_some());
+    }
+}

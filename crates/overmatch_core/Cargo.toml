@@ -1,0 +1,16 @@
+[package]
+name = "overmatch_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+native = ["dep:rayon"]
+
+[dependencies]
+serde.workspace = true
+ron.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
+rayon = { workspace = true, optional = true }

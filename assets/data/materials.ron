@@ -1,0 +1,71 @@
+// Material data. Placeholder stats chosen to be in the right ballpark for each material
+// class; they are tuning inputs, not reference values. Prices are NOT set here: they come
+// from the single cost formula in overmatch_core::cost.
+//
+// Units: density kg/m^3, strengths MPa, wave_speed m/s, heat_capacity J/(kg K),
+// conductivity W/(m K). "yield_mpa" is the flow / compressive strength that resists
+// penetration; "uts_mpa" is tensile strength (spall and cracking); "elongation" is the
+// strain at failure (low = brittle). "damping" is the extra stress-wave damping (1/us).
+// Palette entries are placeholders until the final palette is chosen.
+[
+    (
+        id: "mild_steel", name: "Mild steel", short: "MS", category: Armor,
+        density: 7850.0, hardness_bhn: 130.0, yield_mpa: 280.0, uts_mpa: 420.0, elongation: 0.25,
+        wave_speed: 5900.0, heat_capacity: 490.0, conductivity: 50.0, damping: 0.0,
+        palette: (base: (0.36, 0.37, 0.38), dark: (0.24, 0.25, 0.26), light: (0.46, 0.47, 0.48), noise: 0.05),
+    ),
+    (
+        id: "rha", name: "Rolled homogeneous armor", short: "RHA", category: Armor,
+        density: 7850.0, hardness_bhn: 280.0, yield_mpa: 950.0, uts_mpa: 1050.0, elongation: 0.15,
+        wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
+        palette: (base: (0.30, 0.34, 0.31), dark: (0.20, 0.23, 0.21), light: (0.40, 0.44, 0.40), noise: 0.06),
+    ),
+    (
+        id: "hhs", name: "High-hardness steel", short: "HHS", category: Armor,
+        density: 7850.0, hardness_bhn: 500.0, yield_mpa: 1400.0, uts_mpa: 1700.0, elongation: 0.08,
+        wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
+        palette: (base: (0.32, 0.33, 0.40), dark: (0.21, 0.22, 0.28), light: (0.43, 0.44, 0.52), noise: 0.05),
+    ),
+    (
+        id: "cast_steel", name: "Cast steel armor", short: "CAST", category: Armor,
+        density: 7800.0, hardness_bhn: 240.0, yield_mpa: 700.0, uts_mpa: 800.0, elongation: 0.07,
+        wave_speed: 5800.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
+        palette: (base: (0.35, 0.31, 0.27), dark: (0.24, 0.21, 0.18), light: (0.45, 0.40, 0.35), noise: 0.12),
+    ),
+    (
+        id: "rubber", name: "Rubber spacer", short: "RUB", category: Armor,
+        density: 1200.0, hardness_bhn: 2.0, yield_mpa: 15.0, uts_mpa: 20.0, elongation: 4.0,
+        wave_speed: 1500.0, heat_capacity: 1900.0, conductivity: 0.15, damping: 0.05,
+        palette: (base: (0.12, 0.12, 0.12), dark: (0.08, 0.08, 0.08), light: (0.17, 0.17, 0.16), noise: 0.03),
+    ),
+    (
+        id: "ceramic", name: "Ceramic composite (alumina)", short: "CER", category: Armor,
+        density: 3800.0, hardness_bhn: 1500.0, yield_mpa: 2600.0, uts_mpa: 300.0, elongation: 0.002,
+        wave_speed: 10000.0, heat_capacity: 880.0, conductivity: 30.0, damping: 0.0,
+        palette: (base: (0.62, 0.60, 0.53), dark: (0.50, 0.48, 0.42), light: (0.72, 0.70, 0.63), noise: 0.04),
+    ),
+    (
+        id: "spall_liner", name: "Spall liner (aramid)", short: "LINER", category: Armor,
+        density: 1400.0, hardness_bhn: 30.0, yield_mpa: 400.0, uts_mpa: 2000.0, elongation: 0.035,
+        wave_speed: 3000.0, heat_capacity: 1400.0, conductivity: 0.04, damping: 0.02,
+        palette: (base: (0.55, 0.48, 0.20), dark: (0.43, 0.37, 0.14), light: (0.64, 0.57, 0.27), noise: 0.07),
+    ),
+    (
+        id: "ap_steel", name: "Hardened AP steel", short: "APS", category: Projectile,
+        density: 7850.0, hardness_bhn: 550.0, yield_mpa: 1700.0, uts_mpa: 2000.0, elongation: 0.06,
+        wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
+        palette: (base: (0.70, 0.66, 0.58), dark: (0.55, 0.51, 0.44), light: (0.82, 0.78, 0.70), noise: 0.03),
+    ),
+    (
+        id: "tungsten_carbide", name: "Tungsten carbide", short: "WC", category: Projectile,
+        density: 15000.0, hardness_bhn: 1600.0, yield_mpa: 4500.0, uts_mpa: 1800.0, elongation: 0.003,
+        wave_speed: 6900.0, heat_capacity: 200.0, conductivity: 80.0, damping: 0.0,
+        palette: (base: (0.50, 0.52, 0.58), dark: (0.38, 0.40, 0.45), light: (0.62, 0.64, 0.70), noise: 0.03),
+    ),
+    (
+        id: "aluminium", name: "Aluminium alloy", short: "AL", category: Projectile,
+        density: 2800.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 450.0, elongation: 0.10,
+        wave_speed: 6300.0, heat_capacity: 900.0, conductivity: 150.0, damping: 0.0,
+        palette: (base: (0.66, 0.68, 0.70), dark: (0.52, 0.54, 0.56), light: (0.78, 0.80, 0.82), noise: 0.03),
+    ),
+]
