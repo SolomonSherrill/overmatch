@@ -604,7 +604,12 @@ mod tests {
             .bodies
             .iter()
             .filter(|b| b.alive && !b.exited)
-            .flat_map(|b| b.cells.iter().filter(|c| c.alive).map(move |c| b.cell_world(c)))
+            .flat_map(|b| {
+                b.cells
+                    .iter()
+                    .filter(|c| c.alive)
+                    .map(move |c| b.cell_world(c))
+            })
             .filter(|p| p.x > xr)
             .count();
         // Settled pieces behind the plate count too.
@@ -622,7 +627,9 @@ mod tests {
         for cell in [2.0, 4.0, 8.0] {
             for speed in [150.0, 800.0, 2500.0, 6000.0] {
                 let (behind, destroyed) = throw_block(cell, speed);
-                println!("{cell} mm {speed} m/s: {behind} chunk cells behind, {destroyed} plate cells destroyed");
+                println!(
+                    "{cell} mm {speed} m/s: {behind} chunk cells behind, {destroyed} plate cells destroyed"
+                );
                 assert!(
                     behind == 0 || destroyed > 0,
                     "{cell} mm, {speed} m/s: chunk behind an intact plate"

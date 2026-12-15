@@ -8,7 +8,12 @@ fn main() {
     println!("material        per kg   1 m x 10 mm plate (1 m deep)");
     for m in &data.materials {
         // 1000 mm long x 10 mm thick cross-section.
-        println!("{:14} {:7.2} {:8.0}", m.id, material_price_per_kg(m), plate_price(m, 1000.0 * 10.0));
+        println!(
+            "{:14} {:7.2} {:8.0}",
+            m.id,
+            material_price_per_kg(m),
+            plate_price(m, 1000.0 * 10.0)
+        );
     }
     println!("shell   price");
     for s in &data.shells {

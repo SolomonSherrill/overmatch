@@ -81,7 +81,11 @@ impl Palettes {
 
     pub fn cycle(&mut self, back: bool) {
         let n = self.list.len();
-        self.current = if back { (self.current + n - 1) % n } else { (self.current + 1) % n };
+        self.current = if back {
+            (self.current + n - 1) % n
+        } else {
+            (self.current + 1) % n
+        };
         self.generation += 1;
     }
 

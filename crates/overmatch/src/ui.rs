@@ -3,8 +3,8 @@
 
 use crate::input::{resolution_note, scrub_bar_rect};
 use crate::overlay::Hover;
-use crate::render::{Canvas, displayed};
 use crate::palette::TextRole;
+use crate::render::{Canvas, displayed};
 use crate::state::*;
 use bevy::prelude::*;
 use bevy::text::FontSize;

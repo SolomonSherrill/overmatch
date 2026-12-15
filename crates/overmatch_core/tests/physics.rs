@@ -229,14 +229,24 @@ fn shell_wears_progressively_during_contact() {
         let spec = ScenarioSpec::single_plate(res, "rha", 120.0, 0.0, "ap", 760.0);
         let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
         sim.fire(&spec.fire_command());
-        let alive = |s: &Sim| s.bodies.iter().find(|b| b.primary).map(|b| b.alive_cells()).unwrap_or(0);
+        let alive = |s: &Sim| {
+            s.bodies
+                .iter()
+                .find(|b| b.primary)
+                .map(|b| b.alive_cells())
+                .unwrap_or(0)
+        };
         let mut prev = alive(&sim);
         let (mut t0, mut t1) = (None, 0.0);
         let mut drops = Vec::new();
         for _ in 0..2_000_000 {
             sim.step();
             let n = alive(&sim);
-            assert!(n <= prev, "{res:?}: cell count rose from {prev} to {n} at {:.1} us", sim.time * 1e6);
+            assert!(
+                n <= prev,
+                "{res:?}: cell count rose from {prev} to {n} at {:.1} us",
+                sim.time * 1e6
+            );
             let in_contact = sim.bodies.iter().any(|b| b.primary && b.in_contact);
             if in_contact {
                 t0.get_or_insert(sim.time);
@@ -251,9 +261,20 @@ fn shell_wears_progressively_during_contact() {
             }
         }
         let t0 = t0.expect("contact");
-        println!("{res:?}: {} separate cell losses, first at {:.0}% of the contact", drops.len(), (drops.first().copied().unwrap_or(t1) - t0) / (t1 - t0) * 100.0);
-        assert!(drops.len() >= 3, "{res:?}: only {} cell-loss substeps", drops.len());
-        assert!(drops[0] < t0 + 0.6 * (t1 - t0), "{res:?}: wear starts too late");
+        println!(
+            "{res:?}: {} separate cell losses, first at {:.0}% of the contact",
+            drops.len(),
+            (drops.first().copied().unwrap_or(t1) - t0) / (t1 - t0) * 100.0
+        );
+        assert!(
+            drops.len() >= 3,
+            "{res:?}: only {} cell-loss substeps",
+            drops.len()
+        );
+        assert!(
+            drops[0] < t0 + 0.6 * (t1 - t0),
+            "{res:?}: wear starts too late"
+        );
     }
 }
 
@@ -358,7 +379,15 @@ fn step_checked(sim: &mut Sim) -> usize {
             let k = g.idx(i, j);
             println!(
                 "  id {} t={:.1}us ({x0:.1},{y0:.1})->({:.1},{:.1}) v=({:.0},{:.0}) cell ({i},{j}) oos={} owner={} integ={:.2}",
-                d.id, sim.time * 1e6, d.x, d.y, d.vx, d.vy, d.out_of_slice, g.owner[k], g.integ[k]
+                d.id,
+                sim.time * 1e6,
+                d.x,
+                d.y,
+                d.vx,
+                d.vy,
+                d.out_of_slice,
+                g.owner[k],
+                g.integ[k]
             );
         }
         bad += 1;
@@ -385,8 +414,18 @@ fn debris_never_tunnels_through_plates() {
             let ang = (-50.0 + 100.0 * ((n * 7) % 11) as f64 / 10.0).to_radians();
             let mass = [0.0005f32, 0.002, 0.01, 0.05][(n % 4) as usize];
             let mat = data.material_id(mats[(n % 4) as usize]).unwrap();
-            let pos = V2::new(xf as f64 - 30.0 - 10.0 * (n % 5) as f64, cy - 120.0 + 1.5 * n as f64);
-            sim.spawn_debris(pos, V2::from_angle(ang) * speed, mass, mat, 300.0, DebrisKind::Spall);
+            let pos = V2::new(
+                xf as f64 - 30.0 - 10.0 * (n % 5) as f64,
+                cy - 120.0 + 1.5 * n as f64,
+            );
+            sim.spawn_debris(
+                pos,
+                V2::from_angle(ang) * speed,
+                mass,
+                mat,
+                300.0,
+                DebrisKind::Spall,
+            );
             if n % 2 == 1
                 && let Some(d) = sim.debris.last_mut()
             {
@@ -439,7 +478,10 @@ fn non_penetrating_hit_only_spalls_from_the_rear_face() {
                 d.ox
             );
         }
-        println!("{res:?}: {} particles behind the plate, all rear-face spall", behind.len());
+        println!(
+            "{res:?}: {} particles behind the plate, all rear-face spall",
+            behind.len()
+        );
     }
 }
 
@@ -462,7 +504,9 @@ fn plate_gives_way_progressively_ahead_of_the_nose() {
         let mut contact_steps = 0;
         for _ in 0..3_000_000 {
             sim.step();
-            let Some(s) = sim.bodies.iter().find(|b| b.primary) else { break };
+            let Some(s) = sim.bodies.iter().find(|b| b.primary) else {
+                break;
+            };
             let d = sim.report.cells_destroyed;
             assert!(d >= destroyed);
             let n = s.alive_cells();
@@ -498,8 +542,14 @@ fn plate_gives_way_progressively_ahead_of_the_nose() {
         println!(
             "{res:?}: {steps_with_loss} of {contact_steps} contact steps destroy cells, biggest jump {biggest_jump} (slab {slab:.0}), nose in intact cells {nose_in_intact}"
         );
-        assert!(steps_with_loss >= 20, "{res:?}: plate gave way in too few steps");
-        assert!((biggest_jump as f64) < 0.2 * slab, "{res:?}: plate cells vanished in one jump");
+        assert!(
+            steps_with_loss >= 20,
+            "{res:?}: plate gave way in too few steps"
+        );
+        assert!(
+            (biggest_jump as f64) < 0.2 * slab,
+            "{res:?}: plate cells vanished in one jump"
+        );
         assert_eq!(nose_in_intact, 0, "{res:?}: nose inside intact plate cells");
     }
 }
@@ -517,7 +567,9 @@ fn plug_forms_progressively_and_leaves_as_a_chunk() {
         let mut plugged = false;
         for _ in 0..1_000_000 {
             sim.step();
-            let Some(s) = sim.bodies.iter().find(|b| b.primary) else { break };
+            let Some(s) = sim.bodies.iter().find(|b| b.primary) else {
+                break;
+            };
             if s.plug_progress > 0.0 && s.plug_progress < 1.0 {
                 forming += 1;
             }
@@ -534,7 +586,9 @@ fn plug_forms_progressively_and_leaves_as_a_chunk() {
             .iter()
             .filter(|b| b.kind == overmatch_core::shell::BodyKind::Chunk)
             .count();
-        println!("{res:?}: plug formed over {forming} substeps, plugged={plugged}, chunks={chunks}");
+        println!(
+            "{res:?}: plug formed over {forming} substeps, plugged={plugged}, chunks={chunks}"
+        );
         assert_eq!(sim.report.outcome, Some(Outcome::Penetrated), "{res:?}");
         assert!(plugged, "{res:?}: expected a plug");
         assert!(forming >= 5, "{res:?}: plug formed in {forming} substeps");

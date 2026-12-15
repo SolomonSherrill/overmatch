@@ -112,7 +112,11 @@ impl Sim {
                     .iter()
                     .map(|&c| (-((theta - c) / 0.12).powi(2)).exp())
                     .fold(0.0, f64::max);
-                let cone = if cos_t > (65f64).to_radians().cos() { 1.0 } else { 0.1 };
+                let cone = if cos_t > (65f64).to_radians().cos() {
+                    1.0
+                } else {
+                    0.1
+                };
                 let s_cone = ((b - 0.5) / 0.4).clamp(0.0, 1.0);
                 let s_crack = (b / 0.2).clamp(0.0, 1.0) * (1.0 - s_cone);
                 let w = (1.0 - s_crack - s_cone) + s_crack * (0.15 + 0.85 * crack) + s_cone * cone;
@@ -174,7 +178,8 @@ impl Sim {
                 // Material near the nose moves at most as far as the nose does (the
                 // displacement field of an expanding cavity falls off as (a/r)^2):
                 // otherwise cells ahead outrun the nose and pile up as a snowplough.
-                let du = dir * (((1.0 - b) * flow_k * over).min(1.0) * travel_mm * (a / r.max(a)).powi(2));
+                let du = dir
+                    * (((1.0 - b) * flow_k * over).min(1.0) * travel_mm * (a / r.max(a)).powi(2));
                 let (dx, dy) = (
                     self.grid.disp_x[k] + du.x as f32,
                     self.grid.disp_y[k] + du.y as f32,
@@ -194,7 +199,9 @@ impl Sim {
                         if self.grid.mat[to] == AIR {
                             let t = self.grid.center_mm(to % gw, to / gw) - c0;
                             let t_lat = (t - vh * t.dot(vh)).len();
-                            if t_lat >= lat - 1e-6 && (cos_t > 0.5 || t.len() >= r - 1e-6 || t_lat > lat + 0.1) {
+                            if t_lat >= lat - 1e-6
+                                && (cos_t > 0.5 || t.len() >= r - 1e-6 || t_lat > lat + 0.1)
+                            {
                                 moves.push((k, to));
                                 break;
                             }

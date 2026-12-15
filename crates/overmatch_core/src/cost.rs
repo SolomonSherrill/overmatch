@@ -66,7 +66,8 @@ pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
     {
         let m = data.mat(id);
         let (_, core_kg) = crate::calibration::penetrator_of(data, &s.id);
-        core = 20.0 * core_kg * (m.density as f64 / 7850.0).powi(3) * (m.hardness_bhn as f64 / 500.0);
+        core =
+            20.0 * core_kg * (m.density as f64 / 7850.0).powi(3) * (m.hardness_bhn as f64 / 500.0);
     }
     (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg + core).round()
 }

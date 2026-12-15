@@ -13,8 +13,8 @@
 
 pub mod calibration;
 mod chunks;
-mod crater;
 pub mod cost;
+mod crater;
 pub mod data;
 pub mod debris;
 pub mod events;
