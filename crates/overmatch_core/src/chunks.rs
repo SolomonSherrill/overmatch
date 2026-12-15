@@ -226,6 +226,7 @@ impl Sim {
                 self.grid.owner[k],
                 i as i32,
                 j as i32,
+                cover as f32,
             ));
         }
         let v = if plug_axis.is_some() {
@@ -483,40 +484,78 @@ impl Sim {
         );
     }
 
-    /// A chunk at rest becomes solid cells again.
+    /// A body at rest becomes solid cells again. Its quad mesh (what was drawn while it
+    /// moved) is rasterized onto the grid by coverage, so the settled shape is the shape
+    /// it had, with no holes at any angle or bend, and coverage is scaled so the slice
+    /// area of material (hence its mass) is the same before and after.
     pub(crate) fn settle_body(&mut self, si: usize) {
-        let cells: Vec<(V2, crate::data::MatId, f32, f32, u16)> = {
+        let (w, h) = (self.grid.w, self.grid.h);
+        let (raster, target) = {
             let b = &self.bodies[si];
-            b.cells
+            let target: f64 = b
+                .cells
                 .iter()
                 .filter(|c| c.alive)
-                .map(|c| (b.cell_world(c), c.mat, c.integ, c.temp, c.owner))
-                .collect()
+                .map(|c| c.slice_area() as f64)
+                .sum();
+            (b.raster(self.cell_mm, w, h), target)
         };
+        // Only empty cells inside the border can take material.
+        let mut cover: Vec<f64> = raster
+            .iter()
+            .map(|r| {
+                let open = r.i > 0
+                    && r.j > 0
+                    && r.i < w - 1
+                    && r.j < h - 1
+                    && self.grid.mat[self.grid.idx(r.i, r.j)] == AIR;
+                if open { r.cover as f64 } else { 0.0 }
+            })
+            .collect();
+        // Scale to the body's slice area; cells cannot hold more than full, so what
+        // they cannot take goes to the partly covered ones.
+        for _ in 0..6 {
+            let sum: f64 = cover.iter().sum();
+            let deficit = target - sum;
+            if sum <= 0.0 || deficit.abs() < 1e-3 * target.max(1.0) {
+                break;
+            }
+            let room: f64 = cover.iter().filter(|&&c| c > 0.0 && c < 1.0).sum();
+            let base = if deficit > 0.0 && room > 0.0 {
+                room
+            } else {
+                sum
+            };
+            let f = 1.0 + deficit / base;
+            for c in cover.iter_mut().filter(|c| **c > 0.0) {
+                if deficit < 0.0 || *c < 1.0 {
+                    *c = (*c * f).clamp(0.0, 1.0);
+                }
+            }
+        }
         let mut placed = 0u32;
         let mut centre = V2::ZERO;
-        for (p, m, integ, temp, owner) in cells {
-            let Some((i, j)) = self.grid.cell_at(p.x, p.y) else {
+        for (r, &cv) in raster.iter().zip(&cover) {
+            if cv < 0.02 {
                 continue;
+            }
+            let (m, integ, owner) = {
+                let c = &self.bodies[si].cells[r.cell];
+                (c.mat, c.integ, c.owner)
             };
-            if i == 0 || j == 0 || i >= self.grid.w - 1 || j >= self.grid.h - 1 {
-                continue;
-            }
+            let (i, j) = (r.i, r.j);
             let k = self.grid.idx(i, j);
-            if self.grid.mat[k] != AIR {
-                continue;
-            }
             self.grid.mat[k] = m;
             self.grid.owner[k] = owner;
-            self.grid.cover[k] = 1.0;
+            self.grid.cover[k] = cv as f32;
             self.grid.integ[k] = integ.max(0.05);
-            self.grid.temp[k] = temp;
-            if temp > crate::grid::AMBIENT_K + 3.0 {
+            self.grid.temp[k] = r.temp;
+            if r.temp > crate::grid::AMBIENT_K + 3.0 {
                 self.grid.heat_flag(i, j);
             }
             self.grid.touch(i, j);
             placed += 1;
-            centre = centre + p;
+            centre = centre + self.grid.center_mm(i, j);
         }
         if placed > 0 {
             let c = centre * (1.0 / placed as f64);
@@ -663,6 +702,195 @@ mod tests {
                 drop_block("ceramic", cell, 40.0).0 >= 1,
                 "{cell} mm: brittle ceramic should crack at 40 m/s"
             );
+        }
+    }
+
+    /// Settle `body` into an empty grid; returns (sim, body before settling).
+    fn settle_one(cell: f32, body: crate::Body) -> (Sim, crate::Body) {
+        let data = GameData::embedded();
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: cell },
+            plates: Vec::new(),
+        };
+        let mut sim = Sim::new(&data, SimParams::default(), &setup, 1);
+        sim.bodies.push(body.clone());
+        let si = sim.bodies.len() - 1;
+        sim.settle_body(si);
+        (sim, body)
+    }
+
+    fn shell_at(cell: f32, deg: f64, bend: f64) -> crate::Body {
+        let data = GameData::embedded();
+        let def = data.shell("ap").unwrap().clone();
+        let mut b = crate::Body::new(
+            &def,
+            &data,
+            cell as f64,
+            V2::new(700.3, 450.7),
+            V2::new(0.0, 0.0),
+            deg.to_radians(),
+        );
+        // Plastic bend: the part ahead of the centre of mass turned about it.
+        let pivot = b.com;
+        let (sn, cs) = bend.sin_cos();
+        for c in b.cells.iter_mut().filter(|c| c.a > pivot.x) {
+            let (ra, rb) = (c.a - pivot.x, c.b - pivot.y);
+            c.a = pivot.x + ra * cs - rb * sn;
+            c.b = pivot.y + ra * sn + rb * cs;
+        }
+        b
+    }
+
+    fn chunk_at(cell: f32, deg: f64) -> crate::Body {
+        let data = GameData::embedded();
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: cell },
+            plates: vec![PlateSpec {
+                material: "rha".into(),
+                thickness_mm: 40.0,
+                height_mm: 90.0,
+                angle_deg: 25.0,
+                center: V2::new(700.0, 450.0),
+            }],
+        };
+        let mut sim = Sim::new(&data, SimParams::default(), &setup, 3);
+        let ks: Vec<usize> = (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.mat[k] != AIR)
+            .collect();
+        sim.cells_to_chunk(&ks, None, V2::ZERO);
+        let mut b = sim.bodies.pop().unwrap();
+        b.angle += deg.to_radians();
+        b
+    }
+
+    /// Empty cells inside the settled shape (not reachable from outside through air).
+    fn interior_holes(sim: &Sim) -> usize {
+        let g = &sim.grid;
+        let solid: Vec<usize> = (0..g.mat.len()).filter(|&k| g.mat[k] != AIR).collect();
+        let (mut i0, mut i1, mut j0, mut j1) = (usize::MAX, 0, usize::MAX, 0);
+        for &k in &solid {
+            let (i, j) = (k % g.w, k / g.w);
+            i0 = i0.min(i);
+            i1 = i1.max(i);
+            j0 = j0.min(j);
+            j1 = j1.max(j);
+        }
+        let (i0, j0, i1, j1) = (i0 - 1, j0 - 1, i1 + 1, j1 + 1);
+        let bw = i1 - i0 + 1;
+        let mut seen = vec![false; bw * (j1 - j0 + 1)];
+        let mut stack = vec![(i0, j0)];
+        seen[0] = true;
+        while let Some((i, j)) = stack.pop() {
+            for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                let (ni, nj) = (i as i64 + di, j as i64 + dj);
+                if ni < i0 as i64 || nj < j0 as i64 || ni > i1 as i64 || nj > j1 as i64 {
+                    continue;
+                }
+                let (ni, nj) = (ni as usize, nj as usize);
+                let s = (nj - j0) * bw + (ni - i0);
+                if !seen[s] && g.mat[g.idx(ni, nj)] == AIR {
+                    seen[s] = true;
+                    stack.push((ni, nj));
+                }
+            }
+        }
+        let mut holes = 0;
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if g.mat[g.idx(i, j)] == AIR && !seen[(j - j0) * bw + (i - i0)] {
+                    holes += 1;
+                }
+            }
+        }
+        holes
+    }
+
+    fn check_settled(label: &str, sim: &Sim, before: &crate::Body, bent: bool) {
+        let g = &sim.grid;
+        assert_eq!(
+            interior_holes(sim),
+            0,
+            "{label}: holes inside the settled body"
+        );
+        // Mass (slice area times density) is the same before and after.
+        let rho = |m: crate::data::MatId| sim.data.mat(m).density as f64;
+        let m_before: f64 = before
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| rho(c.mat) * c.slice_area() as f64)
+            .sum();
+        let m_after: f64 = (0..g.mat.len())
+            .filter(|&k| g.mat[k] != AIR)
+            .map(|k| rho(g.mat[k]) * g.cover[k] as f64)
+            .sum();
+        let err = m_after / m_before - 1.0;
+        assert!(
+            err.abs() < 0.02,
+            "{label}: mass changed by {:+.2}%",
+            err * 100.0
+        );
+        // The settled outline is the live outline, within one cell.
+        let cell = sim.cell_mm;
+        let live: std::collections::BTreeSet<(i64, i64)> = before
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| {
+                let p = before.cell_world(c);
+                ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64)
+            })
+            .collect();
+        let settled: std::collections::BTreeSet<(i64, i64)> = (0..g.mat.len())
+            .filter(|&k| g.mat[k] != AIR)
+            .map(|k| ((k % g.w) as i64, (k / g.w) as i64))
+            .collect();
+        let near = |set: &std::collections::BTreeSet<(i64, i64)>, (i, j): (i64, i64)| {
+            (-1..=1).any(|di| (-1..=1).any(|dj| set.contains(&(i + di, j + dj))))
+        };
+        // A bent body's mesh also covers the stretched outside of the bend, where the
+        // rigidly turned cells leave a wedge between their centres: there the outline
+        // is the drawn mesh.
+        let quads = before.block_quads(cell, 1);
+        let in_mesh = |(i, j): (i64, i64)| {
+            (-1..=1).any(|di| {
+                (-1..=1).any(|dj| {
+                    let p = V2::new(
+                        (i + di) as f64 * cell + 0.5 * cell,
+                        (j + dj) as f64 * cell + 0.5 * cell,
+                    );
+                    quads.iter().any(|q| {
+                        let c = q.corners;
+                        crate::raster::in_tri(p, c[0], c[1], c[2])
+                            || crate::raster::in_tri(p, c[0], c[2], c[3])
+                    })
+                })
+            })
+        };
+        let stray = settled
+            .iter()
+            .filter(|&&p| !near(&live, p) && !(bent && in_mesh(p)))
+            .count();
+        let missing = live.iter().filter(|&&p| !near(&settled, p)).count();
+        assert_eq!(stray, 0, "{label}: settled cells outside the live outline");
+        assert_eq!(
+            missing, 0,
+            "{label}: live cells with nothing settled near them"
+        );
+    }
+
+    #[test]
+    fn settled_bodies_are_solid_and_keep_mass_and_shape() {
+        for cell in [2.0f32, 4.0, 8.0] {
+            for deg in (0..=90).step_by(5) {
+                let deg = deg as f64;
+                let (sim, b) = settle_one(cell, shell_at(cell, deg, 0.0));
+                check_settled(&format!("shell {cell} mm {deg} deg"), &sim, &b, false);
+                let (sim, b) = settle_one(cell, shell_at(cell, deg, 0.35));
+                check_settled(&format!("bent shell {cell} mm {deg} deg"), &sim, &b, true);
+                let (sim, b) = settle_one(cell, chunk_at(cell, deg));
+                check_settled(&format!("chunk {cell} mm {deg} deg"), &sim, &b, false);
+            }
         }
     }
 }

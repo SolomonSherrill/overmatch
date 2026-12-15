@@ -25,6 +25,7 @@ pub mod hash;
 pub mod outcome;
 pub mod params;
 pub mod range;
+pub mod raster;
 pub mod rng;
 pub mod scenario;
 pub mod shell;

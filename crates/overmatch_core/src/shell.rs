@@ -28,6 +28,17 @@ pub struct ShellCell {
     pub owner: u16,
     /// Share of the cell's original mass melted off its surface (0..1).
     pub melted: f32,
+    /// Share of the cell's slice area that is material (plate edge cells carry their
+    /// grid coverage into a chunk and back).
+    pub cover: f32,
+}
+
+impl ShellCell {
+    /// Slice area of material this cell stands for, in cells (coverage less what has
+    /// melted off).
+    pub fn slice_area(&self) -> f32 {
+        self.cover * (1.0 - self.melted)
+    }
 }
 
 /// Strip integral of a circle of radius r: area of the part of the disc with lateral
@@ -190,6 +201,7 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
                 mass,
                 area_mm2: frontal,
                 melted: 0.0,
+                cover: 1.0,
                 penetrator,
                 integ: 1.0,
                 temp: crate::grid::AMBIENT_K,
@@ -434,7 +446,7 @@ impl Body {
     /// mass kg, frontal area mm^2, integrity, temperature, owner, lattice i, lattice j).
     #[allow(clippy::type_complexity)]
     pub fn chunk(
-        cells: &[(V2, MatId, f64, f64, f32, f32, u16, i32, i32)],
+        cells: &[(V2, MatId, f64, f64, f32, f32, u16, i32, i32, f32)],
         vel: V2,
         omega: f64,
         caliber_mm: f64,
@@ -449,7 +461,7 @@ impl Body {
         let cells: Vec<ShellCell> = cells
             .iter()
             .map(
-                |&(p, mat, mass, area, integ, temp, owner, i, j)| ShellCell {
+                |&(p, mat, mass, area, integ, temp, owner, i, j, cover)| ShellCell {
                     a: p.x - origin.x,
                     b: p.y - origin.y,
                     ka: i,
@@ -463,6 +475,7 @@ impl Body {
                     alive: true,
                     owner,
                     melted: 0.0,
+                    cover,
                 },
             )
             .collect();
