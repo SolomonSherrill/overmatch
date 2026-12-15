@@ -357,7 +357,7 @@ impl Default for Settings {
             hit_stop: true,
             shake: true,
             follow: false,
-            auto_replay: true,
+            auto_replay: false,
         }
     }
 }

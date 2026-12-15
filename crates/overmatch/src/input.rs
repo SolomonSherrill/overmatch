@@ -230,9 +230,17 @@ pub fn keyboard(
         replay.sim = None;
         replay.keyframes.clear();
     }
+    // Manual replay of the last shot, any time once it has been decided (with or
+    // without automatic replay); scrub with [ ] or the bar.
     if jp(KeyCode::KeyT) {
         replay.pending = None;
-        start_replay(&range, &mut replay, &mut feel);
+        if range.last_shot.is_none() {
+            feel.say("no shot to replay yet");
+        } else if replay.live_report.is_none() {
+            feel.say("replay is ready once the shot is decided");
+        } else {
+            start_replay(&range, &mut replay, &mut feel);
+        }
     }
     if replay.active() {
         let span = (replay.t_end - replay.t_start) / 40.0;
