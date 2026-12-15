@@ -123,7 +123,11 @@ impl Sim {
                 // damage, and it breaks cells off beside the path, but it does not make
                 // the cell weaker against the nose. Cells in the path are left for the
                 // nose to eat.
-                let in_path = lat_of(rel) < a - 0.25 * cell && cos_t > 0.0;
+                // Every cell the nose's footprint touches counts as in the path (on a
+                // coarse grid the edge cells sit at different fractions on each side;
+                // breaking them on one side only would leave lopsided resistance and yaw
+                // the shell).
+                let in_path = lat_of(rel) < a + 0.5 * cell && cos_t > 0.0;
                 let integ = &mut self.grid.integ[k];
                 *integ -= (dd * b) as f32;
                 // Crushed brittle material stays where it is as rubble that still resists:
@@ -163,7 +167,14 @@ impl Sim {
                 } else {
                     e_lat
                 };
-                let du = dir * ((1.0 - b) * flow_k * over * travel_mm * (a / r.max(a)).powi(2));
+                // The nose eats what is in its path; it does not shove it ahead.
+                if in_path {
+                    continue;
+                }
+                // Material near the nose moves at most as far as the nose does (the
+                // displacement field of an expanding cavity falls off as (a/r)^2):
+                // otherwise cells ahead outrun the nose and pile up as a snowplough.
+                let du = dir * (((1.0 - b) * flow_k * over).min(1.0) * travel_mm * (a / r.max(a)).powi(2));
                 let (dx, dy) = (
                     self.grid.disp_x[k] + du.x as f32,
                     self.grid.disp_y[k] + du.y as f32,
