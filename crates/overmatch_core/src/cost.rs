@@ -25,7 +25,10 @@ pub fn plate_mass_kg(m: &MaterialDef, area_mm2: f64) -> f64 {
     m.density as f64 * area_mm2 * 1e-6 * PLATE_DEPTH_MM * 1e-3
 }
 
-/// Price of one shell: muzzle energy plus the material value of what it is made of.
+/// Price of one shell: muzzle energy, plus the material value of what it is made of,
+/// plus a core premium. Dense, very hard penetrator materials (tungsten) are scarce
+/// and hard to work, so the premium grows with the core's mass, the cube of its
+/// density relative to steel and its hardness relative to 500 BHN.
 pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
     let energy_mj = 0.5 * s.mass_kg * s.muzzle_velocity * s.muzzle_velocity / 1e6;
     // Material value: weight each legend material by its share of layout cells.
@@ -57,5 +60,13 @@ pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
     } else {
         1.0
     };
-    (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg).round()
+    let mut core = 0.0;
+    if let Some(e) = s.legend.iter().find(|e| e.penetrator)
+        && let Some(id) = data.material_id(&e.material)
+    {
+        let m = data.mat(id);
+        let (_, core_kg) = crate::calibration::penetrator_of(data, &s.id);
+        core = 20.0 * core_kg * (m.density as f64 / 7850.0).powi(3) * (m.hardness_bhn as f64 / 500.0);
+    }
+    (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg + core).round()
 }
