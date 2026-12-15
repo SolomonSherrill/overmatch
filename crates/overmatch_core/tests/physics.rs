@@ -196,7 +196,7 @@ fn overmatch_reduces_angle_effects() {
 /// A spall liner behind the plate narrows the spall cone (see `spall` for how the cone is
 /// measured) by at least a tenth, pooled over 48 shots.
 #[test]
-#[ignore = "does not hold yet: the debris is mostly thrown past the liner, with a fixed spread"]
+#[ignore = "does not hold: bare, under 2% of the debris flies wider than 20 deg, so a liner slows and stops the core of the spray but has no wide fragments to catch, and scatters some outward (see examples/liner_why)"]
 fn spall_liner_narrows_the_cone() {
     use overmatch_core::spall::{Layer, catch, half_angle, series_shot};
     let data = GameData::embedded();

@@ -449,11 +449,16 @@ pub struct Body {
     pub pool_mass: f64,
     pub pool_temp: f32,
     pub pool_mat: MatId,
+    /// Mean speed its pressure will give it when it lets go, m/s.
+    pub pool_release: f64,
+    /// Plate it was cut from.
+    pub pool_owner: u16,
+    /// Rubble on its way out: the pool, broken into pieces as the nose breaks through.
+    pub pushed: Vec<crate::pushed::Pushed>,
     /// Contact heat owed to the crater wall this substep, J (spent by the crater response).
     pub heat_wall_j: f64,
     /// Molten shell material not yet thrown off as droplets, kg.
     pub molten_kg: f64,
-    pub pool_count: u32,
     pub ever_contact: bool,
     /// Low-pass filtered side-load bending moment, N m (a shell responds on the
     /// time a stress wave needs to cross it, not to per-substep contact noise).
@@ -536,9 +541,11 @@ impl Body {
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
             pool_mat: crate::data::AIR,
+            pool_release: 0.0,
+            pool_owner: 0,
+            pushed: Vec::new(),
             heat_wall_j: 0.0,
             molten_kg: 0.0,
-            pool_count: 0,
             ever_contact: false,
             bend_filt: 0.0,
             surface: Vec::new(),
@@ -777,9 +784,11 @@ impl Body {
             pool_mass: 0.0,
             pool_temp: crate::grid::AMBIENT_K,
             pool_mat: crate::data::AIR,
+            pool_release: 0.0,
+            pool_owner: 0,
+            pushed: Vec::new(),
             heat_wall_j: 0.0,
             molten_kg: 0.0,
-            pool_count: 0,
             ever_contact: false,
             bend_filt: 0.0,
             surface: Vec::new(),

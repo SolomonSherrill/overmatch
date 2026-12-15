@@ -63,7 +63,7 @@ impl Body {
 
     /// Outward normal of the body's outline near world point `w`, from the occupancy
     /// around it. Zero if `w` is deep inside or far outside.
-    fn outline_normal(&self, fr: &Frame, w: V2) -> V2 {
+    pub(crate) fn outline_normal(&self, fr: &Frame, w: V2) -> V2 {
         let (a, b) = fr.local(w);
         let c = self.cell_mm;
         let mut g = V2::ZERO;

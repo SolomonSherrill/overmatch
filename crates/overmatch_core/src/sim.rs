@@ -575,7 +575,7 @@ impl Sim {
             return;
         };
         let speed = vel.len();
-        if speed > source * 1.001 + 0.01 {
+        if speed > source * 1.001 + 0.1 {
             self.report.debris_guard_trips += 1;
             self.emit(pos, EventKind::DebrisGuard { speed, source });
             vel = vel * (source / speed);
@@ -932,6 +932,8 @@ impl Sim {
                     d.x = hx;
                     d.y = hy;
                     self.debris_hits_body(o, &mut d);
+                } else if self.pushed_clear(o, &mut d) {
+                    // In the open, the body's surface pushed it out of the way.
                 } else {
                     let p = V2::new(d.x as f64, d.y as f64);
                     // Was already inside (spawned from the body's own eroded cells, or
@@ -1402,51 +1404,11 @@ impl Sim {
             };
             self.emit(p, ev);
         }
-        if perforated {
-            self.release_pool(si);
-        } else {
-            let s = &mut self.bodies[si];
-            s.pool_mass = 0.0;
-            s.pool_count = 0;
+        // (A shell that went through lets go of its rubble as it leaves: `release_pushed`.)
+        if !perforated {
+            self.bodies[si].drop_rubble();
         }
         self.bodies[si].in_contact = false;
-    }
-
-    /// Plate material pushed ahead of the shell leaves as behind-armor debris.
-    fn release_pool(&mut self, si: usize) {
-        let (mass, count, mat, temp, nose, vel, dir, cal) = {
-            let s = &self.bodies[si];
-            (
-                s.pool_mass,
-                s.pool_count,
-                s.pool_mat,
-                s.pool_temp,
-                s.nose_world(),
-                s.vel,
-                s.dir(),
-                s.caliber_mm,
-            )
-        };
-        if mass <= 0.0 || count == 0 {
-            return;
-        }
-        // As many pieces as the mass makes at the usual particle mass.
-        let n = (mass / self.params.debris_mass_kg as f64).ceil() as usize;
-        let n = n.clamp(1, 160);
-        // (Rubble of another metal mixed in can be hotter than this one melts.)
-        let temp = temp.min(self.prop(mat).melt_k);
-        for _ in 0..n {
-            let lat = (self.rng.f64() - 0.5) * cal;
-            let spread = self.rng.normal() as f64 * 0.25;
-            let speed = vel.len() * (0.55 + 0.45 * self.rng.f64());
-            let v = vel.norm().rotate(spread) * speed;
-            let p = nose + dir.perp() * lat;
-            let m = (mass / n as f64) as f32;
-            self.throw(p, v, vel.len(), m, mat, temp, DebrisKind::Spall);
-        }
-        let s = &mut self.bodies[si];
-        s.pool_mass = 0.0;
-        s.pool_count = 0;
     }
 
     /// Hash of the full sim state (for determinism and replay checks).

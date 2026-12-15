@@ -113,7 +113,8 @@ impl Sim {
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
         let mut first_mat: crate::data::MatId = 0;
-        let mut consumed: Vec<(usize, usize, usize)> = Vec::new();
+        // Grid cell, body cell that cut it, and the pressure it was cut at, Pa.
+        let mut consumed: Vec<(usize, usize, usize, f64)> = Vec::new();
         let mut shell_failed = false;
         let mut contact_work = 0.0f64;
         let mut contacts_maxp = 0.0f64;
@@ -170,7 +171,7 @@ impl Sim {
                     self.grid.eat[k] += (sp * dt * 1000.0 / cell) as f32;
                     self.grid.touch(i, j);
                     if self.grid.eat[k] >= 1.0 {
-                        consumed.push((i, j, ci));
+                        consumed.push((i, j, ci, 0.5 * rt));
                     }
                 }
                 continue;
@@ -277,7 +278,7 @@ impl Sim {
             self.grid.eat[k] += (u * dt * 1000.0 / cell) as f32;
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
-                consumed.push((i, j, ci));
+                consumed.push((i, j, ci, p_iface));
             }
 
             // Erode the shell cell at the rate the interface lags the shell.
@@ -505,9 +506,15 @@ impl Sim {
             // Contact is resistance: it can stop the body, never drive it. The force is what
             // the material bears at most; a light body is stopped by less.
             let share = s.stopping_share(force, torque, dt);
+            let ke = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
             s.vel = s.vel + force * (share * dt / s.mass);
             s.vel.y -= 9.81 * dt_move;
             s.omega += torque / s.inertia * (share * dt);
+            // An off-centre push turns speed into spin: the rim can get faster than anything
+            // was, up to what the body's energy from before the push allows.
+            let r = s.radius() * 1e-3;
+            let rim = (2.0 * ke * (1.0 / s.mass + r * r / s.inertia)).sqrt();
+            s.source_speed = s.source_speed.max(s.top_speed().min(rim));
             let old_com = s.com_world();
             let new_com = old_com + s.vel * (dt_move * 1000.0);
             s.angle += s.omega * dt_move;
@@ -520,7 +527,7 @@ impl Sim {
         // ---- consumed target cells ----
         let push = params.push_ahead_fraction as f64;
         let mut removed_any = false;
-        for (i, j, ci) in consumed {
+        for (i, j, ci, p_cut) in consumed {
             let k = self.grid.idx(i, j);
             let m = self.grid.mat[k];
             if m == AIR {
@@ -540,19 +547,15 @@ impl Sim {
             self.report.cells_destroyed += 1;
             self.removed_since_islands += 1;
             removed_any = true;
-            let s = &mut self.bodies[si];
-            // Pushed-ahead material keeps its (mass-weighted) heat.
-            let add = mass * push;
-            if s.pool_mass + add > 0.0 {
-                s.pool_temp = ((s.pool_temp as f64 * s.pool_mass + temp as f64 * add)
-                    / (s.pool_mass + add)) as f32;
+            let s = &self.bodies[si];
+            // Into the next plate: what it pushed out of the last one is a pool of its own.
+            if owner > 0 && s.pool_owner > 0 && owner != s.pool_owner && s.pool_mass > 0.0 {
+                let from = s.pool_owner;
+                let heading = s.vel.norm();
+                self.break_up_pool(si, from, heading);
             }
-            // The plate's material, not rubble picked up on the way.
-            if owner > 0 || s.pool_mat == AIR {
-                s.pool_mat = m;
-            }
-            s.pool_mass += add;
-            s.pool_count += 1;
+            let release = p_cut / (tp.rho as f64 * tp.c as f64);
+            self.bodies[si].push_ahead(mass * push, temp, m, owner, release);
             // Back-splash: a share of consumed cells throw sparks back out of the crater.
             if self.rng.f32() < 0.35 {
                 // Back out of the crater, never forward into the plate.
@@ -691,6 +694,7 @@ impl Sim {
                 self.end_contact(si);
             }
         }
+        self.release_pushed(si);
         probe.lap(Part::Contact);
     }
 
@@ -835,8 +839,7 @@ impl Sim {
                     nb_body.embedded = false;
                     nb_body.kind = crate::shell::BodyKind::Chunk;
                     nb_body.in_contact = false;
-                    nb_body.pool_mass = 0.0;
-                    nb_body.pool_count = 0;
+                    nb_body.drop_rubble();
                     nb_body.recompute_mass();
                     for &q in list {
                         self.bodies[si].cells[q].alive = false;

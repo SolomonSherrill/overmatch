@@ -9,7 +9,7 @@
 //! too: leaving depends on the distance flown, not on the angle. Shells and chunks are
 //! bodies, not debris, and are not counted.
 
-use crate::data::GameData;
+use crate::data::{GameData, MatId};
 use crate::geom::V2;
 use crate::outcome::Outcome;
 use crate::params::{Resolution, SimParams};
@@ -19,9 +19,9 @@ use crate::scenario::ScenarioSpec;
 use crate::sim::Sim;
 use std::collections::BTreeSet;
 
-/// Distance at which debris is caught, mm. More than a shell length, because the plate
-/// material a shell pushes ahead is only thrown once the whole shell is through; less than
-/// the 450 mm from the shot line to the edge of the window, so every angle is seen.
+/// Distance at which debris is caught, mm. More than a shell length, so the whole shell is
+/// through; less than the 450 mm from the shot line to the edge of the window, so every
+/// angle is seen.
 pub const WITNESS_MM: f64 = 400.0;
 /// Debris is collected for this long after the outcome, s: all that is faster than about
 /// 100 m/s.
@@ -34,6 +34,7 @@ pub struct Caught {
     pub mass_kg: f64,
     /// m/s.
     pub speed: f64,
+    pub mat: MatId,
     /// Where it became a particle, mm behind the armor's rear face.
     pub born_mm: f64,
 }
@@ -102,6 +103,7 @@ pub fn catch(
                     angle_deg: r.angle().abs().to_degrees(),
                     mass_kg: d.mass as f64,
                     speed: d.speed() as f64,
+                    mat: d.mat,
                     born_mm: d.ox as f64 - rear_x_mm,
                 });
             }
