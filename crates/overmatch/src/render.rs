@@ -18,7 +18,8 @@ use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
 use half::f16;
 use overmatch_core::grid::CHUNK;
-use overmatch_core::{AIR, BodyKind, GameData, Grid, Sim};
+use overmatch_core::shell::ShellCell;
+use overmatch_core::{AIR, Body, BodyKind, GameData, Grid, Sim};
 
 type C3 = [f32; 3];
 
@@ -642,8 +643,110 @@ pub fn paint(
     }
 }
 
-/// Rebuild the body/debris mesh: rotated pixel squares at screen resolution
-/// (or snapped to the grid when the snap toggle is on).
+/// Colour of one body cell (linear, glow added).
+fn body_cell_color(look: &Look, b: &Body, c: &ShellCell) -> C3 {
+    let pal = look.mat(c.mat);
+    let n = hash(c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
+    let mut rgb = if n < 0.0 {
+        mix(pal.base, pal.dark, -n * pal.noise)
+    } else {
+        mix(pal.base, pal.light, n * pal.noise)
+    };
+    if b.kind == BodyKind::Shell {
+        rgb = mix(rgb, pal.light, 0.15);
+    }
+    let integ = c.integ.clamp(0.0, 1.0);
+    rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
+    let g = glow(c.temp);
+    [rgb[0] + g[0], rgb[1] + g[1], rgb[2] + g[2]]
+}
+
+/// The grid cells a body covers, each with the body cell that covers it. Inverse
+/// mapping: every grid cell whose centre lies inside one of the body's lattice cells
+/// gets that cell. (Snapping each body cell's centre to its nearest grid cell instead
+/// leaves holes and doubles wherever the body is rotated: about 2% of the cells at 10
+/// degrees, drawn as dark dots.)
+pub fn body_raster(b: &Body, cell: f32) -> Vec<(i32, i32, usize)> {
+    let alive: Vec<usize> = (0..b.cells.len()).filter(|&i| b.cells[i].alive).collect();
+    let Some(&r) = alive.first() else {
+        return Vec::new();
+    };
+    let (ka0, ka1) = alive.iter().fold((i32::MAX, i32::MIN), |(lo, hi), &i| {
+        (lo.min(b.cells[i].ka), hi.max(b.cells[i].ka))
+    });
+    let (kb0, kb1) = alive.iter().fold((i32::MAX, i32::MIN), |(lo, hi), &i| {
+        (lo.min(b.cells[i].kb), hi.max(b.cells[i].kb))
+    });
+    let na = (ka1 - ka0 + 1) as usize;
+    let mut lut = vec![usize::MAX; na * (kb1 - kb0 + 1) as usize];
+    for &i in &alive {
+        let c = &b.cells[i];
+        lut[(c.kb - kb0) as usize * na + (c.ka - ka0) as usize] = i;
+    }
+    // World step per lattice index along ka and kb (each one cell long).
+    let rc = &b.cells[r];
+    let wr = v2(b.cell_world(rc));
+    let rot = Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32);
+    let step = |other: Option<&ShellCell>, along_a: bool| -> Vec2 {
+        match other {
+            Some(q) => {
+                let dk = if along_a { q.ka - rc.ka } else { q.kb - rc.kb } as f32;
+                (v2(b.cell_world(q)) - wr) / dk
+            }
+            None if along_a => rot * cell,
+            None => rot.perp() * cell,
+        }
+    };
+    let ea = step(
+        alive
+            .iter()
+            .map(|&i| &b.cells[i])
+            .find(|q| q.ka != rc.ka && q.kb == rc.kb),
+        true,
+    );
+    let eb = step(
+        alive
+            .iter()
+            .map(|&i| &b.cells[i])
+            .find(|q| q.kb != rc.kb && q.ka == rc.ka),
+        false,
+    );
+    let (la2, lb2) = (ea.length_squared(), eb.length_squared());
+    // Bounding box in grid cells.
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for &i in &alive {
+        let p = v2(b.cell_world(&b.cells[i]));
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let (i0, j0) = (
+        ((lo.x - cell) / cell).floor() as i32,
+        ((lo.y - cell) / cell).floor() as i32,
+    );
+    let (i1, j1) = (
+        ((hi.x + cell) / cell).ceil() as i32,
+        ((hi.y + cell) / cell).ceil() as i32,
+    );
+    let mut out = Vec::new();
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let p = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell) - wr;
+            let ka = rc.ka + (p.dot(ea) / la2).round() as i32;
+            let kb = rc.kb + (p.dot(eb) / lb2).round() as i32;
+            if ka < ka0 || ka > ka1 || kb < kb0 || kb > kb1 {
+                continue;
+            }
+            let ci = lut[(kb - kb0) as usize * na + (ka - ka0) as usize];
+            if ci != usize::MAX {
+                out.push((i, j, ci));
+            }
+        }
+    }
+    out
+}
+
+/// Rebuild the body/debris mesh: rotated pixel squares at screen resolution, or
+/// rasterized onto the cell grid when the snap toggle is on.
 pub fn bodies(
     range: Res<Range>,
     pal: Res<Palettes>,
@@ -670,33 +773,23 @@ pub fn bodies(
     };
     let snap = |p: Vec2| -> Vec2 { ((p / cell).floor() + Vec2::splat(0.5)) * cell };
     for b in sim.bodies.iter().filter(|b| b.alive && !b.exited) {
-        let rot = if settings.snap_chunks {
-            Vec2::X
-        } else {
-            Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32)
-        };
-        for c in b.cells.iter().filter(|c| c.alive) {
-            let p = v2(b.cell_world(c));
-            let p = if settings.snap_chunks { snap(p) } else { p };
-            let pal = look.mat(c.mat);
-            let n = hash(c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
-            let mut rgb = if n < 0.0 {
-                mix(pal.base, pal.dark, -n * pal.noise)
-            } else {
-                mix(pal.base, pal.light, n * pal.noise)
-            };
-            if b.kind == BodyKind::Shell {
-                rgb = mix(rgb, pal.light, 0.15);
+        if settings.snap_chunks {
+            for (i, j, ci) in body_raster(b, cell) {
+                let rgb = body_cell_color(&look, b, &b.cells[ci]);
+                let p = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell);
+                quad(p, cell * 0.5, Vec2::X, [rgb[0], rgb[1], rgb[2], 1.0]);
             }
-            let g = glow(c.temp);
-            let integ = c.integ.clamp(0.0, 1.0);
-            rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
-            quad(
-                p,
-                cell * 0.5,
-                rot,
-                [rgb[0] + g[0], rgb[1] + g[1], rgb[2] + g[2], 1.0],
-            );
+        } else {
+            let rot = Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32);
+            for c in b.cells.iter().filter(|c| c.alive) {
+                let rgb = body_cell_color(&look, b, c);
+                quad(
+                    v2(b.cell_world(c)),
+                    cell * 0.5,
+                    rot,
+                    [rgb[0], rgb[1], rgb[2], 1.0],
+                );
+            }
         }
     }
     for d in sim.debris.iter().filter(|d| d.alive) {
@@ -788,6 +881,62 @@ pub fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rotated shell drawn on the grid covers its outline with no holes and no
+    /// doubles, at any angle.
+    #[test]
+    fn rotated_body_rasterizes_without_holes() {
+        let data = GameData::embedded();
+        let def = data.shell("ap").unwrap().clone();
+        let cell = 4.0f64;
+        for deg in [0.0f64, 3.0, 10.0, 20.0, 33.0, 45.0, 77.0] {
+            let b = Body::new(
+                &def,
+                &data,
+                cell,
+                overmatch_core::V2::new(500.3, 300.7),
+                overmatch_core::V2::new(700.0, 0.0),
+                deg.to_radians(),
+            );
+            let px = body_raster(&b, cell as f32);
+            let mut seen = std::collections::HashSet::new();
+            for &(i, j, _) in &px {
+                assert!(seen.insert((i, j)), "{deg} deg: grid cell drawn twice");
+            }
+            // Every grid cell well inside the outline is drawn.
+            let alive: Vec<_> = b.cells.iter().filter(|c| c.alive).collect();
+            let mut holes = 0;
+            for c in &alive {
+                let interior = [
+                    (1, 0),
+                    (-1, 0),
+                    (0, 1),
+                    (0, -1),
+                    (1, 1),
+                    (-1, -1),
+                    (1, -1),
+                    (-1, 1),
+                ]
+                .iter()
+                .all(|&(da, db)| alive.iter().any(|q| q.ka == c.ka + da && q.kb == c.kb + db));
+                if !interior {
+                    continue;
+                }
+                let p = b.cell_world(c);
+                let (i, j) = ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
+                if !seen.contains(&(i, j)) {
+                    holes += 1;
+                }
+            }
+            assert_eq!(holes, 0, "{deg} deg: holes inside the shell");
+            // Same area as the shell (within its outline's rounding).
+            let ratio = px.len() as f64 / alive.len() as f64;
+            assert!(
+                (0.93..1.07).contains(&ratio),
+                "{deg} deg: {ratio:.3} of the cell count"
+            );
+        }
+    }
 
     #[test]
     fn glow_ramps_smoothly_from_dull_red_to_white() {
