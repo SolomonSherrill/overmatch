@@ -816,6 +816,19 @@ impl Sim {
                         .then(b.cmp(&a))
                 })
                 .unwrap();
+            // A shell that snaps into comparable pieces carries on with its front piece
+            // (the rear one is what gets stopped), so that is the one the shot follows.
+            let front = |ix: usize| {
+                comps[ix]
+                    .2
+                    .iter()
+                    .map(|&q| self.bodies[si].cells[q].a)
+                    .fold(f64::MIN, f64::max)
+            };
+            let keep = (0..comps.len())
+                .filter(|&ix| comps[ix].0 > 0.0 && comps[ix].0 >= 0.6 * comps[keep].0)
+                .max_by(|&a, &b| front(a).partial_cmp(&front(b)).unwrap().then(b.cmp(&a)))
+                .unwrap_or(keep);
             let total0: f64 = self.bodies[si].cells.iter().map(|c| c.mass).sum();
             for (idx, (_, m, list)) in comps.iter().enumerate() {
                 if idx == keep {
