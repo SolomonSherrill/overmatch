@@ -1295,7 +1295,9 @@ impl Sim {
         if o == 0 || o as usize > self.shapes.len() {
             return false;
         }
-        self.is_behind(o, s.nose_world(), -s.contact_normal)
+        // Judge by the centre of mass, not the nose: a shell that tumbles as it punches
+        // through can end the contact with its nose turned back toward the plate.
+        self.is_behind(o, s.com_world(), -s.contact_normal)
     }
 
     /// Is `p` behind plate `owner` as seen along `dir` (the plate lies back along -dir)?
