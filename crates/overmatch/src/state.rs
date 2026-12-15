@@ -362,6 +362,10 @@ impl Default for Settings {
     }
 }
 
+/// Wall-clock time the sim may use per display frame, s. Of the 8.3 ms a 120 fps frame
+/// has, the rest is for painting, the body mesh and Bevy.
+pub const SIM_BUDGET_S: f64 = 0.0065;
+
 /// Display clock: maps frame time to sim time. Never touches the sim's own stepping rule.
 #[derive(Resource)]
 pub struct Clock {
@@ -399,7 +403,7 @@ impl Default for Clock {
             acc: 0.0,
             rate: RATE_IMPACT,
             hitstop: 0.0,
-            budget_s: 0.005,
+            budget_s: SIM_BUDGET_S,
             budget_hit: false,
             steps_last_frame: 0,
             sim_wall_ms: 0.0,
