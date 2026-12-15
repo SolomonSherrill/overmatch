@@ -15,6 +15,7 @@ serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 rand_chacha = "0.10"
 rand_core = "0.10"
+wide = "1.8"
 
 # The simulation is hot-loop heavy; keep it optimized even in dev/test builds so
 # tests and headless scenarios run in reasonable time.

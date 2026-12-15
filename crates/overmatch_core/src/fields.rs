@@ -6,11 +6,16 @@
 //! Air cells hold p = 0, so free surfaces reflect compression as tension, which is what
 //! spalls the rear face. The scheme is stable for c dt / dx <= 1/sqrt(2).
 //!
+//! Only active chunks are stepped (a chunk sleeps when its stress and speed die down and
+//! wakes when a neighbour's reach its edge), and in them only the span of each row that
+//! has material. The arithmetic is in `wave.rs`.
+//!
 //! The solver works in bands of chunk rows. Each pass only writes inside its own band
-//! and only reads data that pass does not write, so bands are independent and could
-//! run on threads with bit-identical results. Measured on an M4, rayon over bands was
-//! about 25% slower: a fine substep touches only ~20 us of work, less than the fork/join
-//! cost. Threads are instead meant for running whole sims side by side (prediction).
+//! and only reads data that pass does not write, so bands could run on threads with
+//! bit-identical results. Measured on an M4 at 2 mm (about 45 us per substep): rayon over
+//! bands took 25% off this solver with 3 threads and was slower with 4 or more; 2 to 4
+//! equal groups of bands gained nothing. That is not worth competing with the game's own
+//! threads. Threads are meant for running whole sims side by side (prediction).
 
 use crate::data::{AIR, MatId};
 use crate::geom::V2;
