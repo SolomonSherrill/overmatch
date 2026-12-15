@@ -301,11 +301,25 @@ pub fn update(
         PixelSize::Auto => format!("auto ({}x)", canvas.block),
         PixelSize::Fixed(n) => format!("{n}x"),
     };
+    // What the speed setting means: sim time per display second in each phase.
+    let k = clock.speed.factor();
     st += &format!(
-        "view {}   speed {}{}   display pixels {pixels}\nsim {}",
+        "view {}   speed {}{} = {} of sim per s in impacts, {} settling, {} idle   now {}/s   display pixels {pixels}\nsim {}",
         settings.view.label(),
         clock.speed.label(),
         if clock.paused { " PAUSED" } else { "" },
+        sim_time(RATE_IMPACT * k),
+        sim_time(RATE_SETTLING * k),
+        if (RATE_IDLE * k - 1.0).abs() < 1e-9 {
+            "real time".to_string()
+        } else {
+            sim_time(RATE_IDLE * k)
+        },
+        if clock.paused {
+            "0 s".to_string()
+        } else {
+            sim_time(clock.rate * k)
+        },
         resolution_note(range.setup.resolution)
     );
     texts.p0().0 = st;
@@ -401,4 +415,19 @@ pub fn update(
         fill.width = percent((f * 100.0) as f32);
     }
     let _ = windows.single().map(scrub_bar_rect);
+}
+
+/// A span of sim time, in the unit that reads best (s, ms or µs).
+fn sim_time(s: f64) -> String {
+    let trim = |v: f64| {
+        let t = format!("{v:.2}");
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    if s >= 0.1 {
+        format!("{} s", trim(s))
+    } else if s >= 1e-4 {
+        format!("{} ms", trim(s * 1e3))
+    } else {
+        format!("{} µs", trim(s * 1e6))
+    }
 }
