@@ -26,6 +26,7 @@ jobs:
 
   wasm:
     runs-on: ubuntu-latest
+    # SIMD comes from .cargo/config.toml; the core does not compile for wasm without it.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

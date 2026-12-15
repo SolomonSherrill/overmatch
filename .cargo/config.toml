@@ -1,0 +1,5 @@
+# Web builds use WebAssembly SIMD (every WebGPU browser has it): the stress kernels
+# (overmatch_core/src/wave.rs) go through `wide`, which is scalar without it.
+# A RUSTFLAGS environment variable replaces this list; the core refuses to build then.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

@@ -11,6 +11,10 @@
 // one-off structs would only obscure the formulas.
 #![allow(clippy::too_many_arguments)]
 
+// The stress kernels would silently fall back to scalar code, at half the speed.
+#[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
+compile_error!("wasm builds need SIMD: -C target-feature=+simd128 (see .cargo/config.toml)");
+
 pub mod calibration;
 mod chunks;
 mod collide;
