@@ -413,6 +413,20 @@ pub fn displayed<'a>(range: &'a Range, replay: &'a Replay) -> &'a Sim {
     replay.sim.as_ref().unwrap_or(&range.sim)
 }
 
+/// The quarter-resolution light map at cell (i, j), interpolated between texel
+/// centres so light falls off smoothly instead of in 4x4 blocks.
+#[inline]
+fn light_at(light: &[C3], lw: usize, lh: usize, i: usize, j: usize) -> C3 {
+    let u = ((i as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (lw - 1) as f32);
+    let v = ((j as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (lh - 1) as f32);
+    let (i0, j0) = (u.floor() as usize, v.floor() as usize);
+    let (i1, j1) = ((i0 + 1).min(lw - 1), (j0 + 1).min(lh - 1));
+    let (fx, fy) = (u - i0 as f32, v - j0 as f32);
+    let top = mix(light[j0 * lw + i0], light[j0 * lw + i1], fx);
+    let bot = mix(light[j1 * lw + i0], light[j1 * lw + i1], fx);
+    mix(top, bot, fy)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     range: Res<Range>,
@@ -590,7 +604,7 @@ pub fn paint(
             let b = c.base[k];
             let e = c.emis[k];
             c.out[k] = if lighting {
-                let l = c.light[(j / 4) * lw + i / 4];
+                let l = light_at(&c.light, lw, lh, i, j);
                 [
                     b[0] * (AMBIENT + l[0]) + e[0],
                     b[1] * (AMBIENT + l[1]) + e[1],
@@ -661,6 +675,48 @@ fn body_cell_color(look: &Look, b: &Body, c: &ShellCell) -> C3 {
     [rgb[0] + g[0], rgb[1] + g[1], rgb[2] + g[2]]
 }
 
+/// A body's cell lattice in world space: lattice point (ka, kb) sits at
+/// origin + ea * (ka - ka_ref) + eb * (kb - kb_ref).
+struct LatticeFrame {
+    origin: Vec2,
+    ka_ref: i32,
+    kb_ref: i32,
+    ea: Vec2,
+    eb: Vec2,
+}
+
+impl LatticeFrame {
+    fn at(&self, ka: f32, kb: f32) -> Vec2 {
+        self.origin + self.ea * (ka - self.ka_ref as f32) + self.eb * (kb - self.kb_ref as f32)
+    }
+}
+
+/// The lattice frame of body `b`, measured from its live cell `r`.
+fn lattice_frame(b: &Body, r: usize, cell: f32) -> LatticeFrame {
+    let rc = &b.cells[r];
+    let wr = v2(b.cell_world(rc));
+    let rot = Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32);
+    // World step per lattice index along ka and kb (each one cell long).
+    let step = |other: Option<&ShellCell>, along_a: bool| -> Vec2 {
+        match other {
+            Some(q) => {
+                let dk = if along_a { q.ka - rc.ka } else { q.kb - rc.kb } as f32;
+                (v2(b.cell_world(q)) - wr) / dk
+            }
+            None if along_a => rot * cell,
+            None => rot.perp() * cell,
+        }
+    };
+    let live = || b.cells.iter().filter(|q| q.alive);
+    LatticeFrame {
+        origin: wr,
+        ka_ref: rc.ka,
+        kb_ref: rc.kb,
+        ea: step(live().find(|q| q.ka != rc.ka && q.kb == rc.kb), true),
+        eb: step(live().find(|q| q.kb != rc.kb && q.ka == rc.ka), false),
+    }
+}
+
 /// The grid cells a body covers, each with the body cell that covers it. Inverse
 /// mapping: every grid cell whose centre lies inside one of the body's lattice cells
 /// gets that cell. (Snapping each body cell's centre to its nearest grid cell instead
@@ -683,34 +739,10 @@ pub fn body_raster(b: &Body, cell: f32) -> Vec<(i32, i32, usize)> {
         let c = &b.cells[i];
         lut[(c.kb - kb0) as usize * na + (c.ka - ka0) as usize] = i;
     }
-    // World step per lattice index along ka and kb (each one cell long).
     let rc = &b.cells[r];
-    let wr = v2(b.cell_world(rc));
-    let rot = Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32);
-    let step = |other: Option<&ShellCell>, along_a: bool| -> Vec2 {
-        match other {
-            Some(q) => {
-                let dk = if along_a { q.ka - rc.ka } else { q.kb - rc.kb } as f32;
-                (v2(b.cell_world(q)) - wr) / dk
-            }
-            None if along_a => rot * cell,
-            None => rot.perp() * cell,
-        }
-    };
-    let ea = step(
-        alive
-            .iter()
-            .map(|&i| &b.cells[i])
-            .find(|q| q.ka != rc.ka && q.kb == rc.kb),
-        true,
-    );
-    let eb = step(
-        alive
-            .iter()
-            .map(|&i| &b.cells[i])
-            .find(|q| q.kb != rc.kb && q.ka == rc.ka),
-        false,
-    );
+    let LatticeFrame {
+        origin: wr, ea, eb, ..
+    } = lattice_frame(b, r, cell);
     let (la2, lb2) = (ea.length_squared(), eb.length_squared());
     // Bounding box in grid cells.
     let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
@@ -745,19 +777,25 @@ pub fn body_raster(b: &Body, cell: f32) -> Vec<(i32, i32, usize)> {
     out
 }
 
-/// Rebuild the body/debris mesh: rotated pixel squares at screen resolution, or
-/// rasterized onto the cell grid when the snap toggle is on.
+/// Rebuild the body/debris mesh. Everything shares the canvas's pixel grid: one world
+/// pixel is one cell times the display pixel size. Bodies are drawn as rotated
+/// squares of that size (or rasterized onto the grid when the snap toggle is on), and
+/// debris as squares of that size on the grid.
+#[allow(clippy::too_many_arguments)]
 pub fn bodies(
     range: Res<Range>,
     pal: Res<Palettes>,
     replay: Res<Replay>,
     settings: Res<Settings>,
+    canvas: Res<Canvas>,
     mesh: Res<BodyMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let sim = displayed(&range, &replay);
     let look = Look::new(&pal, &range.data);
     let cell = sim.cell_mm as f32;
+    let n = canvas.block.max(1) as i32;
+    let px = cell * n as f32;
     let mut pos: Vec<[f32; 3]> = Vec::new();
     let mut col: Vec<[f32; 4]> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
@@ -771,30 +809,63 @@ pub fn bodies(
         }
         idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     };
-    let snap = |p: Vec2| -> Vec2 { ((p / cell).floor() + Vec2::splat(0.5)) * cell };
+    // Average colours into blocks; a block only partly covered is drawn that much
+    // see-through (the plate's blocks mix with the background the same way).
+    let mut blocks: std::collections::BTreeMap<(i32, i32), (C3, f32)> = Default::default();
+    fn add(
+        blocks: &mut std::collections::BTreeMap<(i32, i32), (C3, f32)>,
+        key: (i32, i32),
+        rgb: C3,
+    ) {
+        let e = blocks.entry(key).or_insert(([0.0; 3], 0.0));
+        e.0 = [e.0[0] + rgb[0], e.0[1] + rgb[1], e.0[2] + rgb[2]];
+        e.1 += 1.0;
+    }
+    let full = (n * n) as f32;
     for b in sim.bodies.iter().filter(|b| b.alive && !b.exited) {
         if settings.snap_chunks {
             for (i, j, ci) in body_raster(b, cell) {
-                let rgb = body_cell_color(&look, b, &b.cells[ci]);
-                let p = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell);
-                quad(p, cell * 0.5, Vec2::X, [rgb[0], rgb[1], rgb[2], 1.0]);
+                add(
+                    &mut blocks,
+                    (i.div_euclid(n), j.div_euclid(n)),
+                    body_cell_color(&look, b, &b.cells[ci]),
+                );
+            }
+            for ((bi, bj), (s, cnt)) in std::mem::take(&mut blocks) {
+                let p = Vec2::new((bi as f32 + 0.5) * px, (bj as f32 + 0.5) * px);
+                let a = (cnt / full).min(1.0);
+                quad(
+                    p,
+                    px * 0.5,
+                    Vec2::X,
+                    [s[0] / cnt, s[1] / cnt, s[2] / cnt, a],
+                );
             }
         } else {
-            let rot = Vec2::new(b.angle.cos() as f32, b.angle.sin() as f32);
+            let Some(r) = b.cells.iter().position(|c| c.alive) else {
+                continue;
+            };
+            let f = lattice_frame(b, r, cell);
             for c in b.cells.iter().filter(|c| c.alive) {
-                let rgb = body_cell_color(&look, b, c);
-                quad(
-                    v2(b.cell_world(c)),
-                    cell * 0.5,
-                    rot,
-                    [rgb[0], rgb[1], rgb[2], 1.0],
+                add(
+                    &mut blocks,
+                    (c.ka.div_euclid(n), c.kb.div_euclid(n)),
+                    body_cell_color(&look, b, c),
                 );
+            }
+            let rot = f.ea.normalize_or(Vec2::X);
+            for ((ga, gb), (s, cnt)) in std::mem::take(&mut blocks) {
+                // Centre of the n x n group of lattice points.
+                let mid = (n - 1) as f32 * 0.5;
+                let p = f.at((ga * n) as f32 + mid, (gb * n) as f32 + mid);
+                let a = (cnt / full).min(1.0);
+                quad(p, px * 0.5, rot, [s[0] / cnt, s[1] / cnt, s[2] / cnt, a]);
             }
         }
     }
+    // Debris: one world pixel each, on the grid.
     for d in sim.debris.iter().filter(|d| d.alive) {
-        let p = Vec2::new(d.x, d.y);
-        let p = if settings.snap_chunks { snap(p) } else { p };
+        let p = ((Vec2::new(d.x, d.y) / px).floor() + Vec2::splat(0.5)) * px;
         let pal = look.mat(d.mat);
         let g = glow(d.temp);
         let rgb = if g[0] > 0.0 { g } else { pal.light };
@@ -803,8 +874,7 @@ pub fn bodies(
         } else {
             1.0
         };
-        let size = (cell * 0.35).max(0.8);
-        quad(p, size, Vec2::X, [rgb[0], rgb[1], rgb[2], a]);
+        quad(p, px * 0.5, Vec2::X, [rgb[0], rgb[1], rgb[2], a]);
     }
     if idx.is_empty() {
         pos = vec![[0.0; 3]; 3];
