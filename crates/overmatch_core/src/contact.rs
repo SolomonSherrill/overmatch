@@ -15,6 +15,39 @@ use crate::debris::DebrisKind;
 use crate::geom::V2;
 use crate::sim::Sim;
 
+/// Interface speed of an eroding penetrator (Tate): the u in [0, v] that solves
+///     1/2 rho_p (v - u)^2 + Y_p = C/2 rho_t u^2 + R_t      (ct = C rho_t).
+/// 0 when the penetrator cannot push the interface at all (it just splashes).
+pub(crate) fn tate_eroding_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
+    let a = 0.5 * (rho_p - ct);
+    let b = -rho_p * vn;
+    let c = 0.5 * rho_p * vn * vn + yp - rt;
+    if c <= 0.0 {
+        0.0
+    } else if a.abs() < 1e-6 {
+        (-c / b).clamp(0.0, vn)
+    } else {
+        let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
+        let r1 = (-b - disc) / (2.0 * a);
+        let r2 = (-b + disc) / (2.0 * a);
+        if (0.0..=vn).contains(&r1) {
+            r1
+        } else {
+            r2.clamp(0.0, vn)
+        }
+    }
+}
+
+/// Interface speed of a penetrator of the given material hitting a target cell: v if it
+/// stays rigid, the Tate solution if it erodes.
+pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
+    if rt + 0.5 * ct * vn * vn <= yp {
+        vn
+    } else {
+        tate_eroding_u(rho_p, yp, rt, ct, vn)
+    }
+}
+
 impl Sim {
     pub(crate) fn step_bodies(&mut self, dt: f64) {
         for si in 0..self.bodies.len() {
@@ -169,23 +202,7 @@ impl Sim {
             let (u, p_iface, p_body, eroding) = if p_rigid <= yp {
                 (vn, p_rigid, p_rigid, false)
             } else {
-                let a = 0.5 * (rho_p - ct);
-                let b = -rho_p * vn;
-                let c = 0.5 * rho_p * vn * vn + yp - rt;
-                let u = if c <= 0.0 {
-                    0.0
-                } else if a.abs() < 1e-6 {
-                    (-c / b).clamp(0.0, vn)
-                } else {
-                    let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
-                    let r1 = (-b - disc) / (2.0 * a);
-                    let r2 = (-b + disc) / (2.0 * a);
-                    if (0.0..=vn).contains(&r1) {
-                        r1
-                    } else {
-                        r2.clamp(0.0, vn)
-                    }
-                };
+                let u = tate_eroding_u(rho_p, yp, rt, ct, vn);
                 (u, rt + 0.5 * ct * u * u, yp, true)
             };
             contacts_maxp = contacts_maxp.max(p_iface);

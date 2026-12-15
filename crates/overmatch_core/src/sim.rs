@@ -79,6 +79,36 @@ const THERMAL_MIN_DT: f64 = 50e-6;
 /// Integrity left in crushed brittle material (comminuted but confined).
 pub const RUBBLE_INTEG: f32 = 0.15;
 
+/// A body's cells as a little occupancy grid in its own frame, for debris collision.
+struct BodyOcc {
+    frame: crate::shell::Frame,
+    /// Bounding circle (world, mm).
+    cx: f32,
+    cy: f32,
+    r2: f32,
+    amin: f64,
+    bmin: f64,
+    na: usize,
+    nb: usize,
+    occ: Vec<bool>,
+}
+
+impl BodyOcc {
+    fn contains(&self, x: f32, y: f32, cell: f64) -> bool {
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        if dx * dx + dy * dy > self.r2 {
+            return false;
+        }
+        let rel = V2::new(x as f64, y as f64) - self.frame.pos;
+        let ia = ((rel.dot(self.frame.d) - self.amin) / cell + 0.5).floor();
+        let ib = ((rel.dot(self.frame.p) - self.bmin) / cell + 0.5).floor();
+        if ia < 0.0 || ib < 0.0 || ia as usize >= self.na || ib as usize >= self.nb {
+            return false;
+        }
+        self.occ[ib as usize * self.na + ia as usize]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Sim {
     /// Cells broken by debris during the current debris step (scratch).
@@ -593,7 +623,51 @@ impl Sim {
     /// and deposits damage and heat in the cell. Particles that have left the slice
     /// collide exactly like the rest; they only fade out.
     #[inline(never)]
+    /// Occupancy grids of the bodies debris can run into.
+    fn body_occupancy(&self) -> Vec<BodyOcc> {
+        let cell = self.cell_mm;
+        let mut out = Vec::new();
+        for b in &self.bodies {
+            if !b.alive || b.exited {
+                continue;
+            }
+            let (mut amin, mut amax, mut bmin, mut bmax) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+            for c in b.cells.iter().filter(|c| c.alive) {
+                amin = amin.min(c.a);
+                amax = amax.max(c.a);
+                bmin = bmin.min(c.b);
+                bmax = bmax.max(c.b);
+            }
+            if amin > amax {
+                continue;
+            }
+            let na = ((amax - amin) / cell).round() as usize + 1;
+            let nb = ((bmax - bmin) / cell).round() as usize + 1;
+            let mut occ = vec![false; na * nb];
+            for c in b.cells.iter().filter(|c| c.alive) {
+                let ia = (((c.a - amin) / cell).round() as usize).min(na - 1);
+                let ib = (((c.b - bmin) / cell).round() as usize).min(nb - 1);
+                occ[ib * na + ia] = true;
+            }
+            let frame = b.frame();
+            let r = b.radius() + cell;
+            out.push(BodyOcc {
+                frame,
+                cx: frame.com.x as f32,
+                cy: frame.com.y as f32,
+                r2: (r * r) as f32,
+                amin,
+                bmin,
+                na,
+                nb,
+                occ,
+            });
+        }
+        out
+    }
+
     fn step_debris(&mut self, dt: f64) {
+        let occ = self.body_occupancy();
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
         let g = 9.81f32;
@@ -703,17 +777,23 @@ impl Sim {
                 let tp = self.props[m as usize];
                 let fp = self.props[d.mat as usize];
                 let v2 = d.vx * d.vx + d.vy * d.vy;
-                let ke = 0.5 * d.mass * v2;
                 let a_f = (d.mass / fp.rho).powf(2.0 / 3.0);
                 let cover = self.grid.cover[k];
                 let integ = self.grid.integ[k].max(0.0);
+                // A fragment is a small penetrator: by Tate, one softer or slower than the
+                // target can resist erodes itself instead of the target (an aluminium
+                // sabot piece splashes on steel). Only the share u/v of its energy goes
+                // into the target.
+                let rt = tp.resist_pa * cover * integ.max(0.05);
+                let ct = self.params.dyn_coeff * tp.rho * cover;
+                let sp_hit = v2.sqrt();
+                let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
+                let u = crate::contact::tate_u(fp.rho as f64, yp as f64, rt as f64, ct as f64, sp_hit as f64) as f32;
+                let eff = if sp_hit > 1e-3 { (u / sp_hit).clamp(0.0, 1.0) } else { 1.0 };
+                let ke = 0.5 * d.mass * v2 * eff;
                 // Poncelet-style energy to punch the fragment's own hole through the
                 // cell's 3D slab, and the share of the cell that hole removes.
-                let e_pass = (tp.resist_pa * cover * integ.max(0.05)
-                    + self.params.dyn_coeff * 0.5 * tp.rho * v2 * cover)
-                    * a_f
-                    * cell
-                    * 1e-3;
+                let e_pass = (rt + 0.5 * ct * u * u) * a_f * cell * 1e-3;
                 let slab = cell * 1e-3 * 0.05;
                 let dmg_full = (a_f / slab).clamp(1e-3, 1.0);
                 // Destroying the whole cell takes integ / dmg_full such holes.
@@ -778,6 +858,24 @@ impl Sim {
             if moved_all {
                 d.x = x0 + dx;
                 d.y = y0 + dy;
+            }
+            // Bodies are solid too: a particle that runs into a shell or chunk (say, sabot
+            // fragments following a core down its hole) is crushed against it and moves
+            // with it; it cannot pass through. Its momentum is dropped rather than given to
+            // the body: in 3D most such fragments would miss a narrow body, and pushing
+            // light chunks around with the 2D slice's concentrated debris is not physical.
+            // (A particle that has left the slice still meets plates, which extend through
+            // the slice's depth, but passes by shells and chunks, which do not.)
+            if let Some(o) = occ
+                .iter()
+                .find(|o| !d.out_of_slice && o.contains(d.x, d.y, self.cell_mm))
+            {
+                let p = V2::new(d.x as f64, d.y as f64);
+                let vb = o.frame.point_vel(p);
+                d.vx = vb.x as f32;
+                d.vy = vb.y as f32;
+                d.x = x0;
+                d.y = y0;
             }
             // Leaving the slice (3D cone thinning): chance grows with distance from spawn.
             let ddx = d.x - d.ox;
