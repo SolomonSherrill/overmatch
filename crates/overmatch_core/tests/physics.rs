@@ -193,6 +193,40 @@ fn overmatch_reduces_angle_effects() {
     }
 }
 
+/// A spall liner behind the plate narrows the spall cone (see `spall` for how the cone is
+/// measured) by at least a tenth, pooled over 48 shots.
+#[test]
+#[ignore = "does not hold yet: the debris is mostly thrown past the liner, with a fixed spread"]
+fn spall_liner_narrows_the_cone() {
+    use overmatch_core::spall::{Layer, catch, half_angle, series_shot};
+    let data = GameData::embedded();
+    let liner = Layer {
+        material: "spall_liner",
+        thickness_mm: 20.0,
+        gap_mm: 0.0,
+    };
+    let mut failures = Vec::new();
+    for res in presets() {
+        let cone = |behind: Option<Layer>| {
+            let mut all = Vec::new();
+            for k in 0..48 {
+                let (spec, rear) = series_shot(&data, res, "ap", 60.0, behind, k);
+                all.extend(catch(&data, &spec, rear).1);
+            }
+            half_angle(&all, 0.9).expect("debris behind the plate")
+        };
+        let (bare, lined) = (cone(None), cone(Some(liner)));
+        println!("{res:?}: half-angle {bare:.1} deg bare, {lined:.1} deg with a liner");
+        if lined > 0.9 * bare {
+            failures.push(format!("{} mm: {bare:.1} -> {lined:.1}", res.cell_mm));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the liner does not narrow the cone: {failures:?}"
+    );
+}
+
 #[test]
 fn harder_shells_shatter_less() {
     let base = GameData::embedded();

@@ -40,6 +40,7 @@ pub mod scenario;
 pub mod setup;
 pub mod shell;
 pub mod sim;
+pub mod spall;
 mod wave;
 
 mod contact;
