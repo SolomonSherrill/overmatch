@@ -6,10 +6,11 @@ license.workspace = true
 
 [features]
 default = ["native"]
-native = ["overmatch_core/native"]
+native = ["overmatch_core/native", "bevy/file_watcher"]
 
 [dependencies]
 overmatch_core.workspace = true
 bevy.workspace = true
 serde.workspace = true
 ron.workspace = true
+half = "2"

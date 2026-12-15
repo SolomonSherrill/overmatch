@@ -29,6 +29,10 @@ opt-level = 3
 [profile.dev.package.overmatch_core]
 opt-level = 3
 
+# The game paints the cell texture on the CPU every frame.
+[profile.dev.package.overmatch]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
