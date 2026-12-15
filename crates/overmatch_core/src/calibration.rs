@@ -25,7 +25,11 @@ pub fn penetrator_of(data: &GameData, shell: &str) -> (f64, f64) {
     // Geometric core: fine resolution build.
     let cells = build_cells(def, data, 0.5);
     let m: f64 = cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum();
-    let r = cells.iter().filter(|c| c.penetrator).map(|c| c.b.abs() + 0.25).fold(0.0, f64::max);
+    let r = cells
+        .iter()
+        .filter(|c| c.penetrator)
+        .map(|c| c.b.abs() + 0.25)
+        .fold(0.0, f64::max);
     (2.0 * r, m)
 }
 
@@ -37,7 +41,15 @@ pub fn demarre_mm(diameter_mm: f64, mass_kg: f64, v: f64) -> f64 {
 }
 
 /// Does the shell perforate an RHA plate of this thickness at 0 degrees?
-pub fn perforates(data: &GameData, params: &SimParams, res: Resolution, shell: &str, v: f64, t_mm: f64, seed: u64) -> bool {
+pub fn perforates(
+    data: &GameData,
+    params: &SimParams,
+    res: Resolution,
+    shell: &str,
+    v: f64,
+    t_mm: f64,
+    seed: u64,
+) -> bool {
     let mut spec = ScenarioSpec::single_plate(res, "rha", t_mm, 0.0, shell, v);
     spec.seed = seed;
     let (r, _) = run_with(data, params, &spec);
@@ -45,7 +57,16 @@ pub fn perforates(data: &GameData, params: &SimParams, res: Resolution, shell: &
 }
 
 /// Sim ballistic limit thickness (mm) by bisection between lo and hi.
-pub fn ballistic_limit(data: &GameData, params: &SimParams, res: Resolution, shell: &str, v: f64, lo: f64, hi: f64, iters: usize) -> f64 {
+pub fn ballistic_limit(
+    data: &GameData,
+    params: &SimParams,
+    res: Resolution,
+    shell: &str,
+    v: f64,
+    lo: f64,
+    hi: f64,
+    iters: usize,
+) -> f64 {
     let (mut lo, mut hi) = (lo, hi);
     for _ in 0..iters {
         let mid = 0.5 * (lo + hi);

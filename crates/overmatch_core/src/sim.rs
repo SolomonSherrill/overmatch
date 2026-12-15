@@ -7,12 +7,14 @@
 //!   distance to the nearest solid cell ahead (never below the fine step);
 //! - only debris in flight: a step that moves the fastest particle a few cells;
 //! - only hot cells: a coarse thermal step (milliseconds).
+//!
 //! Debris and heat are integrated on their own accumulators so they do not run every
 //! fine substep. Frames only decide how many whole steps to run, never how big they
 //! are, so the step sequence is independent of the frame rate.
 
 use crate::data::{AIR, GameData, MatId};
 use crate::debris::{Debris, DebrisKind};
+use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::hash::Fnv;
@@ -20,7 +22,7 @@ use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
 use crate::params::{Resolution, SimParams};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
-use crate::shell::ShellBody;
+use crate::shell::Body;
 
 /// Derived per-material constants used in hot loops (SI units).
 #[derive(Clone, Copy, Debug, Default)]
@@ -79,7 +81,7 @@ pub struct Sim {
     pub resolution: Resolution,
     pub cell_mm: f64,
     pub grid: Grid,
-    pub shells: Vec<ShellBody>,
+    pub bodies: Vec<Body>,
     pub debris: Vec<Debris>,
     pub rng: SimRng,
     pub seed: u64,
@@ -109,6 +111,9 @@ pub struct Sim {
     /// Where stress is being injected (most recent contact point, mm) and the source
     /// radius (mm), for the 3D spreading correction of the 2D stress field.
     pub stress_source: Option<(V2, f64)>,
+    /// Append-only deterministic event stream.
+    pub events: Vec<SimEvent>,
+    pub(crate) spall_this_step: (u32, V2),
 }
 
 impl Sim {
@@ -140,7 +145,7 @@ impl Sim {
             resolution: setup.resolution,
             cell_mm: cell as f64,
             grid: Grid::new(w, h, cell),
-            shells: Vec::new(),
+            bodies: Vec::new(),
             debris: Vec::new(),
             rng: SimRng::new(seed),
             seed,
@@ -165,6 +170,8 @@ impl Sim {
             cell_updates: 0,
             diag: (0, 0.0, 0.0),
             stress_source: None,
+            events: Vec::new(),
+            spall_this_step: (0, V2::ZERO),
         };
         sim.set_plates(&setup.plates);
         sim
@@ -208,15 +215,37 @@ impl Sim {
 
     /// Fire a shell. Resets the shot report.
     pub fn fire(&mut self, cmd: &FireCommand) -> bool {
-        let Some(def) = self.data.shell(&cmd.shell).cloned() else { return false };
+        let Some(def) = self.data.shell(&cmd.shell).cloned() else {
+            return false;
+        };
         let angle = cmd.vel.angle() + cmd.yaw_deg.to_radians();
-        let body = ShellBody::new(&def, &self.data, self.cell_mm, cmd.pos_mm, cmd.vel, angle);
-        self.shells.push(body);
-        self.report = ShotReport { impact_velocity: cmd.vel.len(), ..Default::default() };
+        let body = Body::new(&def, &self.data, self.cell_mm, cmd.pos_mm, cmd.vel, angle);
+        self.bodies.push(body);
+        self.report = ShotReport {
+            impact_velocity: cmd.vel.len(),
+            ..Default::default()
+        };
         self.last_fire = Some((self.time, cmd.pos_mm));
         self.fired = true;
+        self.stress_source = None;
+        self.emit(
+            cmd.pos_mm,
+            EventKind::Fired {
+                shell: cmd.shell.clone(),
+                speed: cmd.vel.len(),
+            },
+        );
         self.post_decision_steps = 0;
         true
+    }
+
+    pub(crate) fn emit(&mut self, pos: V2, kind: EventKind) {
+        self.events.push(SimEvent {
+            time: self.time,
+            step: self.steps,
+            pos,
+            kind,
+        });
     }
 
     pub fn any_mech_active(&self) -> bool {
@@ -224,11 +253,18 @@ impl Sim {
     }
 
     pub fn any_shell_moving(&self) -> bool {
-        self.shells.iter().any(|s| s.alive && !s.stopped && !s.exited)
+        self.bodies
+            .iter()
+            .any(|s| s.alive && !s.stopped && !s.exited)
     }
 
     pub fn phase(&self) -> SimPhase {
-        if self.any_mech_active() || self.shells.iter().any(|s| s.alive && s.in_contact && !s.stopped) {
+        if self.any_mech_active()
+            || self
+                .bodies
+                .iter()
+                .any(|s| s.alive && s.in_contact && !s.stopped)
+        {
             SimPhase::Impact
         } else if self.any_shell_moving() {
             SimPhase::Flight
@@ -242,7 +278,7 @@ impl Sim {
     }
 
     /// Free distance (mm) ahead of a shell before it could touch a solid cell.
-    fn free_distance(&self, s: &ShellBody) -> f64 {
+    fn free_distance(&self, s: &Body) -> f64 {
         let v = s.vel;
         let sp = v.len();
         if sp < 1e-6 {
@@ -250,7 +286,12 @@ impl Sim {
         }
         let d = v * (1.0 / sp);
         let cell = self.cell_mm;
-        let half_len = s.cells.iter().filter(|c| c.alive).map(|c| (V2::new(c.a, c.b) - s.com).len()).fold(0.0, f64::max);
+        let half_len = s
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| (V2::new(c.a, c.b) - s.com).len())
+            .fold(0.0, f64::max);
         let com = s.com_world();
         let max = 400.0;
         let mut best = max;
@@ -272,6 +313,7 @@ impl Sim {
         (best - 2.0 * cell).max(0.0)
     }
 
+    #[inline(never)]
     pub fn choose_dt(&self) -> f64 {
         let fine = self.dt_fine;
         let mut dt: f64 = 10e-3;
@@ -288,14 +330,19 @@ impl Sim {
             let cell = self.cell_mm as f32;
             dt = dt.min(((4.0 * cell * 1e-3 / vmax) as f64).clamp(2e-6, 2e-3));
         }
-        for s in &self.shells {
+        for s in &self.bodies {
             if !s.alive || s.stopped || s.exited {
                 continue;
             }
             if s.in_contact {
                 return fine;
             }
-            let half_len = s.cells.iter().filter(|c| c.alive).map(|c| (V2::new(c.a, c.b) - s.com).len()).fold(0.0, f64::max);
+            let half_len = s
+                .cells
+                .iter()
+                .filter(|c| c.alive)
+                .map(|c| (V2::new(c.a, c.b) - s.com).len())
+                .fold(0.0, f64::max);
             let vcell = s.speed() + s.omega.abs() * half_len * 1e-3;
             let free = self.free_distance(s);
             let dts = (0.5 * free * 1e-3 / vcell.max(1.0)).clamp(fine, 50e-6);
@@ -312,7 +359,9 @@ impl Sim {
     /// Advance one step. Returns the step size used.
     pub fn step(&mut self) -> f64 {
         let dt = self.choose_dt();
-        self.step_shells(dt);
+        self.step_bodies(dt);
+        self.maintain_bodies(dt);
+        self.spall_this_step = (0, V2::ZERO);
         if self.any_mech_active() {
             // The stress solver must respect its CFL limit even if contact began on a
             // coarser step.
@@ -338,6 +387,10 @@ impl Sim {
         if self.removed_since_islands > 0 && (self.steps_since_islands >= 64 || !fine_mode) {
             self.detach_islands();
         }
+        if self.spall_this_step.0 >= 3 {
+            let (n, p) = self.spall_this_step;
+            self.emit(p * (1.0 / n as f64), EventKind::SpallBurst { cells: n });
+        }
         self.time += dt;
         self.steps += 1;
         self.last_dt = dt;
@@ -355,7 +408,16 @@ impl Sim {
         n
     }
 
-    pub fn spawn_debris(&mut self, pos: V2, vel: V2, mass: f32, mat: MatId, temp: f32, kind: DebrisKind, ghost: bool) {
+    pub fn spawn_debris(
+        &mut self,
+        pos: V2,
+        vel: V2,
+        mass: f32,
+        mat: MatId,
+        temp: f32,
+        kind: DebrisKind,
+        ghost: bool,
+    ) {
         self.report.debris_spawned += 1;
         let u = self.rng.f32().max(1e-4);
         let leave = self.params.fragment_r0_mm / u;
@@ -389,6 +451,7 @@ impl Sim {
     }
 
     /// Debris motion, collisions and damage.
+    #[inline(never)]
     fn step_debris(&mut self, dt: f64) {
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
@@ -418,7 +481,12 @@ impl Sim {
                 d.x += dx;
                 d.y += dy;
                 d.fade -= dtf / 0.004;
-                if d.fade <= 0.0 || d.x < 0.0 || d.y < 0.0 || d.x > self.grid.width_mm() as f32 || d.y > self.grid.height_mm() as f32 {
+                if d.fade <= 0.0
+                    || d.x < 0.0
+                    || d.y < 0.0
+                    || d.x > self.grid.width_mm() as f32
+                    || d.y > self.grid.height_mm() as f32
+                {
                     d.alive = false;
                 }
                 self.debris[di] = d;
@@ -466,7 +534,11 @@ impl Sim {
                 let ke = 0.5 * d.mass * v2;
                 let a_f = (d.mass / fp.rho).powf(2.0 / 3.0);
                 let f = self.grid.cover[k] * self.grid.integ[k];
-                let e_pass = (tp.resist_pa * f + self.params.dyn_coeff * 0.5 * tp.rho * v2 * self.grid.cover[k]) * a_f * cell * 1e-3;
+                let e_pass = (tp.resist_pa * f
+                    + self.params.dyn_coeff * 0.5 * tp.rho * v2 * self.grid.cover[k])
+                    * a_f
+                    * cell
+                    * 1e-3;
                 // Damage: share of the cell's 3D slab volume the fragment punches through.
                 let slab = cell * 1e-3 * 0.05;
                 let dmg = (a_f / slab).min(1.0) * (e_pass.min(ke) / (e_pass + 1e-9));
@@ -527,7 +599,9 @@ impl Sim {
             self.break_cell(i, j, V2::ZERO);
         }
         // Compact dead particles occasionally (order-preserving, deterministic).
-        if self.debris.len() > 256 && self.debris.iter().filter(|d| !d.alive).count() * 2 > self.debris.len() {
+        if self.debris.len() > 256
+            && self.debris.iter().filter(|d| !d.alive).count() * 2 > self.debris.len()
+        {
             self.debris.retain(|d| d.alive);
         }
     }
@@ -544,7 +618,11 @@ impl Sim {
         }
         let cell = self.cell_mm as f32;
         let (ux, uy) = self.grid.cell_vel(i, j);
-        let mass = self.props[m as usize].rho * self.grid.cover[k] * (cell * 1e-3).powi(2) * Self::DEBRIS_DEPTH_MM * 1e-3;
+        let mass = self.props[m as usize].rho
+            * self.grid.cover[k]
+            * (cell * 1e-3).powi(2)
+            * Self::DEBRIS_DEPTH_MM
+            * 1e-3;
         let temp = self.grid.temp[k];
         let c = self.grid.center_mm(i, j);
         let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 5.0;
@@ -553,10 +631,13 @@ impl Sim {
         self.grid.recompute_normals(i, j, 2);
         self.removed_since_islands += 1;
         self.report.cells_destroyed += 1;
+        self.spall_this_step.0 += 1;
+        self.spall_this_step.1 = self.spall_this_step.1 + c;
         self.spawn_debris(c, vel, mass, m, temp, DebrisKind::Spall, false);
     }
 
     /// Small pieces of plate cut off from everything else become debris.
+    #[inline(never)]
     fn detach_islands(&mut self) {
         self.removed_since_islands = 0;
         self.steps_since_islands = 0;
@@ -587,57 +668,87 @@ impl Sim {
         }
         let cell2 = (self.cell_mm * self.cell_mm) as f32;
         let min_cells = ((600.0 / cell2).ceil() as u32).max(2);
-        let mut to_break = Vec::new();
+        // Group small islands by label (in scan order, deterministic).
+        let mut groups: Vec<(u32, Vec<usize>)> = Vec::new();
         for k in 0..w * h {
             let l = self.scratch_u[k];
             if l != 0 && sizes[l as usize] < min_cells {
-                to_break.push(k);
+                match groups.iter_mut().find(|g| g.0 == l) {
+                    Some(g) => g.1.push(k),
+                    None => groups.push((l, vec![k])),
+                }
             }
         }
-        for k in to_break {
-            self.break_cell(k % w, k / w, V2::ZERO);
+        for (_, cells) in groups {
+            let n = cells.len();
+            let alive_chunks = self
+                .bodies
+                .iter()
+                .filter(|b| b.alive && b.kind == crate::shell::BodyKind::Chunk)
+                .count();
+            if n >= 2 && alive_chunks < self.params.max_chunks {
+                let c = self.grid.center_mm(cells[0] % w, cells[0] / w);
+                self.cells_to_chunk(&cells, None, V2::ZERO);
+                self.emit(c, EventKind::PlateFracture { cells: n as u32 });
+            } else {
+                for k in cells {
+                    self.break_cell(k % w, k / w, V2::ZERO);
+                }
+            }
         }
         self.removed_since_islands = 0;
     }
 
     /// Outcome bookkeeping for shells after each step.
+    #[inline(never)]
     fn update_outcome(&mut self, dt: f64) {
         let cell = self.cell_mm;
-        let n = self.shells.len();
+        let n = self.bodies.len();
         for si in 0..n {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             if !s.alive || s.exited {
                 continue;
             }
             // Leaving the window.
-            let any_inside = s.cells.iter().any(|c| {
-                if !c.alive {
-                    return false;
-                }
-                let p = s.cell_world(c);
-                p.x >= 0.0 && p.y >= 0.0 && p.x < self.grid.width_mm() && p.y < self.grid.height_mm()
-            });
+            let c = s.com_world();
+            let r = s.radius();
+            let any_inside = c.x + r >= 0.0
+                && c.y + r >= 0.0
+                && c.x - r < self.grid.width_mm()
+                && c.y - r < self.grid.height_mm();
             if !any_inside {
-                self.shells[si].exited = true;
+                self.bodies[si].exited = true;
             }
         }
         // Primary body drives the report.
-        let Some(pi) = self.shells.iter().position(|s| s.primary) else { return };
+        let Some(pi) = self.bodies.iter().position(|s| s.primary) else {
+            return;
+        };
         if self.report.outcome.is_some() {
             self.post_decision_steps += 1;
             return;
         }
-        let s = &self.shells[pi];
+        let s = &self.bodies[pi];
         if s.initial_pen_mass > 0.0 {
-            self.report.penetrator_mass_frac = if s.alive { s.pen_mass / s.initial_pen_mass } else { 0.0 };
+            self.report.penetrator_mass_frac = if s.alive {
+                s.pen_mass / s.initial_pen_mass
+            } else {
+                0.0
+            };
         }
+        let was = self.report.shattered;
         self.report.shattered = self.report.penetrator_mass_frac < 0.5;
-        self.report.path_mm = self.shells[pi].path_mm;
+        if self.report.shattered && !was {
+            let p = self.bodies[pi].com_world();
+            let f = self.report.penetrator_mass_frac;
+            self.emit(p, EventKind::Shatter { penetrator_frac: f });
+        }
+        self.report.path_mm = self.bodies[pi].path_mm;
         if self.report.first_contact_s.is_some() {
             self.report.impact_substeps += 1;
         }
         let _ = dt;
-        let s = &self.shells[pi];
+        let s = &self.bodies[pi];
         let decided_free = !s.in_contact && s.ever_contact && {
             // Nothing solid ahead along the flight path?
             let d = s.vel.norm();
@@ -660,7 +771,10 @@ impl Sim {
             clear
         };
         let finished = !s.alive || s.stopped || s.exited || decided_free;
-        let timeout = self.report.first_contact_s.is_some_and(|t0| self.time - t0 > 0.02);
+        let timeout = self
+            .report
+            .first_contact_s
+            .is_some_and(|t0| self.time - t0 > 0.02);
         if !(finished || timeout) {
             return;
         }
@@ -670,7 +784,12 @@ impl Sim {
         let last = self.report.interactions.last().map(|i| i.kind);
         let outcome = if !s.ever_contact {
             Outcome::Miss
-        } else if last == Some(InteractionKind::Perforated) && s.alive && !s.stopped {
+        } else if s.alive
+            && !s.stopped
+            && (last == Some(InteractionKind::Perforated)
+                || (last.is_none()
+                    && self.is_behind(s.contact_owner, s.nose_world(), s.contact_dir)))
+        {
             Outcome::Penetrated
         } else if self.report.shattered {
             Outcome::Shattered
@@ -685,52 +804,84 @@ impl Sim {
         }
         self.report.outcome = Some(outcome);
         self.report.decided_at_s = Some(self.time);
+        let p = self.bodies[pi].com_world();
+        self.emit(p, EventKind::Outcome { outcome });
+    }
+
+    /// Is `p` behind plate `owner` as seen along `dir` (the plate lies back along -dir)?
+    pub(crate) fn is_behind(&self, owner: u16, p: V2, dir: V2) -> bool {
+        owner > 0
+            && (owner as usize) <= self.shapes.len()
+            && self.shapes[owner as usize - 1].ray_hit(p, -dir).is_some()
     }
 
     /// Record the end of a contact episode for a body (called from contact code).
     pub(crate) fn end_contact(&mut self, si: usize) {
-        let s = &self.shells[si];
-        let com = s.com_world();
+        let s = &self.bodies[si];
         let owner = s.contact_owner;
-        let perforated = owner > 0
-            && (owner as usize) <= self.shapes.len()
-            && self.shapes[owner as usize - 1].ray_hit(com, -s.contact_dir).is_some();
+        let perforated = self.is_behind(owner, s.nose_world(), s.contact_dir);
         // Not behind the plate: it only counts as a ricochet if it is moving away from the
         // surface it hit; otherwise it is still approaching (e.g. a hollow windscreen
         // crumpled) and the contact episode simply continues later.
         let away = owner > 0
             && (owner as usize) <= self.shapes.len()
-            && s.vel.dot(self.shapes[owner as usize - 1].outward_normal_near(s.contact_entry)) > 0.0;
+            && s.vel
+                .dot(self.shapes[owner as usize - 1].outward_normal_near(s.contact_entry))
+                > 0.0;
         if !perforated && !away {
-            self.shells[si].in_contact = false;
+            self.bodies[si].in_contact = false;
             return;
         }
-        let kind = if perforated { InteractionKind::Perforated } else { InteractionKind::Ricochet };
+        let kind = if perforated {
+            InteractionKind::Perforated
+        } else {
+            InteractionKind::Ricochet
+        };
         if s.primary {
             self.report.interactions.push(Interaction {
                 owner,
                 kind,
                 entry: s.contact_entry,
-                entry_speed: 0.0,
+                entry_speed: s.contact_speed,
                 exit_speed: s.speed(),
                 path_mm: s.path_mm,
             });
         }
+        let (p, sp) = (s.com_world(), s.speed());
+        if s.kind == crate::shell::BodyKind::Shell {
+            let ev = if perforated {
+                EventKind::Perforation {
+                    owner,
+                    exit_speed: sp,
+                }
+            } else {
+                EventKind::Ricochet { owner, speed: sp }
+            };
+            self.emit(p, ev);
+        }
         if perforated {
             self.release_pool(si);
         } else {
-            let s = &mut self.shells[si];
+            let s = &mut self.bodies[si];
             s.pool_mass = 0.0;
             s.pool_count = 0;
         }
-        self.shells[si].in_contact = false;
+        self.bodies[si].in_contact = false;
     }
 
     /// Plate material pushed ahead of the shell leaves as behind-armor debris.
     fn release_pool(&mut self, si: usize) {
         let (mass, count, temp, nose, vel, dir, cal) = {
-            let s = &self.shells[si];
-            (s.pool_mass, s.pool_count, s.pool_temp, s.nose_world(), s.vel, s.dir(), s.caliber_mm)
+            let s = &self.bodies[si];
+            (
+                s.pool_mass,
+                s.pool_count,
+                s.pool_temp,
+                s.nose_world(),
+                s.vel,
+                s.dir(),
+                s.caliber_mm,
+            )
         };
         if mass <= 0.0 || count == 0 {
             return;
@@ -743,9 +894,17 @@ impl Sim {
             let speed = vel.len() * (0.55 + 0.45 * self.rng.f64());
             let v = vel.norm().rotate(spread) * speed;
             let p = nose + dir.perp() * lat;
-            self.spawn_debris(p, v, (mass / n as f64) as f32, mat, temp, DebrisKind::Spall, true);
+            self.spawn_debris(
+                p,
+                v,
+                (mass / n as f64) as f32,
+                mat,
+                temp,
+                DebrisKind::Spall,
+                true,
+            );
         }
-        let s = &mut self.shells[si];
+        let s = &mut self.bodies[si];
         s.pool_mass = 0.0;
         s.pool_count = 0;
     }
@@ -758,7 +917,11 @@ impl Sim {
                     for di in -rr..=rr {
                         let i = ci as isize + di;
                         let j = cj as isize + dj;
-                        if i > 0 && j > 0 && (i as usize) < self.grid.w && (j as usize) < self.grid.h {
+                        if i > 0
+                            && j > 0
+                            && (i as usize) < self.grid.w
+                            && (j as usize) < self.grid.h
+                        {
                             let m = self.grid.mat[self.grid.idx(i as usize, j as usize)];
                             if m != AIR {
                                 return m;
@@ -787,7 +950,7 @@ impl Sim {
         h.f32s(&g.disp_x);
         h.f32s(&g.disp_y);
         h.f32s(&g.strain);
-        for s in &self.shells {
+        for s in &self.bodies {
             h.f64(s.pos.x);
             h.f64(s.pos.y);
             h.f64(s.vel.x);

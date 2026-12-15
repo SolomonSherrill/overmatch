@@ -17,7 +17,15 @@ pub struct FlightResult {
 }
 
 /// Fly a shell from (0, gun_height) at `elevation_deg` until x = range_m.
-pub fn fly(range_m: f64, gun_height_m: f64, elevation_deg: f64, muzzle_v: f64, mass_kg: f64, caliber_mm: f64, cd: f64) -> FlightResult {
+pub fn fly(
+    range_m: f64,
+    gun_height_m: f64,
+    elevation_deg: f64,
+    muzzle_v: f64,
+    mass_kg: f64,
+    caliber_mm: f64,
+    cd: f64,
+) -> FlightResult {
     let area = std::f64::consts::PI * (caliber_mm * 0.5e-3).powi(2);
     let k = 0.5 * AIR_DENSITY * cd * area / mass_kg;
     let mut p = V2::new(0.0, gun_height_m);
@@ -44,21 +52,47 @@ pub fn fly(range_m: f64, gun_height_m: f64, elevation_deg: f64, muzzle_v: f64, m
         v = nv;
         t += dt;
         if p.y < 0.0 {
-            return FlightResult { velocity: v, height_m: p.y, time_s: t, grounded: true };
+            return FlightResult {
+                velocity: v,
+                height_m: p.y,
+                time_s: t,
+                grounded: true,
+            };
         }
         if t > 30.0 {
             break;
         }
     }
-    FlightResult { velocity: v, height_m: p.y, time_s: t, grounded: false }
+    FlightResult {
+        velocity: v,
+        height_m: p.y,
+        time_s: t,
+        grounded: false,
+    }
 }
 
 /// Elevation (degrees) that puts the shell at `target_height_m` at `range_m` (bisection).
-pub fn solve_elevation(range_m: f64, gun_height_m: f64, target_height_m: f64, muzzle_v: f64, mass_kg: f64, caliber_mm: f64, cd: f64) -> f64 {
+pub fn solve_elevation(
+    range_m: f64,
+    gun_height_m: f64,
+    target_height_m: f64,
+    muzzle_v: f64,
+    mass_kg: f64,
+    caliber_mm: f64,
+    cd: f64,
+) -> f64 {
     let (mut lo, mut hi) = (-10.0f64, 20.0f64);
     for _ in 0..50 {
         let mid = 0.5 * (lo + hi);
-        let r = fly(range_m, gun_height_m, mid, muzzle_v, mass_kg, caliber_mm, cd);
+        let r = fly(
+            range_m,
+            gun_height_m,
+            mid,
+            muzzle_v,
+            mass_kg,
+            caliber_mm,
+            cd,
+        );
         let h = if r.grounded { -1e9 } else { r.height_m };
         if h < target_height_m {
             lo = mid;

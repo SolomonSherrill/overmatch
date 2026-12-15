@@ -26,7 +26,14 @@ pub struct ScenarioSpec {
 }
 
 impl ScenarioSpec {
-    pub fn single_plate(res: Resolution, material: &str, thickness_mm: f64, angle_deg: f64, shell: &str, velocity: f64) -> Self {
+    pub fn single_plate(
+        res: Resolution,
+        material: &str,
+        thickness_mm: f64,
+        angle_deg: f64,
+        shell: &str,
+        velocity: f64,
+    ) -> Self {
         let setup = RangeSetup::single_plate(res, material, thickness_mm, angle_deg);
         let aim = setup.plates[0].center;
         ScenarioSpec {
@@ -48,7 +55,12 @@ impl ScenarioSpec {
 
     pub fn fire_command(&self) -> FireCommand {
         let d = V2::from_angle(self.direction_deg.to_radians());
-        FireCommand { shell: self.shell.clone(), pos_mm: self.aim - d * 480.0, vel: d * self.velocity, yaw_deg: self.yaw_deg }
+        FireCommand {
+            shell: self.shell.clone(),
+            pos_mm: self.aim - d * 480.0,
+            vel: d * self.velocity,
+            yaw_deg: self.yaw_deg,
+        }
     }
 }
 

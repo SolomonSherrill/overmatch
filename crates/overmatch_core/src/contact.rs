@@ -16,29 +16,32 @@ use crate::geom::V2;
 use crate::sim::Sim;
 
 impl Sim {
-    pub(crate) fn step_shells(&mut self, dt: f64) {
-        for si in 0..self.shells.len() {
-            if !self.shells[si].alive || self.shells[si].stopped || self.shells[si].exited {
+    pub(crate) fn step_bodies(&mut self, dt: f64) {
+        for si in 0..self.bodies.len() {
+            if !self.bodies[si].alive || self.bodies[si].stopped || self.bodies[si].exited {
                 continue;
             }
-            self.step_shell(si, dt);
+            self.step_body(si, dt);
         }
     }
 
-    fn step_shell(&mut self, si: usize, dt: f64) {
+    fn step_body(&mut self, si: usize, dt: f64) {
         let cell = self.cell_mm;
         let cellf = cell as f32;
         let params = self.params.clone();
         // ---- gather contacts ----
         let mut contacts = std::mem::take(&mut self.contacts);
         contacts.clear();
+        let fr = self.bodies[si].frame();
         {
-            let s = &self.shells[si];
-            for (ci, c) in s.cells.iter().enumerate() {
+            let s = &self.bodies[si];
+            for &ci in &s.surface {
+                let ci = ci as usize;
+                let c = &s.cells[ci];
                 if !c.alive {
                     continue;
                 }
-                let p = s.cell_world(c);
+                let p = fr.world(c);
                 if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
                     let k = self.grid.idx(i, j);
                     if self.grid.mat[k] != AIR {
@@ -50,24 +53,31 @@ impl Sim {
         contacts.sort_unstable();
         contacts.dedup_by_key(|c| c.0);
 
-        let com = self.shells[si].com_world();
+        let com = self.bodies[si].com_world();
         let mut force = V2::ZERO;
         let mut torque = 0.0f64;
         let mut owner_votes: [(u16, u32); 4] = [(0, 0); 4];
         // Bending moment about the centre of mass from side loads only.
         let mut bend = 0.0f64;
         let (axis, side, com_a, size_factor, nose_a) = {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             let d = 2.0 * s.penetrator_radius(cell);
             let sf = (params.size_ref_mm as f64 / d.max(1.0)).powf(params.size_exponent as f64);
-            let nose_a = s.cells.iter().filter(|c| c.alive).map(|c| c.a).fold(f64::MIN, f64::max);
+            let nose_a = s
+                .cells
+                .iter()
+                .filter(|c| c.alive)
+                .map(|c| c.a)
+                .fold(f64::MIN, f64::max);
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
+        let mut first_n: Option<V2> = None;
+        let mut first_mat: crate::data::MatId = 0;
         // Front of each lateral column (the inclined-patch factor only applies there).
         let (kb_min, col_front) = {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             let kb_min = s.cells.iter().map(|c| c.kb).min().unwrap_or(0);
             let kb_max = s.cells.iter().map(|c| c.kb).max().unwrap_or(0);
             let mut front = vec![f64::MIN; (kb_max - kb_min + 1) as usize];
@@ -90,10 +100,9 @@ impl Sim {
             let m = self.grid.mat[k];
             let tp = self.props[m as usize];
             let (p_world, v_i, cmat, carea, c_a) = {
-                let s = &self.shells[si];
-                let c = &s.cells[ci];
-                let p = s.cell_world(c);
-                (p, s.point_vel(p), c.mat, c.area_mm2, c.a)
+                let c = &self.bodies[si].cells[ci];
+                let p = fr.world(c);
+                (p, fr.point_vel(p), c.mat, c.area_mm2, c.a)
             };
             if c_a >= nose_a - cell * 1.01 {
                 nose_contact = true;
@@ -101,9 +110,17 @@ impl Sim {
             let sp = v_i.len();
             let mut n_out = V2::new(self.grid.nx[k] as f64, self.grid.ny[k] as f64);
             if n_out.len2() < 0.25 {
-                n_out = if sp > 1e-9 { -(v_i * (1.0 / sp)) } else { V2::ZERO };
+                n_out = if sp > 1e-9 {
+                    -(v_i * (1.0 / sp))
+                } else {
+                    V2::ZERO
+                };
             }
             let vn = -v_i.dot(n_out);
+            if first_n.is_none() {
+                first_n = Some(n_out);
+                first_mat = m;
+            }
             // vote for owner
             let o = self.grid.owner[k];
             if let Some(slot) = owner_votes.iter_mut().find(|v| v.0 == o || v.1 == 0) {
@@ -142,22 +159,30 @@ impl Sim {
                     let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
                     let r1 = (-b - disc) / (2.0 * a);
                     let r2 = (-b + disc) / (2.0 * a);
-                    if (0.0..=vn).contains(&r1) { r1 } else { r2.clamp(0.0, vn) }
+                    if (0.0..=vn).contains(&r1) {
+                        r1
+                    } else {
+                        r2.clamp(0.0, vn)
+                    }
                 };
                 (u, rt + 0.5 * ct * u * u, yp, true)
             };
             contacts_maxp = contacts_maxp.max(p_iface);
             let fmag = p_body * area;
-            if !self.shells[si].cells[ci].penetrator {
+            if !self.bodies[si].cells[ci].penetrator {
                 carrier_force += fmag;
             }
             // The strip area is the projected frontal area; on an inclined surface the real
             // contact patch is larger by 1/cos, so the push along the axis stays P * A.
             let frontmost = {
-                let c = &self.shells[si].cells[ci];
+                let c = &self.bodies[si].cells[ci];
                 c.a >= col_front[(c.kb - kb_min) as usize] - 0.5 * cell
             };
-            let incl = if frontmost { n_out.dot(axis).abs().max(0.3) } else { 1.0 };
+            let incl = if frontmost {
+                n_out.dot(axis).abs().max(0.3)
+            } else {
+                1.0
+            };
             let fmag = fmag / incl;
             let mut f = n_out * fmag;
             // Sliding friction.
@@ -203,7 +228,7 @@ impl Sim {
             }
 
             // Erode the shell cell at the rate the interface lags the shell.
-            let s = &mut self.shells[si];
+            let s = &mut self.bodies[si];
             let c = &mut s.cells[ci];
             c.temp = (c.temp + (work * 0.05 / (c.mass * sp_props.cp as f64)) as f32).min(2000.0);
             if eroding {
@@ -216,13 +241,13 @@ impl Sim {
         let _ = contact_work;
         if !contacts.is_empty() {
             self.diag = (contacts.len(), force.len(), contacts_maxp);
-            if self.shells[si].primary || self.stress_source.is_none() {
+            if self.bodies[si].primary || self.stress_source.is_none() {
                 let mut c = V2::ZERO;
                 for &(k, _) in &contacts {
                     c = c + self.grid.center_mm(k as usize % w, k as usize / w);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
-                let r0 = self.shells[si].penetrator_radius(cell);
+                let r0 = self.bodies[si].penetrator_radius(cell);
                 self.stress_source = Some((c, r0));
             }
         }
@@ -231,28 +256,49 @@ impl Sim {
         // A free body under a side load at lever l carries roughly a third of F*l as
         // internal moment near its middle (the rest goes into angular acceleration).
         {
-            let s = &mut self.shells[si];
-            let len = s.cells.iter().filter(|c| c.alive).map(|c| c.a).fold(f64::MIN, f64::max)
-                - s.cells.iter().filter(|c| c.alive).map(|c| c.a).fold(f64::MAX, f64::min);
+            let s = &mut self.bodies[si];
+            let len = s
+                .cells
+                .iter()
+                .filter(|c| c.alive)
+                .map(|c| c.a)
+                .fold(f64::MIN, f64::max)
+                - s.cells
+                    .iter()
+                    .filter(|c| c.alive)
+                    .map(|c| c.a)
+                    .fold(f64::MAX, f64::min);
             let tau = (len * 1e-3 / 5000.0).max(5e-6);
             let k = (dt / tau).min(1.0);
             s.bend_filt += (bend - s.bend_filt) * k;
         }
         if !contacts.is_empty() {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             let r_pen = s.penetrator_radius(cell) * 1e-3;
             let section = std::f64::consts::PI * r_pen.powi(3) / 4.0;
             let sigma = params.bending_k as f64 * 0.35 * s.bend_filt.abs() / section;
             // strength of the penetrator material
-            let pen_mat = s.cells.iter().find(|c| c.alive && c.penetrator).map(|c| c.mat);
+            let pen_mat = s
+                .cells
+                .iter()
+                .find(|c| c.alive && c.penetrator)
+                .map(|c| c.mat);
             if let Some(pm) = pen_mat {
                 // Ductile shells have plastic reserve (they bend before they snap).
                 let pp = self.props[pm as usize];
                 let uts = pp.uts_pa as f64 * (1.0 + 3.0 * (1.0 - pp.brittleness as f64));
                 if sigma > uts {
-                    if std::env::var("OM_DEBUG").is_ok() { eprintln!("bend t={:.1}us sigma={:.0}MPa uts={:.0} bend={:.0}", self.time*1e6, sigma/1e6, uts/1e6, bend); }
+                    if std::env::var("OM_DEBUG").is_ok() {
+                        eprintln!(
+                            "bend t={:.1}us sigma={:.0}MPa uts={:.0} bend={:.0}",
+                            self.time * 1e6,
+                            sigma / 1e6,
+                            uts / 1e6,
+                            bend
+                        );
+                    }
                     let dmg = ((sigma / uts - 1.0).min(3.0) * dt / 4e-6) as f32;
-                    let s = &mut self.shells[si];
+                    let s = &mut self.bodies[si];
                     for c in s.cells.iter_mut().filter(|c| c.alive && c.penetrator) {
                         if (c.a - com_a).abs() < cell * 0.75 {
                             c.integ -= dmg;
@@ -270,12 +316,17 @@ impl Sim {
         // inertia when the shell decelerates: the column of material behind a cell
         // loads it with rho * length * deceleration.
         if !contacts.is_empty() {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             let decel = -(force.dot(axis)) / s.mass;
             if decel > 0.0 {
-                let tail = s.cells.iter().filter(|c| c.alive).map(|c| c.a).fold(f64::MAX, f64::min);
+                let tail = s
+                    .cells
+                    .iter()
+                    .filter(|c| c.alive)
+                    .map(|c| c.a)
+                    .fold(f64::MAX, f64::min);
                 let props = &self.props;
-                let s = &mut self.shells[si];
+                let s = &mut self.bodies[si];
                 for c in s.cells.iter_mut().filter(|c| c.alive && !c.penetrator) {
                     let mp = props[c.mat as usize];
                     let sigma = mp.rho as f64 * (c.a - tail + cell) * 1e-3 * decel;
@@ -294,23 +345,48 @@ impl Sim {
         // contact load (or its inertia) shears the interface past that, the bond fails
         // and the penetrator goes on alone.
         if !contacts.is_empty() {
-            let s = &self.shells[si];
+            let s = &self.bodies[si];
             let decel = -(force.dot(axis)) / s.mass;
-            let body_mass: f64 = s.cells.iter().filter(|c| c.alive && !c.penetrator).map(|c| c.mass).sum();
+            let body_mass: f64 = s
+                .cells
+                .iter()
+                .filter(|c| c.alive && !c.penetrator)
+                .map(|c| c.mass)
+                .sum();
             if body_mass > 0.0 && s.pen_mass > 0.0 {
-                let pen_a: Vec<f64> = s.cells.iter().filter(|c| c.alive && c.penetrator).map(|c| c.a).collect();
-                let len = pen_a.iter().cloned().fold(f64::MIN, f64::max) - pen_a.iter().cloned().fold(f64::MAX, f64::min) + cell;
+                let pen_a: Vec<f64> = s
+                    .cells
+                    .iter()
+                    .filter(|c| c.alive && c.penetrator)
+                    .map(|c| c.a)
+                    .collect();
+                let len = pen_a.iter().cloned().fold(f64::MIN, f64::max)
+                    - pen_a.iter().cloned().fold(f64::MAX, f64::min)
+                    + cell;
                 let d = 2.0 * s.penetrator_radius(cell);
                 let area = std::f64::consts::PI * d * len * 1e-6;
                 let shear = (body_mass * decel.max(0.0)).max(carrier_force) / area.max(1e-6);
-                let body_mat = s.cells.iter().find(|c| c.alive && !c.penetrator).map(|c| c.mat).unwrap_or(0);
-                let cap = params.carrier_bond_factor as f64 * self.props[body_mat as usize].uts_pa as f64;
+                let body_mat = s
+                    .cells
+                    .iter()
+                    .find(|c| c.alive && !c.penetrator)
+                    .map(|c| c.mat)
+                    .unwrap_or(0);
+                let cap =
+                    params.carrier_bond_factor as f64 * self.props[body_mat as usize].uts_pa as f64;
                 if shear > cap {
                     let dmg = ((shear / cap - 1.0).min(3.0) * dt / 3e-6) as f32;
-                    let pen_cells: Vec<(i32, i32)> = s.cells.iter().filter(|c| c.alive && c.penetrator).map(|c| (c.ka, c.kb)).collect();
-                    let s = &mut self.shells[si];
+                    let pen_cells: Vec<(i32, i32)> = s
+                        .cells
+                        .iter()
+                        .filter(|c| c.alive && c.penetrator)
+                        .map(|c| (c.ka, c.kb))
+                        .collect();
+                    let s = &mut self.bodies[si];
                     for c in s.cells.iter_mut().filter(|c| c.alive && !c.penetrator) {
-                        let touching = pen_cells.iter().any(|&(a, b)| (a - c.ka).abs() + (b - c.kb).abs() == 1);
+                        let touching = pen_cells
+                            .iter()
+                            .any(|&(a, b)| (a - c.ka).abs() + (b - c.kb).abs() == 1);
                         if touching {
                             c.integ -= dmg;
                             if c.integ <= 0.0 {
@@ -323,9 +399,14 @@ impl Sim {
         }
         let _ = com_a;
 
+        // ---- shear plugging ----
+        if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
+            self.try_plug(si, force);
+        }
+
         // ---- integrate the rigid body ----
         {
-            let s = &mut self.shells[si];
+            let s = &mut self.bodies[si];
             let m = s.mass;
             let mut dv = force * (dt / m);
             dv.y -= 9.81 * dt;
@@ -363,7 +444,7 @@ impl Sim {
             }
             let tp = self.props[m as usize];
             let (carea, vel, dir) = {
-                let s = &self.shells[si];
+                let s = &self.bodies[si];
                 (s.cells[ci].area_mm2, s.vel, s.dir())
             };
             let mass = tp.rho as f64 * self.grid.cover[k] as f64 * carea * cell * 1e-9;
@@ -374,7 +455,7 @@ impl Sim {
             self.report.cells_destroyed += 1;
             self.removed_since_islands += 1;
             removed_any = true;
-            let s = &mut self.shells[si];
+            let s = &mut self.bodies[si];
             s.pool_mass += mass * push;
             s.pool_count += 1;
             s.pool_temp = s.pool_temp.max(temp + 400.0);
@@ -383,42 +464,87 @@ impl Sim {
                 let spread = self.rng.normal() as f64 * 0.7;
                 let speed = vel.len() * (0.08 + 0.25 * self.rng.f64());
                 let v = (-dir).rotate(spread) * speed;
-                self.spawn_debris(pos, v, (mass * (1.0 - push) / 0.35) as f32, m, temp + 600.0, DebrisKind::Ejecta, true);
+                self.spawn_debris(
+                    pos,
+                    v,
+                    (mass * (1.0 - push) / 0.35) as f32,
+                    m,
+                    temp + 600.0,
+                    DebrisKind::Ejecta,
+                    true,
+                );
             }
         }
         let _ = removed_any;
         let _ = cellf;
 
         // ---- failed shell cells (including cracks spread last step) ----
-        shell_failed |= self.shells[si].cells.iter().any(|c| c.alive && c.integ <= 0.0);
+        shell_failed |= self.bodies[si]
+            .cells
+            .iter()
+            .any(|c| c.alive && c.integ <= 0.0);
         if shell_failed {
             self.fail_shell_cells(si);
         }
 
         // ---- contact bookkeeping ----
         let in_contact = !contacts.is_empty();
-        let owner = owner_votes.iter().max_by_key(|v| v.1).map(|v| v.0).unwrap_or(0);
+        let owner = owner_votes
+            .iter()
+            .max_by_key(|v| v.1)
+            .map(|v| v.0)
+            .unwrap_or(0);
         self.contacts = contacts;
-        if !self.shells[si].alive {
+        if !self.bodies[si].alive {
             return;
         }
-        let s = &mut self.shells[si];
+        let s = &mut self.bodies[si];
         if in_contact {
+            s.contact_time += dt;
             if !s.in_contact {
                 s.in_contact = true;
                 s.contact_owner = owner;
                 s.contact_entry = s.com_world();
                 s.contact_dir = s.vel.norm();
+                s.contact_speed = s.speed();
+                if s.kind == crate::shell::BodyKind::Shell {
+                    let (p, sp, m) = (s.nose_world(), s.speed(), s.mass);
+                    let obl = first_n
+                        .map(|n: V2| {
+                            (-(n.dot(s.vel.norm())))
+                                .clamp(-1.0, 1.0)
+                                .acos()
+                                .to_degrees()
+                        })
+                        .unwrap_or(0.0);
+                    self.emit(
+                        p,
+                        crate::events::EventKind::Impact {
+                            owner,
+                            material: first_mat,
+                            speed: sp,
+                            energy_j: 0.5 * m * sp * sp,
+                            obliquity_deg: obl,
+                        },
+                    );
+                }
+                let s = &mut self.bodies[si];
                 if s.primary && self.report.first_contact_s.is_none() {
                     self.report.first_contact_s = Some(self.time);
                 }
             }
+            let s = &mut self.bodies[si];
             s.ever_contact = true;
             s.free_dist_mm = 0.0;
             if s.speed() < 1.0 {
                 s.stopped = true;
                 s.vel = V2::ZERO;
                 s.omega = 0.0;
+                let p = s.com_world();
+                if s.kind == crate::shell::BodyKind::Shell {
+                    self.emit(p, crate::events::EventKind::Embedded { owner });
+                }
+                let s = &self.bodies[si];
                 if s.primary {
                     let path = s.path_mm;
                     let entry = s.contact_entry;
@@ -445,7 +571,7 @@ impl Sim {
     fn fail_shell_cells(&mut self, si: usize) {
         let cell = self.cell_mm;
         let mut failed: Vec<usize> = Vec::new();
-        for (ci, c) in self.shells[si].cells.iter().enumerate() {
+        for (ci, c) in self.bodies[si].cells.iter().enumerate() {
             if c.alive && c.integ <= 0.0 {
                 failed.push(ci);
             }
@@ -455,7 +581,7 @@ impl Sim {
         }
         // Lattice lookup for neighbours.
         let (mut amin, mut amax, mut bmin, mut bmax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for c in &self.shells[si].cells {
+        for c in &self.bodies[si].cells {
             amin = amin.min(c.ka);
             amax = amax.max(c.ka);
             bmin = bmin.min(c.kb);
@@ -464,19 +590,37 @@ impl Sim {
         let na = (amax - amin + 1) as usize;
         let nb = (bmax - bmin + 1) as usize;
         let mut lut = vec![u32::MAX; na * nb];
-        for (ci, c) in self.shells[si].cells.iter().enumerate() {
+        for (ci, c) in self.bodies[si].cells.iter().enumerate() {
             lut[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = ci as u32;
         }
         for &ci in &failed {
             let (pos, vel, mass, mat, temp, ka, kb, brit) = {
-                let s = &self.shells[si];
+                let s = &self.bodies[si];
                 let c = &s.cells[ci];
                 let p = s.cell_world(c);
-                (p, s.point_vel(p), c.mass, c.mat, c.temp, c.ka, c.kb, self.props[c.mat as usize].brittleness)
+                (
+                    p,
+                    s.point_vel(p),
+                    c.mass,
+                    c.mat,
+                    c.temp,
+                    c.ka,
+                    c.kb,
+                    self.props[c.mat as usize].brittleness,
+                )
             };
-            self.shells[si].cells[ci].alive = false;
-            let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * (20.0 + 60.0 * brit as f64);
-            self.spawn_debris(pos, vel * 0.9 + jitter, mass as f32, mat, temp.max(900.0), DebrisKind::ShellFragment, false);
+            self.bodies[si].cells[ci].alive = false;
+            let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64)
+                * (20.0 + 60.0 * brit as f64);
+            self.spawn_debris(
+                pos,
+                vel * 0.9 + jitter,
+                mass as f32,
+                mat,
+                temp.max(900.0),
+                DebrisKind::ShellFragment,
+                false,
+            );
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -487,7 +631,7 @@ impl Sim {
                     }
                     let n = lut[a as usize * nb + b as usize];
                     if n != u32::MAX {
-                        let c = &mut self.shells[si].cells[n as usize];
+                        let c = &mut self.bodies[si].cells[n as usize];
                         if c.alive {
                             c.integ -= 0.35 * brit;
                         }
@@ -496,12 +640,12 @@ impl Sim {
             }
         }
         // Connectivity: split into components.
-        let cells_len = self.shells[si].cells.len();
+        let cells_len = self.bodies[si].cells.len();
         let mut comp = vec![u32::MAX; cells_len];
         let mut comps: Vec<(f64, f64, Vec<usize>)> = Vec::new(); // (pen mass, mass, cells)
         let mut stack = Vec::new();
         for start in 0..cells_len {
-            if !self.shells[si].cells[start].alive || comp[start] != u32::MAX {
+            if !self.bodies[si].cells[start].alive || comp[start] != u32::MAX {
                 continue;
             }
             let id = comps.len() as u32;
@@ -511,7 +655,7 @@ impl Sim {
             stack.push(start);
             while let Some(q) = stack.pop() {
                 list.push(q);
-                let c = &self.shells[si].cells[q];
+                let c = &self.bodies[si].cells[q];
                 m += c.mass;
                 if c.penetrator {
                     pm += c.mass;
@@ -523,7 +667,10 @@ impl Sim {
                         continue;
                     }
                     let n = lut[a as usize * nb + b as usize];
-                    if n != u32::MAX && self.shells[si].cells[n as usize].alive && comp[n as usize] == u32::MAX {
+                    if n != u32::MAX
+                        && self.bodies[si].cells[n as usize].alive
+                        && comp[n as usize] == u32::MAX
+                    {
                         comp[n as usize] = id;
                         stack.push(n as usize);
                     }
@@ -535,17 +682,22 @@ impl Sim {
             // Keep the component with the most penetrator (then mass) in this body.
             let keep = (0..comps.len())
                 .max_by(|&a, &b| {
-                    comps[a].0.partial_cmp(&comps[b].0).unwrap().then(comps[a].1.partial_cmp(&comps[b].1).unwrap()).then(b.cmp(&a))
+                    comps[a]
+                        .0
+                        .partial_cmp(&comps[b].0)
+                        .unwrap()
+                        .then(comps[a].1.partial_cmp(&comps[b].1).unwrap())
+                        .then(b.cmp(&a))
                 })
                 .unwrap();
-            let total0: f64 = self.shells[si].cells.iter().map(|c| c.mass).sum();
+            let total0: f64 = self.bodies[si].cells.iter().map(|c| c.mass).sum();
             for (idx, (_, m, list)) in comps.iter().enumerate() {
                 if idx == keep {
                     continue;
                 }
                 if *m > 0.03 * total0 && list.len() >= 4 {
                     // Becomes its own rigid body.
-                    let mut nb_body = self.shells[si].clone();
+                    let mut nb_body = self.bodies[si].clone();
                     for c in nb_body.cells.iter_mut() {
                         c.alive = false;
                     }
@@ -553,30 +705,40 @@ impl Sim {
                         nb_body.cells[q].alive = true;
                     }
                     nb_body.primary = false;
+                    nb_body.kind = crate::shell::BodyKind::Chunk;
                     nb_body.in_contact = false;
                     nb_body.pool_mass = 0.0;
                     nb_body.pool_count = 0;
                     nb_body.recompute_mass();
                     for &q in list {
-                        self.shells[si].cells[q].alive = false;
+                        self.bodies[si].cells[q].alive = false;
                     }
-                    self.shells.push(nb_body);
+                    self.bodies.push(nb_body);
                 } else {
                     for &q in list {
                         let (pos, vel, mass, mat, temp) = {
-                            let s = &self.shells[si];
+                            let s = &self.bodies[si];
                             let c = &s.cells[q];
                             let p = s.cell_world(c);
                             (p, s.point_vel(p), c.mass, c.mat, c.temp)
                         };
-                        self.shells[si].cells[q].alive = false;
-                        let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 30.0;
-                        self.spawn_debris(pos, vel + jitter, mass as f32, mat, temp.max(700.0), DebrisKind::ShellFragment, false);
+                        self.bodies[si].cells[q].alive = false;
+                        let jitter =
+                            V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 30.0;
+                        self.spawn_debris(
+                            pos,
+                            vel + jitter,
+                            mass as f32,
+                            mat,
+                            temp.max(700.0),
+                            DebrisKind::ShellFragment,
+                            false,
+                        );
                     }
                 }
             }
         }
         let _ = cell;
-        self.shells[si].recompute_mass();
+        self.bodies[si].recompute_mass();
     }
 }

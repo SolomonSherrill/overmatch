@@ -23,7 +23,10 @@ fn stress_pulse_is_stable() {
             }
         }
         let m = sim.grid.p.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-        println!("cell {cell}: {maxes:?} final {m} cells destroyed {}", sim.report.cells_destroyed);
+        println!(
+            "cell {cell}: {maxes:?} final {m} cells destroyed {}",
+            sim.report.cells_destroyed
+        );
         assert!(m <= 1000.0, "unstable: {m}");
     }
 }

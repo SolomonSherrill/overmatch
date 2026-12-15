@@ -1,0 +1,66 @@
+//! Deterministic event stream. The sim appends events in step order; the game reads
+//! them for game feel (hit-stop, shake), the shot report and (later) sound. Events
+//! never feed back into the simulation.
+
+use crate::data::MatId;
+use crate::geom::V2;
+use crate::outcome::Outcome;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EventKind {
+    Fired {
+        shell: String,
+        speed: f64,
+    },
+    /// A shell (or shell piece) starts touching a plate.
+    Impact {
+        owner: u16,
+        material: MatId,
+        speed: f64,
+        energy_j: f64,
+        obliquity_deg: f64,
+    },
+    Perforation {
+        owner: u16,
+        exit_speed: f64,
+    },
+    Ricochet {
+        owner: u16,
+        speed: f64,
+    },
+    Embedded {
+        owner: u16,
+    },
+    /// The penetrator lost more than half its mass.
+    Shatter {
+        penetrator_frac: f64,
+    },
+    /// A shear plug was punched out of a plate.
+    Plug {
+        owner: u16,
+        mass_kg: f64,
+    },
+    /// Several cells failed in tension in one step.
+    SpallBurst {
+        cells: u32,
+    },
+    /// A piece of plate broke free.
+    PlateFracture {
+        cells: u32,
+    },
+    /// A chunk came to rest and became solid cells again.
+    ChunkSettled {
+        cells: u32,
+    },
+    Outcome {
+        outcome: Outcome,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimEvent {
+    pub time: f64,
+    pub step: u64,
+    pub pos: V2,
+    pub kind: EventKind,
+}

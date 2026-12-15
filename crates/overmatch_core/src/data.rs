@@ -96,7 +96,8 @@ impl GameData {
     pub fn from_ron(materials: &str, shells: &str) -> Result<Self, String> {
         let materials: Vec<MaterialDef> =
             ron::from_str(materials).map_err(|e| format!("materials.ron: {e}"))?;
-        let shells: Vec<ShellDef> = ron::from_str(shells).map_err(|e| format!("shells.ron: {e}"))?;
+        let shells: Vec<ShellDef> =
+            ron::from_str(shells).map_err(|e| format!("shells.ron: {e}"))?;
         let data = GameData { materials, shells };
         data.validate()?;
         Ok(data)
@@ -136,7 +137,10 @@ impl GameData {
     }
 
     pub fn material_id(&self, id: &str) -> Option<MatId> {
-        self.materials.iter().position(|m| m.id == id).map(|i| (i + 1) as MatId)
+        self.materials
+            .iter()
+            .position(|m| m.id == id)
+            .map(|i| (i + 1) as MatId)
     }
 
     /// Material for a non-air id.

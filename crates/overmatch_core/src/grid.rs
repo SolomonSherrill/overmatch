@@ -102,7 +102,11 @@ impl Grid {
         }
         let i = (x_mm / c) as usize;
         let j = (y_mm / c) as usize;
-        if i < self.w && j < self.h { Some((i, j)) } else { None }
+        if i < self.w && j < self.h {
+            Some((i, j))
+        } else {
+            None
+        }
     }
     pub fn center_mm(&self, i: usize, j: usize) -> V2 {
         let c = self.cell_mm as f64;
@@ -136,7 +140,10 @@ impl Grid {
     pub fn cell_vel(&self, i: usize, j: usize) -> (f32, f32) {
         let fx = j * (self.w + 1) + i;
         let fy = j * self.w + i;
-        (0.5 * (self.vx[fx] + self.vx[fx + 1]), 0.5 * (self.vy[fy] + self.vy[fy + self.w]))
+        (
+            0.5 * (self.vx[fx] + self.vx[fx + 1]),
+            0.5 * (self.vy[fy] + self.vy[fy + self.w]),
+        )
     }
 
     /// Rasterize vector shapes. Later shapes win where coverage is larger.
@@ -177,7 +184,11 @@ impl Grid {
                         self.cover[k] = (self.cover[k] + cov).min(1.0);
                         continue;
                     }
-                    let prev = if self.mat[k] != AIR { self.cover[k] } else { 0.0 };
+                    let prev = if self.mat[k] != AIR {
+                        self.cover[k]
+                    } else {
+                        0.0
+                    };
                     self.mat[k] = *mat;
                     self.owner[k] = *owner;
                     self.cover[k] = (cov + prev).min(1.0);
@@ -215,7 +226,10 @@ impl Grid {
     pub fn touches_air(&self, i: usize, j: usize) -> bool {
         let w = self.w;
         let k = self.idx(i, j);
-        self.mat[k - 1] == AIR || self.mat[k + 1] == AIR || self.mat[k - w] == AIR || self.mat[k + w] == AIR
+        self.mat[k - 1] == AIR
+            || self.mat[k + 1] == AIR
+            || self.mat[k - w] == AIR
+            || self.mat[k + w] == AIR
     }
 
     /// Recompute surface normals from neighbouring coverage around a damaged spot.
@@ -237,8 +251,13 @@ impl Grid {
                 let mut gy = 0.0f32;
                 for dj in -1i32..=1 {
                     for di in -1i32..=1 {
-                        let kk = (k as isize + dj as isize * self.w as isize + di as isize) as usize;
-                        let f = if self.mat[kk] != AIR { self.cover[kk] } else { 0.0 };
+                        let kk =
+                            (k as isize + dj as isize * self.w as isize + di as isize) as usize;
+                        let f = if self.mat[kk] != AIR {
+                            self.cover[kk]
+                        } else {
+                            0.0
+                        };
                         if self.mat[kk] == AIR {
                             any_air = true;
                         }

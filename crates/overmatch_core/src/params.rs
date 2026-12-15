@@ -11,11 +11,14 @@ pub struct Resolution {
 
 impl Resolution {
     /// Presets offered to the player: (label, cell size mm). Values picked by benchmark.
-    pub const PRESETS: [(&'static str, f32); 3] = [("Fine", 2.0), ("Standard", 4.0), ("Coarse", 8.0)];
+    pub const PRESETS: [(&'static str, f32); 3] =
+        [("Fine", 2.0), ("Standard", 4.0), ("Coarse", 8.0)];
     pub const DEFAULT: Resolution = Resolution { cell_mm: 4.0 };
 
     pub fn preset(i: usize) -> Resolution {
-        Resolution { cell_mm: Self::PRESETS[i.min(Self::PRESETS.len() - 1)].1 }
+        Resolution {
+            cell_mm: Self::PRESETS[i.min(Self::PRESETS.len() - 1)].1,
+        }
     }
 }
 
@@ -70,6 +73,10 @@ pub struct SimParams {
     pub size_exponent: f32,
     /// Core-to-carrier bond shear strength as a fraction of the carrier's tensile strength.
     pub carrier_bond_factor: f32,
+    /// Dynamic shear strength for plugging = plug_shear_k * yield strength.
+    pub plug_shear_k: f32,
+    /// Maximum number of rigid chunks alive at once (beyond that, debris particles).
+    pub max_chunks: usize,
 }
 
 impl Default for SimParams {
@@ -96,6 +103,8 @@ impl Default for SimParams {
             size_ref_mm: 76.2,
             size_exponent: 0.75,
             carrier_bond_factor: 0.15,
+            plug_shear_k: 2.9,
+            max_chunks: 48,
         }
     }
 }

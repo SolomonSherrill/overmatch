@@ -32,7 +32,11 @@ impl V2 {
     }
     pub fn norm(self) -> V2 {
         let l = self.len();
-        if l > 1e-12 { self * (1.0 / l) } else { V2::ZERO }
+        if l > 1e-12 {
+            self * (1.0 / l)
+        } else {
+            V2::ZERO
+        }
     }
     /// Rotated +90 degrees.
     pub fn perp(self) -> V2 {
@@ -79,7 +83,13 @@ pub enum Shape {
     Polygon { points: Vec<V2> },
     /// Annular sector: the region between two radii, between two angles (degrees,
     /// counter-clockwise from +x, from `start_deg` to `end_deg`).
-    Arc { center: V2, r_inner: f64, r_outer: f64, start_deg: f64, end_deg: f64 },
+    Arc {
+        center: V2,
+        r_inner: f64,
+        r_outer: f64,
+        start_deg: f64,
+        end_deg: f64,
+    },
 }
 
 fn seg_dist2(p: V2, a: V2, b: V2) -> f64 {
@@ -108,7 +118,9 @@ impl Shape {
                 }
                 (lo, hi)
             }
-            Shape::Arc { center, r_outer, .. } => (
+            Shape::Arc {
+                center, r_outer, ..
+            } => (
                 V2::new(center.x - r_outer, center.y - r_outer),
                 V2::new(center.x + r_outer, center.y + r_outer),
             ),
@@ -145,7 +157,13 @@ impl Shape {
                 }
                 inside
             }
-            Shape::Arc { center, r_inner, r_outer, start_deg, end_deg } => {
+            Shape::Arc {
+                center,
+                r_inner,
+                r_outer,
+                start_deg,
+                end_deg,
+            } => {
                 let d = p - *center;
                 let r = d.len();
                 if r < *r_inner || r > *r_outer {
@@ -181,12 +199,22 @@ impl Shape {
                     if d < best - 1e-9 {
                         best = d;
                         let e = (b - a).norm();
-                        normal = if ccw { V2::new(e.y, -e.x) } else { V2::new(-e.y, e.x) };
+                        normal = if ccw {
+                            V2::new(e.y, -e.x)
+                        } else {
+                            V2::new(-e.y, e.x)
+                        };
                     }
                 }
                 normal
             }
-            Shape::Arc { center, r_inner, r_outer, start_deg, end_deg } => {
+            Shape::Arc {
+                center,
+                r_inner,
+                r_outer,
+                start_deg,
+                end_deg,
+            } => {
                 let d = p - *center;
                 let r = d.len();
                 let radial = d.norm();
@@ -221,7 +249,13 @@ impl Shape {
     pub fn outline(&self) -> Vec<V2> {
         match self {
             Shape::Polygon { points } => points.clone(),
-            Shape::Arc { center, r_inner, r_outer, start_deg, end_deg } => {
+            Shape::Arc {
+                center,
+                r_inner,
+                r_outer,
+                start_deg,
+                end_deg,
+            } => {
                 let (s, span) = Self::arc_span(*start_deg, *end_deg);
                 let n = ((span / 5.0).ceil() as usize).max(2);
                 let mut pts = Vec::with_capacity(2 * n + 2);
@@ -306,7 +340,12 @@ mod tests {
     #[test]
     fn polygon_contains_and_normal() {
         let sq = Shape::Polygon {
-            points: vec![V2::new(0., 0.), V2::new(10., 0.), V2::new(10., 10.), V2::new(0., 10.)],
+            points: vec![
+                V2::new(0., 0.),
+                V2::new(10., 0.),
+                V2::new(10., 10.),
+                V2::new(0., 10.),
+            ],
         };
         assert!(sq.contains(V2::new(5., 5.)));
         assert!(!sq.contains(V2::new(15., 5.)));
@@ -316,7 +355,13 @@ mod tests {
     }
     #[test]
     fn arc_contains() {
-        let a = Shape::Arc { center: V2::ZERO, r_inner: 5., r_outer: 10., start_deg: 0., end_deg: 90. };
+        let a = Shape::Arc {
+            center: V2::ZERO,
+            r_inner: 5.,
+            r_outer: 10.,
+            start_deg: 0.,
+            end_deg: 90.,
+        };
         assert!(a.contains(V2::new(5., 5.)));
         assert!(!a.contains(V2::new(-5., 5.)));
         assert!(!a.contains(V2::new(1., 1.)));

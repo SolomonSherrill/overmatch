@@ -52,6 +52,10 @@ pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
             dens += counts[i] as f64 * data.mat(id).density as f64;
         }
     }
-    let avg_per_kg = if total > 0 && dens > 0.0 { per_kg / dens } else { 1.0 };
+    let avg_per_kg = if total > 0 && dens > 0.0 {
+        per_kg / dens
+    } else {
+        1.0
+    };
     (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg).round()
 }

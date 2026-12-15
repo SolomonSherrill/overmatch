@@ -24,11 +24,13 @@ pub struct ShellCell {
     pub integ: f32,
     pub temp: f32,
     pub alive: bool,
+    /// Plate the material came from (0 for shell material).
+    pub owner: u16,
 }
 
 /// Strip integral of a circle of radius r: area of the part of the disc with lateral
 /// coordinate in [y0, y1].
-fn strip_area(r: f64, y0: f64, y1: f64) -> f64 {
+pub fn strip_area(r: f64, y0: f64, y1: f64) -> f64 {
     if r <= 0.0 {
         return 0.0;
     }
@@ -73,7 +75,15 @@ impl Profile {
                 }
             }
         }
-        Profile { cols, rows, length: def.length_mm, caliber: def.caliber_mm, chars, r_outer, r_pen }
+        Profile {
+            cols,
+            rows,
+            length: def.length_mm,
+            caliber: def.caliber_mm,
+            chars,
+            r_outer,
+            r_pen,
+        }
     }
     fn col(&self, a: f64) -> Option<usize> {
         if a < 0.0 || a >= self.length {
@@ -129,7 +139,11 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             area_out /= n;
             let (penetrator, area, ch) = if area_pen > 1e-6 {
                 let bb = b.clamp(-(r_pen_c * 0.95), r_pen_c * 0.95);
-                (true, area_pen, prof.ch(a.clamp(0.0, def.length_mm - 1e-6), bb))
+                (
+                    true,
+                    area_pen,
+                    prof.ch(a.clamp(0.0, def.length_mm - 1e-6), bb),
+                )
             } else if area_out > 1e-6 {
                 let mut ch = prof.ch(a.clamp(0.0, def.length_mm - 1e-6), b);
                 if ch == '.' {
@@ -137,7 +151,9 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
                     let bb = b.clamp(-(r_out_c * 0.95), r_out_c * 0.95);
                     ch = prof.ch(a.clamp(0.0, def.length_mm - 1e-6), bb);
                     // A hollow (e.g. windscreen cavity) at the cell centre stays hollow.
-                    if prof.ch(a.clamp(0.0, def.length_mm - 1e-6), b * 0.5) == '.' && b.abs() < r_out_c * 0.5 {
+                    if prof.ch(a.clamp(0.0, def.length_mm - 1e-6), b * 0.5) == '.'
+                        && b.abs() < r_out_c * 0.5
+                    {
                         ch = '.';
                     }
                 }
@@ -148,7 +164,9 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             if ch == '.' {
                 continue;
             }
-            let Some(entry) = def.legend_for(ch) else { continue };
+            let Some(entry) = def.legend_for(ch) else {
+                continue;
+            };
             // A penetrator-region cell whose char is not a penetrator char counts as body.
             let penetrator = penetrator && entry.penetrator;
             let mat = data.material_id(&entry.material).expect("validated");
@@ -158,7 +176,8 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             let frontal = if penetrator {
                 pen_strip
             } else {
-                (strip_area(r_out_max, y0, y1) - pen_strip).max(strip_area(r_out_max, y0, y1) * 0.25)
+                (strip_area(r_out_max, y0, y1) - pen_strip)
+                    .max(strip_area(r_out_max, y0, y1) * 0.25)
             };
             cells.push(ShellCell {
                 a,
@@ -172,6 +191,7 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
                 integ: 1.0,
                 temp: crate::grid::AMBIENT_K,
                 alive: true,
+                owner: 0,
             });
         }
     }
@@ -201,9 +221,49 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
     cells
 }
 
-/// A shell (or a broken-off piece of one) flying as a rigid body.
+/// How deep (in lattice steps) below the body surface a cell can still be touching.
+pub const SURFACE_DEPTH: i32 = 4;
+
+/// Cached rigid transform of a body.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub pos: V2,
+    pub d: V2,
+    pub p: V2,
+    pub com: V2,
+    pub vel: V2,
+    pub omega: f64,
+}
+
+impl Frame {
+    #[inline]
+    pub fn world(&self, c: &ShellCell) -> V2 {
+        V2::new(
+            self.pos.x + self.d.x * c.a + self.p.x * c.b,
+            self.pos.y + self.d.y * c.a + self.p.y * c.b,
+        )
+    }
+    #[inline]
+    pub fn point_vel(&self, w: V2) -> V2 {
+        let r = (w - self.com) * 1e-3;
+        self.vel + r.perp() * self.omega
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyKind {
+    /// A fired shell (or the main piece of one).
+    Shell,
+    /// Detached material: plugs, plate pieces, shell fragments.
+    Chunk,
+}
+
+/// A rigid body made of cells: a shell, a broken-off piece of one, or a chunk of plate.
 #[derive(Clone, Debug)]
-pub struct ShellBody {
+pub struct Body {
+    pub kind: BodyKind,
+    /// Time spent in contact (s), used to settle slow chunks.
+    pub contact_time: f64,
     pub shell_id: String,
     pub caliber_mm: f64,
     pub cells: Vec<ShellCell>,
@@ -231,6 +291,7 @@ pub struct ShellBody {
     pub contact_owner: u16,
     pub contact_entry: V2,
     pub contact_dir: V2,
+    pub contact_speed: f64,
     pub free_dist_mm: f64,
     pub path_mm: f64,
     /// Plate material pushed ahead of the nose (kg) and its temperature.
@@ -241,12 +302,24 @@ pub struct ShellBody {
     /// Low-pass filtered side-load bending moment, N m (a shell responds on the
     /// time a stress wave needs to cross it, not to per-substep contact noise).
     pub bend_filt: f64,
+    /// Cells within two lattice steps of the body's surface: the only ones that can
+    /// touch anything. Rebuilt whenever cells are lost.
+    pub surface: Vec<u32>,
 }
 
-impl ShellBody {
-    pub fn new(def: &ShellDef, data: &GameData, cell_mm: f64, pos: V2, vel: V2, angle: f64) -> Self {
+impl Body {
+    pub fn new(
+        def: &ShellDef,
+        data: &GameData,
+        cell_mm: f64,
+        pos: V2,
+        vel: V2,
+        angle: f64,
+    ) -> Self {
         let cells = build_cells(def, data, cell_mm);
-        let mut b = ShellBody {
+        let mut b = Body {
+            kind: BodyKind::Shell,
+            contact_time: 0.0,
             shell_id: def.id.clone(),
             caliber_mm: def.caliber_mm,
             cells,
@@ -267,6 +340,7 @@ impl ShellBody {
             contact_owner: 0,
             contact_entry: V2::ZERO,
             contact_dir: V2::ZERO,
+            contact_speed: 0.0,
             free_dist_mm: 0.0,
             path_mm: 0.0,
             pool_mass: 0.0,
@@ -274,6 +348,7 @@ impl ShellBody {
             pool_count: 0,
             ever_contact: false,
             bend_filt: 0.0,
+            surface: Vec::new(),
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
@@ -310,6 +385,7 @@ impl ShellBody {
         }
         // Add the out-of-plane spread of each strip (a disc slice has r^2/4 about a diameter).
         inertia += m * (self.caliber_mm * 0.5e-3).powi(2) * 0.25 * 0.25;
+        self.rebuild_surface();
         self.mass = m;
         self.pen_mass = pm;
         self.inertia = inertia.max(1e-9);
@@ -317,6 +393,154 @@ impl ShellBody {
         let shift = self.body_to_world_vec(com - old_com) * 1e-3;
         self.vel = self.vel + shift.perp() * self.omega;
         self.com = com;
+    }
+
+    /// A chunk of material cut out of the grid. `cells` are (world centre, material,
+    /// mass kg, frontal area mm^2, integrity, temperature, owner, lattice i, lattice j).
+    #[allow(clippy::type_complexity)]
+    pub fn chunk(
+        cells: &[(V2, MatId, f64, f64, f32, f32, u16, i32, i32)],
+        vel: V2,
+        omega: f64,
+        caliber_mm: f64,
+    ) -> Self {
+        let mut m = 0.0;
+        let mut c = V2::ZERO;
+        for &(p, _, mass, ..) in cells {
+            m += mass;
+            c = c + p * mass;
+        }
+        let origin = if m > 0.0 { c * (1.0 / m) } else { V2::ZERO };
+        let cells: Vec<ShellCell> = cells
+            .iter()
+            .map(
+                |&(p, mat, mass, area, integ, temp, owner, i, j)| ShellCell {
+                    a: p.x - origin.x,
+                    b: p.y - origin.y,
+                    ka: i,
+                    kb: j,
+                    mat,
+                    mass,
+                    area_mm2: area,
+                    penetrator: true,
+                    integ,
+                    temp,
+                    alive: true,
+                    owner,
+                },
+            )
+            .collect();
+        let mut b = Body {
+            kind: BodyKind::Chunk,
+            contact_time: 0.0,
+            shell_id: String::new(),
+            caliber_mm,
+            cells,
+            pos: origin,
+            angle: 0.0,
+            vel,
+            omega,
+            com: V2::ZERO,
+            mass: 0.0,
+            inertia: 0.0,
+            pen_mass: 0.0,
+            initial_pen_mass: 0.0,
+            alive: true,
+            primary: false,
+            stopped: false,
+            exited: false,
+            in_contact: false,
+            contact_owner: 0,
+            contact_entry: V2::ZERO,
+            contact_dir: V2::ZERO,
+            contact_speed: 0.0,
+            free_dist_mm: 0.0,
+            path_mm: 0.0,
+            pool_mass: 0.0,
+            pool_temp: crate::grid::AMBIENT_K,
+            pool_count: 0,
+            ever_contact: false,
+            bend_filt: 0.0,
+            surface: Vec::new(),
+        };
+        b.recompute_mass();
+        b.initial_pen_mass = b.pen_mass;
+        b
+    }
+
+    fn rebuild_surface(&mut self) {
+        let (mut amin, mut amax, mut bmin, mut bmax) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for c in self.cells.iter().filter(|c| c.alive) {
+            amin = amin.min(c.ka);
+            amax = amax.max(c.ka);
+            bmin = bmin.min(c.kb);
+            bmax = bmax.max(c.kb);
+        }
+        self.surface.clear();
+        if amin > amax {
+            return;
+        }
+        let na = (amax - amin + 1) as usize;
+        let nb = (bmax - bmin + 1) as usize;
+        let mut occ = vec![false; na * nb];
+        for c in self.cells.iter().filter(|c| c.alive) {
+            occ[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = true;
+        }
+        let filled = |a: i32, b: i32| -> bool {
+            if a < amin || a > amax || b < bmin || b > bmax {
+                return false;
+            }
+            occ[(a - amin) as usize * nb + (b - bmin) as usize]
+        };
+        for (ci, c) in self.cells.iter().enumerate() {
+            if !c.alive {
+                continue;
+            }
+            let mut interior = true;
+            let depth = SURFACE_DEPTH;
+            'outer: for da in -depth..=depth {
+                for db in -depth..=depth {
+                    if da.abs() + db.abs() <= depth && !filled(c.ka + da, c.kb + db) {
+                        interior = false;
+                        break 'outer;
+                    }
+                }
+            }
+            if !interior {
+                self.surface.push(ci as u32);
+            }
+        }
+    }
+
+    /// Resting on the ground (lowest cell within two cells of y = 0).
+    pub fn ground_rest(&self) -> bool {
+        let lowest = self
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| self.cell_world(c).y)
+            .fold(f64::MAX, f64::min);
+        lowest < 20.0
+    }
+
+    pub fn alive_cells(&self) -> usize {
+        self.cells.iter().filter(|c| c.alive).count()
+    }
+
+    /// Precomputed transform for hot loops (one sin/cos per body per step).
+    #[inline]
+    pub fn frame(&self) -> Frame {
+        let d = self.dir();
+        let pos = self.pos;
+        let com = pos + d * self.com.x + d.perp() * self.com.y;
+        Frame {
+            pos,
+            d,
+            p: d.perp(),
+            com,
+            vel: self.vel,
+            omega: self.omega,
+        }
     }
 
     #[inline]
@@ -341,8 +565,22 @@ impl ShellBody {
         self.vel + r.perp() * self.omega
     }
     pub fn nose_world(&self) -> V2 {
-        let max_a = self.cells.iter().filter(|c| c.alive).map(|c| c.a).fold(f64::MIN, f64::max);
+        let max_a = self
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| c.a)
+            .fold(f64::MIN, f64::max);
         self.pos + self.body_to_world_vec(V2::new(max_a, self.com.y))
+    }
+    /// Bounding radius around the centre of mass, mm.
+    pub fn radius(&self) -> f64 {
+        self.cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| (V2::new(c.a, c.b) - self.com).len2())
+            .fold(0.0, f64::max)
+            .sqrt()
     }
     pub fn speed(&self) -> f64 {
         self.vel.len()
@@ -370,7 +608,10 @@ mod tests {
                 let b = (k as f64 - (n - 1) as f64 * 0.5) * h;
                 s += strip_area(r, b - h * 0.5, b + h * 0.5);
             }
-            assert!((s - std::f64::consts::PI * r * r).abs() < 1e-6, "h={h} s={s}");
+            assert!(
+                (s - std::f64::consts::PI * r * r).abs() < 1e-6,
+                "h={h} s={s}"
+            );
         }
     }
     #[test]
@@ -383,11 +624,20 @@ mod tests {
                 let cells = build_cells(def, &data, cell);
                 let m: f64 = cells.iter().map(|c| c.mass).sum();
                 assert!((m - def.mass_kg).abs() < 1e-6, "{id} mass {m}");
-                pen_masses.push(cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum::<f64>());
+                pen_masses.push(
+                    cells
+                        .iter()
+                        .filter(|c| c.penetrator)
+                        .map(|c| c.mass)
+                        .sum::<f64>(),
+                );
             }
             let lo = pen_masses.iter().cloned().fold(f64::MAX, f64::min);
             let hi = pen_masses.iter().cloned().fold(f64::MIN, f64::max);
-            assert!(hi / lo < 1.15, "{id} penetrator mass varies: {pen_masses:?}");
+            assert!(
+                hi / lo < 1.15,
+                "{id} penetrator mass varies: {pen_masses:?}"
+            );
         }
     }
 }

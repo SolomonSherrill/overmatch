@@ -7,10 +7,16 @@
 //! Units: millimetres for grid and armor geometry, metres per second for velocities,
 //! kilograms, seconds. Stress is stored in MPa.
 
+// Physics routines naturally take many scalar parameters; bundling them into
+// one-off structs would only obscure the formulas.
+#![allow(clippy::too_many_arguments)]
+
 pub mod calibration;
+mod chunks;
 pub mod cost;
 pub mod data;
 pub mod debris;
+pub mod events;
 pub mod flight;
 pub mod geom;
 pub mod grid;
@@ -28,10 +34,12 @@ mod fields;
 #[cfg(test)]
 mod fields_test;
 
-pub use data::{GameData, MatId, MaterialDef, ShellDef, AIR};
+pub use data::{AIR, GameData, MatId, MaterialDef, ShellDef};
+pub use events::{EventKind, SimEvent};
 pub use geom::{Shape, V2};
 pub use grid::Grid;
 pub use outcome::{Outcome, ShotReport};
 pub use params::{Resolution, SimParams};
 pub use range::{PlateSpec, RangeSetup};
+pub use shell::{Body, BodyKind};
 pub use sim::{FireCommand, Sim, SimPhase};

@@ -32,7 +32,9 @@ impl PlateSpec {
         let f = self.face_dir() * (self.height_mm * 0.5);
         let n = self.front_normal() * (self.thickness_mm * 0.5);
         let c = self.center;
-        Shape::Polygon { points: vec![c - f + n, c - f - n, c + f - n, c + f + n] }
+        Shape::Polygon {
+            points: vec![c - f + n, c - f - n, c + f - n, c + f + n],
+        }
     }
 }
 
@@ -44,7 +46,12 @@ pub struct RangeSetup {
 }
 
 impl RangeSetup {
-    pub fn single_plate(resolution: Resolution, material: &str, thickness_mm: f64, angle_deg: f64) -> Self {
+    pub fn single_plate(
+        resolution: Resolution,
+        material: &str,
+        thickness_mm: f64,
+        angle_deg: f64,
+    ) -> Self {
         RangeSetup {
             resolution,
             plates: vec![PlateSpec {

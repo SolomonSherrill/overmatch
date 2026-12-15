@@ -29,7 +29,9 @@ fn main() {
             "--yaw" => yaw = v.parse().expect("yaw"),
             "--settle" => settle = v.parse().expect("settle"),
             "-h" | "--help" => {
-                println!("--material ID --thickness MM --angle DEG --shell ID --velocity M/S --cell MM --seed N --yaw DEG --settle S");
+                println!(
+                    "--material ID --thickness MM --angle DEG --shell ID --velocity M/S --cell MM --seed N --yaw DEG --settle S"
+                );
                 return;
             }
             other => panic!("unknown argument {other}"),
@@ -37,25 +39,62 @@ fn main() {
         i += 2;
     }
     let data = GameData::embedded();
-    let def = data.shell(&shell).unwrap_or_else(|| panic!("unknown shell {shell}"));
+    let def = data
+        .shell(&shell)
+        .unwrap_or_else(|| panic!("unknown shell {shell}"));
     let velocity = velocity.unwrap_or(def.muzzle_velocity);
-    let mut spec = ScenarioSpec::single_plate(Resolution { cell_mm: cell }, &material, thickness, angle, &shell, velocity);
+    let mut spec = ScenarioSpec::single_plate(
+        Resolution { cell_mm: cell },
+        &material,
+        thickness,
+        angle,
+        &shell,
+        velocity,
+    );
     spec.seed = seed;
     spec.yaw_deg = yaw;
     spec.settle_s = settle;
     let (r, sim) = run_with(&data, &SimParams::default(), &spec);
     let outcome = r.outcome.map(|o| o.label()).unwrap_or("undecided");
-    println!("shell        {} ({}) at {:.0} m/s, {} mm cells", def.name, def.short, velocity, cell);
-    println!("plate        {} {:.0} mm at {:.0} deg (line of sight {:.0} mm)", material, thickness, angle, thickness / angle.to_radians().cos());
+    println!(
+        "shell        {} ({}) at {:.0} m/s, {} mm cells",
+        def.name, def.short, velocity, cell
+    );
+    println!(
+        "plate        {} {:.0} mm at {:.0} deg (line of sight {:.0} mm)",
+        material,
+        thickness,
+        angle,
+        thickness / angle.to_radians().cos()
+    );
     println!("outcome      {outcome}");
     println!("residual     {:.0} m/s", r.residual_velocity);
     println!("path length  {:.1} mm", r.path_mm);
-    println!("penetrator   {:.0}% of mass left{}", r.penetrator_mass_frac * 100.0, if r.shattered { " (shattered)" } else { "" });
-    println!("debris       {} spawned, {} left the slice", r.debris_spawned, r.debris_left_slice);
+    println!(
+        "penetrator   {:.0}% of mass left{}",
+        r.penetrator_mass_frac * 100.0,
+        if r.shattered { " (shattered)" } else { "" }
+    );
+    println!(
+        "debris       {} spawned, {} left the slice",
+        r.debris_spawned, r.debris_left_slice
+    );
     println!("peak stress  {:.0} MPa", r.peak_stress_mpa);
-    println!("cells        {} destroyed, {} moved (bulge)", r.cells_destroyed, r.cells_moved);
-    println!("substeps     {} during impact, {} total, sim time {:.3} ms", r.impact_substeps, sim.steps, sim.time * 1e3);
+    println!(
+        "cells        {} destroyed, {} moved (bulge)",
+        r.cells_destroyed, r.cells_moved
+    );
+    println!(
+        "substeps     {} during impact, {} total, sim time {:.3} ms",
+        r.impact_substeps,
+        sim.steps,
+        sim.time * 1e3
+    );
+    println!("state hash   {:016x}", sim.state_hash());
     for it in &r.interactions {
-        println!("  plate {} {:?}: exit {:.0} m/s, path {:.1} mm", it.owner, it.kind, it.exit_speed, it.path_mm);
+        println!(
+            "  plate {} {:?}: exit {:.0} m/s, path {:.1} mm",
+            it.owner, it.kind, it.exit_speed, it.path_mm
+        );
     }
 }
