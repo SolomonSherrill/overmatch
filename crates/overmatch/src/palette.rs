@@ -25,11 +25,32 @@ impl Rgb {
 pub struct MatColor {
     pub material: String,
     pub base: Rgb,
-    pub noise: f32,
     #[serde(default)]
     pub dark: Option<Rgb>,
     #[serde(default)]
     pub light: Option<Rgb>,
+}
+
+/// How a material's cells differ from each other.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub enum Pattern {
+    /// Fine specks.
+    Grain,
+    /// Streaks along the plate.
+    Rolled,
+    /// Blotches with a few pits.
+    Cast,
+    /// Offset tiles with dark seams.
+    Tiles,
+    /// Threads over and under each other.
+    Weave,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Texture {
+    pub material: String,
+    pub pattern: Pattern,
+    pub amount: f32,
 }
 
 /// Steps of the data views, low to high.
@@ -49,6 +70,7 @@ pub struct SceneCols {
     pub tank_wheel: Rgb,
     pub flight: Rgb,
     pub hover: Rgb,
+    pub spall: Rgb,
     pub warning: Rgb,
     pub label: Rgb,
     pub debug_normal: Rgb,
@@ -78,6 +100,7 @@ pub struct UiCols {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Colours {
     pub default: String,
+    pub textures: Vec<Texture>,
     pub ramps: Ramps,
     pub scene: SceneCols,
     pub ui: UiCols,
@@ -101,7 +124,8 @@ pub struct MatCols {
     pub base: [f32; 3],
     pub dark: [f32; 3],
     pub light: [f32; 3],
-    pub noise: f32,
+    pub pattern: Pattern,
+    pub amount: f32,
 }
 
 #[derive(Resource)]
@@ -152,7 +176,8 @@ impl Palettes {
         let mut out = vec![neutral(); data.materials.len() + 1];
         for (i, m) in data.materials.iter().enumerate() {
             if let Some(c) = p.materials.iter().find(|c| c.material == m.id) {
-                out[i + 1] = cols(c);
+                let texture = self.file.textures.iter().find(|t| t.material == m.id);
+                out[i + 1] = cols(c, texture);
             }
         }
         let _ = AIR;
@@ -184,16 +209,16 @@ pub fn parse(text: &str) -> Result<Colours, String> {
 }
 
 fn neutral() -> MatCols {
-    cols(&MatColor {
+    let grey = MatColor {
         material: String::new(),
         base: Rgb(0.4, 0.4, 0.4),
-        noise: 0.05,
         dark: None,
         light: None,
-    })
+    };
+    cols(&grey, None)
 }
 
-fn cols(c: &MatColor) -> MatCols {
+fn cols(c: &MatColor, texture: Option<&Texture>) -> MatCols {
     let b = c.base;
     let dark = c.dark.unwrap_or(Rgb(b.0 * 0.68, b.1 * 0.68, b.2 * 0.68));
     let light = c.light.unwrap_or(Rgb(
@@ -205,7 +230,8 @@ fn cols(c: &MatColor) -> MatCols {
         base: b.lin(),
         dark: dark.lin(),
         light: light.lin(),
-        noise: c.noise,
+        pattern: texture.map_or(Pattern::Grain, |t| t.pattern),
+        amount: texture.map_or(0.3, |t| t.amount),
     }
 }
 
@@ -251,6 +277,67 @@ mod tests {
                     m.id
                 );
             }
+        }
+        for m in &data.materials {
+            let textures = &p.file.textures;
+            assert!(textures.iter().any(|t| t.material == m.id), "{}", m.id);
+        }
+    }
+
+    /// Perceived difference between two colours (CIELAB; about 2 is just noticeable).
+    fn difference(a: Rgb, b: Rgb) -> f32 {
+        let lab = |c: Rgb| {
+            let [r, g, b] = c.lin();
+            let f = |v: f32| {
+                if v > 0.008856 {
+                    v.cbrt()
+                } else {
+                    7.787 * v + 16.0 / 116.0
+                }
+            };
+            let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505);
+            let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+            [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+        };
+        let (a, b) = (lab(a), lab(b));
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+    }
+
+    /// The parts of a shell can be told apart from each other, and from the plates.
+    #[test]
+    fn shell_materials_are_distinct() {
+        let p = Palettes::embedded();
+        let data = GameData::embedded();
+        let colour = |id: &str| {
+            let mut all = p.cur().materials.iter();
+            all.find(|m| m.material == id).unwrap().base
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for e in data.shells.iter().flat_map(|s| &s.legend) {
+            if !parts.contains(&&*e.material) {
+                parts.push(&e.material);
+            }
+        }
+        for (i, a) in parts.iter().enumerate() {
+            for b in &parts[i + 1..] {
+                let d = difference(colour(a), colour(b));
+                assert!(d > 20.0, "{a} and {b} look alike: {d}");
+            }
+            for (_, m) in data.armor_materials() {
+                let d = difference(colour(a), colour(&m.id));
+                assert!(d > 8.0, "{a} and {} look alike: {d}", m.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_default_palette_is_muted() {
+        let p = Palettes::embedded();
+        for m in &p.cur().materials {
+            let Rgb(r, g, b) = m.base;
+            let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+            assert!(hi - lo <= 0.2, "{} is too colourful", m.material);
         }
     }
 }

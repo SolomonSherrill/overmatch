@@ -6,7 +6,7 @@
 //! Only chunks whose cells or light changed are painted, and only those are sent to the
 //! GPU (`upload`).
 
-use crate::palette::{Ground, MatCols, Palettes};
+use crate::palette::{Ground, MatCols, Palettes, Pattern};
 use crate::player::Player;
 use crate::state::*;
 use crate::upload::{CanvasPatches, Patch};
@@ -23,7 +23,7 @@ use half::{f16, slice::HalfFloatSliceExt};
 use overmatch_core::grid::CHUNK;
 use overmatch_core::recording::{CellLook, Scene, heat_kelvin, stress_mpa};
 use overmatch_core::shell::ShellCell;
-use overmatch_core::{Body, BodyKind, GameData, PlateSpec};
+use overmatch_core::{Body, GameData, PlateSpec};
 
 pub type C3 = [f32; 3];
 
@@ -45,6 +45,7 @@ pub struct Look {
     glow: Vec<C3>,
     armor: Vec<C3>,
     other: C3,
+    spall: C3,
 }
 
 impl Look {
@@ -71,6 +72,7 @@ impl Look {
             glow: (0..=255).map(|c| glow(heat_kelvin(c))).collect(),
             armor: r.armor.iter().map(|c| c.lin()).collect(),
             other: r.other.lin(),
+            spall: pal.file.scene.spall.lin(),
         }
     }
     #[inline]
@@ -109,6 +111,39 @@ pub fn hash(i: usize, j: usize) -> f32 {
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
     (h & 0xFFFF) as f32 / 32767.5 - 1.0
+}
+
+/// A material's colour at cell (i, j), before light, wear and heat.
+#[inline]
+pub fn texture(c: &MatCols, i: usize, j: usize) -> C3 {
+    let fine = hash(i, j);
+    let v = match c.pattern {
+        Pattern::Grain => fine,
+        // (Each column's streaks start at their own height.)
+        Pattern::Rolled => 0.7 * hash(i, (j + i * 5 % 7) / 7) + 0.3 * fine,
+        Pattern::Cast if fine < -0.86 => -1.0,
+        Pattern::Cast => 0.6 * hash(i / 3, j / 3) + 0.4 * fine,
+        Pattern::Tiles => {
+            let row = j / 8;
+            let seam = j.is_multiple_of(8) || (i + row % 2 * 6).is_multiple_of(12);
+            if seam { -1.0 } else { 0.35 * fine }
+        }
+        Pattern::Weave => {
+            let over = (i / 2 + j / 2).is_multiple_of(2);
+            0.3 * fine + if over { 0.6 } else { -0.6 }
+        }
+    };
+    mix(
+        c.base,
+        if v < 0.0 { c.dark } else { c.light },
+        v.abs() * c.amount,
+    )
+}
+
+/// A glowing surface loses its own colour: even a pale one turns red, not pink.
+#[inline]
+fn heated(surface: C3, glow: C3) -> C3 {
+    scale(surface, (1.0 - 1.6 * glow[0]).max(0.0))
 }
 
 const STRESS_THR: [f32; 9] = [2.0, 10.0, 30.0, 80.0, 150.0, 300.0, 600.0, 1200.0, 2500.0];
@@ -363,13 +398,8 @@ fn cell_colors(
     match view {
         View::Normal => {
             let pal = look.mat(c.mat);
-            let (base, dark, light) = (pal.base, pal.dark, pal.light);
-            let n = hash(i, j);
-            let mut rgb = if n < 0.0 {
-                mix(base, dark, -n * pal.noise)
-            } else {
-                mix(base, light, n * pal.noise)
-            };
+            let (dark, light) = (pal.dark, pal.light);
+            let mut rgb = texture(pal, i, j);
             if let Some((nx, ny)) = c.normal() {
                 let l = -0.55 * nx + 0.83 * ny;
                 rgb = if l > 0.0 {
@@ -388,7 +418,8 @@ fn cell_colors(
                 };
                 rgb = mix(scale(dark, crack), rgb, 0.3 + 0.7 * sound);
             }
-            (mix(look.bg, rgb, cov), look.glow[s.heat[k] as usize])
+            let glow = look.glow[s.heat[k] as usize];
+            (heated(mix(look.bg, rgb, cov), glow), glow)
         }
         View::Stress => {
             let rgb = look.stress[s.stress[k] as u8 as usize].unwrap_or_else(|| look.idle(c.mat));
@@ -825,13 +856,7 @@ impl BodyLoad {
 }
 
 /// Surface colour and glow of one body cell.
-fn body_cell_colors(
-    look: &Look,
-    view: View,
-    b: &Body,
-    load: Option<&BodyLoad>,
-    c: &ShellCell,
-) -> (C3, C3) {
+fn body_cell_colors(look: &Look, view: View, load: Option<&BodyLoad>, c: &ShellCell) -> (C3, C3) {
     match view {
         View::Stress => {
             let mpa = load.map_or(0.0, |l| l.at(c));
@@ -841,18 +866,23 @@ fn body_cell_colors(
         View::Normal | View::Armor => {}
     }
     let pal = look.mat(c.mat);
-    let n = hash(c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
-    let mut rgb = if n < 0.0 {
-        mix(pal.base, pal.dark, -n * pal.noise)
-    } else {
-        mix(pal.base, pal.light, n * pal.noise)
-    };
-    if b.kind == BodyKind::Shell {
-        rgb = mix(rgb, pal.light, 0.15);
-    }
+    let mut rgb = texture(pal, c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
     let integ = c.integ.clamp(0.0, 1.0);
     rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
-    (rgb, glow(c.temp))
+    let glow = glow(c.temp);
+    (heated(rgb, glow), glow)
+}
+
+/// A piece of debris in flight: freshly broken, so mostly bare bright metal with a hint of
+/// what it came from. (Never drawn dimmer than its full colour.)
+fn spall_color(look: &Look, m: overmatch_core::MatId, kelvin: f32, light: C3) -> C3 {
+    let glow = glow(kelvin);
+    let light = light.map(|v| v.max(1.0));
+    let c = lit(
+        heated(mix(look.mat(m).light, look.spall, 0.85), glow),
+        light,
+    );
+    [c[0] + glow[0], c[1] + glow[1], c[2] + glow[2]]
 }
 
 /// Rebuild the body/debris mesh. Everything shares the canvas's pixel grid: one world
@@ -917,7 +947,7 @@ pub fn bodies(
             View::Stress => BodyLoad::of(b),
             _ => None,
         };
-        let cell_colors = |ci: usize| body_cell_colors(&look, view, b, load.as_ref(), &b.cells[ci]);
+        let cell_colors = |ci: usize| body_cell_colors(&look, view, load.as_ref(), &b.cells[ci]);
         if settings.snap_chunks {
             // Exactly what settling would put into the grid, averaged into blocks.
             let mut blocks: std::collections::BTreeMap<(i32, i32), (C3, C3, f32)> =
@@ -961,7 +991,8 @@ pub fn bodies(
             // (Free particles carry no load.)
             View::Stress => look.stress(d.mat, 0.0),
             View::Temperature => look.temperature(d.mat, d.temp()),
-            _ => shown(look.mat(d.mat).light, glow(d.temp()), 1.0, p),
+            View::Normal => spall_color(&look, d.mat, d.temp(), canvas.light_on(p)),
+            View::Armor => look.mat(d.mat).light,
         };
         poly(square(p), c, d.alpha());
     }
@@ -1081,6 +1112,54 @@ mod tests {
         }
         let c = lit([0.8, 0.4, 0.2], [5.0; 3]);
         assert!((c[0] - 1.0).abs() < 1e-6 && (c[1] - 0.5).abs() < 1e-6);
+    }
+
+    /// Every material of every palette has a visible texture, and neither flying spall nor
+    /// hot cells get lost on it.
+    #[test]
+    fn glow_and_spall_stand_out_on_every_material() {
+        let data = GameData::embedded();
+        let lum = |c: C3| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let contrast = |a: C3, b: C3| (lum(a) + 0.05) / (lum(b) + 0.05);
+        for current in 0..Palettes::embedded().file.palettes.len() {
+            let pal = Palettes {
+                current,
+                ..Palettes::embedded()
+            };
+            let look = Look::new(&pal, &data);
+            for (i, m) in data.materials.iter().enumerate() {
+                let who = format!("{} in {}", m.id, pal.cur().id);
+                let c = look.mats[i + 1];
+                let cells = (0..576).map(|k| texture(&c, k % 24, k / 24));
+                let (mut lo, mut hi, mut mean) = (f32::MAX, 0.0f32, [0.0; 3]);
+                for t in cells {
+                    (lo, hi) = (lo.min(lum(t)), hi.max(lum(t)));
+                    mean = [0, 1, 2].map(|n| mean[n] + t[n] / 576.0);
+                }
+                assert!(hi > 1.2 * lo, "{who} looks flat: {lo} to {hi}");
+                let open = lit(mean, [AMBIENT; 3]);
+                for (k, _) in data.materials.iter().enumerate() {
+                    let s = spall_color(&look, (k + 1) as _, 300.0, [INTERIOR; 3]);
+                    assert!(s.iter().all(|&v| v <= 1.0));
+                    assert!(
+                        contrast(s, open) > 1.7,
+                        "spall on {who}: {}",
+                        contrast(s, open)
+                    );
+                }
+                // From cherry red up, a hot cell is red or brighter than anything cold.
+                for kelvin in [1000.0, 1200.0, 1500.0, 1800.0] {
+                    let g = glow(kelvin);
+                    let h = lit(heated(mean, g), [AMBIENT; 3]);
+                    let hot = [0, 1, 2].map(|n| h[n] + g[n]);
+                    let red = hot[0] / hot[1] > 2.0 * open[0] / open[1];
+                    assert!(
+                        red || contrast(hot, open) > 2.0,
+                        "{who} at {kelvin} K: {hot:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

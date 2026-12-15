@@ -18,6 +18,7 @@ pub const TIMELINE_H: f32 = 46.0;
 pub const GUN_W: f32 = 384.0;
 pub const GUN_H: f32 = 112.0;
 pub const PICKER_W: f32 = 384.0;
+/// Room for one shell in the picker.
 pub const SHELL_H: f32 = 172.0;
 /// The smallest window the panels fit in.
 pub const MIN_WINDOW: Vec2 = Vec2::new(1120.0, 680.0);

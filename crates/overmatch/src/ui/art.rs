@@ -2,7 +2,7 @@
 //! the same texture as the plates, and shells from their cell layouts.
 
 use crate::palette::{MatCols, Palettes};
-use crate::render::{hash, mix};
+use crate::render::{mix, texture};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
@@ -346,12 +346,6 @@ fn srgb8(c: [f32; 3]) -> [u8; 4] {
     [f(c[0]), f(c[1]), f(c[2]), 255]
 }
 
-fn texture(c: &MatCols, i: usize, j: usize) -> [f32; 3] {
-    let n = hash(i, j);
-    let to = if n < 0.0 { c.dark } else { c.light };
-    mix(c.base, to, n.abs() * c.noise)
-}
-
 /// Side of a swatch, in cells.
 const SWATCH: usize = 14;
 
@@ -372,26 +366,16 @@ fn swatch(c: &MatCols) -> Image {
     image(SWATCH, SWATCH, px)
 }
 
+/// The shell cut open along its axis: its cell layout, in the colours it has on the range.
+/// Hollow parts stay empty.
 fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
     let rows = s.layout.len();
     let cols = s.layout[0].chars().count();
     let mut px = Vec::new();
     for (j, row) in s.layout.iter().enumerate() {
-        // Round body: bright above the middle, dark below.
-        let y = j as f32 / (rows - 1).max(1) as f32;
         for (i, ch) in row.chars().enumerate() {
             let mat = s.legend_for(ch).and_then(|e| data.material_id(&e.material));
-            let Some(c) = mat.map(|m| &mats[m as usize]) else {
-                px.extend([0; 4]);
-                continue;
-            };
-            let v = texture(c, i, j);
-            let light = 1.0 - ((y - 0.3).abs() * 1.6).min(1.0);
-            px.extend(srgb8(mix(
-                mix(v, c.dark, 0.8 * (1.0 - light)),
-                c.light,
-                0.6 * light,
-            )));
+            px.extend(mat.map_or([0; 4], |m| srgb8(texture(&mats[m as usize], i, j))));
         }
     }
     image(cols, rows, px)
@@ -434,6 +418,31 @@ pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each pixel of a shell's picture is the material its layout has there.
+    #[test]
+    fn shell_pictures_are_sections_of_the_layout() {
+        let (pal, data) = (Palettes::embedded(), GameData::embedded());
+        let mats = pal.mat_cols(&data);
+        for s in &data.shells {
+            let img = shell(s, &data, &mats);
+            let px = img.data.as_ref().unwrap();
+            let cols = s.layout[0].len();
+            assert_eq!(px.len(), cols * s.layout.len() * 4);
+            for (j, row) in s.layout.iter().enumerate() {
+                for (i, ch) in row.chars().enumerate() {
+                    let at = (j * cols + i) * 4;
+                    let Some(e) = s.legend_for(ch) else {
+                        assert_eq!(px[at + 3], 0, "{} is solid at {i}, {j}", s.id);
+                        continue;
+                    };
+                    let m = data.material_id(&e.material).unwrap();
+                    let want = srgb8(texture(&mats[m as usize], i, j));
+                    assert_eq!(px[at..at + 4], want, "{} at {i}, {j}", s.id);
+                }
+            }
+        }
+    }
 
     #[test]
     fn icons_are_twelve_by_twelve() {

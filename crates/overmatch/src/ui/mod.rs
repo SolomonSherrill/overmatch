@@ -380,6 +380,8 @@ pub fn refresh(
         let p = places.iter().find(|p| p.0 == name);
         p.map_or(Rect::default(), |p| p.1)
     };
+    // As high as its content; the layout only keeps the room free.
+    let grow = |r: Rect| Rect::new(r.min.x, r.min.y, r.max.x, r.min.y);
     let cursor = s.hover.screen.unwrap_or_default();
     let marks = seen_marks(&s.player);
     let report_key = |i: usize| {
@@ -397,7 +399,7 @@ pub fn refresh(
             Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
             Root::Buttons => show(place("buttons"), format!("{:?}", ui.popup)),
             Root::Parts => show(
-                place("parts"),
+                grow(place("parts")),
                 format!(
                     "{:?}",
                     (
@@ -416,7 +418,7 @@ pub fn refresh(
                 let dir = s.range.shot_dir();
                 let plate = &s.range.setup.plates[i];
                 show(
-                    place("inspector"),
+                    grow(place("inspector")),
                     format!("{:?}", (i, plate, dir, menu, report_key(i))),
                 )
             }
@@ -539,11 +541,19 @@ pub fn refresh(
             }
             continue;
         };
+        let up = root == Root::Popup && picking;
         let size = show.place.size();
+        let size = if up { Vec2::new(size.x, 0.0) } else { size };
         let val = |v: f32| if v > 0.0 { px(v) } else { Val::Auto };
         let new = Node {
             left: px(show.place.min.x),
-            top: px(show.place.min.y),
+            // (The picker grows up from the shell button.)
+            top: if up { Val::Auto } else { px(show.place.min.y) },
+            bottom: if up {
+                px(window.y - show.place.max.y)
+            } else {
+                Val::Auto
+            },
             width: val(size.x),
             height: val(size.y),
             justify_content: if root == Root::Toast {
@@ -684,13 +694,15 @@ pub fn check_layout(
     if check.state > STATES {
         return;
     }
-    check.wait += 1;
-    if check.wait < 12 {
-        return;
-    }
-    // (The last state is after a hit: with the timeline and a full inspector.)
+    // (The last state is after a hit: with the timeline and a full inspector,
+    // given time to be laid out.)
     let hit = |i| panels::last_hit(&ctx.player, i).is_some() && seen_marks(&ctx.player).is_some();
     if check.state == STATES && !ctx.plate().is_some_and(hit) {
+        check.wait = 0;
+        return;
+    }
+    check.wait += 1;
+    if check.wait < 12 {
         return;
     }
     check.wait = 0;
@@ -702,6 +714,30 @@ pub fn check_layout(
         let mut seen: Vec<(Entity, Rect, String)> = Vec::new();
         for (panel, laid) in &blocks {
             let outer = rect(laid).inflate(1.5);
+            // No large empty area, from top to bottom.
+            let mut spans: Vec<(f32, f32)> = children
+                .iter_descendants(panel)
+                .filter(|&e| children.get(e).is_err())
+                .filter_map(|e| nodes.get(e).ok())
+                .map(|(laid, ..)| rect(laid))
+                .filter(|r| !r.is_empty())
+                .map(|r| (r.min.y, r.max.y))
+                .collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            spans.push((outer.max.y, outer.max.y));
+            let (mut reached, mut gap) = (outer.min.y, 0.0f32);
+            for (from, to) in spans {
+                gap = gap.max(from - reached);
+                reached = reached.max(to);
+            }
+            let gap = gap * laid.0.inverse_scale_factor();
+            if gap > 24.0 {
+                check.found += 1;
+                warn!(
+                    "ui check, state {}: {gap:.0} px of a panel are empty",
+                    check.state
+                );
+            }
             for e in children.iter_descendants(panel) {
                 let Ok((laid, text, node)) = nodes.get(e) else {
                     continue;

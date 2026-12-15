@@ -172,11 +172,11 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         });
 }
 
+/// Full width, as high as what is in it.
 fn column_of(gap: f32) -> Node {
     Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(gap),
-        ..fill()
+        width: percent(100.0),
+        ..column(gap)
     }
 }
 
@@ -244,7 +244,6 @@ fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                 });
         }
     });
-    p.spawn(spacer());
     let id = card_material(range, ui);
     let Some(m) = range.data.material_id(&id).map(|m| range.data.mat(m)) else {
         return;
@@ -425,6 +424,7 @@ pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
 pub fn actions(k: Kit, p: &mut Spawner, range: &Range, i: usize) {
     let plate = &range.setup.plates[i];
     p.spawn(k.panel(pad(fill_row(5.0), 4.0)))
+        .insert(Outline::new(px(1.0), px(0.0), k.cols.brass.color()))
         .with_children(|p| {
             let m = range.data.material_id(&plate.material);
             let label = format!(
@@ -440,10 +440,9 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, i: usize) {
                 align_items: AlignItems::Center,
                 ..default()
             };
-            p.spawn((node, BackgroundColor(k.cols.brass.color())))
-                .with_children(|p| {
-                    p.spawn(k.text(label, Face::Strong, 13.0, k.cols.brass_text));
-                });
+            p.spawn(node).with_children(|p| {
+                p.spawn(k.text(label, Face::Strong, 13.0, k.cols.text));
+            });
             for (act, icon) in [
                 (Act::Nudge(Dim::Angle), Icon::Rotate),
                 (Act::Nudge(Dim::Thickness), Icon::Thickness),
@@ -681,10 +680,9 @@ pub fn picker(k: Kit, p: &mut Spawner, range: &Range) {
                 let ring = if on { k.cols.white } else { k.cols.line };
                 p.spawn(k.slot(
                     Node {
-                        height: px(SHELL_H - 6.0),
                         margin: UiRect::vertical(px(3.0)),
                         flex_shrink: 0.0,
-                        ..pad(row(10.0), 8.0)
+                        ..pad(row(10.0), 6.0)
                     },
                     ring,
                 ))
