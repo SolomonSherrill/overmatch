@@ -17,6 +17,10 @@ pub struct AutoRun {
     max_ms: f64,
     sim_ms: f64,
     max_sim_ms: f64,
+    paint_ms: f64,
+    max_paint_ms: f64,
+    mesh_ms: f64,
+    max_mesh_ms: f64,
     budget_hits: u32,
     all: Vec<f64>,
 }
@@ -32,6 +36,10 @@ pub fn from_env() -> Option<AutoRun> {
         max_ms: 0.0,
         sim_ms: 0.0,
         max_sim_ms: 0.0,
+        paint_ms: 0.0,
+        max_paint_ms: 0.0,
+        mesh_ms: 0.0,
+        max_mesh_ms: 0.0,
         budget_hits: 0,
         all: Vec::new(),
     })
@@ -61,6 +69,7 @@ pub fn tick(
     auto: Option<ResMut<AutoRun>>,
     mut range: ResMut<Range>,
     clock: Res<Clock>,
+    times: Res<DrawTimes>,
     replay: Res<Replay>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -73,6 +82,10 @@ pub fn tick(
         a.max_ms = a.max_ms.max(ms);
         a.sim_ms += clock.sim_wall_ms;
         a.max_sim_ms = a.max_sim_ms.max(clock.sim_wall_ms);
+        a.paint_ms += times.paint_ms;
+        a.max_paint_ms = a.max_paint_ms.max(times.paint_ms);
+        a.mesh_ms += times.mesh_ms;
+        a.max_mesh_ms = a.max_mesh_ms.max(times.mesh_ms);
         a.budget_hits += clock.budget_hit as u32;
         a.all.push(ms);
     }
@@ -87,13 +100,17 @@ pub fn tick(
         a.next_log = t + 1.0;
         let sim = replay.sim.as_ref().unwrap_or(&range.sim);
         info!(
-            "autorun t={:.1}s frames={} avg={:.2}ms max={:.2}ms sim_avg={:.2}ms sim_max={:.2}ms budget_hits={} phase={:?} replay={} sim_t={:.3}ms outcome={:?}",
+            "autorun t={:.1}s frames={} avg={:.2}ms max={:.2}ms sim_avg={:.2}ms sim_max={:.2}ms paint={:.2}/{:.2}ms mesh={:.2}/{:.2}ms budget_hits={} phase={:?} replay={} sim_t={:.3}ms outcome={:?}",
             t,
             a.frames,
             a.sum_ms / a.frames as f64,
             a.max_ms,
             a.sim_ms / a.frames as f64,
             a.max_sim_ms,
+            a.paint_ms / a.frames as f64,
+            a.max_paint_ms,
+            a.mesh_ms / a.frames as f64,
+            a.max_mesh_ms,
             a.budget_hits,
             display_phase(sim),
             replay.active(),
@@ -105,6 +122,10 @@ pub fn tick(
         a.max_ms = 0.0;
         a.sim_ms = 0.0;
         a.max_sim_ms = 0.0;
+        a.paint_ms = 0.0;
+        a.max_paint_ms = 0.0;
+        a.mesh_ms = 0.0;
+        a.max_mesh_ms = 0.0;
         a.budget_hits = 0;
     }
     if t >= a.until {

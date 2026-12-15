@@ -381,6 +381,15 @@ pub struct Clock {
     pub frame_ms: f64,
 }
 
+/// CPU time spent drawing the last frame, ms.
+#[derive(Resource, Default)]
+pub struct DrawTimes {
+    /// Painting and lighting the cell texture.
+    pub paint_ms: f64,
+    /// Building the body and debris mesh.
+    pub mesh_ms: f64,
+}
+
 impl Default for Clock {
     fn default() -> Self {
         Clock {

@@ -13,6 +13,7 @@
 use crate::data::AIR;
 use crate::debris::DebrisKind;
 use crate::geom::V2;
+use crate::probe::{Part, Probe};
 use crate::sim::Sim;
 
 /// Interface speed of an eroding penetrator (Tate): the u in [0, v] that solves
@@ -49,16 +50,16 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
 }
 
 impl Sim {
-    pub(crate) fn step_bodies(&mut self, dt: f64) {
+    pub(crate) fn step_bodies(&mut self, dt: f64, probe: &mut impl Probe) {
         for si in 0..self.bodies.len() {
             if !self.bodies[si].alive || self.bodies[si].asleep || self.bodies[si].exited {
                 continue;
             }
-            self.step_body(si, dt);
+            self.step_body(si, dt, probe);
         }
     }
 
-    fn step_body(&mut self, si: usize, dt: f64) {
+    fn step_body(&mut self, si: usize, dt: f64, probe: &mut impl Probe) {
         let cell = self.cell_mm;
         let cellf = cell as f32;
         let params = self.params.clone();
@@ -513,6 +514,7 @@ impl Sim {
         }
         let _ = com_a;
 
+        probe.lap(Part::Contact);
         // ---- the plate yields, cracks and flows around the nose ----
         if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
             self.crater_response(si, contacts_maxp, dt);
@@ -522,6 +524,7 @@ impl Sim {
         if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
             self.try_plug(si, force, dt);
         }
+        probe.lap(Part::Crater);
 
         // ---- integrate the rigid body ----
         {
@@ -728,6 +731,7 @@ impl Sim {
                 self.end_contact(si);
             }
         }
+        probe.lap(Part::Contact);
     }
 
     /// Remove failed shell cells (as fragments), spread cracks in brittle material and

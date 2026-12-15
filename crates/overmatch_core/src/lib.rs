@@ -25,6 +25,7 @@ pub mod grid;
 pub mod hash;
 pub mod outcome;
 pub mod params;
+pub mod probe;
 pub mod range;
 pub mod raster;
 pub mod rest;

@@ -12,6 +12,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
 use bevy::image::ImageSampler;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
@@ -438,7 +439,10 @@ pub fn paint(
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<&mut Sprite>,
+    mut times: ResMut<DrawTimes>,
 ) {
+    let start = Instant::now();
+    times.paint_ms = 0.0;
     let sim = displayed(&range, &replay);
     let g: &Grid = &sim.grid;
     let look = Look::new(&pal, &range.data);
@@ -655,6 +659,7 @@ pub fn paint(
             bytes[o + 6..o + 8].copy_from_slice(&f16::from_f32(1.0).to_le_bytes());
         }
     }
+    times.paint_ms = start.elapsed().as_secs_f64() * 1e3;
 }
 
 /// Colour of one body cell (linear, glow added).
@@ -688,7 +693,9 @@ pub fn bodies(
     canvas: Res<Canvas>,
     mesh: Res<BodyMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut times: ResMut<DrawTimes>,
 ) {
+    let start = Instant::now();
     let sim = displayed(&range, &replay);
     let look = Look::new(&pal, &range.data);
     let cell = sim.cell_mm as f32;
@@ -779,6 +786,7 @@ pub fn bodies(
         m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
         m.insert_indices(Indices::U32(idx));
     }
+    times.mesh_ms = start.elapsed().as_secs_f64() * 1e3;
 }
 
 /// Integer upscale camera: a whole number of physical pixels per cell, snapped.

@@ -20,6 +20,7 @@ use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::hash::Fnv;
 use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
 use crate::params::{Resolution, SimParams};
+use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
 use crate::shell::Body;
@@ -459,16 +460,24 @@ impl Sim {
 
     /// Advance one step. Returns the step size used.
     pub fn step(&mut self) -> f64 {
+        self.step_probed(&mut NoProbe)
+    }
+
+    /// `step`, telling `probe` when each part of it is done.
+    pub fn step_probed(&mut self, probe: &mut impl Probe) -> f64 {
         let dt = self.choose_dt();
-        self.step_bodies(dt);
+        probe.lap(Part::ChooseDt);
+        self.step_bodies(dt, probe);
         self.collide_bodies(dt);
         self.maintain_bodies(dt);
+        probe.lap(Part::Bodies);
         self.spall_this_step = (0, V2::ZERO);
         if self.any_mech_active() {
             // A coarser step can only be the one on which contact began, somewhere in its
             // span: the waves start at its end (one step within the solver's CFL limit).
             self.step_fields(dt.min(self.dt_fine));
         }
+        probe.lap(Part::Stress);
         self.debris_acc += dt;
         let fine_mode = dt <= self.dt_fine * 1.0001;
         if !fine_mode || self.debris_acc >= DEBRIS_MIN_DT {
@@ -476,6 +485,7 @@ impl Sim {
             self.debris_acc = 0.0;
             self.step_debris(a);
         }
+        probe.lap(Part::Debris);
         self.thermal_acc += dt;
         if self.thermal_acc >= THERMAL_MIN_DT {
             let a = self.thermal_acc;
@@ -483,23 +493,28 @@ impl Sim {
             self.step_thermal(a);
             self.cool_bodies(a);
         }
+        probe.lap(Part::Heat);
         if self.steps.is_multiple_of(32) {
             self.wake_unsupported();
         }
+        probe.lap(Part::Bodies);
         self.steps_since_islands += 1;
         if self.removed_since_islands > 0 && (self.steps_since_islands >= 64 || !fine_mode) {
             self.detach_islands();
         }
+        probe.lap(Part::Islands);
         if self.spall_this_step.0 >= 3 {
             let (n, p) = self.spall_this_step;
             self.emit(p * (1.0 / n as f64), EventKind::SpallBurst { cells: n });
         }
         self.throw_shed(!fine_mode);
         self.eject_debris_from_material();
+        probe.lap(Part::Debris);
         self.time += dt;
         self.steps += 1;
         self.last_dt = dt;
         self.update_outcome(dt);
+        probe.lap(Part::Outcome);
         dt
     }
 

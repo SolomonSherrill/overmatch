@@ -73,6 +73,7 @@ fn main() {
     .insert_resource(palette::Palettes::embedded())
     .init_resource::<Settings>()
     .init_resource::<Clock>()
+    .init_resource::<DrawTimes>()
     .init_resource::<Replay>()
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
