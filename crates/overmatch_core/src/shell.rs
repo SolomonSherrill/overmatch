@@ -311,6 +311,26 @@ impl BodyShape {
     }
 }
 
+/// Extents and first materials of a body's live cells, read many times every substep.
+/// Kept up to date by `recompute_mass` and `recompute_motion`.
+#[derive(Clone, Debug, Default)]
+pub struct Extent {
+    /// Rearmost and foremost cell centre along the axis, mm.
+    pub tail_a: f64,
+    pub nose_a: f64,
+    /// Largest distance of a penetrator cell's edge from the axis through the centre of
+    /// mass, mm.
+    pub pen_r: f64,
+    /// Foremost cell of each lateral column, from column `kb_min` up.
+    pub front: Vec<f64>,
+    pub kb_min: i32,
+    /// Material of the first live cell, and of the first live penetrator cell.
+    pub mat: MatId,
+    pub pen_mat: Option<MatId>,
+    /// Some live cells are not part of the penetrator.
+    pub carrier: bool,
+}
+
 /// A rigid body made of cells: a shell, a broken-off piece of one, or a chunk of plate.
 #[derive(Clone, Debug)]
 pub struct Body {
@@ -355,6 +375,11 @@ pub struct Body {
     pub cell_mm: f64,
     /// Outline and occupancy in the body frame, rebuilt with the mass.
     pub shape: BodyShape,
+    /// The cells have moved (bending) since `shape` was built.
+    shape_stale: bool,
+    pub extent: Extent,
+    /// Some live cell may have no integrity left and must be broken off.
+    pub cracked: bool,
     // Outcome tracking.
     pub in_contact: bool,
     pub contact_owner: u16,
@@ -437,6 +462,9 @@ impl Body {
             hot: false,
             cell_mm,
             shape: BodyShape::default(),
+            shape_stale: false,
+            extent: Extent::default(),
+            cracked: false,
             in_contact: false,
             contact_owner: 0,
             episode_open: false,
@@ -471,6 +499,17 @@ impl Body {
     /// Recompute mass, centre of mass and inertia from the alive cells. Cells stay where
     /// they are in the world; only the body-frame centre of mass moves.
     pub fn recompute_mass(&mut self) {
+        self.recompute_motion();
+        if self.alive {
+            self.rebuild_surface();
+            self.rebuild_shape();
+        }
+    }
+
+    /// `recompute_mass` for when the cells only moved or got lighter: the set of live
+    /// cells, and with it the surface, is the same. The occupancy grid is left for
+    /// `fresh_shape` to rebuild when something needs it.
+    pub fn recompute_motion(&mut self) {
         let old_com = self.com;
         let mut m = 0.0;
         let mut pm = 0.0;
@@ -492,14 +531,42 @@ impl Body {
         }
         let com = V2::new(ca / m, cb / m);
         let mut inertia = 0.0;
+        let mut radius2 = 0.0f64;
+        let e = &mut self.extent;
+        e.tail_a = f64::MAX;
+        e.nose_a = f64::MIN;
+        e.pen_r = 0.0;
+        e.pen_mat = None;
+        e.carrier = false;
+        e.mat = self.cells.iter().find(|c| c.alive).map_or(0, |c| c.mat);
+        let (mut kb0, mut kb1) = (i32::MAX, i32::MIN);
+        for c in &self.cells {
+            kb0 = kb0.min(c.kb);
+            kb1 = kb1.max(c.kb);
+        }
+        e.kb_min = kb0;
+        e.front.clear();
+        e.front.resize((kb1 - kb0 + 1) as usize, f64::MIN);
         for c in self.cells.iter().filter(|c| c.alive) {
             let d = V2::new(c.a - com.x, c.b - com.y);
-            inertia += c.mass * d.len2() * 1e-6;
+            let d2 = d.len2();
+            inertia += c.mass * d2 * 1e-6;
+            radius2 = radius2.max(d2);
+            e.tail_a = e.tail_a.min(c.a);
+            e.nose_a = e.nose_a.max(c.a);
+            let f = &mut e.front[(c.kb - kb0) as usize];
+            *f = f.max(c.a);
+            if c.penetrator {
+                e.pen_r = e.pen_r.max((c.b - com.y).abs() + self.cell_mm * 0.5);
+                e.pen_mat = e.pen_mat.or(Some(c.mat));
+            } else {
+                e.carrier = true;
+            }
         }
+        self.shape.radius = radius2.sqrt();
+        self.shape_stale = true;
         // Add the out-of-plane spread of each strip (a disc slice has r^2/4 about a diameter).
         inertia += m * (self.caliber_mm * 0.5e-3).powi(2) * 0.25 * 0.25;
-        self.rebuild_surface();
-        self.rebuild_shape(com);
         self.shape_version = self.shape_version.wrapping_add(1);
         self.mass = m;
         self.pen_mass = pm;
@@ -574,6 +641,9 @@ impl Body {
             hot: false,
             cell_mm,
             shape: BodyShape::default(),
+            shape_stale: false,
+            extent: Extent::default(),
+            cracked: false,
             in_contact: false,
             contact_owner: 0,
             episode_open: false,
@@ -609,21 +679,27 @@ impl Body {
         b
     }
 
-    fn rebuild_shape(&mut self, com: V2) {
+    /// Rebuild the occupancy grid if the cells have moved since it was built.
+    #[inline]
+    pub fn fresh_shape(&mut self) {
+        if self.shape_stale && self.alive {
+            self.rebuild_shape();
+        }
+    }
+
+    fn rebuild_shape(&mut self) {
+        self.shape_stale = false;
         let cell = self.cell_mm;
         let s = &mut self.shape;
         s.occ.clear();
         s.rim.clear();
-        s.radius = 0.0;
         let (mut amin, mut amax, mut bmin, mut bmax) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
         for c in self.cells.iter().filter(|c| c.alive) {
             amin = amin.min(c.a);
             amax = amax.max(c.a);
             bmin = bmin.min(c.b);
             bmax = bmax.max(c.b);
-            s.radius = s.radius.max((V2::new(c.a, c.b) - com).len2());
         }
-        s.radius = s.radius.sqrt();
         s.amin = amin;
         s.bmin = bmin;
         s.na = ((amax - amin) / cell).round() as usize + 1;
@@ -699,6 +775,41 @@ impl Body {
         }
     }
 
+    /// Live carrier cells that share a lattice face with a live penetrator cell.
+    pub fn bonded_cells(&self) -> Vec<usize> {
+        let (mut a0, mut a1, mut b0, mut b1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for c in self.cells.iter().filter(|c| c.alive && c.penetrator) {
+            a0 = a0.min(c.ka);
+            a1 = a1.max(c.ka);
+            b0 = b0.min(c.kb);
+            b1 = b1.max(c.kb);
+        }
+        if a0 > a1 {
+            return Vec::new();
+        }
+        let nb = (b1 - b0 + 1) as usize;
+        let mut pen = vec![false; (a1 - a0 + 1) as usize * nb];
+        for c in self.cells.iter().filter(|c| c.alive && c.penetrator) {
+            pen[(c.ka - a0) as usize * nb + (c.kb - b0) as usize] = true;
+        }
+        let is_pen = |a: i32, b: i32| {
+            (a0..=a1).contains(&a)
+                && (b0..=b1).contains(&b)
+                && pen[(a - a0) as usize * nb + (b - b0) as usize]
+        };
+        (0..self.cells.len())
+            .filter(|&i| {
+                let c = &self.cells[i];
+                c.alive
+                    && !c.penetrator
+                    && (is_pen(c.ka - 1, c.kb)
+                        || is_pen(c.ka + 1, c.kb)
+                        || is_pen(c.ka, c.kb - 1)
+                        || is_pen(c.ka, c.kb + 1))
+            })
+            .collect()
+    }
+
     pub fn alive_cells(&self) -> usize {
         self.cells.iter().filter(|c| c.alive).count()
     }
@@ -741,12 +852,7 @@ impl Body {
         self.vel + r.perp() * self.omega
     }
     pub fn nose_world(&self) -> V2 {
-        let max_a = self
-            .cells
-            .iter()
-            .filter(|c| c.alive)
-            .map(|c| c.a)
-            .fold(f64::MIN, f64::max);
+        let max_a = self.extent.nose_a;
         self.pos + self.body_to_world_vec(V2::new(max_a, self.com.y))
     }
     /// Bounding radius around the centre of mass, mm (cached by `recompute_mass`).
@@ -786,11 +892,8 @@ impl Body {
         self.vel.len()
     }
     /// Penetrator radius (largest |b| of penetrator cells plus half a cell), mm.
-    pub fn penetrator_radius(&self, cell_mm: f64) -> f64 {
-        let mut r: f64 = 0.0;
-        for c in self.cells.iter().filter(|c| c.alive && c.penetrator) {
-            r = r.max((c.b - self.com.y).abs() + cell_mm * 0.5);
-        }
+    pub fn penetrator_radius(&self) -> f64 {
+        let r = self.extent.pen_r;
         if r == 0.0 { self.caliber_mm * 0.5 } else { r }
     }
 }

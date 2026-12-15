@@ -40,7 +40,7 @@ impl Sim {
                 s.nose_world(),
                 vh,
                 s.vel.dot(vh).max(0.0),
-                s.penetrator_radius(cell).max(0.5 * cell),
+                s.penetrator_radius().max(0.5 * cell),
                 s.contact_normal,
                 s.contact_point,
                 (s.contact_point.x * 7.31 + s.contact_point.y * 3.17).to_bits(),
@@ -85,6 +85,18 @@ impl Sim {
                 }
                 let q = self.grid.center_mm(i, j);
                 let rel = q - c0;
+                // Most cells in reach carry too little stress to yield: sort those out
+                // first, cheaply (the margin keeps rounding from deciding).
+                let field = self.grid.p[k].abs() as f64 * 1e6;
+                let tp = &self.props[m as usize];
+                let b = tp.brittleness as f64;
+                // Brittle materials fail in tension long before they flow.
+                let flow = (1.0 - b) * tp.yield_pa as f64 + b * tp.uts_pa as f64;
+                let strain_fail = (tp.strain_fail as f64).max(1e-3);
+                let bound = flow * (1.0 - 1e-9);
+                if field < bound && p_c * a * a < bound * rel.len2().max(a * a) {
+                    continue;
+                }
                 let r = rel.len();
                 if r > reach || r < 1e-6 {
                     continue;
@@ -95,13 +107,8 @@ impl Sim {
                 if cos_t < -0.35 {
                     continue;
                 }
-                let tp = self.props[m as usize];
-                let b = tp.brittleness as f64;
-                // Brittle materials fail in tension long before they flow.
-                let flow = (1.0 - b) * tp.yield_pa as f64 + b * tp.uts_pa as f64;
                 let sigma_contact = p_c * (a / r.max(a)).powi(2);
-                let sigma_field = self.grid.p[k].abs() as f64 * 1e6;
-                let over = (sigma_contact.max(sigma_field) / flow - 1.0).clamp(0.0, 4.0);
+                let over = (sigma_contact.max(field) / flow - 1.0).clamp(0.0, 4.0);
                 if over <= 0.0 {
                     continue;
                 }
@@ -110,21 +117,25 @@ impl Sim {
                 // Where brittle damage goes: a crushed cone for ceramics, radial cracks
                 // for hard steels, everywhere for ductile ones.
                 // Cracks radiate from the impact point, fixed in the plate.
-                let from_hit = q - face_pt;
-                let theta = vh.cross(from_hit).atan2(vh.dot(from_hit));
-                let crack = cracks
-                    .iter()
-                    .map(|&c| (-((theta - c) / 0.12).powi(2)).exp())
-                    .fold(0.0, f64::max);
+                let s_cone = ((b - 0.5) / 0.4).clamp(0.0, 1.0);
+                let s_crack = (b / 0.2).clamp(0.0, 1.0) * (1.0 - s_cone);
+                let crack = if s_crack > 0.0 {
+                    let from_hit = q - face_pt;
+                    let theta = vh.cross(from_hit).atan2(vh.dot(from_hit));
+                    cracks
+                        .iter()
+                        .map(|&c| (-((theta - c) / 0.12).powi(2)).exp())
+                        .fold(0.0, f64::max)
+                } else {
+                    0.0
+                };
                 let cone = if cos_t > (65f64).to_radians().cos() {
                     1.0
                 } else {
                     0.1
                 };
-                let s_cone = ((b - 0.5) / 0.4).clamp(0.0, 1.0);
-                let s_crack = (b / 0.2).clamp(0.0, 1.0) * (1.0 - s_cone);
                 let w = (1.0 - s_crack - s_cone) + s_crack * (0.15 + 0.85 * crack) + s_cone * cone;
-                let dd = dmg_k * de * w / (tp.strain_fail as f64).max(1e-3);
+                let dd = dmg_k * de * w / strain_fail;
                 // Brittle damage really weakens the material (comminuted ceramic resists
                 // less: dwell, then penetration). Ductile yielding is the work the contact
                 // resistance already pays for, so it is kept apart as `crush`: drawn as

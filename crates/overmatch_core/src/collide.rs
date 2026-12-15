@@ -57,7 +57,7 @@ impl Body {
         if self.shell_id.is_empty() && !self.plug {
             Sim::DEBRIS_DEPTH_MM as f64
         } else {
-            2.0 * self.penetrator_radius(self.cell_mm)
+            2.0 * self.penetrator_radius()
         }
     }
 
@@ -85,7 +85,10 @@ impl Body {
 
 impl Sim {
     /// Bodies debris can run into this step.
-    pub(crate) fn debris_targets(&self) -> Vec<Target> {
+    pub(crate) fn debris_targets(&mut self) -> Vec<Target> {
+        for b in &mut self.bodies {
+            b.fresh_shape();
+        }
         self.bodies
             .iter()
             .enumerate()
@@ -208,8 +211,7 @@ impl Sim {
     /// (gives the classic rho * c * dv / 2 impact stress), s.
     pub(crate) fn transit_time(&self, si: usize) -> f64 {
         let b = &self.bodies[si];
-        let m = b.cells.iter().find(|c| c.alive).map(|c| c.mat).unwrap_or(0);
-        4.0 * b.radius().max(self.cell_mm) * 1e-3 / self.prop(m).c.max(100.0) as f64
+        4.0 * b.radius().max(self.cell_mm) * 1e-3 / self.prop(b.extent.mat).c.max(100.0) as f64
     }
 
     /// Contact between all pairs of bodies.
@@ -226,6 +228,8 @@ impl Sim {
                 if (a.com_world() - b.com_world()).len2() > r * r {
                     continue;
                 }
+                self.bodies[i].fresh_shape();
+                self.bodies[j].fresh_shape();
                 self.collide_pair(i, j, dt);
             }
         }
@@ -318,7 +322,9 @@ impl Sim {
                 for ci in rim {
                     let w = fs.world(&self.bodies[soft].cells[ci as usize]);
                     if self.bodies[other].covers(fo, w) {
-                        self.bodies[soft].cells[ci as usize].integ -= crushed;
+                        let b = &mut self.bodies[soft];
+                        b.cells[ci as usize].integ -= crushed;
+                        b.cracked |= b.cells[ci as usize].integ <= 0.0;
                     }
                 }
             }

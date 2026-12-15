@@ -98,14 +98,9 @@ impl Sim {
         let mut bend = 0.0f64;
         let (axis, side, com_a, size_factor, nose_a) = {
             let s = &self.bodies[si];
-            let d = 2.0 * s.penetrator_radius(cell);
+            let d = 2.0 * s.penetrator_radius();
             let sf = (params.size_ref_mm as f64 / d.max(1.0)).powf(params.size_exponent as f64);
-            let nose_a = s
-                .cells
-                .iter()
-                .filter(|c| c.alive)
-                .map(|c| c.a)
-                .fold(f64::MIN, f64::max);
+            let nose_a = s.extent.nose_a;
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
@@ -113,18 +108,6 @@ impl Sim {
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
         let mut first_mat: crate::data::MatId = 0;
-        // Front of each lateral column (the inclined-patch factor only applies there).
-        let (kb_min, col_front) = {
-            let s = &self.bodies[si];
-            let kb_min = s.cells.iter().map(|c| c.kb).min().unwrap_or(0);
-            let kb_max = s.cells.iter().map(|c| c.kb).max().unwrap_or(0);
-            let mut front = vec![f64::MIN; (kb_max - kb_min + 1) as usize];
-            for c in s.cells.iter().filter(|c| c.alive) {
-                let f = &mut front[(c.kb - kb_min) as usize];
-                *f = f.max(c.a);
-            }
-            (kb_min, front)
-        };
         let mut consumed: Vec<(usize, usize, usize)> = Vec::new();
         let mut shell_failed = false;
         let mut contact_work = 0.0f64;
@@ -215,9 +198,11 @@ impl Sim {
             }
             // The strip area is the projected frontal area; on an inclined surface the real
             // contact patch is larger by 1/cos, so the push along the axis stays P * A.
+            // (Only at the front of each lateral column.)
             let frontmost = {
-                let c = &self.bodies[si].cells[ci];
-                c.a >= col_front[(c.kb - kb_min) as usize] - 0.5 * cell
+                let s = &self.bodies[si];
+                let c = &s.cells[ci];
+                c.a >= s.extent.front[(c.kb - s.extent.kb_min) as usize] - 0.5 * cell
             };
             let incl = if frontmost {
                 n_out.dot(axis).abs().max(0.3)
@@ -320,8 +305,7 @@ impl Sim {
                 // can fracture a loose body; sustained pushing is handled by erosion.
                 let c_wave = {
                     let b = &self.bodies[si];
-                    let m = b.cells.iter().find(|c| c.alive).map(|c| c.mat).unwrap_or(0);
-                    self.prop(m).c.max(100.0) as f64
+                    self.prop(b.extent.mat).c.max(100.0) as f64
                 };
                 let b = &mut self.bodies[si];
                 let pulse = 2.0 * b.radius().max(cell) * 1e-3 / c_wave;
@@ -337,7 +321,7 @@ impl Sim {
                     c = c + self.grid.center_mm(k as usize % w, k as usize / w);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
-                let r0 = self.bodies[si].penetrator_radius(cell);
+                let r0 = self.bodies[si].penetrator_radius();
                 self.stress_source = Some((c, r0));
             }
         }
@@ -347,32 +331,18 @@ impl Sim {
         // internal moment near its middle (the rest goes into angular acceleration).
         {
             let s = &mut self.bodies[si];
-            let len = s
-                .cells
-                .iter()
-                .filter(|c| c.alive)
-                .map(|c| c.a)
-                .fold(f64::MIN, f64::max)
-                - s.cells
-                    .iter()
-                    .filter(|c| c.alive)
-                    .map(|c| c.a)
-                    .fold(f64::MAX, f64::min);
+            let len = s.extent.nose_a - s.extent.tail_a;
             let tau = (len * 1e-3 / 5000.0).max(5e-6);
             let k = (dt / tau).min(1.0);
             s.bend_filt += (bend - s.bend_filt) * k;
         }
         if !contacts.is_empty() {
             let s = &self.bodies[si];
-            let r_pen = s.penetrator_radius(cell) * 1e-3;
+            let r_pen = s.penetrator_radius() * 1e-3;
             let section = std::f64::consts::PI * r_pen.powi(3) / 4.0;
             let sigma = params.bending_k as f64 * 0.35 * s.bend_filt.abs() / section;
             // strength of the penetrator material
-            let pen_mat = s
-                .cells
-                .iter()
-                .find(|c| c.alive && c.penetrator)
-                .map(|c| c.mat);
+            let pen_mat = s.extent.pen_mat;
             if let Some(pm) = pen_mat {
                 // Ductile shells have plastic reserve (they bend before they snap).
                 let pp = self.props[pm as usize];
@@ -396,7 +366,7 @@ impl Sim {
                         c.b = pivot.y + ra * sn + rb * cs;
                     }
                     s.bent += dth;
-                    s.recompute_mass();
+                    s.recompute_motion();
                 }
                 if sigma > uts {
                     if std::env::var("OM_DEBUG").is_ok() {
@@ -426,16 +396,12 @@ impl Sim {
         // Non-penetrator parts (sabot bodies, windscreens) are crushed by their own
         // inertia when the shell decelerates: the column of material behind a cell
         // loads it with rho * length * deceleration.
-        if !contacts.is_empty() {
+        let carrier = self.bodies[si].extent.carrier;
+        if !contacts.is_empty() && carrier {
             let s = &self.bodies[si];
             let decel = -(force.dot(axis)) / s.mass;
             if decel > 0.0 {
-                let tail = s
-                    .cells
-                    .iter()
-                    .filter(|c| c.alive)
-                    .map(|c| c.a)
-                    .fold(f64::MAX, f64::min);
+                let tail = s.extent.tail_a;
                 let props = &self.props;
                 let s = &mut self.bodies[si];
                 for c in s.cells.iter_mut().filter(|c| c.alive && !c.penetrator) {
@@ -455,7 +421,7 @@ impl Sim {
         // friction, far weaker than the carrier alloy itself. When the carrier's own
         // contact load (or its inertia) shears the interface past that, the bond fails
         // and the penetrator goes on alone.
-        if !contacts.is_empty() {
+        if !contacts.is_empty() && carrier {
             let s = &self.bodies[si];
             let decel = -(force.dot(axis)) / s.mass;
             let body_mass: f64 = s
@@ -474,7 +440,7 @@ impl Sim {
                 let len = pen_a.iter().cloned().fold(f64::MIN, f64::max)
                     - pen_a.iter().cloned().fold(f64::MAX, f64::min)
                     + cell;
-                let d = 2.0 * s.penetrator_radius(cell);
+                let d = 2.0 * s.penetrator_radius();
                 let area = std::f64::consts::PI * d * len * 1e-6;
                 let shear = (body_mass * decel.max(0.0)).max(carrier_force) / area.max(1e-6);
                 let body_mat = s
@@ -490,23 +456,14 @@ impl Sim {
                     // The load enters at the front, so the bond lets go from the front
                     // backwards: the sabot peels off over several substeps.
                     let pen_front = pen_a.iter().cloned().fold(f64::MIN, f64::max);
-                    let pen_cells: Vec<(i32, i32)> = s
-                        .cells
-                        .iter()
-                        .filter(|c| c.alive && c.penetrator)
-                        .map(|c| (c.ka, c.kb))
-                        .collect();
+                    let bonded = s.bonded_cells();
                     let s = &mut self.bodies[si];
-                    for c in s.cells.iter_mut().filter(|c| c.alive && !c.penetrator) {
-                        let touching = pen_cells
-                            .iter()
-                            .any(|&(a, b)| (a - c.ka).abs() + (b - c.kb).abs() == 1);
-                        if touching {
-                            let x = ((pen_front - c.a) / len).clamp(0.0, 1.0) as f32;
-                            c.integ -= dmg * (2.0 - x);
-                            if c.integ <= 0.0 {
-                                shell_failed = true;
-                            }
+                    for ci in bonded {
+                        let c = &mut s.cells[ci];
+                        let x = ((pen_front - c.a) / len).clamp(0.0, 1.0) as f32;
+                        c.integ -= dmg * (2.0 - x);
+                        if c.integ <= 0.0 {
+                            shell_failed = true;
                         }
                     }
                 }
@@ -611,10 +568,7 @@ impl Sim {
         let _ = cellf;
 
         // ---- failed shell cells (including cracks spread last step) ----
-        shell_failed |= self.bodies[si]
-            .cells
-            .iter()
-            .any(|c| c.alive && c.integ <= 0.0);
+        shell_failed |= std::mem::take(&mut self.bodies[si].cracked);
         if shell_failed {
             self.fail_shell_cells(si);
         }
@@ -693,7 +647,7 @@ impl Sim {
             // it through even a twentieth of another cell of the plate it is touching
             // (otherwise gravity and contact jitter keep it creeping at a few m/s).
             let creep_j = {
-                let r = s.penetrator_radius(cell) * 1e-3;
+                let r = s.penetrator_radius() * 1e-3;
                 0.05 * self.props[first_mat as usize].resist_pa as f64
                     * std::f64::consts::PI
                     * r
@@ -761,6 +715,7 @@ impl Sim {
         for (ci, c) in self.bodies[si].cells.iter().enumerate() {
             lut[(c.ka - amin) as usize * nb + (c.kb - bmin) as usize] = ci as u32;
         }
+        let mut cracked = false;
         for &ci in &failed {
             let (pos, vel, mass, mat, temp, ka, kb, brit) = {
                 let s = &self.bodies[si];
@@ -800,11 +755,13 @@ impl Sim {
                         let c = &mut self.bodies[si].cells[n as usize];
                         if c.alive {
                             c.integ -= 0.35 * brit;
+                            cracked |= c.integ <= 0.0;
                         }
                     }
                 }
             }
         }
+        self.bodies[si].cracked = cracked;
         // Connectivity: split into components.
         let cells_len = self.bodies[si].cells.len();
         let mut comp = vec![u32::MAX; cells_len];

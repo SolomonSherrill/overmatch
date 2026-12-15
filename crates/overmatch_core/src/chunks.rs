@@ -15,12 +15,7 @@ impl Sim {
         let cell = self.cell_mm;
         let (vel, nose, d, m_s) = {
             let s = &self.bodies[si];
-            (
-                s.vel,
-                s.nose_world(),
-                2.0 * s.penetrator_radius(cell),
-                s.mass,
-            )
+            (s.vel, s.nose_world(), 2.0 * s.penetrator_radius(), s.mass)
         };
         let sp = vel.len();
         if sp < 20.0 {
@@ -281,6 +276,8 @@ impl Sim {
         if fr.com.y - b.radius() >= floor {
             return;
         }
+        self.bodies[si].fresh_shape();
+        let b = &self.bodies[si];
         let mut lowest = f64::MAX;
         let mut lp = V2::ZERO;
         for &ci in &b.shape.rim {

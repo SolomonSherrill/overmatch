@@ -52,6 +52,9 @@ impl Sim {
 
     /// Decide whether body `si` has come to rest, and if so settle it or let it sleep.
     pub(crate) fn rest_body(&mut self, si: usize, dt: f64) {
+        if self.bodies[si].touching || self.bodies[si].in_contact || self.bodies[si].asleep {
+            self.bodies[si].fresh_shape();
+        }
         let b = &self.bodies[si];
         // A shot that is still being judged only stops by the contact rule (`step_body`)
         // or by coming to lie on the ground.
