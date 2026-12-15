@@ -13,7 +13,7 @@
 //! are, so the step sequence is independent of the frame rate.
 
 use crate::data::{AIR, GameData, MatId};
-use crate::debris::{Debris, DebrisKind, Shed};
+use crate::debris::{Debris, DebrisKind, Shed, scatter};
 use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
@@ -539,9 +539,7 @@ impl Sim {
         n
     }
 
-    /// Spawn a debris particle. A particle may not start inside solid material: one
-    /// spawned in a solid cell moves to the nearest neighbouring air cell (or is
-    /// dropped if there is none), so particles never travel through intact cells.
+    /// Spawn a debris particle from outside the simulation (tests, tools).
     pub fn spawn_debris(
         &mut self,
         pos: V2,
@@ -551,9 +549,37 @@ impl Sim {
         temp: f32,
         kind: DebrisKind,
     ) {
+        self.throw(pos, vel, vel.len(), mass, mat, temp, kind);
+    }
+
+    /// Throw off a debris particle. A particle may not start inside solid material: one
+    /// spawned in a solid cell moves to the nearest neighbouring air cell (or is
+    /// dropped if there is none), so particles never travel through intact cells.
+    ///
+    /// `source` is the speed of the fastest thing that threw it, as it was before the event:
+    /// the event can supply at most the energy of that mass at that speed. Everything that
+    /// throws particles has to respect it; the check here is a guard against bugs, and
+    /// trips are counted, reported as events and never happen in the tests.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn throw(
+        &mut self,
+        pos: V2,
+        mut vel: V2,
+        source: f64,
+        mass: f32,
+        mat: MatId,
+        temp: f32,
+        kind: DebrisKind,
+    ) {
         let Some(pos) = self.air_spot_near(pos) else {
             return;
         };
+        let speed = vel.len();
+        if speed > source * 1.001 + 0.01 {
+            self.report.debris_guard_trips += 1;
+            self.emit(pos, EventKind::DebrisGuard { speed, source });
+            vel = vel * (source / speed);
+        }
         self.report.debris_spawned += 1;
         let u = self.rng.f32().max(1e-4);
         let leave = self.params.fragment_r0_mm / u;
@@ -585,6 +611,7 @@ impl Sim {
             out_of_slice: false,
             fade: 1.0,
             age: 0.0,
+            source_speed: source as f32,
         };
         match slot {
             Some(i) => self.debris[i] = new,
@@ -827,7 +854,12 @@ impl Sim {
                     // Breaks clean through: the cell becomes debris, the particle
                     // goes on through the gap with the energy it has left.
                     self.heat_grid_cell(k, (e_destroy * 0.3) as f64, cell_mass, cell_mass);
-                    self.break_cell(ci, cj, V2::new(d.vx as f64, d.vy as f64) * 0.3);
+                    self.break_cell(
+                        ci,
+                        cj,
+                        V2::new(d.vx as f64, d.vy as f64) * 0.3,
+                        sp_hit as f64,
+                    );
                     self.fresh_holes.push(k);
                     let s = (1.0 - e_destroy / ke).max(0.0).sqrt();
                     d.vx *= s;
@@ -842,7 +874,7 @@ impl Sim {
                 self.grid.heat_flag(ci, cj);
                 self.grid.touch(ci, cj);
                 if self.grid.integ[k] <= 0.0 {
-                    self.break_cell(ci, cj, V2::ZERO);
+                    self.break_cell(ci, cj, V2::ZERO, 0.0);
                 }
                 d.x = hit.0;
                 d.y = hit.1;
@@ -924,6 +956,7 @@ impl Sim {
                     // with it: a slow backward drift along the body axis, slightly out.
                     let along = o.frame.vel.dot(o.frame.d).abs();
                     let vb = o.frame.d * (-0.2 * along) + o.frame.p * (side * 20.0);
+                    d.source_speed = d.source_speed.max(vb.len() as f32);
                     d.vx = vb.x as f32;
                     d.vy = vb.y as f32;
                     d.x = q.x as f32;
@@ -1089,8 +1122,9 @@ impl Sim {
     /// Debris depth: out-of-plane extent of material represented by one broken cell, mm.
     pub const DEBRIS_DEPTH_MM: f32 = 40.0;
 
-    /// Turn a cell into a debris particle and clear it.
-    pub(crate) fn break_cell(&mut self, i: usize, j: usize, extra_vel: V2) {
+    /// Turn a cell into a debris particle and clear it. It leaves with the velocity the
+    /// waves gave it plus `extra_vel`, which came from something moving at `pusher` m/s.
+    pub(crate) fn break_cell(&mut self, i: usize, j: usize, extra_vel: V2, pusher: f64) {
         let k = self.grid.idx(i, j);
         let m = self.grid.mat[k];
         if m == AIR {
@@ -1106,14 +1140,20 @@ impl Sim {
         let temp = self.grid.temp[k];
         let c = self.grid.center_mm(i, j);
         let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 5.0;
-        let vel = V2::new(ux as f64, uy as f64) + extra_vel + jitter;
+        let wave = V2::new(ux as f64, uy as f64);
+        // What can move it: its own motion in the wave, the stress it lets go of (p / rho c,
+        // at most what it can bear before it breaks), and whatever pushed it out.
+        let mp = &self.props[m as usize];
+        let release = self.grid.p[k].abs().min(mp.spall_mpa) as f64 * 1e6 / (mp.rho * mp.c) as f64;
+        let source = wave.len() + release + pusher;
+        let vel = scatter(wave + extra_vel, jitter, source);
         self.grid.clear_cell(i, j);
         self.grid.recompute_normals(i, j, 2);
         self.removed_since_islands += 1;
         self.report.cells_destroyed += 1;
         self.spall_this_step.0 += 1;
         self.spall_this_step.1 = self.spall_this_step.1 + c;
-        self.shed(c, vel, mass, m, temp, DebrisKind::Spall);
+        self.shed(c, vel, source, mass, m, temp, DebrisKind::Spall);
     }
 
     /// Small pieces of plate cut off from everything else become debris.
@@ -1174,7 +1214,7 @@ impl Sim {
                 self.emit(c, EventKind::PlateFracture { cells: n as u32 });
             } else {
                 for k in cells {
-                    self.break_cell(k % w, k / w, V2::ZERO);
+                    self.break_cell(k % w, k / w, V2::ZERO, 0.0);
                 }
             }
         }
@@ -1401,7 +1441,8 @@ impl Sim {
             let speed = vel.len() * (0.55 + 0.45 * self.rng.f64());
             let v = vel.norm().rotate(spread) * speed;
             let p = nose + dir.perp() * lat;
-            self.spawn_debris(p, v, (mass / n as f64) as f32, mat, temp, DebrisKind::Spall);
+            let m = (mass / n as f64) as f32;
+            self.throw(p, v, vel.len(), m, mat, temp, DebrisKind::Spall);
         }
         let s = &mut self.bodies[si];
         s.pool_mass = 0.0;
@@ -1530,9 +1571,11 @@ impl Sim {
             s.molten_kg = 0.0;
             let vel = -s.dir() * (0.15 * s.speed());
             s.recompute_mass();
-            self.spawn_debris(
+            let source = self.bodies[si].source_speed;
+            self.throw(
                 pos,
                 vel,
+                source,
                 m as f32,
                 mat,
                 tp.melt_k,

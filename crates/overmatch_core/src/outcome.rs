@@ -51,6 +51,9 @@ pub struct ShotReport {
     /// Distance travelled by the shell while in contact with armor, mm.
     pub path_mm: f64,
     pub debris_spawned: usize,
+    /// Particles slowed down because they were thrown faster than what threw them (a bug;
+    /// see `Sim::throw`).
+    pub debris_guard_trips: usize,
     /// Debris particles that left the 2D slice (3D cone thinning).
     pub debris_left_slice: usize,
     pub peak_stress_mpa: f32,

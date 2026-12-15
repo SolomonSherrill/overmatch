@@ -301,7 +301,7 @@ impl Sim {
         }
         for (i, j, vel) in breaks {
             if self.grid.mat[self.grid.idx(i, j)] != AIR {
-                self.break_cell(i, j, vel);
+                self.break_cell(i, j, vel, v);
             }
         }
     }

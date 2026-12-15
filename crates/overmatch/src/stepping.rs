@@ -242,6 +242,11 @@ pub fn handle_events(
                         .max(((*energy_j as f32).max(1.0).log10() - 3.0).max(0.5) * 2.5);
                 }
             }
+            EventKind::DebrisGuard { speed, source } => {
+                warn!(
+                    "debris guard: a particle was leaving at {speed:.0} m/s, thrown by something at {source:.0} m/s"
+                );
+            }
             EventKind::SpallBurst { cells } | EventKind::PlateFracture { cells } => {
                 if settings.shake {
                     feel.shake = feel.shake.max((*cells as f32).sqrt() * 0.3);

@@ -440,7 +440,7 @@ impl Sim {
                     }
                 }
             }
-            self.break_cell(k % w, k / w, V2::ZERO);
+            self.break_cell(k % w, k / w, V2::ZERO, 0.0);
         }
     }
 

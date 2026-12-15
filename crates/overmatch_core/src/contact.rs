@@ -11,7 +11,7 @@
 //! erode when the pressure exceeds their own strength.
 
 use crate::data::AIR;
-use crate::debris::DebrisKind;
+use crate::debris::{DebrisKind, scatter};
 use crate::geom::V2;
 use crate::probe::{Part, Probe};
 use crate::sim::Sim;
@@ -59,7 +59,12 @@ impl Sim {
         }
     }
 
-    fn step_body(&mut self, si: usize, dt: f64, probe: &mut impl Probe) {
+    fn step_body(&mut self, si: usize, dt_move: f64, probe: &mut impl Probe) {
+        // The body moves for the whole step, but a coarse step in which it touches something
+        // can only be the one on which contact began, somewhere in its span: contact acts
+        // for one fine step of it (as the stress field does), not for all of it.
+        let dt = dt_move.min(self.dt_fine);
+        self.bodies[si].source_speed = self.bodies[si].top_speed();
         let cell = self.cell_mm;
         let cellf = cell as f32;
         let params = self.params.clone();
@@ -228,7 +233,9 @@ impl Sim {
             contact_work += work;
 
             // Stress source: drive the contact cell toward the interface pressure.
-            let p_mpa = (p_iface / 1e6) as f32;
+            // (An impact cannot load the plate harder than rho c v, however strong it is: a
+            // creeping splinter makes no shock.)
+            let p_mpa = (p_iface.min(tp.rho as f64 * tp.c as f64 * vn) / 1e6) as f32;
             let gp = &mut self.grid.p[k];
             *gp += (p_mpa - *gp) * 0.5;
             self.grid.activate(i, j);
@@ -307,13 +314,22 @@ impl Sim {
                     let b = &self.bodies[si];
                     self.prop(b.extent.mat).c.max(100.0) as f64
                 };
+                // A body the contact stops within this very step never feels the full
+                // force: only its own momentum, over the time a wave takes to load it.
+                let part = self.bodies[si].stopping_share(force, torque, dt);
+                let load = if part < 1.0 {
+                    let over = self.transit_time(si).max(dt);
+                    force * (part * dt / over)
+                } else {
+                    force
+                };
                 let b = &mut self.bodies[si];
                 let pulse = 2.0 * b.radius().max(cell) * 1e-3 / c_wave;
-                if b.touch_time <= pulse && force.len() > b.load_force.len() {
-                    b.load_force = force;
+                if b.touch_time <= pulse && load.len() > b.load_force.len() {
+                    b.load_force = load;
                     b.load_at = c;
                 }
-                b.touch_time += dt;
+                b.touch_time += dt_move;
             }
             if self.bodies[si].primary || self.stress_source.is_none() {
                 let mut c = V2::ZERO;
@@ -486,29 +502,18 @@ impl Sim {
         // ---- integrate the rigid body ----
         {
             let s = &mut self.bodies[si];
-            let m = s.mass;
-            let mut dv = force * (dt / m);
-            dv.y -= 9.81 * dt;
-            let v = s.vel;
-            let sp = v.len();
-            if sp > 1e-9 && !contacts.is_empty() {
-                // Resistance cannot reverse the motion: clamp the decelerating part.
-                let vh = v * (1.0 / sp);
-                let along = dv.dot(vh);
-                if along < -sp {
-                    dv = dv - vh * (along + sp);
-                }
-            }
-            s.vel = v + dv;
-            s.omega += torque / s.inertia * dt;
-            // Keep spin bounded (numerical safety).
-            s.omega = s.omega.clamp(-5.0e4, 5.0e4);
+            // Contact is resistance: it can stop the body, never drive it. The force is what
+            // the material bears at most; a light body is stopped by less.
+            let share = s.stopping_share(force, torque, dt);
+            s.vel = s.vel + force * (share * dt / s.mass);
+            s.vel.y -= 9.81 * dt_move;
+            s.omega += torque / s.inertia * (share * dt);
             let old_com = s.com_world();
-            let new_com = old_com + s.vel * (dt * 1000.0);
-            s.angle += s.omega * dt;
+            let new_com = old_com + s.vel * (dt_move * 1000.0);
+            s.angle += s.omega * dt_move;
             s.pos = new_com - s.body_to_world_vec(s.com);
             if nose_contact {
-                s.path_mm += s.vel.len() * dt * 1000.0;
+                s.path_mm += s.vel.len() * dt_move * 1000.0;
             }
         }
 
@@ -557,6 +562,7 @@ impl Sim {
                 self.shed(
                     pos,
                     v,
+                    self.bodies[si].source_speed,
                     (mass * (1.0 - push) / 0.35) as f32,
                     m,
                     temp,
@@ -586,7 +592,7 @@ impl Sim {
         }
         let s = &mut self.bodies[si];
         if in_contact {
-            s.contact_time += dt;
+            s.contact_time += dt_move;
             // Brushing loose rubble (owner 0) inside a hole is not a new plate: keep
             // judging the episode against the plate the shell is going through.
             // Likewise when it touches that plate again before it has left it (the nose broke
@@ -680,7 +686,7 @@ impl Sim {
                 }
             }
         } else if s.in_contact {
-            s.free_dist_mm += s.speed() * dt * 1000.0;
+            s.free_dist_mm += s.speed() * dt_move * 1000.0;
             if s.free_dist_mm > (2.0 * cell).max(6.0) {
                 self.end_contact(si);
             }
@@ -704,6 +710,7 @@ impl Sim {
         let mut in_one_piece = self.bodies[si].joined;
         let mut cracked = false;
         for &ci in &failed {
+            let source = self.bodies[si].source_speed;
             let (pos, vel, mass, mat, temp, ka, kb, brit) = {
                 let s = &self.bodies[si];
                 let c = &s.cells[ci];
@@ -729,7 +736,8 @@ impl Sim {
             } else {
                 (temp, DebrisKind::Ejecta)
             };
-            self.shed(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind);
+            let v = scatter(vel * 0.9, jitter, vel.len());
+            self.shed(pos, v, source, mass as f32, mat, temp, kind);
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -845,9 +853,11 @@ impl Sim {
                         self.bodies[si].cells[q].alive = false;
                         let jitter =
                             V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 30.0;
+                        let source = self.bodies[si].source_speed;
                         self.shed(
                             pos,
-                            vel + jitter,
+                            scatter(vel, jitter, vel.len()),
+                            source,
                             mass as f32,
                             mat,
                             temp,

@@ -465,6 +465,9 @@ pub struct Body {
     /// drives chunk fracture. Reset every step.
     pub load_force: V2,
     pub load_at: V2,
+    /// Speed of the body's fastest point before this step's contact forces (and after any
+    /// knock from another body), m/s: the most it can give a piece that breaks off it.
+    pub source_speed: f64,
     /// Time since the current grid contact began (0 when not touching), s.
     pub touch_time: f64,
     /// Accumulated plastic bend, rad.
@@ -541,6 +544,7 @@ impl Body {
             surface: Vec::new(),
             load_force: V2::ZERO,
             load_at: V2::ZERO,
+            source_speed: vel.len(),
             touch_time: 0.0,
             bent: 0.0,
             contact_normal: V2::ZERO,
@@ -781,6 +785,7 @@ impl Body {
             surface: Vec::new(),
             load_force: V2::ZERO,
             load_at: V2::ZERO,
+            source_speed: 0.0,
             touch_time: 0.0,
             bent: 0.0,
             contact_normal: V2::ZERO,
@@ -794,6 +799,7 @@ impl Body {
             .any(|c| c.temp > crate::grid::AMBIENT_K + 5.0);
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
+        b.source_speed = b.top_speed();
         b
     }
 
@@ -1000,6 +1006,18 @@ impl Body {
         let rn = ((w - self.com_world()) * 1e-3).cross(n);
         1.0 / self.mass + rn * rn / self.inertia
     }
+    /// Share (0..1) of a resisting contact load, held for `dt`, that the body can take before
+    /// it has nothing left to resist: the push after which its kinetic energy is smallest.
+    /// Less than 1 when the full load would stop the body within `dt` and then throw it back.
+    pub fn stopping_share(&self, force: V2, torque: f64, dt: f64) -> f64 {
+        // Kinetic energy after share x of the load: E0 + x * power * dt + x^2 * gain / 2.
+        let power = self.vel.dot(force) + self.omega * torque;
+        let gain = (force.len2() / self.mass + torque * torque / self.inertia) * dt;
+        if gain <= 0.0 {
+            return 1.0;
+        }
+        (-power / gain).clamp(0.0, 1.0)
+    }
     /// Apply impulse `j` (N s) at world point `w`.
     pub fn apply_impulse(&mut self, w: V2, j: V2) {
         let r = (w - self.com_world()) * 1e-3;
@@ -1008,6 +1026,10 @@ impl Body {
     }
     pub fn speed(&self) -> f64 {
         self.vel.len()
+    }
+    /// Speed of the body's fastest point, m/s.
+    pub fn top_speed(&self) -> f64 {
+        self.speed() + self.omega.abs() * self.radius() * 1e-3
     }
     /// Penetrator radius (largest |b| of penetrator cells plus half a cell), mm.
     pub fn penetrator_radius(&self) -> f64 {

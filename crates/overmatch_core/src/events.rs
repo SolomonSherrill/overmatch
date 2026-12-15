@@ -57,6 +57,12 @@ pub enum EventKind {
     ChunkSettled {
         cells: u32,
     },
+    /// A particle was about to leave faster than whatever threw it could make it (a bug
+    /// caught by the guard in `Sim::throw`; its speed was cut to `source`).
+    DebrisGuard {
+        speed: f64,
+        source: f64,
+    },
     Outcome {
         outcome: Outcome,
     },

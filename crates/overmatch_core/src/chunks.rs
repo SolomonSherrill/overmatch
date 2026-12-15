@@ -139,7 +139,7 @@ impl Sim {
         // Cut free: the band breaks up, the plug goes as a chunk.
         for &k in &band {
             if self.grid.mat[k] != AIR {
-                self.break_cell(k % self.grid.w, k / self.grid.w, vh * (sp * 0.4));
+                self.break_cell(k % self.grid.w, k / self.grid.w, vh * (sp * 0.4), sp);
             }
         }
         self.bodies[si].plug_progress = 0.0;
@@ -243,6 +243,25 @@ impl Sim {
         self.bodies.push(body);
     }
 
+    /// Put a loose block of `na` x `nb` cells into the world (tests, tools).
+    pub fn add_block(&mut self, at: V2, na: i32, nb: i32, material: &str, vel: V2) {
+        let Some(m) = self.data.material_id(material) else {
+            return;
+        };
+        let cell = self.cell_mm;
+        let area = cell * Self::DEBRIS_DEPTH_MM as f64;
+        let mass = self.prop(m).rho as f64 * area * cell * 1e-9;
+        let mut cells = Vec::new();
+        for i in 0..na {
+            for j in 0..nb {
+                let p = at + V2::new(i as f64, j as f64) * cell;
+                cells.push((p, m, mass, area, 1.0, crate::grid::AMBIENT_K, 0, i, j, 1.0));
+            }
+        }
+        self.bodies
+            .push(Body::chunk(&cells, vel, 0.0, 2.0 * cell, cell));
+    }
+
     /// Per-step housekeeping for bodies: ground contact, settling, removal.
     #[inline(never)]
     pub(crate) fn maintain_bodies(&mut self, dt: f64) {
@@ -314,6 +333,7 @@ impl Sim {
                 imp = imp - t * ((0.5 * j).min(tl * b.mass) / tl);
             }
             b.apply_impulse(lp, imp);
+            b.source_speed = b.source_speed.max(b.top_speed());
             b.omega *= if knock { 0.9 } else { (-dt / 0.1).exp() };
         }
     }

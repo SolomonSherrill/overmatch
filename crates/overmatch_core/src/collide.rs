@@ -185,6 +185,9 @@ impl Sim {
             contact_impulse(vrel, n, 1.0 / m, BOUNCE)
         };
         let v = v + j * (1.0 / m);
+        // Knocked by something heavier it can leave faster than that moves (by the bounce).
+        let knock = self.bodies[o.si].top_speed() + BOUNCE * vrel.len();
+        d.source_speed = d.source_speed.max(knock as f32);
         d.vx = v.x as f32;
         d.vy = v.y as f32;
         // Too slow to bounce: it lies on the body (and is let go when the body moves).
@@ -201,6 +204,7 @@ impl Sim {
         let f = j * (1.0 / self.transit_time(si));
         let b = &mut self.bodies[si];
         b.apply_impulse(p, j);
+        b.source_speed = b.source_speed.max(b.top_speed());
         if f.len2() > b.load_force.len2() {
             b.load_force = f;
             b.load_at = p;

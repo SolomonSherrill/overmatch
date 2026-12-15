@@ -42,6 +42,8 @@ pub struct Debris {
     /// 1 = fully visible.
     pub fade: f32,
     pub age: f32,
+    /// Speed of the fastest thing that had a part in throwing it, m/s (see `throw`).
+    pub source_speed: f32,
 }
 
 impl Debris {
@@ -62,7 +64,17 @@ pub struct Shed {
     heat: f32,
     pos: V2,
     vel: V2,
+    /// Fastest source of any of the bits, m/s.
+    source: f64,
     since: f64,
+}
+
+/// `vel` scattered by `jitter`. Breaking up turns the pieces' paths aside but gives them no
+/// energy: the result is never faster than `most`.
+pub(crate) fn scatter(vel: V2, jitter: V2, most: f64) -> V2 {
+    let v = vel + jitter;
+    let sp = v.len();
+    if sp > most { v * (most / sp) } else { v }
 }
 
 /// Bits that do not add up to a full particle within this time leave as a lighter one, s.
@@ -74,11 +86,13 @@ impl Sim {
     /// number of particles depends on the mass broken, not on the cell size. The particle
     /// has their summed mass and heat, the place of the latest bit, and the velocity of
     /// one of them (drawn by mass): on average that keeps momentum, energy and the
-    /// spread of directions, where averaging would narrow the spray.
+    /// spread of directions, where averaging would narrow the spray. `source`: see `throw`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn shed(
         &mut self,
         pos: V2,
         vel: V2,
+        source: f64,
         mass: f32,
         mat: MatId,
         temp: f32,
@@ -89,7 +103,7 @@ impl Sim {
         }
         let full = self.params.debris_mass_kg;
         if mass >= full {
-            self.spawn_debris(pos, vel, mass, mat, temp, kind);
+            self.throw(pos, vel, source, mass, mat, temp, kind);
             return;
         }
         let Some((i, j)) = self.grid.cell_at(pos.x, pos.y) else {
@@ -109,6 +123,7 @@ impl Sim {
                 heat: mass * temp,
                 pos,
                 vel,
+                source,
                 since: self.time,
             });
             return;
@@ -118,12 +133,21 @@ impl Sim {
         s.mass += mass;
         s.heat += mass * temp;
         s.pos = pos;
+        s.source = s.source.max(source);
         if pick * s.mass < mass {
             s.vel = vel;
         }
         if s.mass >= full {
             let s = self.shed.remove(n);
-            self.spawn_debris(s.pos, s.vel, s.mass, s.mat, s.heat / s.mass, s.kind);
+            self.throw(
+                s.pos,
+                s.vel,
+                s.source,
+                s.mass,
+                s.mat,
+                s.heat / s.mass,
+                s.kind,
+            );
         }
     }
 
@@ -134,7 +158,15 @@ impl Sim {
         while n < self.shed.len() {
             if all || now - self.shed[n].since > SHED_WAIT_S {
                 let s = self.shed.remove(n);
-                self.spawn_debris(s.pos, s.vel, s.mass, s.mat, s.heat / s.mass, s.kind);
+                self.throw(
+                    s.pos,
+                    s.vel,
+                    s.source,
+                    s.mass,
+                    s.mat,
+                    s.heat / s.mass,
+                    s.kind,
+                );
             } else {
                 n += 1;
             }
