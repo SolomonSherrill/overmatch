@@ -8,6 +8,7 @@ use crate::geom::V2;
 use crate::gun::Gun;
 use crate::params::SimParams;
 use crate::range::RangeSetup;
+use crate::session::Session;
 use crate::sim::{FireCommand, Sim};
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +72,11 @@ impl SavedSetup {
     /// Build the range and fire the shot. Errors if the setup does not fit the data
     /// (unknown material or shell) or the gun misses the window.
     pub fn start(&self, data: &GameData, params: SimParams) -> Result<Sim, String> {
+        self.session(data, params).map(|s| s.sim)
+    }
+
+    /// The same, with the log of inputs to run it again.
+    pub fn session(&self, data: &GameData, params: SimParams) -> Result<Session, String> {
         let cell = self.range.resolution.cell_mm;
         if !(cell.is_finite() && cell > 0.0) {
             return Err(format!("cell size must be positive, not {cell} mm"));
@@ -89,9 +95,9 @@ impl SavedSetup {
                 .fire_command(shell, params.window_h_mm as f64, cell as f64)
                 .ok_or("the trajectory misses the window")?,
         };
-        let mut sim = Sim::new(data, params, &self.range, self.seed);
-        sim.fire(&cmd);
-        Ok(sim)
+        let mut session = Session::new(data, params, &self.range, self.seed);
+        session.fire(&cmd);
+        Ok(session)
     }
 }
 

@@ -1,0 +1,1026 @@
+//! A shot recorded as it is simulated, to be played back at a steady rate.
+//!
+//! The sim runs as fast as it can; what is on screen is read from the recording. Frames are
+//! taken closely enough for the slowest playback speed. Everything is stored as it is drawn
+//! (a byte or so per cell and quantity), and only what changed: each grid chunk has its own
+//! list of versions, so any frame can be shown directly, forward or backward.
+//!
+//! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
+
+use crate::data::{AIR, MatId};
+use crate::debris::DebrisKind;
+use crate::events::SimEvent;
+use crate::geom::V2;
+use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::outcome::ShotReport;
+use crate::session::Session;
+use crate::shell::{Body, BodyKind, ShellCell};
+use crate::sim::{Sim, SimPhase};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// What is going on, as far as the pace of the display is concerned.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Motion {
+    /// Nothing moves and nothing cools.
+    Idle,
+    /// Only heat is left.
+    Cooling,
+    /// Pieces are flying or falling.
+    Settling,
+    /// A shell is in the air.
+    Flight,
+    /// Contact, or stress waves in a plate.
+    Impact,
+}
+
+impl Motion {
+    pub fn of(sim: &Sim) -> Motion {
+        let moving = |b: &&Body| b.alive && !b.exited && !b.asleep;
+        match sim.phase() {
+            SimPhase::Impact => Motion::Impact,
+            SimPhase::Idle => Motion::Idle,
+            _ => {
+                let mut bodies = sim.bodies.iter().filter(moving).peekable();
+                let any = bodies.peek().is_some();
+                if bodies.any(|b| b.kind == BodyKind::Shell && b.speed() > 50.0) {
+                    Motion::Flight
+                } else if any || sim.debris.iter().any(|d| d.alive && !d.resting) {
+                    Motion::Settling
+                } else {
+                    Motion::Cooling
+                }
+            }
+        }
+    }
+
+    /// Sim time per display second at 1x. Impacts last microseconds, so they run far
+    /// slower than settling debris.
+    pub fn rate(self) -> f64 {
+        match self {
+            Motion::Impact | Motion::Flight => 1e-3,
+            Motion::Settling | Motion::Cooling => 0.2,
+            Motion::Idle => 1.0,
+        }
+    }
+
+    /// Recorded frames per display second at 1x: one for each frame at 120 fps and 0.05x.
+    fn density(self) -> f64 {
+        match self {
+            Motion::Cooling => 30.0,
+            _ => 2400.0,
+        }
+    }
+}
+
+/// The most display time between two frames while something moves, s.
+const LONGEST_WAIT_S: f64 = 0.05;
+
+/// How long the display takes to speed up by a factor e, s. (It slows down at once.)
+const SPEED_UP_S: f64 = 0.35;
+
+/// Display time taken by `dt` of sim time, when the display runs at `rate` and is speeding
+/// up toward `target`. Updates `rate`.
+fn screen_time(rate: &mut f64, target: f64, dt: f64) -> f64 {
+    *rate = rate.min(target);
+    let ramp = (dt / SPEED_UP_S).min(target - *rate);
+    let s = SPEED_UP_S * (ramp / *rate).ln_1p();
+    *rate += ramp;
+    s + (dt - ramp * SPEED_UP_S).max(0.0) / target
+}
+
+/// How a grid cell looks, apart from stress and heat.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CellLook {
+    pub mat: MatId,
+    /// Plate it came from, 1-based; 0 = none.
+    pub owner: u8,
+    cover: u8,
+    sound: u8,
+    /// 0 = none (inside the material), else the direction in 1/254 turns.
+    normal: u8,
+}
+
+impl CellLook {
+    fn of(g: &Grid, k: usize) -> Self {
+        if g.mat[k] == AIR {
+            return Self::default();
+        }
+        let sound = (g.integ[k] - g.crush[k]).clamp(0.0, 1.0) * (1.0 - g.eat[k].clamp(0.0, 1.0));
+        let (nx, ny) = (g.nx[k], g.ny[k]);
+        let normal = if nx == 0.0 && ny == 0.0 {
+            0
+        } else {
+            let turn = ny.atan2(nx) / std::f32::consts::TAU + 0.5;
+            1 + (turn * 254.0).round() as u8 % 254
+        };
+        CellLook {
+            mat: g.mat[k],
+            owner: g.owner[k].min(255) as u8,
+            cover: (g.cover[k].clamp(0.0, 1.0) * 255.0).round() as u8,
+            sound: (sound * 255.0).round() as u8,
+            normal,
+        }
+    }
+    pub fn cover(self) -> f32 {
+        self.cover as f32 / 255.0
+    }
+    /// How whole it is: 1 = undamaged, 0 = all crushed or eaten away.
+    pub fn sound(self) -> f32 {
+        self.sound as f32 / 255.0
+    }
+    /// Outward normal at a surface.
+    pub fn normal(self) -> Option<(f32, f32)> {
+        (self.normal > 0).then(|| {
+            let turn = (self.normal - 1) as f32 / 254.0 - 0.5;
+            let (s, c) = (turn * std::f32::consts::TAU).sin_cos();
+            (c, s)
+        })
+    }
+}
+
+/// Stress on a logarithmic scale, 1 MPa to 60 GPa in steps of 9%. Compression positive.
+pub fn stress_code(mpa: f32) -> i8 {
+    if mpa.abs() < 1.0 {
+        return 0;
+    }
+    let q = (mpa.abs().log2() * 8.0).round().clamp(1.0, 127.0) as i8;
+    if mpa > 0.0 { q } else { -q }
+}
+
+pub fn stress_mpa(code: i8) -> f32 {
+    if code == 0 {
+        return 0.0;
+    }
+    let p = 2f32.powf(code.unsigned_abs() as f32 / 8.0);
+    if code > 0 { p } else { -p }
+}
+
+/// Temperature above ambient, finer where it is cool: under 1 K at first, 19 K at 3500 K.
+pub fn heat_code(kelvin: f32) -> u8 {
+    if kelvin <= AMBIENT_K + 0.5 {
+        return 0;
+    }
+    let x = ((kelvin - AMBIENT_K) / HEAT_SPAN_K).clamp(0.0, 1.0);
+    (x.powf(1.0 / 1.5) * 255.0).round() as u8
+}
+
+pub fn heat_kelvin(code: u8) -> f32 {
+    AMBIENT_K + HEAT_SPAN_K * (code as f32 / 255.0).powf(1.5)
+}
+
+const HEAT_SPAN_K: f32 = 3200.0;
+
+type Solid = [CellLook; CHUNK * CHUNK];
+type Stress = [i8; CHUNK * CHUNK];
+type Heat = [u8; CHUNK * CHUNK];
+
+/// A debris particle as drawn.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Speck {
+    pub x: f32,
+    pub y: f32,
+    vx: f32,
+    vy: f32,
+    pub mat: MatId,
+    heat: u8,
+    /// Opacity: below 1 once it has left the slice.
+    alpha: u8,
+    pub kind: DebrisKind,
+}
+
+impl Speck {
+    /// Where it is `dt` seconds after its frame.
+    pub fn after(self, dt: f32) -> (f32, f32) {
+        (
+            self.x + self.vx * dt * 1000.0,
+            self.y + self.vy * dt * 1000.0,
+        )
+    }
+    pub fn temp(self) -> f32 {
+        heat_kelvin(self.heat)
+    }
+    pub fn alpha(self) -> f32 {
+        self.alpha as f32 / 255.0
+    }
+}
+
+/// Where a body's cells are in its own frame. Shared by all frames until it bends.
+#[derive(Debug)]
+struct Layout {
+    bent: f64,
+    cells: Vec<(f32, f32, i32, i32, MatId, f32)>,
+}
+
+/// Integrity (0: gone) and heat of each cell of a body.
+type Skin = Vec<(u8, u8)>;
+
+type Parts = (Arc<Layout>, Arc<Skin>);
+
+/// A body in one frame.
+#[derive(Clone, Debug)]
+struct Pose {
+    id: u32,
+    kind: BodyKind,
+    primary: bool,
+    asleep: bool,
+    pos: V2,
+    angle: f64,
+    vel: V2,
+    com: V2,
+    push: V2,
+    bend: f64,
+    caliber: f32,
+    radius: f32,
+    layout: Arc<Layout>,
+    skin: Arc<Skin>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Frame {
+    /// Sim time, s.
+    pub time: f64,
+    pub step: u64,
+    pub motion: Motion,
+    /// Display time at 1x since the start of the recording, s.
+    pub screen_s: f64,
+    /// How many of the recording's events have happened.
+    pub events: usize,
+    pub report: Arc<ShotReport>,
+    poses: Box<[Pose]>,
+    debris: Arc<[Speck]>,
+    /// When the particles were looked at.
+    debris_time: f64,
+}
+
+/// The versions of one chunk: the frame from which each holds.
+type Track<T> = Vec<(u32, Arc<T>)>;
+
+/// New frames, on their way from the recorder to the recording.
+#[derive(Default)]
+pub struct Batch {
+    frames: Vec<Frame>,
+    solid: Vec<(usize, u32, Arc<Solid>)>,
+    stress: Vec<(usize, u32, Arc<Stress>)>,
+    heat: Vec<(usize, u32, Arc<Heat>)>,
+    events: Vec<SimEvent>,
+    bytes: usize,
+    /// Steps at which the live sim's state was hashed, with the hash.
+    pub hashes: Vec<(u64, u64)>,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty() && self.hashes.is_empty()
+    }
+}
+
+/// Takes frames from a running sim.
+pub struct Recorder {
+    next: f64,
+    frame: u32,
+    motion: Motion,
+    /// Display rate reached (sim s per display s).
+    rate: f64,
+    screen_s: f64,
+    time: f64,
+    events: usize,
+    first_event: usize,
+    version: Vec<u32>,
+    was_active: Vec<bool>,
+    was_hot: Vec<bool>,
+    solid: Vec<Option<Arc<Solid>>>,
+    stress: Vec<Option<Arc<Stress>>>,
+    heat: Vec<Option<Arc<Heat>>>,
+    bodies: BTreeMap<u32, Parts>,
+    debris: Arc<[Speck]>,
+    debris_time: f64,
+    report: Arc<ShotReport>,
+}
+
+/// Grid cells of chunk `c`: (place in the chunk, index in the grid).
+fn chunk_cells(g: &Grid, c: usize) -> impl Iterator<Item = (usize, usize)> {
+    let (x0, y0) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+    let (w, nx, ny) = (g.w, CHUNK.min(g.w - x0), CHUNK.min(g.h - y0));
+    (0..ny).flat_map(move |y| (0..nx).map(move |x| (y * CHUNK + x, (y0 + y) * w + x0 + x)))
+}
+
+impl Recorder {
+    /// Records `sim` from now on; only events after the first `events` are kept.
+    pub fn new(sim: &Sim, events: usize) -> Self {
+        let n = sim.grid.chunk_version.len();
+        Recorder {
+            next: sim.time,
+            frame: 0,
+            motion: Motion::of(sim),
+            rate: Motion::of(sim).rate(),
+            screen_s: 0.0,
+            time: sim.time,
+            events,
+            first_event: events,
+            version: vec![0; n],
+            was_active: vec![true; n],
+            was_hot: vec![true; n],
+            solid: vec![None; n],
+            stress: vec![None; n],
+            heat: vec![None; n],
+            bodies: BTreeMap::new(),
+            debris: Arc::new([]),
+            debris_time: sim.time,
+            report: Arc::new(sim.report.clone()),
+        }
+    }
+
+    /// Take a frame if one is due. Call after every step.
+    pub fn observe(&mut self, sim: &Sim, out: &mut Batch) {
+        let news = sim.events.len() > self.events;
+        if sim.time < self.next && !news && self.frame > 0 {
+            return;
+        }
+        let motion = Motion::of(sim);
+        // During an impact what takes most room is sampled less often than positions: the
+        // nose moves about a millimetre between looks at the cells.
+        let fast = motion == Motion::Impact && self.motion == motion && self.frame > 0 && !news;
+        let (waves, looks) = (
+            !fast || self.frame.is_multiple_of(2),
+            !fast || self.frame.is_multiple_of(4),
+        );
+        self.take(sim, motion, waves, looks, out);
+    }
+
+    /// Take a complete frame now.
+    pub fn finish(&mut self, sim: &Sim, out: &mut Batch) {
+        self.take(sim, Motion::of(sim), true, true, out);
+    }
+
+    fn take(&mut self, sim: &Sim, motion: Motion, waves: bool, looks: bool, out: &mut Batch) {
+        let g = &sim.grid;
+        let f = self.frame;
+        self.frame += 1;
+        // Where the sim itself takes long steps, nothing fast is going on, whatever the
+        // motion is called (a plug slowly sliding out of its hole counts as an impact).
+        let dt = sim.time - self.time;
+        let target = self.motion.rate().max(dt / LONGEST_WAIT_S);
+        self.screen_s += screen_time(&mut self.rate, target, dt).min(LONGEST_WAIT_S);
+        self.time = sim.time;
+        self.motion = motion;
+        self.next = sim.time + self.rate.min(motion.rate()) / motion.density() * 0.999;
+        if f == 0 {
+            // Room for a complete picture: everything below counts as changed.
+            self.version = g.chunk_version.iter().map(|v| v.wrapping_sub(1)).collect();
+        }
+        for c in 0..self.version.len() {
+            if waves && (g.chunk_active[c] || self.was_active[c]) {
+                self.was_active[c] = g.chunk_active[c];
+                let mut x: Stress = [0; CHUNK * CHUNK];
+                for (q, k) in chunk_cells(g, c) {
+                    // (Most cells of most chunks carry next to nothing.)
+                    if g.p[k].abs() >= 1.0 && g.mat[k] != AIR {
+                        x[q] = stress_code(g.p[k]);
+                    }
+                }
+                if keep(&mut self.stress[c], x, |x| x.iter().all(|&v| v == 0)) {
+                    out.bytes += size_of::<Stress>();
+                    out.stress.push((c, f, self.stress[c].clone().unwrap()));
+                }
+            }
+            if !looks {
+                continue;
+            }
+            let changed = g.chunk_version[c] != self.version[c];
+            if changed {
+                self.version[c] = g.chunk_version[c];
+                let mut x: Solid = [CellLook::default(); CHUNK * CHUNK];
+                for (q, k) in chunk_cells(g, c) {
+                    x[q] = CellLook::of(g, k);
+                }
+                if keep(&mut self.solid[c], x, |x| x.iter().all(|v| v.mat == AIR)) {
+                    out.bytes += size_of::<Solid>();
+                    out.solid.push((c, f, self.solid[c].clone().unwrap()));
+                }
+            }
+            if changed || g.chunk_hot[c] || self.was_hot[c] {
+                self.was_hot[c] = g.chunk_hot[c];
+                let mut x: Heat = [0; CHUNK * CHUNK];
+                for (q, k) in chunk_cells(g, c) {
+                    if g.mat[k] != AIR {
+                        x[q] = heat_code(g.temp[k]);
+                    }
+                }
+                if keep(&mut self.heat[c], x, |x| x.iter().all(|&v| v == 0)) {
+                    out.bytes += size_of::<Heat>();
+                    out.heat.push((c, f, self.heat[c].clone().unwrap()));
+                }
+            }
+        }
+        if looks {
+            let specks = sim.debris.iter().filter(|d| d.alive).map(|d| {
+                let left = if d.out_of_slice {
+                    0.8 * d.fade.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                Speck {
+                    x: d.x,
+                    y: d.y,
+                    vx: if d.resting { 0.0 } else { d.vx },
+                    vy: if d.resting { 0.0 } else { d.vy },
+                    mat: d.mat,
+                    heat: heat_code(d.temp),
+                    alpha: (left * 255.0) as u8,
+                    kind: d.kind,
+                }
+            });
+            let specks: Vec<Speck> = specks.collect();
+            self.debris_time = sim.time;
+            if specks[..] != self.debris[..] {
+                out.bytes += specks.len() * size_of::<Speck>();
+                self.debris = specks.into();
+            }
+        }
+        let bodies = sim.bodies.iter().filter(|b| b.alive && !b.exited);
+        let poses: Vec<Pose> = bodies.map(|b| self.pose(b, looks, out)).collect();
+        out.bytes += poses.len() * size_of::<Pose>() + size_of::<Frame>();
+        if *self.report != sim.report {
+            out.bytes += size_of::<ShotReport>();
+            self.report = Arc::new(sim.report.clone());
+        }
+        out.events
+            .extend_from_slice(&sim.events[self.events.min(sim.events.len())..]);
+        self.events = sim.events.len();
+        out.frames.push(Frame {
+            time: sim.time,
+            step: sim.steps,
+            motion,
+            screen_s: self.screen_s,
+            events: self.events - self.first_event,
+            report: self.report.clone(),
+            poses: poses.into(),
+            debris: self.debris.clone(),
+            debris_time: self.debris_time,
+        });
+    }
+
+    fn pose(&mut self, b: &Body, looks: bool, out: &mut Batch) -> Pose {
+        let known = self.bodies.get(&b.id);
+        // (A bend of 2 mrad moves the tip of a shell a fraction of a millimetre.)
+        let layout = match known {
+            Some((l, _)) if (l.bent - b.bent).abs() < 2e-3 => l.clone(),
+            _ => {
+                let cell = |c: &ShellCell| (c.a as f32, c.b as f32, c.ka, c.kb, c.mat, c.cover);
+                let cells: Vec<_> = b.cells.iter().map(cell).collect();
+                out.bytes += cells.len() * 24;
+                let bent = b.bent;
+                Arc::new(Layout { bent, cells })
+            }
+        };
+        let skin = match known {
+            Some((_, s)) if !looks => s.clone(),
+            _ => {
+                let cell = |c: &ShellCell| match c.alive {
+                    true => (
+                        1 + (c.integ.clamp(0.0, 1.0) * 254.0).round() as u8,
+                        heat_code(c.temp),
+                    ),
+                    false => (0, 0),
+                };
+                let now: Skin = b.cells.iter().map(cell).collect();
+                match known {
+                    Some((_, s)) if **s == now => s.clone(),
+                    _ => {
+                        out.bytes += now.len() * 2;
+                        Arc::new(now)
+                    }
+                }
+            }
+        };
+        self.bodies.insert(b.id, (layout.clone(), skin.clone()));
+        Pose {
+            id: b.id,
+            kind: b.kind,
+            primary: b.primary,
+            asleep: b.asleep,
+            pos: b.pos,
+            angle: b.angle,
+            vel: b.vel,
+            com: b.com,
+            push: b.push,
+            bend: b.bend_filt,
+            caliber: b.caliber_mm as f32,
+            radius: b.penetrator_radius() as f32,
+            layout,
+            skin,
+        }
+    }
+}
+
+/// Replace `old` by `new` if it looks different. A chunk never seen before that is blank
+/// needs no entry.
+fn keep<T: PartialEq>(old: &mut Option<Arc<T>>, new: T, blank: impl Fn(&T) -> bool) -> bool {
+    let same = match old {
+        Some(o) => **o == new,
+        None => blank(&new),
+    };
+    if !same {
+        *old = Some(Arc::new(new));
+    }
+    !same
+}
+
+/// Everything recorded so far.
+#[derive(Default)]
+pub struct Recording {
+    pub w: usize,
+    pub h: usize,
+    pub cell_mm: f32,
+    pub chunks_w: usize,
+    pub frames: Vec<Frame>,
+    pub events: Vec<SimEvent>,
+    pub hashes: Vec<(u64, u64)>,
+    /// Memory taken, bytes (about).
+    pub bytes: usize,
+    solid: Vec<Track<Solid>>,
+    stress: Vec<Track<Stress>>,
+    heat: Vec<Track<Heat>>,
+}
+
+impl Recording {
+    /// An empty recording for a sim of this shape.
+    pub fn new(sim: &Sim) -> Self {
+        let g = &sim.grid;
+        let n = g.chunk_version.len();
+        Recording {
+            w: g.w,
+            h: g.h,
+            cell_mm: g.cell_mm,
+            chunks_w: g.chunks_w,
+            solid: vec![Vec::new(); n],
+            stress: vec![Vec::new(); n],
+            heat: vec![Vec::new(); n],
+            ..Default::default()
+        }
+    }
+
+    /// A single frame of a sim as it is.
+    pub fn still(sim: &Sim) -> Self {
+        let mut rec = Recording::new(sim);
+        let mut batch = Batch::default();
+        Recorder::new(sim, sim.events.len()).finish(sim, &mut batch);
+        rec.extend(batch);
+        rec
+    }
+
+    pub fn extend(&mut self, batch: Batch) {
+        for (c, f, x) in batch.solid {
+            self.solid[c].push((f, x));
+        }
+        for (c, f, x) in batch.stress {
+            self.stress[c].push((f, x));
+        }
+        for (c, f, x) in batch.heat {
+            self.heat[c].push((f, x));
+        }
+        self.frames.extend(batch.frames);
+        self.events.extend(batch.events);
+        self.hashes.extend(batch.hashes);
+        self.bytes += batch.bytes;
+    }
+
+    /// The last frame at or before display time `s` (seconds at 1x from the start), and how
+    /// far `s` is on the way to the next one (0 to 1).
+    pub fn frame_at(&self, s: f64) -> (usize, f64) {
+        let n = self.frames.partition_point(|f| f.screen_s <= s);
+        let f = n.saturating_sub(1);
+        let part = match (self.frames.get(f), self.frames.get(n)) {
+            (Some(a), Some(b)) if n > 0 => (s - a.screen_s) / (b.screen_s - a.screen_s),
+            _ => 0.0,
+        };
+        (f, part)
+    }
+
+    /// The first frame by which event number `n` has happened.
+    pub fn frame_of_event(&self, n: usize) -> usize {
+        self.frames.partition_point(|f| f.events <= n)
+    }
+}
+
+/// One frame of a recording laid out for drawing.
+#[derive(Default)]
+pub struct Scene {
+    pub w: usize,
+    pub h: usize,
+    pub cell_mm: f32,
+    pub chunks_w: usize,
+    pub chunks_h: usize,
+    pub cells: Vec<CellLook>,
+    pub stress: Vec<i8>,
+    pub heat: Vec<u8>,
+    /// Bumped whenever something in the chunk changes: look and heat, and stress.
+    pub version: Vec<u32>,
+    pub stress_version: Vec<u32>,
+    /// Version shown of each chunk's solid, stress and heat tracks (0: none, blank).
+    shown: Vec<[usize; 3]>,
+    pub bodies: Vec<Body>,
+    parts: Vec<Parts>,
+    debris: Option<Arc<[Speck]>>,
+    /// Time since the particles were looked at, s.
+    debris_age: f32,
+    pub time: f64,
+    pub motion: Option<Motion>,
+}
+
+impl Scene {
+    /// Forget what was shown: the next `show` is of another recording. Keeps the canvas (and
+    /// its version counters), so chunks that look the same are not drawn again.
+    pub fn switch(&mut self, rec: &Recording) {
+        if (self.w, self.h, self.cell_mm) != (rec.w, rec.h, rec.cell_mm) {
+            let (n, c) = (rec.w * rec.h, rec.solid.len());
+            *self = Scene {
+                w: rec.w,
+                h: rec.h,
+                cell_mm: rec.cell_mm,
+                chunks_w: rec.chunks_w,
+                chunks_h: c / rec.chunks_w.max(1),
+                cells: vec![CellLook::default(); n],
+                stress: vec![0; n],
+                heat: vec![0; n],
+                version: vec![0; c],
+                stress_version: vec![0; c],
+                ..Default::default()
+            };
+        }
+        self.shown = vec![[usize::MAX; 3]; self.version.len()];
+        self.parts.clear();
+        self.bodies.clear();
+    }
+
+    /// Lay out a frame, with what moves carried on `part` of the way to the next one.
+    pub fn show(&mut self, rec: &Recording, frame: usize, part: f64) {
+        let Some(f) = rec.frames.get(frame) else {
+            return;
+        };
+        let at = frame as u32;
+        let (w, cw) = (self.w, self.chunks_w);
+        for c in 0..self.shown.len() {
+            let [a, b, d] = self.shown[c];
+            let now = [
+                rec.solid[c].partition_point(|v| v.0 <= at),
+                rec.stress[c].partition_point(|v| v.0 <= at),
+                rec.heat[c].partition_point(|v| v.0 <= at),
+            ];
+            if now == [a, b, d] {
+                continue;
+            }
+            self.shown[c] = now;
+            let area = (c % cw * CHUNK, c / cw * CHUNK, w, self.h);
+            let (look, waves, hot) = (&rec.solid[c], &rec.stress[c], &rec.heat[c]);
+            if a != now[0] {
+                let x = now[0].checked_sub(1).map(|q| &*look[q].1);
+                self.version[c] += copy(&mut self.cells, area, x.map(|x| &x[..])) as u32;
+            }
+            if b != now[1] {
+                let x = now[1].checked_sub(1).map(|q| &*waves[q].1);
+                self.stress_version[c] += copy(&mut self.stress, area, x.map(|x| &x[..])) as u32;
+            }
+            if d != now[2] {
+                let x = now[2].checked_sub(1).map(|q| &*hot[q].1);
+                self.version[c] += copy(&mut self.heat, area, x.map(|x| &x[..])) as u32;
+            }
+        }
+        self.show_bodies(f);
+        let next = rec.frames.get(frame + 1).filter(|_| part > 0.0);
+        self.time = f.time;
+        if let Some(n) = next {
+            self.time += (n.time - f.time) * part;
+            for b in &mut self.bodies {
+                if let Some(q) = n.poses.iter().find(|q| q.id == b.id) {
+                    b.pos = b.pos + (q.pos - b.pos) * part;
+                    b.angle += (q.angle - b.angle) * part;
+                }
+            }
+        }
+        self.debris = Some(f.debris.clone());
+        self.debris_age = (self.time - f.debris_time) as f32;
+        self.motion = Some(f.motion);
+    }
+
+    fn show_bodies(&mut self, f: &Frame) {
+        let mut old: BTreeMap<u32, (Body, Parts)> = self
+            .bodies
+            .drain(..)
+            .zip(self.parts.drain(..))
+            .map(|(b, p)| (b.id, (b, p)))
+            .collect();
+        for p in &f.poses {
+            let mut b = match old.remove(&p.id) {
+                Some((b, (l, s))) if Arc::ptr_eq(&l, &p.layout) => {
+                    let mut b = b;
+                    if !Arc::ptr_eq(&s, &p.skin) {
+                        dress(&mut b, &p.skin);
+                    }
+                    b
+                }
+                _ => {
+                    let cell = |&(a, b, ka, kb, mat, cover): &(f32, f32, i32, i32, MatId, f32)| {
+                        ShellCell {
+                            a: a as f64,
+                            b: b as f64,
+                            ka,
+                            kb,
+                            mat,
+                            mass: 0.0,
+                            area_mm2: 0.0,
+                            penetrator: true,
+                            integ: 1.0,
+                            temp: AMBIENT_K,
+                            alive: true,
+                            owner: 0,
+                            melted: 0.0,
+                            cover,
+                        }
+                    };
+                    let mut b = Body {
+                        id: p.id,
+                        cells: p.layout.cells.iter().map(cell).collect(),
+                        cell_mm: self.cell_mm as f64,
+                        ..Body::blank()
+                    };
+                    dress(&mut b, &p.skin);
+                    b
+                }
+            };
+            b.kind = p.kind;
+            b.primary = p.primary;
+            b.asleep = p.asleep;
+            (b.pos, b.angle, b.vel, b.com) = (p.pos, p.angle, p.vel, p.com);
+            (b.push, b.bend_filt) = (p.push, p.bend);
+            b.caliber_mm = p.caliber as f64;
+            b.extent.pen_r = p.radius as f64;
+            self.bodies.push(b);
+            self.parts.push((p.layout.clone(), p.skin.clone()));
+        }
+    }
+
+    /// The particles and where they are now.
+    pub fn debris(&self) -> impl Iterator<Item = (Speck, (f32, f32))> {
+        let age = self.debris_age;
+        let all = self.debris.iter().flat_map(|d| d.iter());
+        all.map(move |&d| (d, d.after(age)))
+    }
+
+    pub fn cell_at(&self, x: f32, y: f32) -> Option<usize> {
+        let (i, j) = ((x / self.cell_mm).floor(), (y / self.cell_mm).floor());
+        let inside = i >= 0.0 && j >= 0.0 && i < self.w as f32 && j < self.h as f32;
+        inside.then(|| j as usize * self.w + i as usize)
+    }
+
+    pub fn is_air(&self, k: usize) -> bool {
+        self.cells[k].mat == AIR
+    }
+
+    /// Material of plate `owner` (any, if none is given) along a line, mm.
+    pub fn los_thickness(&self, from: V2, dir: V2, length: f64, owner: Option<u8>) -> f64 {
+        let step = 0.25 * self.cell_mm as f64;
+        let mut sum = 0.0;
+        for q in 0..(length / step) as usize {
+            let p = from + dir * (q as f64 * step);
+            if let Some(k) = self.cell_at(p.x as f32, p.y as f32) {
+                let c = self.cells[k];
+                if c.mat != AIR && owner.is_none_or(|o| o == c.owner) {
+                    sum += step * c.cover() as f64;
+                }
+            }
+        }
+        sum
+    }
+}
+
+fn dress(b: &mut Body, skin: &Skin) {
+    for (c, &(integ, heat)) in b.cells.iter_mut().zip(skin) {
+        c.alive = integ > 0;
+        c.integ = (integ.max(1) - 1) as f32 / 254.0;
+        c.temp = heat_kelvin(heat);
+    }
+    let first = b.cells.iter().find(|c| c.alive);
+    b.extent.mat = first.map_or(AIR, |c| c.mat);
+    let live = || b.cells.iter().filter(|c| c.alive).map(|c| c.a);
+    let (tail, nose) = (
+        live().fold(f64::MAX, f64::min),
+        live().fold(f64::MIN, f64::max),
+    );
+    (b.extent.tail_a, b.extent.nose_a) = (tail, nose);
+}
+
+/// Copy a chunk (or blank) into the grid-wide array. True if that changed anything.
+fn copy<T: Copy + PartialEq + Default>(
+    to: &mut [T],
+    (x0, y0, w, h): (usize, usize, usize, usize),
+    from: Option<&[T]>,
+) -> bool {
+    let blank = [T::default(); CHUNK];
+    let n = CHUNK.min(w - x0);
+    let mut changed = false;
+    for y in 0..CHUNK.min(h - y0) {
+        let src = match from {
+            Some(f) => &f[y * CHUNK..y * CHUNK + n],
+            None => &blank[..n],
+        };
+        let dst = &mut to[(y0 + y) * w + x0..][..n];
+        if dst != src {
+            dst.copy_from_slice(src);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A session running on its own, recording itself, until nothing happens any more.
+pub struct Run {
+    pub session: Session,
+    recorder: Recorder,
+    /// The outcome is known (and the state at that moment hashed).
+    decided: bool,
+    done: bool,
+    start: f64,
+}
+
+/// A run ends after this much sim time even if something is still cooling, s.
+const MAX_RUN_S: f64 = 60.0;
+
+impl Run {
+    /// `events`: how many of the sim's events are old news.
+    pub fn new(session: Session, events: usize) -> Self {
+        Run {
+            recorder: Recorder::new(&session.sim, events),
+            decided: session.sim.report.outcome.is_some(),
+            start: session.sim.time,
+            done: false,
+            session,
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
+    /// Take up to `n` steps, adding what there is to see to `out`. The state is hashed when
+    /// the shot is decided and at the end.
+    pub fn advance(&mut self, n: usize, out: &mut Batch) {
+        if self.done {
+            return;
+        }
+        let sim = &mut self.session.sim;
+        self.recorder.observe(sim, out);
+        for _ in 0..n {
+            sim.step();
+            self.recorder.observe(sim, out);
+            if !self.decided && sim.report.outcome.is_some() {
+                self.decided = true;
+                out.hashes.push((sim.steps, sim.state_hash()));
+            }
+            if sim.phase() == SimPhase::Idle || sim.time > self.start + MAX_RUN_S {
+                self.recorder.finish(sim, out);
+                out.hashes.push((sim.steps, sim.state_hash()));
+                self.done = true;
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::FireCommand;
+    use crate::{GameData, RangeSetup, Resolution, SimParams};
+
+    fn shot(cell_mm: f32) -> Session {
+        let setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 60.0, 20.0);
+        let mut s = Session::new(&GameData::embedded(), SimParams::default(), &setup, 7);
+        s.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: setup.plates[0].center - V2::new(400.0, 0.0),
+            vel: V2::new(760.0, 0.0),
+            yaw_deg: 0.0,
+        });
+        s
+    }
+
+    fn record(session: Session) -> (Recording, Run) {
+        let mut rec = Recording::new(&session.sim);
+        let mut run = Run::new(session, 0);
+        while !run.done() {
+            let mut b = Batch::default();
+            run.advance(500, &mut b);
+            rec.extend(b);
+        }
+        (rec, run)
+    }
+
+    /// Recording must not touch the sim, and running the inputs again must arrive at every
+    /// hash taken on the way.
+    #[test]
+    fn the_hashes_of_a_run_come_back_from_its_inputs() {
+        let data = GameData::embedded();
+        let (rec, run) = record(shot(8.0));
+        assert_eq!(rec.hashes.len(), 2, "decided, and at rest");
+        for &(step, hash) in &rec.hashes {
+            let mut again = run.session.log.rerun(&data, step);
+            while !again.advance(1000) {}
+            assert_eq!(again.sim.state_hash(), hash, "at step {step}");
+        }
+    }
+
+    /// What is played back is what the sim looked like, whether reached by playing, or by
+    /// jumping back and forth.
+    #[test]
+    fn scenes_match_the_sim() {
+        let s = shot(8.0);
+        let mut rec = Recording::new(&s.sim);
+        let mut sim = s.sim.clone();
+        let mut recorder = Recorder::new(&sim, 0);
+        let mut truth = Vec::new();
+        for n in 0..4000 {
+            let mut b = Batch::default();
+            if n % 200 == 0 {
+                recorder.finish(&sim, &mut b);
+                truth.push((rec.frames.len(), sim.clone()));
+            } else {
+                recorder.observe(&sim, &mut b);
+            }
+            rec.extend(b);
+            sim.step();
+        }
+        let check = |scene: &mut Scene, (f, sim): &(usize, Sim)| {
+            scene.show(&rec, *f, 0.0);
+            let g = &sim.grid;
+            assert_eq!(scene.time, sim.time);
+            for k in 0..g.mat.len() {
+                assert!(scene.cells[k] == CellLook::of(g, k), "cell {k}, frame {f}");
+                if g.mat[k] != AIR {
+                    assert_eq!(scene.stress[k], stress_code(g.p[k]), "stress, frame {f}");
+                    assert_eq!(scene.heat[k], heat_code(g.temp[k]), "heat, frame {f}");
+                }
+            }
+            let live: Vec<&Body> = sim.bodies.iter().filter(|b| b.alive && !b.exited).collect();
+            assert_eq!(scene.bodies.len(), live.len());
+            for (a, b) in scene.bodies.iter().zip(live) {
+                assert_eq!((a.id, a.pos, a.angle), (b.id, b.pos, b.angle));
+                let alive = |b: &Body| b.cells.iter().map(|c| c.alive).collect::<Vec<_>>();
+                assert_eq!(alive(a), alive(b));
+            }
+            let n = sim.debris.iter().filter(|d| d.alive).count();
+            assert_eq!(scene.debris().count(), n);
+        };
+        let mut scene = Scene::default();
+        scene.switch(&rec);
+        for t in truth
+            .iter()
+            .chain(truth.iter().rev())
+            .chain(truth.iter().step_by(7))
+        {
+            check(&mut scene, t);
+        }
+    }
+
+    #[test]
+    fn codes_keep_what_is_seen() {
+        for mpa in [1.5f32, 30.0, 900.0, 20000.0] {
+            for s in [mpa, -mpa] {
+                assert!((stress_mpa(stress_code(s)) / s - 1.0).abs() < 0.05);
+            }
+        }
+        for t in [300.0f32, 500.0, 900.0, 1500.0, 3000.0] {
+            assert!((heat_kelvin(heat_code(t)) - t).abs() < 10.0);
+        }
+    }
+
+    /// Speeding up from impact to settling takes the same display time in one go as in many
+    /// small steps, and the sum is the integral it should be.
+    #[test]
+    fn speeding_up_is_smooth() {
+        let (from, to) = (1e-3, 0.2);
+        let (mut a, mut b) = (from, from);
+        let whole = screen_time(&mut a, to, 0.1);
+        let parts: f64 = (0..1000).map(|_| screen_time(&mut b, to, 1e-4)).sum();
+        assert!((whole - parts).abs() < 1e-9 && (a - b).abs() < 1e-12 && a == to);
+        let ramp = SPEED_UP_S * (to / from).ln();
+        assert!((whole - (ramp + (0.1 - SPEED_UP_S * (to - from)) / to)).abs() < 1e-9);
+        assert_eq!(screen_time(&mut a, from, 1e-3), 1.0, "slows down at once");
+    }
+
+    /// Frames come at a steady pace on the display's own clock.
+    #[test]
+    fn frames_are_close_enough_for_slow_motion() {
+        let (rec, _) = record(shot(8.0));
+        let mut worst = 0.0f64;
+        for w in rec.frames.windows(2) {
+            assert!(w[1].screen_s >= w[0].screen_s);
+            worst = worst.max(w[1].screen_s - w[0].screen_s);
+        }
+        assert!(
+            worst <= LONGEST_WAIT_S + 1e-9,
+            "longest gap {worst} s at 1x"
+        );
+    }
+}

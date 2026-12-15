@@ -17,13 +17,13 @@ use crate::debris::{Debris, DebrisKind, Shed, scatter};
 use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
-use crate::hash::Fnv;
 use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
 use crate::params::{Resolution, SimParams};
 use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
 use crate::shell::Body;
+use serde::{Deserialize, Serialize};
 
 /// Derived per-material constants used in hot loops (SI units).
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,7 +54,7 @@ pub struct MatProps {
     pub fusion_j: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FireCommand {
     pub shell: String,
     /// Initial centre-of-mass position in window coordinates, mm.
@@ -87,7 +87,7 @@ pub const RUBBLE_INTEG: f32 = 0.15;
 #[derive(Clone, Debug)]
 pub struct Sim {
     /// Cells broken by debris during the current debris step (scratch).
-    fresh_holes: Vec<usize>,
+    pub(crate) fresh_holes: Vec<usize>,
     pub data: GameData,
     pub params: SimParams,
     pub resolution: Resolution,
@@ -129,6 +129,8 @@ pub struct Sim {
     pub(crate) spall_this_step: (u32, V2),
     /// Material broken off but not yet thrown as a particle (see `shed`).
     pub(crate) shed: Vec<Shed>,
+    /// Id for the next body that comes into the world.
+    pub(crate) next_body: u32,
 }
 
 impl MatProps {
@@ -202,6 +204,7 @@ impl Sim {
             events: Vec::new(),
             spall_this_step: (0, V2::ZERO),
             shed: Vec::new(),
+            next_body: 1,
         };
         sim.set_plates(&setup.plates);
         sim
@@ -315,6 +318,13 @@ impl Sim {
         &self.props[m as usize]
     }
 
+    /// Put a body into the world under an id of its own.
+    pub(crate) fn add_body(&mut self, mut body: Body) {
+        body.id = self.next_body;
+        self.next_body += 1;
+        self.bodies.push(body);
+    }
+
     /// Fire a shell. Resets the shot report.
     pub fn fire(&mut self, cmd: &FireCommand) -> bool {
         let Some(def) = self.data.shell(&cmd.shell).cloned() else {
@@ -326,7 +336,7 @@ impl Sim {
         for b in &mut self.bodies {
             b.primary = false;
         }
-        self.bodies.push(body);
+        self.add_body(body);
         let ke_fired_j = {
             let b = self.bodies.last().unwrap();
             0.5 * b.mass * b.vel.len2() + 0.5 * b.inertia * b.omega * b.omega
@@ -1409,49 +1419,6 @@ impl Sim {
             self.bodies[si].drop_rubble();
         }
         self.bodies[si].in_contact = false;
-    }
-
-    /// Hash of the full sim state (for determinism and replay checks).
-    pub fn state_hash(&self) -> u64 {
-        let g = &self.grid;
-        let mut h = Fnv::default();
-        h.f64(self.time);
-        h.u64(self.steps);
-        h.bytes(&g.mat);
-        h.f32s(&g.cover);
-        h.f32s(&g.integ);
-        h.f32s(&g.p);
-        h.f32s(&g.vx);
-        h.f32s(&g.vy);
-        h.f32s(&g.temp);
-        h.f32s(&g.disp_x);
-        h.f32s(&g.disp_y);
-        h.f32s(&g.strain);
-        h.f32s(&g.crush);
-        for s in &self.bodies {
-            h.f64(s.pos.x);
-            h.f64(s.pos.y);
-            h.f64(s.vel.x);
-            h.f64(s.vel.y);
-            h.f64(s.angle);
-            h.f64(s.omega);
-            h.u64(s.asleep as u64);
-            for c in &s.cells {
-                h.f32(c.integ);
-                h.u64(c.alive as u64);
-                h.f32(c.temp);
-            }
-        }
-        h.u64(self.debris.len() as u64);
-        for d in &self.debris {
-            h.f32(d.x);
-            h.f32(d.y);
-            h.f32(d.vx);
-            h.f32(d.vy);
-            h.f32(d.temp);
-        }
-        h.u64(self.rng.clone().u64());
-        h.finish()
     }
 
     /// Chunk index helper for renderers.

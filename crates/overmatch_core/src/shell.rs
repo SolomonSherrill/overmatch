@@ -383,6 +383,8 @@ pub struct Extent {
 /// A rigid body made of cells: a shell, a broken-off piece of one, or a chunk of plate.
 #[derive(Clone, Debug)]
 pub struct Body {
+    /// Never reused within one world (set by the sim).
+    pub id: u32,
     pub kind: BodyKind,
     /// Time spent in contact (s), used to settle slow chunks.
     pub contact_time: f64,
@@ -425,12 +427,12 @@ pub struct Body {
     /// Outline and occupancy in the body frame, rebuilt with the mass.
     pub shape: BodyShape,
     /// The cells have moved (bending) since `shape` was built.
-    shape_stale: bool,
+    pub(crate) shape_stale: bool,
     pub lattice: Lattice,
     /// The live cells are known to hang together (a shell may be built with stray cells).
     pub joined: bool,
     /// Per cell: it is in `surface`.
-    near_surface: Vec<bool>,
+    pub(crate) near_surface: Vec<bool>,
     pub extent: Extent,
     /// Some live cell may have no integrity left and must be broken off.
     pub cracked: bool,
@@ -470,6 +472,9 @@ pub struct Body {
     /// drives chunk fracture. Reset every step.
     pub load_force: V2,
     pub load_at: V2,
+    /// Force of the plate on the body in its last step, N (zero when it touches none).
+    /// Only read for display.
+    pub push: V2,
     /// Speed of the body's fastest point before this step's contact forces (and after any
     /// knock from another body), m/s: the most it can give a piece that breaks off it.
     pub source_speed: f64,
@@ -489,24 +494,18 @@ pub struct Body {
 }
 
 impl Body {
-    pub fn new(
-        def: &ShellDef,
-        data: &GameData,
-        cell_mm: f64,
-        pos: V2,
-        vel: V2,
-        angle: f64,
-    ) -> Self {
-        let cells = build_cells(def, data, cell_mm);
-        let mut b = Body {
-            kind: BodyKind::Shell,
+    /// A body of nothing, at rest at the origin: what the constructors start from.
+    pub(crate) fn blank() -> Self {
+        Body {
+            id: 0,
+            kind: BodyKind::Chunk,
             contact_time: 0.0,
-            shell_id: def.id.clone(),
-            caliber_mm: def.caliber_mm,
-            cells,
-            pos,
-            angle,
-            vel,
+            shell_id: String::new(),
+            caliber_mm: 0.0,
+            cells: Vec::new(),
+            pos: V2::ZERO,
+            angle: 0.0,
+            vel: V2::ZERO,
             omega: 0.0,
             com: V2::ZERO,
             mass: 0.0,
@@ -514,7 +513,7 @@ impl Body {
             pen_mass: 0.0,
             initial_pen_mass: 0.0,
             alive: true,
-            primary: true,
+            primary: false,
             asleep: false,
             exited: false,
             plug: false,
@@ -522,7 +521,7 @@ impl Body {
             rest_time: 0.0,
             touching: false,
             hot: false,
-            cell_mm,
+            cell_mm: 1.0,
             shape: BodyShape::default(),
             shape_stale: false,
             lattice: Lattice::default(),
@@ -550,14 +549,39 @@ impl Body {
             bend_filt: 0.0,
             surface: Vec::new(),
             load_force: V2::ZERO,
+            push: V2::ZERO,
             load_at: V2::ZERO,
-            source_speed: vel.len(),
+            source_speed: 0.0,
             touch_time: 0.0,
             bent: 0.0,
             contact_normal: V2::ZERO,
             contact_point: V2::ZERO,
             plug_progress: 0.0,
             shape_version: 0,
+        }
+    }
+
+    pub fn new(
+        def: &ShellDef,
+        data: &GameData,
+        cell_mm: f64,
+        pos: V2,
+        vel: V2,
+        angle: f64,
+    ) -> Self {
+        let cells = build_cells(def, data, cell_mm);
+        let mut b = Body {
+            kind: BodyKind::Shell,
+            shell_id: def.id.clone(),
+            caliber_mm: def.caliber_mm,
+            cells,
+            pos,
+            angle,
+            vel,
+            primary: true,
+            cell_mm,
+            source_speed: vel.len(),
+            ..Body::blank()
         };
         b.recompute_mass();
         b.initial_pen_mass = b.pen_mass;
@@ -742,65 +766,13 @@ impl Body {
             )
             .collect();
         let mut b = Body {
-            kind: BodyKind::Chunk,
-            contact_time: 0.0,
-            shell_id: String::new(),
             caliber_mm,
             cells,
             pos: origin,
-            angle: 0.0,
             vel,
             omega,
-            com: V2::ZERO,
-            mass: 0.0,
-            inertia: 0.0,
-            pen_mass: 0.0,
-            initial_pen_mass: 0.0,
-            alive: true,
-            primary: false,
-            asleep: false,
-            exited: false,
-            plug: false,
-            embedded: false,
-            rest_time: 0.0,
-            touching: false,
-            hot: false,
             cell_mm,
-            shape: BodyShape::default(),
-            shape_stale: false,
-            lattice: Lattice::default(),
-            joined: false,
-            near_surface: Vec::new(),
-            extent: Extent::default(),
-            cracked: false,
-            in_contact: false,
-            contact_owner: 0,
-            episode_open: false,
-            contact_entry: V2::ZERO,
-            contact_dir: V2::ZERO,
-            contact_speed: 0.0,
-            free_dist_mm: 0.0,
-            path_mm: 0.0,
-            pool_mass: 0.0,
-            pool_temp: crate::grid::AMBIENT_K,
-            pool_mat: crate::data::AIR,
-            pool_release: 0.0,
-            pool_owner: 0,
-            pushed: Vec::new(),
-            heat_wall_j: 0.0,
-            molten_kg: 0.0,
-            ever_contact: false,
-            bend_filt: 0.0,
-            surface: Vec::new(),
-            load_force: V2::ZERO,
-            load_at: V2::ZERO,
-            source_speed: 0.0,
-            touch_time: 0.0,
-            bent: 0.0,
-            contact_normal: V2::ZERO,
-            contact_point: V2::ZERO,
-            plug_progress: 0.0,
-            shape_version: 0,
+            ..Body::blank()
         };
         b.hot = b
             .cells

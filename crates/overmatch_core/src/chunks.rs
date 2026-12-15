@@ -240,7 +240,7 @@ impl Sim {
             self.grid.recompute_normals(k % w, k / w, 2);
         }
         self.report.cells_destroyed += ks.len();
-        self.bodies.push(body);
+        self.add_body(body);
     }
 
     /// Put a loose block of `na` x `nb` cells into the world (tests, tools).
@@ -258,8 +258,7 @@ impl Sim {
                 cells.push((p, m, mass, area, 1.0, crate::grid::AMBIENT_K, 0, i, j, 1.0));
             }
         }
-        self.bodies
-            .push(Body::chunk(&cells, vel, 0.0, 2.0 * cell, cell));
+        self.add_body(Body::chunk(&cells, vel, 0.0, 2.0 * cell, cell));
     }
 
     /// Per-step housekeeping for bodies: ground contact, settling, removal.

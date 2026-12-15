@@ -507,6 +507,7 @@ impl Sim {
             // the material bears at most; a light body is stopped by less.
             let share = s.stopping_share(force, torque, dt);
             let ke = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
+            s.push = force * share;
             s.vel = s.vel + force * (share * dt / s.mass);
             s.vel.y -= 9.81 * dt_move;
             s.omega += torque / s.inertia * (share * dt);
@@ -844,7 +845,7 @@ impl Sim {
                     for &q in list {
                         self.bodies[si].cells[q].alive = false;
                     }
-                    self.bodies.push(nb_body);
+                    self.add_body(nb_body);
                 } else {
                     for &q in list {
                         let (pos, vel, mass, mat, temp) = {

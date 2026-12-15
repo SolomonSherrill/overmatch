@@ -8,6 +8,14 @@ impl Default for Fnv {
     }
 }
 
+/// Hashes text as it is formatted.
+impl std::fmt::Write for Fnv {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.bytes(s.as_bytes());
+        Ok(())
+    }
+}
+
 impl Fnv {
     #[inline]
     pub fn u64(&mut self, v: u64) {

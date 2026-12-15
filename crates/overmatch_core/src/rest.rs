@@ -38,6 +38,7 @@ impl Sim {
         b.omega = 0.0;
         b.rest_time = 0.0;
         b.load_force = V2::ZERO;
+        b.push = V2::ZERO;
     }
 
     pub(crate) fn wake_body(&mut self, si: usize) {

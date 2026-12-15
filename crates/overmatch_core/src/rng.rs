@@ -3,9 +3,23 @@
 use rand_chacha::ChaCha8Rng;
 use rand_core::{Rng, SeedableRng};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SimRng {
     inner: ChaCha8Rng,
+}
+
+/// Seed and position in the stream (the generator's own `Debug` hides both, and the state
+/// hash needs them).
+impl std::fmt::Debug for SimRng {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "SimRng({:?}, {}, {})",
+            self.inner.get_seed(),
+            self.inner.get_stream(),
+            self.inner.get_word_pos()
+        )
+    }
 }
 
 impl SimRng {
