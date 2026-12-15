@@ -52,9 +52,6 @@ impl Sim {
 
     /// Decide whether body `si` has come to rest, and if so settle it or let it sleep.
     pub(crate) fn rest_body(&mut self, si: usize, dt: f64) {
-        if self.bodies[si].touching || self.bodies[si].in_contact || self.bodies[si].asleep {
-            self.bodies[si].fresh_shape();
-        }
         let b = &self.bodies[si];
         // A shot that is still being judged only stops by the contact rule (`step_body`)
         // or by coming to lie on the ground.
@@ -67,6 +64,9 @@ impl Sim {
         let b = &mut self.bodies[si];
         b.rest_time = if still { b.rest_time + dt } else { 0.0 };
         let rest_time = b.rest_time;
+        if b.asleep || in_plate || rest_time >= STILL_S {
+            b.fresh_shape();
+        }
         let lying = rest_time >= STILL_S && (rest_time >= BALANCED_S || self.is_stable(si));
         if !(self.bodies[si].asleep || in_plate || lying) {
             return;
@@ -157,6 +157,9 @@ impl Sim {
             .collect();
         if loose.is_empty() {
             return;
+        }
+        for &si in &loose {
+            self.bodies[si].fresh_shape();
         }
         let mut held: Vec<usize> = Vec::new();
         loose.retain(|&si| {

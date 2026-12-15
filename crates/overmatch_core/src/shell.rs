@@ -559,7 +559,6 @@ impl Body {
         self.recompute_motion();
         if self.alive {
             self.rebuild_surface();
-            self.rebuild_shape();
         }
     }
 
@@ -588,7 +587,6 @@ impl Body {
         let near = self.near_surface.iter().enumerate();
         self.surface
             .extend(near.filter(|(_, n)| **n).map(|(ci, _)| ci as u32));
-        self.rebuild_shape();
     }
 
     /// Whether losing cell `ci` (already dead) certainly leaves the body in one piece: its

@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
-use half::f16;
+use half::{f16, slice::HalfFloatSliceExt};
 use overmatch_core::grid::CHUNK;
 use overmatch_core::shell::ShellCell;
 use overmatch_core::{AIR, Body, BodyKind, GameData, Grid, Sim};
@@ -178,9 +178,16 @@ pub struct Canvas {
     versions: Vec<u32>,
     live_prev: Vec<bool>,
     key: Option<(View, (u64, u64), bool, u32, i32)>,
+    /// Light at a quarter of the cell resolution, and a buffer for blurring it.
     light: Vec<C3>,
-    had_light: bool,
+    blur: Vec<C3>,
     out: Vec<C3>,
+    /// Per chunk: to repaint this frame; has glowing cells; was lit last frame.
+    dirty: Vec<bool>,
+    glows: Vec<bool>,
+    lit_prev: Vec<bool>,
+    /// Scratch for one row of texels.
+    texels: (Vec<f32>, Vec<f16>),
     pub block: u32,
 }
 
@@ -266,7 +273,11 @@ pub fn setup(
         live_prev: vec![true; g.chunk_version.len()],
         key: None,
         light: Vec::new(),
-        had_light: true,
+        blur: Vec::new(),
+        dirty: vec![true; g.chunk_version.len()],
+        glows: vec![false; g.chunk_version.len()],
+        lit_prev: vec![false; g.chunk_version.len()],
+        texels: Default::default(),
         out: vec![[0.0; 3]; g.w * g.h],
         block: 1,
     });
@@ -428,6 +439,38 @@ fn light_at(light: &[C3], lw: usize, lh: usize, i: usize, j: usize) -> C3 {
     mix(top, bot, fy)
 }
 
+/// Blur the light inside `area` (x0, y0, x1, y1), which includes everything it spreads to.
+fn blur(
+    light: &mut [C3],
+    tmp: &mut Vec<C3>,
+    (lw, lh): (usize, usize),
+    area: (usize, usize, usize, usize),
+) {
+    let (x0, y0, x1, y1) = area;
+    tmp.clear();
+    tmp.resize(lw * lh, [0.0; 3]);
+    let sum = |f: &dyn Fn(usize) -> C3, at: usize, n: usize| {
+        let mut s = [0.0; 3];
+        for d in -2i32..=2 {
+            let v = f((at as i32 + d).clamp(0, n as i32 - 1) as usize);
+            s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+        }
+        s
+    };
+    for _ in 0..3 {
+        for j in y0..y1 {
+            for i in x0..x1 {
+                tmp[j * lw + i] = scale(sum(&|i| light[j * lw + i], i, lw), 0.2);
+            }
+        }
+        for j in y0..y1 {
+            for i in x0..x1 {
+                light[j * lw + i] = scale(sum(&|j| tmp[j * lw + i], j, lh), 0.2 * 1.6);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     range: Res<Range>,
@@ -463,6 +506,9 @@ pub fn paint(
         c.out = vec![[0.0; 3]; n];
         c.versions = vec![u32::MAX; g.chunk_version.len()];
         c.live_prev = vec![true; g.chunk_version.len()];
+        c.dirty = vec![true; g.chunk_version.len()];
+        c.glows = vec![false; g.chunk_version.len()];
+        c.lit_prev = vec![false; g.chunk_version.len()];
         c.key = None;
     }
     let block = match settings.pixel_size {
@@ -487,25 +533,27 @@ pub fn paint(
     canvas.block = block;
     let eff = plate_eff(sim, dir);
     let c = &mut *canvas;
-    let mut changed = force;
     for cy in 0..g.chunks_h {
         for cx in 0..g.chunks_w {
             let ci = cy * g.chunks_w + cx;
             let live = g.chunk_hot[ci] || (settings.view == View::Stress && g.chunk_active[ci]);
-            if !(force || g.chunk_version[ci] != c.versions[ci] || live || c.live_prev[ci]) {
+            c.dirty[ci] = force || g.chunk_version[ci] != c.versions[ci] || live || c.live_prev[ci];
+            if !c.dirty[ci] {
                 continue;
             }
-            changed = true;
             c.versions[ci] = g.chunk_version[ci];
             c.live_prev[ci] = live;
+            let mut glows = false;
             for j in cy * CHUNK..((cy + 1) * CHUNK).min(g.h) {
                 for i in cx * CHUNK..((cx + 1) * CHUNK).min(g.w) {
                     let k = j * g.w + i;
                     let (b, e) = cell_colors(&look, sim, settings.view, &eff, k, i, j);
                     c.base[k] = b;
                     c.emis[k] = e;
+                    glows |= e[0] > 0.0;
                 }
             }
+            c.glows[ci] = glows;
         }
     }
     // Lights: hot cells (plate and bodies), hot debris, muzzle flash. Quarter
@@ -515,22 +563,34 @@ pub fn paint(
     let live_bodies = || sim.bodies.iter().filter(|b| b.alive && !b.exited);
     let hot_body = live_bodies().any(|b| b.cells.iter().any(|c| c.alive && c.temp > GLOW_MIN_K));
     let any_light =
-        lighting && (g.chunk_hot.iter().any(|&h| h) || hot_debris || hot_body || feel.flash > 0.02);
-    if !changed && !any_light && !c.had_light {
-        return;
-    }
+        lighting && (c.glows.contains(&true) || hot_debris || hot_body || feel.flash > 0.02);
     let (w, h) = (g.w, g.h);
     let (lw, lh) = (w.div_ceil(4), h.div_ceil(4));
     c.light.clear();
     c.light.resize(lw * lh, [0.0; 3]);
+    // Where light falls, in quarter cells (x0, y0, x1, y1; end exclusive).
+    let mut lit = (usize::MAX, usize::MAX, 0, 0);
     if any_light {
-        for j in 0..h {
-            for i in 0..w {
-                let e = c.emis[j * w + i];
-                if e[0] > 0.0 {
-                    let l = &mut c.light[(j / 4) * lw + i / 4];
-                    for q in 0..3 {
-                        l[q] += e[q] * 0.08;
+        let mut add = |light: &mut [C3], i: usize, j: usize, e: C3, s: f32| {
+            let (i, j) = (i / 4, j / 4);
+            lit = (
+                lit.0.min(i),
+                lit.1.min(j),
+                lit.2.max(i + 1),
+                lit.3.max(j + 1),
+            );
+            let l = &mut light[j * lw + i];
+            for q in 0..3 {
+                l[q] += e[q] * s;
+            }
+        };
+        for ci in (0..c.glows.len()).filter(|&ci| c.glows[ci]) {
+            let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
+            for j in cy * CHUNK..((cy + 1) * CHUNK).min(h) {
+                for i in cx * CHUNK..((cx + 1) * CHUNK).min(w) {
+                    let e = c.emis[j * w + i];
+                    if e[0] > 0.0 {
+                        add(&mut c.light, i, j, e, 0.08);
                     }
                 }
             }
@@ -542,105 +602,59 @@ pub fn paint(
                 let p = b.cell_world(sc);
                 let (i, j) = ((p.x as f32 / cell) as isize, (p.y as f32 / cell) as isize);
                 if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
-                    let e = glow(sc.temp);
-                    let l = &mut c.light[(j as usize / 4) * lw + i as usize / 4];
-                    for q in 0..3 {
-                        l[q] += e[q] * 0.08;
-                    }
+                    add(&mut c.light, i as usize, j as usize, glow(sc.temp), 0.08);
                 }
             }
         }
         for d in sim.debris.iter().filter(|d| d.alive && d.temp > GLOW_MIN_K) {
             let (i, j) = ((d.x / cell) as isize, (d.y / cell) as isize);
             if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
-                let e = glow(d.temp);
-                let l = &mut c.light[(j as usize / 4) * lw + i as usize / 4];
-                for q in 0..3 {
-                    l[q] += e[q] * 0.3 * d.fade;
-                }
+                add(
+                    &mut c.light,
+                    i as usize,
+                    j as usize,
+                    glow(d.temp),
+                    0.3 * d.fade,
+                );
             }
         }
         if feel.flash > 0.02
             && let Some((_, p)) = sim.last_fire
         {
-            let (i, j) = (
-                (p.x as f32 / cell) as usize / 4,
-                (p.y as f32 / cell) as usize / 4,
+            let (i, j) = ((p.x as f32 / cell) as usize, (p.y as f32 / cell) as usize);
+            if i < w && j < h {
+                add(&mut c.light, i, j, WARM, 40.0 * feel.flash);
+            }
+        }
+        // Three box-blur passes (radius 2) approximate a soft falloff. Each spreads the
+        // light by two quarter cells; beyond that there is none.
+        if lit.0 < lit.2 {
+            lit = (
+                lit.0.saturating_sub(6),
+                lit.1.saturating_sub(6),
+                (lit.2 + 6).min(lw),
+                (lit.3 + 6).min(lh),
             );
-            if i < lw && j < lh {
-                let l = &mut c.light[j * lw + i];
-                for q in 0..3 {
-                    l[q] += WARM[q] * 40.0 * feel.flash;
-                }
-            }
-        }
-        // Three box-blur passes (radius 2) approximate a soft falloff.
-        let mut tmp = vec![[0.0f32; 3]; lw * lh];
-        for _ in 0..3 {
-            for j in 0..lh {
-                for i in 0..lw {
-                    let mut s = [0.0; 3];
-                    for di in -2i32..=2 {
-                        let ii = (i as i32 + di).clamp(0, lw as i32 - 1) as usize;
-                        let v = c.light[j * lw + ii];
-                        s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
-                    }
-                    tmp[j * lw + i] = scale(s, 0.2);
-                }
-            }
-            for j in 0..lh {
-                for i in 0..lw {
-                    let mut s = [0.0; 3];
-                    for dj in -2i32..=2 {
-                        let jj = (j as i32 + dj).clamp(0, lh as i32 - 1) as usize;
-                        let v = tmp[jj * lw + i];
-                        s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
-                    }
-                    c.light[j * lw + i] = scale(s, 0.2 * 1.6);
-                }
-            }
+            blur(&mut c.light, &mut c.blur, (lw, lh), lit);
         }
     }
-    c.had_light = any_light;
-    for j in 0..h {
-        for i in 0..w {
-            let k = j * w + i;
-            let b = c.base[k];
-            let e = c.emis[k];
-            c.out[k] = if lighting {
-                let l = light_at(&c.light, lw, lh, i, j);
-                [
-                    b[0] * (AMBIENT + l[0]) + e[0],
-                    b[1] * (AMBIENT + l[1]) + e[1],
-                    b[2] * (AMBIENT + l[2]) + e[2],
-                ]
-            } else {
-                b
-            };
-        }
-    }
-    // Display pixel size: average n x n cells into one block (visual only).
+    // Repaint the chunks whose cells changed, and those lit now or last frame. (Texels
+    // take light from the next quarter cell too, and display blocks can overlap a chunk.)
+    const MARGIN: usize = 2;
     let n = block as usize;
-    if n > 1 {
-        for bj in (0..h).step_by(n) {
-            for bi in (0..w).step_by(n) {
-                let mut s = [0.0; 3];
-                let mut cnt = 0.0;
-                for j in bj..(bj + n).min(h) {
-                    for i in bi..(bi + n).min(w) {
-                        let v = c.out[j * w + i];
-                        s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
-                        cnt += 1.0;
-                    }
-                }
-                let a = scale(s, 1.0 / cnt);
-                for j in bj..(bj + n).min(h) {
-                    for i in bi..(bi + n).min(w) {
-                        c.out[j * w + i] = a;
-                    }
-                }
-            }
-        }
+    let q = CHUNK / 4;
+    for ci in 0..c.dirty.len() {
+        let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
+        let is_lit = lit.0 < lit.2
+            && cx * q < lit.2 + MARGIN
+            && lit.0 < (cx + 1) * q + MARGIN
+            && cy * q < lit.3 + MARGIN
+            && lit.1 < (cy + 1) * q + MARGIN;
+        c.dirty[ci] |= is_lit || c.lit_prev[ci];
+        c.lit_prev[ci] = is_lit;
+    }
+    if !c.dirty.contains(&true) {
+        return;
     }
     let Some(mut img) = images.get_mut(&c.image) else {
         return;
@@ -648,15 +662,60 @@ pub fn paint(
     let Some(bytes) = img.data.as_mut() else {
         return;
     };
-    for j in 0..h {
-        let row = h - 1 - j;
-        for i in 0..w {
-            let v = c.out[j * w + i];
-            let o = (row * w + i) * 8;
-            bytes[o..o + 2].copy_from_slice(&f16::from_f32(v[0]).to_le_bytes());
-            bytes[o + 2..o + 4].copy_from_slice(&f16::from_f32(v[1]).to_le_bytes());
-            bytes[o + 4..o + 6].copy_from_slice(&f16::from_f32(v[2]).to_le_bytes());
-            bytes[o + 6..o + 8].copy_from_slice(&f16::from_f32(1.0).to_le_bytes());
+    for ci in (0..c.dirty.len()).filter(|&ci| c.dirty[ci]) {
+        let (cx, cy) = (ci % g.chunks_w, ci / g.chunks_w);
+        // Whole display blocks that overlap the chunk.
+        let (i0, j0) = (cx * CHUNK / n * n, cy * CHUNK / n * n);
+        let i1 = ((cx + 1) * CHUNK).next_multiple_of(n).min(w);
+        let j1 = ((cy + 1) * CHUNK).next_multiple_of(n).min(h);
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let k = j * w + i;
+                let (b, e) = (c.base[k], c.emis[k]);
+                c.out[k] = if c.lit_prev[ci] {
+                    let l = light_at(&c.light, lw, lh, i, j);
+                    std::array::from_fn(|q| b[q] * (AMBIENT + l[q]) + e[q])
+                } else if lighting {
+                    std::array::from_fn(|q| b[q] * AMBIENT + e[q])
+                } else {
+                    b
+                };
+            }
+        }
+        // Display pixel size: average n x n cells into one block (visual only).
+        if n > 1 {
+            for bj in (j0..j1).step_by(n) {
+                for bi in (i0..i1).step_by(n) {
+                    let mut s = [0.0; 3];
+                    let mut cnt = 0.0;
+                    for j in bj..(bj + n).min(h) {
+                        for v in &c.out[j * w + bi..j * w + (bi + n).min(w)] {
+                            s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+                            cnt += 1.0;
+                        }
+                    }
+                    let a = scale(s, 1.0 / cnt);
+                    for j in bj..(bj + n).min(h) {
+                        c.out[j * w + bi..j * w + (bi + n).min(w)].fill(a);
+                    }
+                }
+            }
+        }
+        let (texels, half) = &mut c.texels;
+        for j in j0..j1 {
+            texels.clear();
+            for v in &c.out[j * w + i0..j * w + i1] {
+                texels.extend([v[0], v[1], v[2], 1.0]);
+            }
+            // (A row at a time: converting single values checks the CPU's features on
+            // each call.)
+            half.resize(texels.len(), f16::ZERO);
+            half.convert_from_f32_slice(texels);
+            let o = ((h - 1 - j) * w + i0) * 8;
+            let row = &mut bytes[o..o + half.len() * 2];
+            for (b, v) in row.as_chunks_mut::<2>().0.iter_mut().zip(half.iter()) {
+                *b = v.to_le_bytes();
+            }
         }
     }
     times.paint_ms = start.elapsed().as_secs_f64() * 1e3;
