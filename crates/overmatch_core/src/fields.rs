@@ -29,6 +29,8 @@ struct Ctx<'a> {
     recover: f32,
     cell_mm: f32,
     spall_time_us: f32,
+    /// Discs just ahead of each shell nose in contact (x, y, r^2, mm).
+    zones: &'a [(f32, f32, f32)],
     src: (f32, f32, f32),
     mat: &'a [MatId],
     props: &'a [MatProps],
@@ -36,6 +38,21 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Inside the contact zone of a nose: the material there is pressed by the shell, and
+    /// contact and the crater response own its damage. Tension the acoustic field
+    /// shows there is ringing from the moving contact (a real contact cannot pull: it
+    /// would separate), so it does no spall or shear damage.
+    #[inline]
+    fn in_contact_zone(&self, i: usize, j: usize) -> bool {
+        if self.zones.is_empty() {
+            return false;
+        }
+        let x = (i as f32 + 0.5) * self.cell_mm;
+        let y = (j as f32 + 0.5) * self.cell_mm;
+        self.zones
+            .iter()
+            .any(|&(zx, zy, r2)| (x - zx) * (x - zx) + (y - zy) * (y - zy) <= r2)
+    }
     #[inline]
     fn geo(&self, i: usize, j: usize, c: f32) -> f32 {
         let dx = (i as f32 + 0.5) * self.cell_mm - self.src.0;
@@ -113,6 +130,16 @@ impl Sim {
             .unwrap_or((-1e9, -1e9, 1.0));
         let dtf = dt as f32;
         let active_flags = self.grid.chunk_active.clone();
+        let zones: Vec<(f32, f32, f32)> = self
+            .bodies
+            .iter()
+            .filter(|b| b.in_contact && b.kind == crate::shell::BodyKind::Shell && b.alive_cells() > 0)
+            .map(|b| {
+                let r = b.penetrator_radius(self.cell_mm) + self.cell_mm;
+                let c = b.nose_world();
+                (c.x as f32, c.y as f32, (r * r) as f32)
+            })
+            .collect();
         let crate::grid::Grid {
             mat,
             p: gp,
@@ -136,6 +163,7 @@ impl Sim {
             recover: dtf * 1e6 / self.params.elastic_recovery_us,
             cell_mm: self.cell_mm as f32,
             spall_time_us: self.params.spall_time_us,
+            zones: &zones,
             src: (sx, sy, r0),
             mat,
             props: &self.props,
@@ -250,8 +278,9 @@ impl Sim {
                                 edge_live[3] = true;
                             }
                         }
+                        let quiet = ctx.in_contact_zone(i, j);
                         // Spall: tension beyond the dynamic spall strength.
-                        if p < -pr.spall_mpa {
+                        if p < -pr.spall_mpa && !quiet {
                             let over = (-p / pr.spall_mpa - 1.0).min(3.0);
                             ib[kl] -= ctx.dt_us / ctx.spall_time_us * over * 0.5;
                         }
@@ -268,7 +297,7 @@ impl Sim {
                         } else {
                             0.0
                         };
-                        if shear > 0.0 {
+                        if shear > 0.0 && !quiet {
                             sb[kl] += shear * ctx.dtf;
                             let lim = pr.strain_fail;
                             if sb[kl] > lim {
