@@ -217,7 +217,7 @@ fn main() {
             }
         }
         if sim.report.outcome.is_some() {
-            println!("{:?}", sim.report.outcome);
+            println!("{:?} decided at {:?} interactions {:?}", sim.report.outcome, sim.report.decided_at_s.map(|t| t * 1e6), sim.report.interactions);
             break;
         }
     }

@@ -523,6 +523,72 @@ mod tests {
         (fractures, sim.debris.len(), sim.state_hash())
     }
 
+    /// Throw a 16 mm block at a 20 mm RHA plate. Returns (chunk cells that ended up
+    /// behind the plate, plate cells destroyed).
+    fn throw_block(cell: f32, speed: f64) -> (usize, usize) {
+        let data = GameData::embedded();
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: cell },
+            plates: vec![
+                PlateSpec {
+                    material: "rha".into(),
+                    thickness_mm: 20.0,
+                    height_mm: 300.0,
+                    angle_deg: 0.0,
+                    center: V2::new(800.0, 400.0),
+                },
+                PlateSpec {
+                    material: "rha".into(),
+                    thickness_mm: 16.0,
+                    height_mm: 16.0,
+                    angle_deg: 0.0,
+                    center: V2::new(600.0, 400.0),
+                },
+            ],
+        };
+        let mut sim = Sim::new(&data, SimParams::default(), &setup, 5);
+        let xr = 810.0 + cell as f64;
+        let ks: Vec<usize> = (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.owner[k] == 2)
+            .collect();
+        sim.cells_to_chunk(&ks, None, V2::new(speed, 0.0));
+        while sim.time < 0.004 {
+            sim.step();
+        }
+        let behind = sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive && !b.exited)
+            .flat_map(|b| b.cells.iter().filter(|c| c.alive).map(move |c| b.cell_world(c)))
+            .filter(|p| p.x > xr)
+            .count();
+        // Settled pieces behind the plate count too.
+        let settled_behind = (0..sim.grid.mat.len())
+            .filter(|&k| sim.grid.mat[k] != AIR && sim.grid.owner[k] == 2)
+            .filter(|&k| sim.grid.center_mm(k % sim.grid.w, k / sim.grid.w).x > xr)
+            .count();
+        (behind + settled_behind, sim.report.cells_destroyed)
+    }
+
+    /// Chunks move with the same swept rule as shells: they cannot skip through a
+    /// plate between steps, however fast; they only get behind it by breaking it.
+    #[test]
+    fn chunks_never_tunnel_through_plates() {
+        for cell in [2.0, 4.0, 8.0] {
+            for speed in [150.0, 800.0, 2500.0, 6000.0] {
+                let (behind, destroyed) = throw_block(cell, speed);
+                println!("{cell} mm {speed} m/s: {behind} chunk cells behind, {destroyed} plate cells destroyed");
+                assert!(
+                    behind == 0 || destroyed > 0,
+                    "{cell} mm, {speed} m/s: chunk behind an intact plate"
+                );
+                if speed <= 150.0 {
+                    assert_eq!(behind, 0, "{cell} mm: a slow chunk must stay in front");
+                }
+            }
+        }
+    }
+
     #[test]
     fn chunks_crack_on_hard_impacts_only() {
         for cell in [2.0, 4.0, 8.0] {

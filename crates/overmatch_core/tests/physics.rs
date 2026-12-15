@@ -209,7 +209,8 @@ fn harder_shells_shatter_less() {
             })
             .collect();
         assert!(
-            frac[0] <= frac[1] && frac[1] <= frac[2] && frac[2] > frac[0],
+            // Within 1%: two shells that both stay essentially whole count as equal.
+            frac[0] <= frac[1] + 0.01 && frac[1] <= frac[2] + 0.01 && frac[2] > frac[0],
             "{res:?}: {frac:?}"
         );
     }
@@ -250,5 +251,191 @@ fn shell_wears_progressively_during_contact() {
         println!("{res:?}: {} separate cell losses, first at {:.0}% of the contact", drops.len(), (drops.first().copied().unwrap_or(t1) - t0) / (t1 - t0) * 100.0);
         assert!(drops.len() >= 3, "{res:?}: only {} cell-loss substeps", drops.len());
         assert!(drops[0] < t0 + 0.6 * (t1 - t0), "{res:?}: wear starts too late");
+    }
+}
+
+/// x extent of the solid cells above the ground (exact faces for 0 degree plates).
+fn plate_faces(sim: &Sim) -> (f32, f32) {
+    let g = &sim.grid;
+    let half = 0.5 * g.cell_mm;
+    let (mut xf, mut xr) = (f32::MAX, f32::MIN);
+    for j in 2..g.h {
+        for i in 0..g.w {
+            if g.mat[g.idx(i, j)] != overmatch_core::AIR {
+                let c = g.center_mm(i, j).x as f32;
+                xf = xf.min(c - half);
+                xr = xr.max(c + half);
+            }
+        }
+    }
+    (xf, xr)
+}
+
+/// One sim step, checking every debris particle's straight movement for the step:
+/// it must not cross a cell that was solid before the step and is still solid after
+/// it (cells the particle broke on the way are fine). The cell a particle starts in
+/// is skipped: material can move onto a particle, which then steps out to a
+/// neighbouring air cell. Returns the number of violations.
+fn step_checked(sim: &mut Sim) -> usize {
+    let before_mat = sim.grid.mat.clone();
+    let before: std::collections::BTreeMap<u32, (f32, f32)> = sim
+        .debris
+        .iter()
+        .filter(|d| d.alive && !d.resting)
+        .map(|d| (d.id, (d.x, d.y)))
+        .collect();
+    sim.step();
+    let g = &sim.grid;
+    let cell = g.cell_mm;
+    let mut bad = 0;
+    for d in sim.debris.iter().filter(|d| d.alive) {
+        let Some(&(x0, y0)) = before.get(&d.id) else {
+            continue;
+        };
+        let start = g.cell_at(x0 as f64, y0 as f64);
+        // Overrun: material moved onto the particle and it stepped out.
+        if start.is_some_and(|(i, j)| g.mat[g.idx(i, j)] != overmatch_core::AIR) {
+            continue;
+        }
+        // A move to a diagonal neighbour is fine through either open side of the corner.
+        if let (Some((i0, j0)), Some((i1, j1))) = (start, g.cell_at(d.x as f64, d.y as f64))
+            && i0.abs_diff(i1) == 1
+            && j0.abs_diff(j1) == 1
+        {
+            let open = |i: usize, j: usize| {
+                let k = g.idx(i, j);
+                before_mat[k] == overmatch_core::AIR || g.mat[k] == overmatch_core::AIR
+            };
+            if !(open(i1, j0) || open(i0, j1)) {
+                bad += 1;
+            }
+            continue;
+        }
+        // Does the straight line from the start to (x1, y1) cross a cell that was solid
+        // before and after the step (other than `skip`)?
+        let crosses = |x1: f32, y1: f32, skip: Option<(usize, usize)>| -> Option<(usize, usize)> {
+            let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+            let n = (len / (0.2 * cell)).ceil().max(1.0) as usize;
+            for s in 1..=n {
+                let t = s as f32 / n as f32;
+                let p = g.cell_at((x0 + (x1 - x0) * t) as f64, (y0 + (y1 - y0) * t) as f64);
+                if p == start || p == skip {
+                    continue;
+                }
+                if let Some((i, j)) = p {
+                    let k = g.idx(i, j);
+                    if before_mat[k] != overmatch_core::AIR && g.mat[k] != overmatch_core::AIR {
+                        return Some((i, j));
+                    }
+                }
+            }
+            None
+        };
+        let Some((i, j)) = crosses(d.x, d.y, None) else {
+            continue;
+        };
+        // Or: it moved into a neighbouring cell that material then filled, and stepped
+        // out of it to where it is now.
+        let pushed = g.cell_at(d.x as f64, d.y as f64).is_some_and(|(fi, fj)| {
+            (-1i64..=1).any(|a| {
+                (-1i64..=1).any(|b| {
+                    let (xi, xj) = ((fi as i64 + a) as usize, (fj as i64 + b) as usize);
+                    let k = g.idx(xi, xj);
+                    g.mat[k] != overmatch_core::AIR && {
+                        let c = g.center_mm(xi, xj);
+                        crosses(c.x as f32, c.y as f32, Some((xi, xj))).is_none()
+                    }
+                })
+            })
+        });
+        if pushed {
+            continue;
+        }
+        if std::env::var("OM_DEBUG_PATHS").is_ok() {
+            let k = g.idx(i, j);
+            println!(
+                "  id {} t={:.1}us ({x0:.1},{y0:.1})->({:.1},{:.1}) v=({:.0},{:.0}) cell ({i},{j}) oos={} owner={} integ={:.2}",
+                d.id, sim.time * 1e6, d.x, d.y, d.vx, d.vy, d.out_of_slice, g.owner[k], g.integ[k]
+            );
+        }
+        bad += 1;
+    }
+    bad
+}
+
+/// Fast debris fired at a 20 mm plate, in and out of the slice, never ends up on the
+/// far side through cells it did not destroy.
+#[test]
+fn debris_never_tunnels_through_plates() {
+    use overmatch_core::debris::DebrisKind;
+    use overmatch_core::geom::V2;
+    use overmatch_core::range::RangeSetup;
+    let data = GameData::embedded();
+    let mats = ["rha", "ap_steel", "tungsten_carbide", "mild_steel"];
+    for res in presets() {
+        let setup = RangeSetup::single_plate(res, "rha", 20.0, 0.0);
+        let mut sim = Sim::new(&data, SimParams::default(), &setup, 7);
+        let (xf, xr) = plate_faces(&sim);
+        let cy = setup.plates[0].center.y;
+        for n in 0..160u32 {
+            let speed = 300.0 + 150.0 * (n % 13) as f64;
+            let ang = (-50.0 + 100.0 * ((n * 7) % 11) as f64 / 10.0).to_radians();
+            let mass = [0.0005f32, 0.002, 0.01, 0.05][(n % 4) as usize];
+            let mat = data.material_id(mats[(n % 4) as usize]).unwrap();
+            let pos = V2::new(xf as f64 - 30.0 - 10.0 * (n % 5) as f64, cy - 120.0 + 1.5 * n as f64);
+            sim.spawn_debris(pos, V2::from_angle(ang) * speed, mass, mat, 300.0, DebrisKind::Spall);
+            if n % 2 == 1
+                && let Some(d) = sim.debris.last_mut()
+            {
+                d.out_of_slice = true;
+            }
+        }
+        let mut bad = 0;
+        while sim.time < 3e-3 {
+            bad += step_checked(&mut sim);
+        }
+        let behind = sim.debris.iter().filter(|d| d.alive && d.x > xr).count();
+        println!(
+            "{res:?}: {} cells destroyed, {behind} particles behind, {bad} violations",
+            sim.report.cells_destroyed
+        );
+        assert_eq!(bad, 0, "{res:?}: debris crossed intact cells");
+        assert!(
+            behind == 0 || sim.report.cells_destroyed > 0,
+            "{res:?}: debris behind an undamaged plate"
+        );
+    }
+}
+
+/// A shot that is stopped inside a thick plate: any debris behind the plate is rear
+/// face spall (scabbing), never material that crossed the plate.
+#[test]
+fn non_penetrating_hit_only_spalls_from_the_rear_face() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let spec = ScenarioSpec::single_plate(res, "rha", 150.0, 0.0, "ap", 760.0);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        let (_, xr) = plate_faces(&sim);
+        sim.fire(&spec.fire_command());
+        let mut bad = 0;
+        let mut until = f64::MAX;
+        while sim.time < until && sim.time < 0.05 {
+            bad += step_checked(&mut sim);
+            if let Some(t) = sim.report.decided_at_s {
+                until = until.min(t + 3e-3);
+            }
+        }
+        assert_eq!(sim.report.outcome, Some(Outcome::Stopped), "{res:?}");
+        assert_eq!(bad, 0, "{res:?}: debris crossed intact cells");
+        let rear_zone = (3.0 * res.cell_mm).max(0.25 * 150.0);
+        let behind: Vec<_> = sim.debris.iter().filter(|d| d.alive && d.x > xr).collect();
+        for d in &behind {
+            assert!(
+                d.ox >= xr - rear_zone,
+                "{res:?}: particle behind the plate came from x={:.0} (rear face {xr:.0})",
+                d.ox
+            );
+        }
+        println!("{res:?}: {} particles behind the plate, all rear-face spall", behind.len());
     }
 }

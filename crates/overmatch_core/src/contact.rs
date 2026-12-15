@@ -519,7 +519,8 @@ impl Sim {
             s.pool_temp = s.pool_temp.max(temp + 400.0);
             // Back-splash: a share of consumed cells throw sparks back out of the crater.
             if self.rng.f32() < 0.35 {
-                let spread = self.rng.normal() as f64 * 0.7;
+                // Back out of the crater, never forward into the plate.
+                let spread = (self.rng.normal() as f64 * 0.7).clamp(-1.2, 1.2);
                 let speed = vel.len() * (0.08 + 0.25 * self.rng.f64());
                 let v = (-dir).rotate(spread) * speed;
                 self.spawn_debris(
@@ -529,7 +530,6 @@ impl Sim {
                     m,
                     temp + 600.0,
                     DebrisKind::Ejecta,
-                    true,
                 );
             }
         }
@@ -559,9 +559,22 @@ impl Sim {
         let s = &mut self.bodies[si];
         if in_contact {
             s.contact_time += dt;
-            if !s.in_contact {
+            // Brushing loose rubble (owner 0) inside a hole is not a new plate: keep
+            // judging the episode against the plate the shell is going through.
+            if !s.in_contact && owner == 0 && s.contact_owner > 0 {
+                s.in_contact = true;
+            } else if !s.in_contact {
                 s.in_contact = true;
                 s.contact_owner = owner;
+                // The plate's own face normal where the nose touched (the grid normal of
+                // a single corner cell can point anywhere at coarse resolution).
+                let nose = s.nose_world();
+                s.contact_normal = if owner > 0 && (owner as usize) <= self.shapes.len() {
+                    self.shapes[owner as usize - 1].outward_normal_near(nose)
+                } else {
+                    first_n.unwrap_or(-s.vel.norm())
+                };
+                let s = &mut self.bodies[si];
                 s.contact_entry = s.com_world();
                 s.contact_dir = s.vel.norm();
                 s.contact_speed = s.speed();
@@ -690,7 +703,7 @@ impl Sim {
             } else {
                 (temp, DebrisKind::Ejecta)
             };
-            self.spawn_debris(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind, false);
+            self.spawn_debris(pos, vel * 0.9 + jitter, mass as f32, mat, temp, kind);
             // Brittle materials crack into their neighbours.
             if brit > 0.0 {
                 for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -802,7 +815,6 @@ impl Sim {
                             mat,
                             temp.max(700.0),
                             DebrisKind::ShellFragment,
-                            false,
                         );
                     }
                 }

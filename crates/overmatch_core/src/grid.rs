@@ -279,6 +279,23 @@ impl Grid {
     }
 
     /// Remove a cell's material (it became debris or was consumed).
+    /// Fill an air cell with settled debris: loose, partly covering, already damaged.
+    pub fn place_rubble(&mut self, i: usize, j: usize, mat: MatId, cover: f32, temp: f32) {
+        let k = self.idx(i, j);
+        self.mat[k] = mat;
+        self.owner[k] = 0;
+        self.cover[k] = cover;
+        self.integ[k] = 0.5;
+        self.p[k] = 0.0;
+        self.strain[k] = 0.0;
+        self.eat[k] = 0.0;
+        self.disp_x[k] = 0.0;
+        self.disp_y[k] = 0.0;
+        self.temp[k] = temp;
+        self.touch(i, j);
+        self.activate(i, j);
+    }
+
     pub fn clear_cell(&mut self, i: usize, j: usize) {
         let k = self.idx(i, j);
         self.mat[k] = AIR;

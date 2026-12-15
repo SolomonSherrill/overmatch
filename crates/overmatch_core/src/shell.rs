@@ -313,6 +313,8 @@ pub struct Body {
     pub touch_time: f64,
     /// Accumulated plastic bend, rad.
     pub bent: f64,
+    /// Outward surface normal where the current contact episode began.
+    pub contact_normal: V2,
     /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
     /// anything caching the body's shape knows to redraw it.
     pub shape_version: u32,
@@ -364,6 +366,7 @@ impl Body {
             load_at: V2::ZERO,
             touch_time: 0.0,
             bent: 0.0,
+            contact_normal: V2::ZERO,
             shape_version: 0,
         };
         b.recompute_mass();
@@ -483,6 +486,7 @@ impl Body {
             load_at: V2::ZERO,
             touch_time: 0.0,
             bent: 0.0,
+            contact_normal: V2::ZERO,
             shape_version: 0,
         };
         b.recompute_mass();

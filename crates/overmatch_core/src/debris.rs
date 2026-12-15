@@ -14,6 +14,8 @@ pub enum DebrisKind {
 
 #[derive(Clone, Debug)]
 pub struct Debris {
+    /// Unique per shot (spawn order).
+    pub id: u32,
     /// Position, mm.
     pub x: f32,
     pub y: f32,
@@ -28,13 +30,12 @@ pub struct Debris {
     pub alive: bool,
     /// Came to rest (still drawn, no longer moves).
     pub resting: bool,
-    /// Passes through solid cells until it first reaches air (spawned inside material).
-    pub ghost: bool,
     /// Distance from spawn at which it leaves the 2D slice, mm.
     pub leave_dist: f32,
     pub ox: f32,
     pub oy: f32,
-    /// Left the slice: drawn fading out, never collides.
+    /// Left the slice (3D spread): drawn fading out; still collides with cells, but
+    /// will not hit anything outside the plates (crew) and never settles.
     pub out_of_slice: bool,
     /// 1 = fully visible.
     pub fade: f32,

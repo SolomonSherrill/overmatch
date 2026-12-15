@@ -78,6 +78,8 @@ const THERMAL_MIN_DT: f64 = 50e-6;
 
 #[derive(Clone, Debug)]
 pub struct Sim {
+    /// Cells broken by debris during the current debris step (scratch).
+    fresh_holes: Vec<usize>,
     pub data: GameData,
     pub params: SimParams,
     pub resolution: Resolution,
@@ -164,6 +166,7 @@ impl Sim {
             debris_acc: 0.0,
             thermal_acc: 0.0,
             removed_since_islands: 0,
+            fresh_holes: Vec::new(),
             steps_since_islands: 0,
             scratch_f: vec![0.0; w * h],
             scratch_u: vec![0; w * h],
@@ -468,6 +471,7 @@ impl Sim {
             let (n, p) = self.spall_this_step;
             self.emit(p * (1.0 / n as f64), EventKind::SpallBurst { cells: n });
         }
+        self.eject_debris_from_material();
         self.time += dt;
         self.steps += 1;
         self.last_dt = dt;
@@ -485,6 +489,9 @@ impl Sim {
         n
     }
 
+    /// Spawn a debris particle. A particle may not start inside solid material: one
+    /// spawned in a solid cell moves to the nearest neighbouring air cell (or is
+    /// dropped if there is none), so particles never travel through intact cells.
     pub fn spawn_debris(
         &mut self,
         pos: V2,
@@ -493,20 +500,25 @@ impl Sim {
         mat: MatId,
         temp: f32,
         kind: DebrisKind,
-        ghost: bool,
     ) {
+        let Some(pos) = self.air_spot_near(pos) else {
+            return;
+        };
         self.report.debris_spawned += 1;
         let u = self.rng.f32().max(1e-4);
         let leave = self.params.fragment_r0_mm / u;
-        if self.debris.len() >= self.params.max_debris {
-            // Recycle the oldest resting particle if any, else drop the new one.
-            if let Some(i) = self.debris.iter().position(|d| !d.alive || d.resting) {
-                self.debris.swap_remove(i);
-            } else {
-                return;
+        // When full, the new particle takes the slot of the oldest dead or resting one
+        // in place (no reordering: step_debris may be iterating over the list).
+        let slot = if self.debris.len() >= self.params.max_debris {
+            match self.debris.iter().position(|d| !d.alive || d.resting) {
+                Some(i) => Some(i),
+                None => return,
             }
-        }
-        self.debris.push(Debris {
+        } else {
+            None
+        };
+        let new = Debris {
+            id: self.report.debris_spawned as u32,
             x: pos.x as f32,
             y: pos.y as f32,
             vx: vel.x as f32,
@@ -517,25 +529,76 @@ impl Sim {
             kind,
             alive: true,
             resting: false,
-            ghost,
             leave_dist: leave,
             ox: pos.x as f32,
             oy: pos.y as f32,
             out_of_slice: false,
             fade: 1.0,
             age: 0.0,
-        });
+        };
+        match slot {
+            Some(i) => self.debris[i] = new,
+            None => self.debris.push(new),
+        }
+    }
+
+    /// `pos` if it is in air, else the centre of the nearest of the 8 neighbouring
+    /// air cells (scan order breaks ties, so it is deterministic). Only neighbours, so
+    /// a particle can never be moved across a solid cell.
+    fn air_spot_near(&self, pos: V2) -> Option<V2> {
+        let g = &self.grid;
+        let (i0, j0) = g.cell_at(pos.x, pos.y)?;
+        if g.mat[g.idx(i0, j0)] == AIR {
+            return Some(pos);
+        }
+        let mut best: Option<(f64, V2)> = None;
+        for dj in -1i64..=1 {
+            for di in -1i64..=1 {
+                let (i, j) = (i0 as i64 + di, j0 as i64 + dj);
+                if i < 1 || j < 1 || i >= g.w as i64 - 1 || j >= g.h as i64 - 1 {
+                    continue;
+                }
+                let (i, j) = (i as usize, j as usize);
+                if g.mat[g.idx(i, j)] != AIR {
+                    continue;
+                }
+                // A diagonal step must not squeeze between two solid cells.
+                if di != 0
+                    && dj != 0
+                    && g.mat[g.idx(i, j0)] != AIR
+                    && g.mat[g.idx(i0, j)] != AIR
+                {
+                    continue;
+                }
+                let c = g.center_mm(i, j);
+                let d2 = (c - pos).len2();
+                if best.is_none_or(|b| d2 < b.0) {
+                    best = Some((d2, c));
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Debris motion, collisions and damage.
+    ///
+    /// Each particle's path for the step is walked cell by cell (a 2D DDA), so it
+    /// can never skip a cell. The first solid cell it reaches either breaks (if the
+    /// particle carries enough energy to destroy it outright, and then the particle
+    /// carries on through the hole with what is left) or stops it there: the particle
+    /// embeds, bounces or slides depending on speed, incidence and the two hardnesses,
+    /// and deposits damage and heat in the cell. Particles that have left the slice
+    /// collide exactly like the rest; they only fade out.
     #[inline(never)]
     fn step_debris(&mut self, dt: f64) {
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
         let g = 9.81f32;
-        let mut spawned: Vec<(usize, usize)> = Vec::new();
         let mut left = 0usize;
         let n = self.debris.len();
+        let (w, h) = (self.grid.w as i64, self.grid.h as i64);
+        // Cells particles broke this step: rubble does not refill a fresh hole.
+        self.fresh_holes.clear();
         for di in 0..n {
             let mut d = self.debris[di].clone();
             if !d.alive {
@@ -544,6 +607,14 @@ impl Sim {
             d.age += dtf;
             // Cooling (small pieces cool fast).
             d.temp = AMBIENT_K + (d.temp - AMBIENT_K) * (-dtf / 0.4).exp();
+            if d.out_of_slice {
+                d.fade -= dtf / 0.004;
+                if d.fade <= 0.0 {
+                    d.alive = false;
+                    self.debris[di] = d;
+                    continue;
+                }
+            }
             if d.resting {
                 if d.age > 4.0 {
                     d.alive = false;
@@ -551,33 +622,59 @@ impl Sim {
                 self.debris[di] = d;
                 continue;
             }
-            d.vy -= g * dtf;
-            let dx = d.vx * dtf * 1000.0;
-            let dy = d.vy * dtf * 1000.0;
-            if d.out_of_slice {
-                d.x += dx;
-                d.y += dy;
-                d.fade -= dtf / 0.004;
-                if d.fade <= 0.0
-                    || d.x < 0.0
-                    || d.y < 0.0
-                    || d.x > self.grid.width_mm() as f32
-                    || d.y > self.grid.height_mm() as f32
-                {
-                    d.alive = false;
-                }
+            if !self.step_out_of_material(&mut d) {
                 self.debris[di] = d;
                 continue;
             }
-            let dist = (dx * dx + dy * dy).sqrt();
-            let nsteps = ((dist / (0.5 * cell)).ceil() as usize).max(1);
-            let (sx, sy) = (dx / nsteps as f32, dy / nsteps as f32);
-            for _ in 0..nsteps {
-                let nx = d.x + sx;
-                let ny = d.y + sy;
-                if ny < 0.0 {
+            d.vy -= g * dtf;
+            let (x0, y0) = (d.x, d.y);
+            let dx = d.vx * dtf * 1000.0;
+            let dy = d.vy * dtf * 1000.0;
+            let mut i = (x0 / cell).floor() as i64;
+            let mut j = (y0 / cell).floor() as i64;
+            let si: i64 = if dx > 0.0 { 1 } else { -1 };
+            let sj: i64 = if dy > 0.0 { 1 } else { -1 };
+            let t_dx = if dx != 0.0 { cell / dx.abs() } else { f32::INFINITY };
+            let t_dy = if dy != 0.0 { cell / dy.abs() } else { f32::INFINITY };
+            let mut t_mx = if dx > 0.0 {
+                ((i + 1) as f32 * cell - x0) / dx
+            } else if dx < 0.0 {
+                (i as f32 * cell - x0) / dx
+            } else {
+                f32::INFINITY
+            };
+            let mut t_my = if dy > 0.0 {
+                ((j + 1) as f32 * cell - y0) / dy
+            } else if dy < 0.0 {
+                (j as f32 * cell - y0) / dy
+            } else {
+                f32::INFINITY
+            };
+            let mut moved_all = true;
+            loop {
+                let (t, x_face) = if t_mx < t_my { (t_mx, true) } else { (t_my, false) };
+                if t > 1.0 {
+                    break;
+                }
+                let (pi, pj) = (i, j);
+                if x_face {
+                    i += si;
+                    t_mx += t_dx;
+                } else {
+                    j += sj;
+                    t_my += t_dy;
+                }
+                // Where it reaches the face, kept strictly inside the cell it came from
+                // (a point exactly on the face would round into the solid cell).
+                let eps = 1e-3 * cell;
+                let hit = (
+                    (x0 + dx * t).clamp(pi as f32 * cell + eps, (pi + 1) as f32 * cell - eps),
+                    (y0 + dy * t).clamp(pj as f32 * cell + eps, (pj + 1) as f32 * cell - eps),
+                );
+                if j < 0 {
                     // Ground.
-                    d.y = 0.0;
+                    d.x = hit.0;
+                    d.y = eps;
                     d.vy = -d.vy * 0.25;
                     d.vx *= 0.6;
                     if d.speed() < 3.0 {
@@ -585,102 +682,212 @@ impl Sim {
                         d.vx = 0.0;
                         d.vy = 0.0;
                     }
+                    moved_all = false;
                     break;
                 }
-                let Some((i, j)) = self.grid.cell_at(nx as f64, ny as f64) else {
+                if i < 0 || i >= w || j >= h {
                     d.alive = false;
+                    moved_all = false;
                     break;
-                };
-                let k = self.grid.idx(i, j);
+                }
+                let (ci, cj) = (i as usize, j as usize);
+                let k = self.grid.idx(ci, cj);
                 let m = self.grid.mat[k];
                 if m == AIR {
-                    d.ghost = false;
-                    d.x = nx;
-                    d.y = ny;
                     continue;
                 }
-                if d.ghost {
-                    d.x = nx;
-                    d.y = ny;
-                    continue;
-                }
-                // Hit a solid cell: Poncelet-style energy to pass through one cell.
+                // ---- hit a solid cell ----
                 let tp = self.props[m as usize];
                 let fp = self.props[d.mat as usize];
                 let v2 = d.vx * d.vx + d.vy * d.vy;
                 let ke = 0.5 * d.mass * v2;
                 let a_f = (d.mass / fp.rho).powf(2.0 / 3.0);
-                let f = self.grid.cover[k] * self.grid.integ[k];
-                let e_pass = (tp.resist_pa * f
-                    + self.params.dyn_coeff * 0.5 * tp.rho * v2 * self.grid.cover[k])
+                let cover = self.grid.cover[k];
+                let integ = self.grid.integ[k].max(0.0);
+                // Poncelet-style energy to punch the fragment's own hole through the
+                // cell's 3D slab, and the share of the cell that hole removes.
+                let e_pass = (tp.resist_pa * cover * integ.max(0.05)
+                    + self.params.dyn_coeff * 0.5 * tp.rho * v2 * cover)
                     * a_f
                     * cell
                     * 1e-3;
-                // Damage: share of the cell's 3D slab volume the fragment punches through.
                 let slab = cell * 1e-3 * 0.05;
-                let dmg = (a_f / slab).min(1.0) * (e_pass.min(ke) / (e_pass + 1e-9));
-                self.grid.integ[k] -= dmg;
-                let heat = e_pass.min(ke) * 0.3;
-                let cell_mass = tp.rho * self.grid.cover[k] * (cell * 1e-3).powi(2) * 0.02;
-                self.grid.temp[k] += heat / (cell_mass * tp.cp);
-                self.grid.heat_flag(i, j);
-                self.grid.touch(i, j);
-                if self.grid.integ[k] <= 0.0 {
-                    spawned.push((i, j));
-                }
-                if ke > e_pass {
-                    let s = (1.0 - e_pass / ke).sqrt();
+                let dmg_full = (a_f / slab).clamp(1e-3, 1.0);
+                // Destroying the whole cell takes integ / dmg_full such holes.
+                let e_destroy = e_pass * integ / dmg_full;
+                let cell_mass = tp.rho * cover * (cell * 1e-3).powi(2) * 0.02;
+                if ke >= e_destroy {
+                    // Breaks clean through: the cell becomes debris, the particle
+                    // goes on through the gap with the energy it has left.
+                    self.grid.temp[k] += e_destroy * 0.3 / (cell_mass * tp.cp);
+                    self.break_cell(ci, cj, V2::new(d.vx as f64, d.vy as f64) * 0.3);
+                    self.fresh_holes.push(k);
+                    let s = (1.0 - e_destroy / ke).max(0.0).sqrt();
                     d.vx *= s;
                     d.vy *= s;
-                    d.x = nx;
-                    d.y = ny;
                     continue;
                 }
-                // Stopped by this cell: embed if fast, else bounce.
+                // Stopped at this cell's face.
+                let used = ke.min(e_pass);
+                self.grid.integ[k] -= dmg_full * used / e_pass.max(1e-9);
+                self.grid.temp[k] += used * 0.3 / (cell_mass * tp.cp);
+                self.grid.heat_flag(ci, cj);
+                self.grid.touch(ci, cj);
+                if self.grid.integ[k] <= 0.0 {
+                    self.break_cell(ci, cj, V2::ZERO);
+                }
+                d.x = hit.0;
+                d.y = hit.1;
+                moved_all = false;
                 let sp = v2.sqrt();
-                if sp > 120.0 {
+                // Surface normal: the stored one if it faces the particle, else the face crossed.
+                let face = if x_face { (-(si as f32), 0.0) } else { (0.0, -(sj as f32)) };
+                let (mut nx, mut ny) = (self.grid.nx[k], self.grid.ny[k]);
+                if nx * d.vx + ny * d.vy >= 0.0 || nx * nx + ny * ny < 0.25 {
+                    (nx, ny) = face;
+                }
+                let vn = d.vx * nx + d.vy * ny; // < 0: into the surface
+                let incidence = (-vn / sp.max(1e-6)).clamp(0.0, 1.0); // 1 = head on
+                let h_ratio = fp.hardness / tp.hardness.max(1.0);
+                // A hard fragment sticks into a soft plate at lower speed than the reverse.
+                let v_embed = 150.0 / h_ratio.clamp(0.33, 2.0);
+                if sp > v_embed && incidence > 0.5 {
                     d.resting = true;
                     d.vx = 0.0;
                     d.vy = 0.0;
+                } else if incidence < 0.35 {
+                    // Grazing: slide along the surface, losing the normal component.
+                    d.vx = (d.vx - vn * nx) * 0.8;
+                    d.vy = (d.vy - vn * ny) * 0.8;
                 } else {
-                    let (mut nnx, mut nny) = (self.grid.nx[k], self.grid.ny[k]);
-                    if nnx == 0.0 && nny == 0.0 {
-                        nnx = -d.vx / sp.max(1e-6);
-                        nny = -d.vy / sp.max(1e-6);
-                    }
-                    let vn = d.vx * nnx + d.vy * nny;
-                    if vn < 0.0 {
-                        let (tx, ty) = (d.vx - vn * nnx, d.vy - vn * nny);
-                        d.vx = tx * 0.6 - vn * nnx * 0.3;
-                        d.vy = ty * 0.6 - vn * nny * 0.3;
-                    }
-                    if d.speed() < 3.0 {
-                        d.resting = true;
-                        d.vx = 0.0;
-                        d.vy = 0.0;
-                    }
+                    let e = 0.1 + 0.25 * h_ratio.min(1.0 / h_ratio.max(1e-3));
+                    let (tx, ty) = (d.vx - vn * nx, d.vy - vn * ny);
+                    d.vx = tx * 0.7 - vn * nx * e;
+                    d.vy = ty * 0.7 - vn * ny * e;
+                }
+                if d.speed() < 3.0 {
+                    d.resting = true;
+                    d.vx = 0.0;
+                    d.vy = 0.0;
                 }
                 break;
+            }
+            if moved_all {
+                d.x = x0 + dx;
+                d.y = y0 + dy;
             }
             // Leaving the slice (3D cone thinning): chance grows with distance from spawn.
             let ddx = d.x - d.ox;
             let ddy = d.y - d.oy;
-            if !d.resting && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist {
+            if !d.out_of_slice && !d.resting && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist {
                 d.out_of_slice = true;
                 left += 1;
+            }
+            if d.resting && d.alive {
+                self.settle_debris(&mut d);
             }
             self.debris[di] = d;
         }
         self.report.debris_left_slice += left;
-        for (i, j) in spawned {
-            self.break_cell(i, j, V2::ZERO);
-        }
         // Compact dead particles occasionally (order-preserving, deterministic).
         if self.debris.len() > 256
             && self.debris.iter().filter(|d| !d.alive).count() * 2 > self.debris.len()
         {
             self.debris.retain(|d| d.alive);
         }
+    }
+
+    /// The grid can change under a particle (a chunk or shell settling, a bulging cell
+    /// moving into a hole). One found inside material steps out to a neighbouring air
+    /// cell, or, if it is buried, embeds where it is. Returns false if it embedded.
+    fn step_out_of_material(&self, d: &mut Debris) -> bool {
+        let Some((ci, cj)) = self.grid.cell_at(d.x as f64, d.y as f64) else {
+            return true;
+        };
+        if self.grid.mat[self.grid.idx(ci, cj)] == AIR {
+            return true;
+        }
+        match self.air_spot_near(V2::new(d.x as f64, d.y as f64)) {
+            Some(p) => {
+                d.x = p.x as f32;
+                d.y = p.y as f32;
+                true
+            }
+            None => {
+                d.resting = true;
+                d.vx = 0.0;
+                d.vy = 0.0;
+                false
+            }
+        }
+    }
+
+    /// End of step: no moving particle is left inside material.
+    fn eject_debris_from_material(&mut self) {
+        for di in 0..self.debris.len() {
+            if !self.debris[di].alive || self.debris[di].resting {
+                continue;
+            }
+            let mut d = self.debris[di].clone();
+            self.step_out_of_material(&mut d);
+            self.debris[di] = d;
+        }
+    }
+
+    /// A particle that came to rest against solid material (embedded in a wall, or
+    /// lying on a plate or on settled rubble) settles into the grid as a rubble cell
+    /// of its own material. One resting on open ground stays a resting particle.
+    /// Particles that left the slice never settle (they are not in this slice).
+    fn settle_debris(&mut self, d: &mut Debris) {
+        if d.out_of_slice {
+            return;
+        }
+        let g = &self.grid;
+        let Some((i, j)) = g.cell_at(d.x as f64, d.y as f64) else {
+            return;
+        };
+        if i < 1 || j < 1 || i + 1 >= g.w || j + 1 >= g.h {
+            return;
+        }
+        let k = g.idx(i, j);
+        if g.mat[k] != AIR || self.fresh_holes.contains(&k) {
+            return;
+        }
+        let w = g.w;
+        if [k - 1, k + 1, k - w, k + w].iter().all(|&q| g.mat[q] == AIR) {
+            return;
+        }
+        // Not where a body is (that space is taken).
+        let c = g.center_mm(i, j);
+        let cell = self.cell_mm;
+        for b in self.bodies.iter().filter(|b| b.alive && !b.exited) {
+            let r = b.radius() + cell;
+            if (b.com_world() - c).len2() > r * r {
+                continue;
+            }
+            if b
+                .cells
+                .iter()
+                .filter(|q| q.alive)
+                .any(|q| (b.cell_world(q) - c).len2() < cell * cell)
+            {
+                return;
+            }
+        }
+        let cell_mass = self.props[d.mat as usize].rho
+            * (self.cell_mm as f32 * 1e-3).powi(2)
+            * Self::DEBRIS_DEPTH_MM
+            * 1e-3;
+        let cover = (d.mass / cell_mass).min(1.0);
+        if cover < 0.25 {
+            return;
+        }
+        self.grid.place_rubble(i, j, d.mat, cover, d.temp);
+        self.grid.recompute_normals(i, j, 2);
+        if self.grid.temp[k] > 600.0 {
+            self.grid.heat_flag(i, j);
+        }
+        d.alive = false;
     }
 
     /// Debris depth: out-of-plane extent of material represented by one broken cell, mm.
@@ -710,7 +917,7 @@ impl Sim {
         self.report.cells_destroyed += 1;
         self.spall_this_step.0 += 1;
         self.spall_this_step.1 = self.spall_this_step.1 + c;
-        self.spawn_debris(c, vel, mass, m, temp, DebrisKind::Spall, false);
+        self.spawn_debris(c, vel, mass, m, temp, DebrisKind::Spall);
     }
 
     /// Small pieces of plate cut off from everything else become debris.
@@ -846,6 +1053,12 @@ impl Sim {
                 t += cell * 0.5;
             }
             clear
+        } && {
+            // ...and out of the plate: behind it, or heading back out of its face. A
+            // shell still flying forward inside its own hole has not finished.
+            let o = s.contact_owner;
+            self.through_plate(pi)
+                || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
         };
         let finished = !s.alive || s.stopped || s.exited || decided_free;
         let timeout = self
@@ -864,8 +1077,7 @@ impl Sim {
         } else if s.alive
             && !s.stopped
             && (last == Some(InteractionKind::Perforated)
-                || (last.is_none()
-                    && self.is_behind(s.contact_owner, s.nose_world(), s.contact_dir)))
+                || (last.is_none() && self.through_plate(pi)))
         {
             Outcome::Penetrated
         } else if self.report.shattered {
@@ -885,6 +1097,19 @@ impl Sim {
         self.emit(p, EventKind::Outcome { outcome });
     }
 
+    /// Has body `si` gone through the plate it is in contact with? Judged along the
+    /// normal of the face it entered (not its flight direction, which on a grazing
+    /// hit points back along the plate's own face): its nose must have the plate
+    /// between it and that face.
+    pub(crate) fn through_plate(&self, si: usize) -> bool {
+        let s = &self.bodies[si];
+        let o = s.contact_owner;
+        if o == 0 || o as usize > self.shapes.len() {
+            return false;
+        }
+        self.is_behind(o, s.nose_world(), -s.contact_normal)
+    }
+
     /// Is `p` behind plate `owner` as seen along `dir` (the plate lies back along -dir)?
     pub(crate) fn is_behind(&self, owner: u16, p: V2, dir: V2) -> bool {
         owner > 0
@@ -896,15 +1121,11 @@ impl Sim {
     pub(crate) fn end_contact(&mut self, si: usize) {
         let s = &self.bodies[si];
         let owner = s.contact_owner;
-        let perforated = self.is_behind(owner, s.nose_world(), s.contact_dir);
+        let perforated = self.through_plate(si);
         // Not behind the plate: it only counts as a ricochet if it is moving away from the
         // surface it hit; otherwise it is still approaching (e.g. a hollow windscreen
         // crumpled) and the contact episode simply continues later.
-        let away = owner > 0
-            && (owner as usize) <= self.shapes.len()
-            && s.vel
-                .dot(self.shapes[owner as usize - 1].outward_normal_near(s.contact_entry))
-                > 0.0;
+        let away = owner > 0 && s.vel.dot(s.contact_normal) > 0.0;
         if !perforated && !away {
             self.bodies[si].in_contact = false;
             return;
@@ -978,7 +1199,6 @@ impl Sim {
                 mat,
                 temp,
                 DebrisKind::Spall,
-                true,
             );
         }
         let s = &mut self.bodies[si];

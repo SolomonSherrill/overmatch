@@ -30,8 +30,39 @@ fn main() {
     let zone = |x: f32| if x < xf { "front" } else if x <= xr { "inside" } else { "behind" };
     sim.fire(&spec.fire_command());
     let mut t_end = None;
+    let mut violations = 0usize;
+    let mut worst: Vec<String> = Vec::new();
+    let key = |d: &overmatch_core::debris::Debris| d.id;
     for _ in 0..400000 {
+        let before_mat = sim.grid.mat.clone();
+        let before: std::collections::HashMap<_, _> =
+            sim.debris.iter().filter(|d| d.alive && !d.resting).map(|d| (key(d), (d.x, d.y))).collect();
         sim.step();
+        // Straight segment of this step must not cross a cell that was solid before
+        // the step and is still solid after it.
+        for d in sim.debris.iter().filter(|d| d.alive) {
+            let Some(&(x0, y0)) = before.get(&key(d)) else { continue };
+            let len = ((d.x - x0).powi(2) + (d.y - y0).powi(2)).sqrt();
+            let n = (len / (0.2 * cell)).ceil().max(1.0) as usize;
+            let start = sim.grid.cell_at(x0 as f64, y0 as f64);
+            for s in 1..n {
+                let t = s as f32 / n as f32;
+                if sim.grid.cell_at((x0 + (d.x - x0) * t) as f64, (y0 + (d.y - y0) * t) as f64) == start {
+                    continue;
+                }
+                let t = s as f32 / n as f32;
+                if let Some((i, j)) = sim.grid.cell_at((x0 + (d.x - x0) * t) as f64, (y0 + (d.y - y0) * t) as f64) {
+                    let k = sim.grid.idx(i, j);
+                    if before_mat[k] != 0 && sim.grid.mat[k] != 0 {
+                        violations += 1;
+                        if worst.len() < 5 {
+                            worst.push(format!("t={:.1}us ({x0:.1},{y0:.1})->({:.1},{:.1}) through cell ({i},{j})", sim.time * 1e6, d.x, d.y));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
         if sim.report.outcome.is_some() && t_end.is_none() {
             t_end = Some(sim.time + 3e-3);
         }
@@ -57,6 +88,7 @@ fn main() {
         }
         count
     };
+    println!("step-path violations: {violations} {worst:?}");
     println!("outcome {:?} at {cell} mm: {} debris spawned, {} cells destroyed", sim.report.outcome, sim.report.debris_spawned, sim.report.cells_destroyed);
     let mut rows = std::collections::BTreeMap::new();
     for d in sim.debris.iter().filter(|d| d.alive) {
