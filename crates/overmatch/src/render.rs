@@ -129,25 +129,35 @@ const ARMOR: [[f32; 3]; 10] = [
 ];
 const DIM: C3 = [0.025, 0.028, 0.032];
 
-/// Glow colour of hot material (linear, can exceed 1 so it blooms). Quantized.
+/// Below this nothing glows (K).
+pub const GLOW_MIN_K: f32 = 750.0;
+/// White heat (about where steel melts), K.
+const GLOW_WHITE_K: f32 = 1800.0;
+
+/// Incandescence of hot material (linear; past about 1300 K it exceeds 1 and blooms).
+/// A smooth ramp, no cut-off: a faint dull red from about 800 K (the Draper point),
+/// cherry red near 1000 K, orange near 1300 K, yellow near 1550 K and white near
+/// melting.
 pub fn glow(temp: f32) -> C3 {
-    if temp < 700.0 {
+    if temp <= GLOW_MIN_K {
         return [0.0; 3];
     }
-    let t = ((temp - 700.0) / 900.0).min(1.3);
-    let t = (t * 8.0).floor() / 8.0;
-    let c = if t < 0.4 {
-        mix([0.35, 0.02, 0.0], [1.0, 0.18, 0.02], t / 0.4)
-    } else if t < 0.8 {
-        mix([1.0, 0.18, 0.02], [1.0, 0.55, 0.15], (t - 0.4) / 0.4)
-    } else {
-        mix(
-            [1.0, 0.55, 0.15],
-            [1.0, 0.9, 0.7],
-            ((t - 0.8) / 0.5).min(1.0),
-        )
-    };
-    scale(c, 0.5 + 3.5 * t)
+    let t = ((temp - GLOW_MIN_K) / (GLOW_WHITE_K - GLOW_MIN_K)).min(1.2);
+    const STOPS: [(f32, C3); 5] = [
+        (0.0, [0.30, 0.02, 0.0]),
+        (0.25, [0.80, 0.07, 0.01]),
+        (0.5, [1.0, 0.32, 0.04]),
+        (0.75, [1.0, 0.62, 0.22]),
+        (1.0, [1.0, 0.92, 0.78]),
+    ];
+    let mut c = STOPS[4].1;
+    for w in STOPS.windows(2) {
+        if t < w[1].0 {
+            c = mix(w[0].1, w[1].1, (t - w[0].0) / (w[1].0 - w[0].0));
+            break;
+        }
+    }
+    scale(c, 3.5 * t.powf(1.2))
 }
 
 fn level(thr: &[f32], v: f32) -> usize {
@@ -481,7 +491,7 @@ pub fn paint(
     }
     // Lights: hot cells, hot debris, muzzle flash. Quarter resolution, box-blurred.
     let lighting = settings.view == View::Normal;
-    let hot_debris = sim.debris.iter().any(|d| d.alive && d.temp > 700.0);
+    let hot_debris = sim.debris.iter().any(|d| d.alive && d.temp > GLOW_MIN_K);
     let any_light = lighting && (g.chunk_hot.iter().any(|&h| h) || hot_debris || feel.flash > 0.02);
     if !changed && !any_light && !c.had_light {
         return;
@@ -503,7 +513,7 @@ pub fn paint(
             }
         }
         let cell = g.cell_mm;
-        for d in sim.debris.iter().filter(|d| d.alive && d.temp > 700.0) {
+        for d in sim.debris.iter().filter(|d| d.alive && d.temp > GLOW_MIN_K) {
             let (i, j) = ((d.x / cell) as isize, (d.y / cell) as isize);
             if i >= 0 && j >= 0 && (i as usize) < w && (j as usize) < h {
                 let e = glow(d.temp);
@@ -754,5 +764,30 @@ pub fn camera(
     tf.translation.y = snapped.y;
     if let Projection::Orthographic(o) = &mut *proj {
         o.scale = mm_per_px * sf;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glow_ramps_smoothly_from_dull_red_to_white() {
+        assert_eq!(glow(GLOW_MIN_K), [0.0; 3]);
+        let lum = |c: C3| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mut prev = 0.0;
+        for t in (760..2000).step_by(10) {
+            let c = glow(t as f32);
+            let l = lum(c);
+            assert!(l >= prev, "glow dims at {t} K");
+            assert!(l - prev < 0.12, "glow jumps at {t} K");
+            prev = l;
+        }
+        // Dull red at 800 K: dim and red.
+        let c = glow(800.0);
+        assert!(c[0] > 0.02 && c[0] < 0.3 && c[1] < 0.2 * c[0]);
+        // White near melting: all channels high.
+        let c = glow(1800.0);
+        assert!(c[2] > 0.6 * c[0] && c[0] > 2.0);
     }
 }
