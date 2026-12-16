@@ -48,6 +48,8 @@ struct Nose {
     /// The body, and where it is.
     si: usize,
     fr: Frame,
+    /// The way it goes.
+    dir: V2,
     lead: Vec<Lead>,
     /// Bodies close enough to be in the way.
     near: Vec<usize>,
@@ -72,8 +74,33 @@ struct Lead {
     area: f64,
     /// Where it is now.
     at: V2,
-    /// Outward normal of the strip of surface it stands for.
-    normal: V2,
+    /// Where the strip of surface it stands for is across and along the way the body goes, from
+    /// the centre of mass, mm. (Along: not a whole number of cells.)
+    across: f64,
+    along: f64,
+}
+
+/// Outward normal of a leading surface at `across`, as far as something `size` mm long that lies
+/// on it there can tell. (Taken from one cell to the next, a step of the outline would say more
+/// the finer the cells, and an edge would be rounder the coarser they are.)
+fn normal_at(lead: &[Lead], dir: V2, across: f64, size: f64) -> V2 {
+    let (Some(first), Some(last)) = (lead.first(), lead.last()) else {
+        return dir;
+    };
+    let along = |x: f64| {
+        let q = lead
+            .partition_point(|l| l.across < x)
+            .clamp(1, lead.len() - 1);
+        let (a, b) = (&lead[q - 1], &lead[q]);
+        let t = (x - a.across) / (b.across - a.across).max(1e-9);
+        a.along + (b.along - a.along) * t.clamp(0.0, 1.0)
+    };
+    let lo = (across - 0.5 * size).max(first.across);
+    let hi = (across + 0.5 * size).min(last.across);
+    if hi - lo < 0.25 * size {
+        return dir;
+    }
+    (dir * (hi - lo) - dir.perp() * (along(hi) - along(lo))).norm()
 }
 
 /// Most particles one pool breaks into.
@@ -126,28 +153,27 @@ impl Body {
             .filter(lead)
             .map(|ci| {
                 let c = &self.cells[ci as usize];
+                let at = fr.world(c);
+                let face = at + fr.d * self.tips.face(c, self.cell_mm) - fr.com;
                 Lead {
                     cell: ci,
                     area: c.area_mm2,
-                    at: fr.world(c),
-                    normal: dir,
+                    at,
+                    across: (at - fr.com).dot(dir.perp()),
+                    along: face.dot(dir),
                 }
             })
             .collect();
-        let side = dir.perp();
-        let lat = |l: &Lead| (l.at - fr.com).dot(side);
-        all.sort_by(|x, y| lat(x).total_cmp(&lat(y)).then(x.cell.cmp(&y.cell)));
-        // Each cell stands for a strip of the surface, so its normal is that of the strip: how
-        // far the surface falls back from one neighbour to the other. (The outline around the
-        // cell would say that the last strip faces sideways, all the more the wider it is.)
-        for q in 0..all.len() {
-            let (lo, hi) = (q.saturating_sub(1), (q + 1).min(all.len() - 1));
-            let step = all[hi].at - all[lo].at;
-            let (across, along) = (step.dot(side), step.dot(dir));
-            if across > 0.25 * self.cell_mm {
-                all[q].normal = (dir * across - side * along).norm();
+        all.sort_by(|x, y| x.across.total_cmp(&y.across).then(x.cell.cmp(&y.cell)));
+        // One cell a strip: the foremost. (Where a step of the outline is longer than a cell,
+        // or a gap has worn into it, another cell of the same strip lies open behind it.)
+        all.dedup_by(|y, x| {
+            let same = y.across - x.across < 0.5 * self.cell_mm;
+            if same && y.along > x.along {
+                std::mem::swap(x, y);
             }
-        }
+            same
+        });
         all
     }
 }
@@ -197,6 +223,7 @@ impl Sim {
         let nose = Nose {
             si,
             fr,
+            dir: heading,
             lead,
             near,
             into,
@@ -210,7 +237,10 @@ impl Sim {
         let open: Vec<Vec<bool>> = owners
             .iter()
             .map(|&o| {
-                let open = |l: &Lead| self.opening(&nose, o, l.at, l.normal, 0.0, largest);
+                let open = |l: &Lead| {
+                    let n = normal_at(&nose.lead, heading, l.across, largest);
+                    self.opening(&nose, o, l.at, n, 0.0, largest)
+                };
                 nose.lead.iter().map(|l| open(l).is_some()).collect()
             })
             .collect();
@@ -319,19 +349,24 @@ impl Sim {
     /// `size` mm long that came out of plate `owner`. `off`: how far to the side, mm.
     fn opening(&self, at: &Nose, owner: u16, w: V2, n: V2, off: f64, size: f64) -> Option<V2> {
         let half = 0.5 * self.cell_mm;
+        let other = |q: V2| {
+            let mut others = at.near.iter().filter(|&&o| o != at.si);
+            others.any(|&o| self.bodies[o].covers(&self.bodies[o].frame(), q))
+        };
         let free = |q: V2| {
             self.grid
                 .cell_at(q.x, q.y)
                 .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] == AIR)
                 && self.is_behind(owner, q, at.into)
-                && !at.near.iter().any(|&o| {
-                    let t = &self.bodies[o];
-                    t.covers(&if o == at.si { at.fr } else { t.frame() }, q)
-                })
+                && !self.bodies[at.si].covers(&at.fr, q)
+                && !other(q)
         };
         let steps = (size / half).ceil() as i32;
+        // (With a plug riding ahead of the nose there is no way out through it, even if there
+        // is room on its far side.)
         (1..=4)
             .map(|k| w + n * (half * k as f64) + n.perp() * off)
+            .take_while(|&q| !other(q))
             .find(|&q| (0..=steps).all(|m| free(q + n * (half * m as f64))))
     }
 
@@ -342,25 +377,13 @@ impl Sim {
     fn way_out(&self, at: &Nose, open: &[bool], p: &mut Pushed, dt: f64) -> Fate {
         let (b, fr, lead, into) = (&self.bodies[at.si], &at.fr, &at.lead, at.into);
         let cell = self.cell_mm;
-        let heading = fr.vel.norm();
-        let side = heading.perp();
-        let lat = |w: V2| (w - fr.com).dot(side);
+        let heading = at.dir;
         let home = fr.world(&b.cells[p.cell as usize]);
-        let from = lat(home);
+        let from = (home - fr.com).dot(heading.perp());
         let out = if from < 0.0 { -1.0 } else { 1.0 };
-        // (Its place across the strip decides how far its normal is toward the next one's.)
         let strip = lead.iter().position(|l| l.cell == p.cell);
         let own = match strip {
-            Some(q) => {
-                let next = if p.off < 0.0 {
-                    q.checked_sub(1)
-                } else {
-                    Some(q + 1)
-                };
-                let next = next.and_then(|x| lead.get(x)).unwrap_or(&lead[q]);
-                let x = p.off.abs();
-                (lead[q].normal * (1.0 - x) + next.normal * x).norm()
-            }
+            Some(_) => normal_at(lead, heading, from + p.off * cell, p.size),
             None => b.outline_normal(fr, home),
         };
         // What the contact gave it, where it was cut. A contact can only push it along the
@@ -396,11 +419,14 @@ impl Sim {
             .iter()
             .zip(open)
             .filter(|(_, open)| **open)
-            .map(|(l, _)| ((lat(l.at) - from) * out, l))
+            .map(|(l, _)| ((l.across - from) * out, l))
             .filter(|s| s.0 > 0.25 * cell)
             .collect();
         further.sort_by(|x, y| x.0.total_cmp(&y.0));
-        if let Some(way) = further.iter().find_map(|(_, l)| try_at(l.at, l.normal)) {
+        if let Some(way) = further
+            .iter()
+            .find_map(|(_, l)| try_at(l.at, normal_at(lead, heading, l.across, p.size)))
+        {
             return way;
         }
         // No way out. Next to another plate (a liner) it is squeezed between the nose and the

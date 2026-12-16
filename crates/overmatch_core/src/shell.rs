@@ -119,6 +119,68 @@ impl Profile {
     }
 }
 
+/// Where the front of each lateral strip of a new shell really is. The cells can only end at
+/// whole steps, and at 8 mm cells those make a 45 degree slope of a nearly flat nose.
+#[derive(Clone, Debug, Default)]
+pub struct Tips {
+    /// By strip, of the whole shell and of its penetrator: the lattice place of the foremost
+    /// cell, and how far ahead of that cell's own face the surface is on average, mm.
+    front: [Vec<(i32, f64)>; 2],
+}
+
+impl Tips {
+    fn new(def: &ShellDef, cells: &[ShellCell], cell_mm: f64) -> Self {
+        let prof = Profile::new(def);
+        let (na, nb) = lattice_size(def, cell_mm);
+        let col_mm = prof.length / prof.cols as f64;
+        let strip = |kb: i32, pen: bool| {
+            let mine = cells
+                .iter()
+                .filter(|c| c.kb == kb && (c.penetrator || !pen));
+            let ka = mine.map(|c| c.ka).max()?;
+            let r = if pen { &prof.r_pen } else { &prof.r_outer };
+            // The drawing's outline at places across the strip.
+            let b = (kb as f64 - (nb - 1) as f64 * 0.5) * cell_mm;
+            let (mut sum, mut n) = (0.0, 0);
+            for s in 0..16 {
+                let y = (b + ((s as f64 + 0.5) / 16.0 - 0.5) * cell_mm).abs();
+                if let Some(c) = r.iter().rposition(|r| *r > y) {
+                    sum += (c + 1) as f64 * col_mm;
+                    n += 1;
+                }
+            }
+            let face = def.length_mm * 0.5 + (ka as f64 - na as f64 * 0.5 + 1.0) * cell_mm;
+            Some((ka, if n > 0 { sum / n as f64 - face } else { 0.0 }))
+        };
+        let all = |pen| {
+            let each = (0..nb).map(|kb| strip(kb, pen).unwrap_or((i32::MIN, 0.0)));
+            each.collect()
+        };
+        Tips {
+            front: [all(false), all(true)],
+        }
+    }
+
+    /// How far ahead of the centre of cell `c` the surface is, mm. The foremost cell of a strip
+    /// ends where the drawing does, and any cell where it has worn back to.
+    pub(crate) fn face(&self, c: &ShellCell, cell_mm: f64) -> f64 {
+        let strip = &self.front[c.penetrator as usize];
+        let at = usize::try_from(c.kb).ok();
+        let worn = c.face_mm(cell_mm);
+        match at.and_then(|q| strip.get(q)) {
+            Some(&(ka, off)) if ka == c.ka && off > 0.0 => worn + off,
+            Some(&(ka, off)) if ka == c.ka => worn.min(0.5 * cell_mm + off),
+            _ => worn,
+        }
+    }
+}
+
+/// Cells along and across a shell.
+fn lattice_size(def: &ShellDef, cell_mm: f64) -> (i32, i32) {
+    let n = |mm: f64| (mm / cell_mm).ceil().max(1.0) as i32;
+    (n(def.length_mm), n(def.caliber_mm))
+}
+
 /// Build the shell's cells at a given cell size. Positions are relative to the centre of
 /// mass. Returns (cells, total mass, transverse moment of inertia kg m^2).
 pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCell> {
@@ -129,8 +191,7 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
     // carrier part separately). Mass still follows the local volume.
     let r_pen_max = prof.r_pen.iter().cloned().fold(0.0, f64::max);
     let r_out_max = prof.r_outer.iter().cloned().fold(0.0, f64::max);
-    let na = (def.length_mm / cell_mm).ceil().max(1.0) as i32;
-    let nb = (def.caliber_mm / cell_mm).ceil().max(1.0) as i32;
+    let (na, nb) = lattice_size(def, cell_mm);
     let mut cells = Vec::new();
     const SUB: usize = 4;
     for ka in 0..na {
@@ -458,6 +519,8 @@ pub struct Body {
     /// The cells have moved (bending) since `shape` was built.
     pub(crate) shape_stale: bool,
     pub lattice: Lattice,
+    /// The true outline of its nose, for a fired shell.
+    pub tips: std::sync::Arc<Tips>,
     /// The live cells are known to hang together (a shell may be built with stray cells).
     pub joined: bool,
     /// Per cell: it is in `surface`.
@@ -562,6 +625,7 @@ impl Body {
             shape: BodyShape::default(),
             shape_stale: false,
             lattice: Lattice::default(),
+            tips: Default::default(),
             joined: false,
             near_surface: Vec::new(),
             extent: Extent::default(),
@@ -612,6 +676,7 @@ impl Body {
     ) -> Self {
         let cells = build_cells(def, data, cell_mm);
         let mut b = Body {
+            tips: std::sync::Arc::new(Tips::new(def, &cells, cell_mm)),
             kind: BodyKind::Shell,
             shell_id: def.id.clone(),
             caliber_mm: def.caliber_mm,

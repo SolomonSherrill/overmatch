@@ -271,6 +271,12 @@ fn spall_liner_narrows_the_cone() {
 
 /// The spray behind a plate opens into a cone, and still flies on with the shell: half of it
 /// stays near the shot line, and it keeps most of the shell's speed in that direction.
+///
+/// The spray is two lumps: what the flat middle of the nose pushed (10 to 20 degrees, out
+/// round the plug) and what its shoulders did (40 to 70). Little flies in between, so the angle
+/// that holds half of it jumps when a few percent more come off the shoulders. With 8 mm cells
+/// the nose is ten strips wide and its edge is blurred by one of them: 31 degrees, where finer
+/// cells agree on 20 and 21. Hence the wider limit there, and only there.
 #[test]
 fn spall_spreads_and_keeps_going_forward() {
     use overmatch_core::spall::{catch, half_angle, series_shot};
@@ -296,7 +302,8 @@ fn spall_spreads_and_keeps_going_forward() {
         println!(
             "{res:?}: half {half:.1}, 90% {most:.1} deg, forward {forward:.0} of {exit:.0} m/s"
         );
-        assert!(most > 30.0 && half < 35.0, "{res:?}: {half:.1}, {most:.1}");
+        let limit = if res.cell_mm > 4.0 { 35.0 } else { 30.0 };
+        assert!(most > 30.0 && half < limit, "{res:?}: {half:.1}, {most:.1}");
         assert!(
             forward > 0.7 * exit,
             "{res:?}: {forward:.0} of {exit:.0} m/s"
