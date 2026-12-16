@@ -283,7 +283,6 @@ impl Ctx<'_> {
                     if let Err(e) = self.range.load(&s, &mut self.player) {
                         self.feel.say(format!("cannot load this setup: {e}"));
                     }
-                    self.reset_camera();
                 }
             }
             Act::Deselect => self.range.selected = None,
@@ -420,7 +419,6 @@ impl Ctx<'_> {
                     self.range.setup.resolution = res;
                     self.range.rebuild(&mut self.player);
                     self.range.solve_aim();
-                    self.reset_camera();
                 }
                 let note = self.frames.note(res);
                 self.feel.say(format!("sim resolution: {note}"));
@@ -437,11 +435,14 @@ impl Ctx<'_> {
                 let name = self.pal.cur().name.clone();
                 self.feel.say(format!("palette: {name}"));
             }
-            Act::Home => self.reset_camera(),
+            Act::Home => self.cam.automatic(),
             Act::Flag(f) => {
                 let v = f.of_mut(&mut self.settings);
                 *v = !*v;
                 let on = if *v { "on" } else { "off" };
+                if f == Flag::Follow {
+                    self.cam.panned = false;
+                }
                 self.feel
                     .say(format!("{}: {on}", f.about().0.to_lowercase()));
             }
@@ -449,11 +450,6 @@ impl Ctx<'_> {
                 self.exit.write(AppExit::Success);
             }
         }
-    }
-
-    fn reset_camera(&mut self) {
-        self.cam.user_ppc = None;
-        self.cam.center = None;
     }
 
     /// Aim through a point of the range.

@@ -1090,7 +1090,7 @@ const HELP: [(&str, &str); 8] = [
     ),
     (
         "Camera",
-        "wheel zoom   middle-drag pan   Home reset   F7 follow the shell",
+        "wheel or pinch zoom   middle-drag or two fingers pan   Home automatic view   F7 follow the shell",
     ),
     (
         "Other",

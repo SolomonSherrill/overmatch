@@ -283,9 +283,15 @@ pub struct LineMesh(pub Handle<Mesh>);
 
 #[derive(Resource)]
 pub struct CamState {
-    pub user_ppc: Option<u32>,
+    /// The player's own zoom, physical pixels per mm, and place, mm. Once they are set, nothing
+    /// but the player changes them (`automatic` gives them up).
+    pub zoom: Option<f32>,
     pub center: Option<Vec2>,
+    /// The player has moved the picture, so it does not follow the shell.
+    pub panned: bool,
+    /// What is on screen: physical pixels per cell, and the middle, mm.
     pub ppc: u32,
+    pub at: Vec2,
     pub fit_ppc: u32,
     pub scale_factor: f32,
     /// What the camera shows when it is not told otherwise: so much of the range from its lower
@@ -297,14 +303,66 @@ pub struct CamState {
 impl Default for CamState {
     fn default() -> Self {
         CamState {
-            user_ppc: None,
+            zoom: None,
             center: None,
+            panned: false,
             ppc: 4,
+            at: Vec2::ZERO,
             fit_ppc: 4,
             scale_factor: 1.0,
             view: CLOSE,
             home: Vec2::ZERO,
         }
+    }
+}
+
+/// The closest the player can look, pixels per cell.
+const CLOSEST: u32 = 40;
+
+impl CamState {
+    /// Back to automatic framing.
+    pub fn automatic(&mut self) {
+        (self.zoom, self.center, self.panned) = (None, None, false);
+    }
+
+    /// The player zooms: whole pixels per cell, with the point `about` staying where it is.
+    pub fn zoom_to(&mut self, ppc: u32, about: Vec2, cell_mm: f32) {
+        let (old, new) = (self.ppc.max(1), ppc.clamp(1, CLOSEST));
+        if new != old {
+            self.at = about - (about - self.at) * (old as f32 / new as f32);
+            self.center = Some(self.at);
+            self.zoom = Some(new as f32 / cell_mm);
+            self.ppc = new;
+        }
+    }
+
+    /// The player moves the picture by so many physical pixels, right and down.
+    pub fn pan(&mut self, px: Vec2, cell_mm: f32) {
+        if px == Vec2::ZERO {
+            return;
+        }
+        let ppc = self.ppc.max(1) as f32;
+        self.at += Vec2::new(-px.x, px.y) * cell_mm / ppc;
+        self.center = Some(self.at);
+        self.zoom.get_or_insert(ppc / cell_mm);
+        self.panned = true;
+    }
+
+    /// Where to look next. Left to itself the camera shows the range, or the place a replay is
+    /// about; `shell` is what it follows, if it is to.
+    fn look(&mut self, cell_mm: f32, replay: Option<Vec2>, shell: Option<Vec2>) {
+        let fit = self.fit_ppc;
+        let free = self.zoom.is_none() && self.center.is_none();
+        (self.ppc, self.at) = match replay {
+            // Impact camera: 4-8 screen pixels per cell around the impact.
+            Some(place) if free => (fit.max(6), place),
+            _ => {
+                let own = |z: f32| ((z * cell_mm).round() as u32).clamp(1, CLOSEST);
+                let ppc = self.zoom.map_or(fit, own);
+                let shell = shell.filter(|_| ppc > fit && !self.panned);
+                (ppc, shell.or(self.center).unwrap_or(self.home))
+            }
+        };
     }
 }
 
@@ -1135,23 +1193,10 @@ pub fn camera(
     let spare = (ph * cell / fit as f32 - wh).max(0.0) * 0.5;
     cam.home = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - spare.min(30.0));
     let focus = player.replay.as_ref().and_then(|r| r.focus);
-    let (ppc, mut center) = if let Some(focus) = focus
-        && cam.user_ppc.is_none()
-    {
-        // Impact camera: 4-8 screen pixels per cell around the impact.
-        (fit.max(6), focus)
-    } else {
-        let ppc = cam.user_ppc.unwrap_or(fit);
-        let mut c = cam.center.unwrap_or(cam.home);
-        if settings.follow
-            && ppc > fit
-            && let Some(b) = player.scene.bodies.iter().find(|b| b.primary)
-        {
-            c = v2(b.com_world());
-        }
-        (ppc, c)
-    };
-    cam.ppc = ppc;
+    let mut shell = player.scene.bodies.iter().filter(|b| b.primary);
+    let shell = shell.next().map(|b| v2(b.com_world()));
+    cam.look(cell, focus, shell.filter(|_| settings.follow));
+    let (ppc, mut center) = (cam.ppc, cam.at);
     if feel.shake > 0.05 {
         let t = feel.shake;
         center += Vec2::new(
@@ -1172,6 +1217,59 @@ pub fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever the camera would do by itself, it leaves the player's zoom and place alone until
+    /// it is sent home.
+    #[test]
+    fn the_players_view_stays_until_home() {
+        let impact = Some(Vec2::new(900.0, 450.0));
+        let shell = Some(Vec2::new(300.0, 450.0));
+        let mut cam = CamState {
+            fit_ppc: 3,
+            home: Vec2::new(630.0, 440.0),
+            ..default()
+        };
+        cam.look(4.0, None, None);
+        assert_eq!((cam.ppc, cam.at), (3, cam.home));
+        cam.look(4.0, impact, None);
+        assert_eq!((cam.ppc, cam.at), (6, impact.unwrap()));
+        // Zooming keeps the point under the cursor where it is.
+        cam.look(4.0, None, None);
+        let about = Vec2::new(100.0, 800.0);
+        let seen = (about - cam.at) * cam.ppc as f32;
+        cam.zoom_to(7, about, 4.0);
+        assert!(((about - cam.at) * 7.0 - seen).length() < 1e-2);
+        let (zoomed, at) = (cam.ppc, cam.at);
+        for (fit, replay) in [(3, None), (3, impact), (9, None), (1, impact)] {
+            (cam.fit_ppc, cam.home) = (fit, Vec2::splat(fit as f32));
+            cam.look(4.0, replay, None);
+            assert_eq!((cam.ppc, cam.at), (zoomed, at));
+        }
+        // (The shell may be followed at that zoom, but not once the player has moved on.)
+        cam.look(4.0, None, shell);
+        assert_eq!((cam.ppc, Some(cam.at)), (zoomed, shell));
+        cam.pan(Vec2::new(70.0, -14.0), 4.0);
+        let at = cam.at;
+        assert_eq!(at, shell.unwrap() + Vec2::new(-40.0, -8.0));
+        cam.look(4.0, impact, shell);
+        assert_eq!((cam.ppc, cam.at), (zoomed, at));
+        // Finer cells: the same view.
+        cam.look(2.0, None, None);
+        assert_eq!((cam.ppc, cam.at), (4, at));
+        // Zoomed out as far as it was at first is still the player's view.
+        cam.zoom_to(1, at, 4.0);
+        cam.look(4.0, impact, None);
+        assert_eq!((cam.ppc, cam.at), (1, at));
+        cam.automatic();
+        cam.look(4.0, impact, None);
+        assert_eq!((cam.ppc, cam.at), (6, impact.unwrap()));
+        // A pan alone also holds the zoom it was made at.
+        cam.pan(Vec2::X, 4.0);
+        let at = cam.at;
+        cam.fit_ppc = 2;
+        cam.look(4.0, None, None);
+        assert_eq!((cam.ppc, cam.at), (6, at));
+    }
 
     /// Metal squeezed round a nose but still whole keeps its colour; worse damage shows as
     /// more cracked cells among whole ones, not as an even shade.

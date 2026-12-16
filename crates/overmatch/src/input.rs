@@ -4,8 +4,10 @@ use crate::overlay::Hover;
 use crate::state::*;
 use crate::ui::act::{Act, Ctx, Dim, Flag};
 use bevy::input::ButtonState;
+use bevy::input::gestures::PinchGesture;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use overmatch_core::Resolution;
 
@@ -34,71 +36,92 @@ pub fn hover(
 pub struct DragState {
     /// What, and where on it.
     held: Option<(Pick, Vec2)>,
-    pan: Option<(Vec2, Vec2)>,
+    /// Panning: where the mouse was last.
+    pan: Option<Vec2>,
     from: Vec2,
     moved: bool,
+}
+
+/// Scrolling and pinching, from one frame to the next.
+#[derive(Default)]
+pub struct Scroll {
+    /// Turns of the wheel not used up yet.
+    wheel: f32,
+    /// Two fingers are on the trackpad (or the picture glides on after them).
+    fingers: bool,
+    /// Pixels per cell the fingers have pinched to, before rounding.
+    pinch: f32,
+}
+
+impl Scroll {
+    /// What a scroll event is: a way to pan, physical pixels right and down, or else turns of a
+    /// wheel. Both a trackpad and a smooth wheel scroll in pixels, but only fingers start and
+    /// end.
+    fn read(&mut self, ev: &MouseWheel) -> (Vec2, f32) {
+        if ev.unit == MouseScrollUnit::Line {
+            return (Vec2::ZERO, ev.y);
+        }
+        self.fingers |= ev.phase == TouchPhase::Started;
+        let fingers = self.fingers;
+        if matches!(ev.phase, TouchPhase::Ended | TouchPhase::Canceled) {
+            self.fingers = false;
+        }
+        if fingers {
+            (Vec2::new(ev.x, ev.y), 0.0)
+        } else {
+            (Vec2::ZERO, ev.y / 40.0)
+        }
+    }
 }
 
 pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
+    mut pinch: MessageReader<PinchGesture>,
     hover: Res<Hover>,
     mut ctx: Ctx,
     mut drag: Local<DragState>,
-    mut wheel_acc: Local<f32>,
+    mut scroll: Local<Scroll>,
 ) {
+    let (mut pan, mut turns) = (Vec2::ZERO, 0.0);
+    for ev in wheel.read() {
+        let (p, t) = scroll.read(ev);
+        (pan, turns) = (pan + p, turns + t);
+    }
+    let pinched: f32 = pinch.read().map(|p| 1.0 + p.0).product();
     let (Some(world), Some(screen)) = (hover.world, hover.screen) else {
-        wheel.clear();
         return;
     };
     let over = ctx.ui.over;
-    if over {
-        wheel.clear();
-    }
     let cell = ctx.range.cell_mm() as f32;
-    let default_center = ctx.cam.home;
 
     // Zoom: integer pixels per cell, about the cursor.
-    for ev in wheel.read() {
-        *wheel_acc += match ev.unit {
-            MouseScrollUnit::Line => ev.y,
-            MouseScrollUnit::Pixel => ev.y / 40.0,
-        };
-    }
-    while wheel_acc.abs() >= 1.0 {
-        let step = wheel_acc.signum() as i32;
-        *wheel_acc -= step as f32;
-        let old = ctx.cam.ppc.max(1);
-        let new = (old as i32 + step).clamp(1, 40) as u32;
-        if new != old {
-            let center = ctx.cam.center.unwrap_or(default_center);
-            ctx.cam.center = Some(world - (world - center) * (old as f32 / new as f32));
-            ctx.cam.user_ppc = if new == ctx.cam.fit_ppc && step < 0 {
-                None
-            } else {
-                Some(new)
-            };
-            if ctx.cam.user_ppc.is_none() {
-                ctx.cam.center = None;
-            }
+    if !over {
+        scroll.wheel += turns;
+        let steps = scroll.wheel.trunc();
+        scroll.wheel -= steps;
+        if steps != 0.0 {
+            let ppc = (ctx.cam.ppc as f32 + steps).max(1.0);
+            ctx.cam.zoom_to(ppc as u32, world, cell);
         }
-    }
-
-    // Pan with the middle button.
-    if buttons.just_pressed(MouseButton::Middle) {
-        drag.pan = Some((screen, ctx.cam.center.unwrap_or(default_center)));
-    }
-    if let Some((s0, c0)) = drag.pan {
-        if buttons.pressed(MouseButton::Middle) {
-            let mm_per_logical = cell / ctx.cam.ppc as f32 * ctx.cam.scale_factor;
-            let d = (screen - s0) * mm_per_logical;
-            ctx.cam.center = Some(c0 + Vec2::new(-d.x, d.y));
-            if ctx.cam.user_ppc.is_none() {
-                ctx.cam.user_ppc = Some(ctx.cam.ppc);
+        if pinched != 1.0 {
+            if scroll.pinch.round() as u32 != ctx.cam.ppc {
+                scroll.pinch = ctx.cam.ppc as f32;
             }
-        } else {
-            drag.pan = None;
+            scroll.pinch = (scroll.pinch * pinched).clamp(1.0, 40.0);
+            ctx.cam.zoom_to(scroll.pinch.round() as u32, world, cell);
         }
+        // Pan with two fingers...
+        ctx.cam.pan(pan, cell);
+    }
+    // ...or with the middle button.
+    if buttons.just_pressed(MouseButton::Middle) && !over {
+        drag.pan = Some(screen);
+    }
+    if let Some(last) = drag.pan {
+        let px = (screen - last) * ctx.cam.scale_factor;
+        ctx.cam.pan(px, cell);
+        drag.pan = buttons.pressed(MouseButton::Middle).then_some(screen);
     }
 
     // Left: select and drag plates and dummies.
@@ -260,5 +283,35 @@ pub fn keyboard(
         if keys.just_pressed(f.about().2) {
             ctx.run(Act::Flag(f));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two fingers pan, also while the picture glides on after them; a wheel zooms, whether it
+    /// clicks or scrolls smoothly.
+    #[test]
+    fn fingers_pan_and_wheels_zoom() {
+        let mut s = Scroll::default();
+        let mut read = |unit, phase| {
+            s.read(&MouseWheel {
+                unit,
+                x: 3.0,
+                y: 40.0,
+                window: Entity::PLACEHOLDER,
+                phase,
+            })
+        };
+        use MouseScrollUnit::*;
+        use TouchPhase::*;
+        let (pan, zoom) = ((Vec2::new(3.0, 40.0), 0.0), (Vec2::ZERO, 1.0));
+        assert_eq!(read(Line, Moved), (Vec2::ZERO, 40.0));
+        assert_eq!(read(Pixel, Moved), zoom);
+        for phase in [Started, Moved, Moved, Ended, Started, Moved, Ended] {
+            assert_eq!(read(Pixel, phase), pan);
+        }
+        assert_eq!(read(Pixel, Moved), zoom);
     }
 }
