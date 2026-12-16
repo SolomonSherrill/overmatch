@@ -78,6 +78,17 @@ pub struct SceneCols {
     pub debug_box: Rgb,
 }
 
+/// The crew dummies, and what is in them.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CrewCols {
+    pub body: Rgb,
+    pub dark: Rgb,
+    pub light: Rgb,
+    pub blood: Rgb,
+    pub blood_dark: Rgb,
+    pub bone: Rgb,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct UiCols {
     pub panel: Rgb,
@@ -94,6 +105,10 @@ pub struct UiCols {
     pub white: Rgb,
     pub fire: Rgb,
     pub danger: Rgb,
+    /// Body diagram, by condition. (What is severed is left empty.)
+    pub fine: Rgb,
+    pub wounded: Rgb,
+    pub broken: Rgb,
 }
 
 /// palettes.ron.
@@ -103,6 +118,7 @@ pub struct Colours {
     pub textures: Vec<Texture>,
     pub ramps: Ramps,
     pub scene: SceneCols,
+    pub crew: CrewCols,
     pub ui: UiCols,
     pub palettes: Vec<PaletteDef>,
 }

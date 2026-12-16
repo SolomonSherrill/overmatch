@@ -16,7 +16,7 @@ use crate::render::Canvas;
 use crate::state::*;
 use crate::storage::Store;
 use act::{Act, Ctx, Dim};
-use art::Art;
+use art::{Art, Icon};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use kit::{Block, Face, Fonts, Hit, Kit};
@@ -34,6 +34,8 @@ pub enum Popup {
     Shells,
     /// The inspector's material list.
     Material,
+    /// The inspector's list of crew roles.
+    Role,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,8 +65,9 @@ enum Drag {
         x: f32,
         moved: bool,
     },
+    /// A material from its slot, or (none) a dummy.
     Part {
-        id: String,
+        id: Option<String>,
         at: Vec2,
         moved: bool,
     },
@@ -280,9 +283,14 @@ pub fn mouse(
                     });
                 }
                 act => {
-                    if let Act::Part(id) = act {
+                    let part = match act {
+                        Act::Part(id) => Some(Some(id.clone())),
+                        Act::DummyPart => Some(None),
+                        _ => None,
+                    };
+                    if let Some(id) = part {
                         ctx.ui.drag = Some(Drag::Part {
-                            id: id.clone(),
+                            id,
                             at,
                             moved: false,
                         });
@@ -337,8 +345,10 @@ pub fn mouse(
                     && top.is_none()
                     && let Some(w) = hover.world
                 {
-                    let id = id.clone();
-                    ctx.place(Some(id), w);
+                    match id.take() {
+                        Some(id) => ctx.place(Some(id), w),
+                        None => ctx.place_dummy(w),
+                    }
                 }
             }
         }
@@ -429,7 +439,12 @@ pub fn refresh(
         *setup = Some(s.range.setup.clone());
     }
     let ui = &*ui;
-    let selected = s.range.selected.filter(|&i| i < s.range.setup.plates.len());
+    let selected = s.range.plate();
+    let figures = match s.range.dummy() {
+        Some(_) => crate::dolls::figures(&s.range, &s.player),
+        None => Vec::new(),
+    };
+    let dummy = s.range.dummy().and_then(|k| Some((k, figures.get(k)?)));
     let picking = ui.popup == Some(Popup::Shells);
     let shells = if picking {
         s.range.data.shells.len()
@@ -473,6 +488,19 @@ pub fn refresh(
                     )
                 ),
             ),
+            Root::Inspector if !picking && dummy.is_some() => {
+                let (i, f) = dummy?;
+                let menu = ui.popup == Some(Popup::Role);
+                let (look, hit) = (&f.look, panels::crew_hit(&s.player, i));
+                let hit = hit.map(|r| (r.hits, r.energy_j as u64 / 100));
+                show(
+                    grow(place("inspector")),
+                    format!(
+                        "{:?}",
+                        (i, &look.spec, look.state, look.conditions, menu, hit)
+                    ),
+                )
+            }
             Root::Inspector => {
                 let i = selected.filter(|_| !picking)?;
                 let menu = ui.popup == Some(Popup::Material);
@@ -484,16 +512,21 @@ pub fn refresh(
                 )
             }
             Root::Actions => {
-                let p = &s.range.setup.plates[selected?];
-                let top = p.shape().bbox().1.y as f32;
-                let at = Vec2::new(p.center.x as f32, top).extend(0.0);
+                let (at, size, key) = if let Some((_, f)) = dummy {
+                    let (lo, hi) = s.range.data.crew.bounds(&f.places);
+                    let at = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
+                    let key = format!("{:?}", (&f.look.spec.role, &f.look.spec.pose));
+                    (at, panels::DUMMY_ACTIONS, key)
+                } else {
+                    let p = &s.range.setup.plates[selected?];
+                    let top = p.shape().bbox().1.y as f32;
+                    let key = format!("{:?}", (&p.material, p.thickness_mm, p.angle_deg));
+                    (Vec2::new(p.center.x as f32, top), panels::ACTIONS, key)
+                };
                 let (camera, gt) = *cam_q;
-                let at = camera.world_to_viewport(gt, at).ok()?;
-                let corner = above(at, panels::ACTIONS, window);
-                show(
-                    Rect::from_corners(corner, corner + panels::ACTIONS),
-                    format!("{:?}", (&p.material, p.thickness_mm, p.angle_deg)),
-                )
+                let at = camera.world_to_viewport(gt, at.extend(0.0)).ok()?;
+                let corner = above(at, size, window);
+                show(Rect::from_corners(corner, corner + size), key)
             }
             Root::Time => show(
                 place("time"),
@@ -559,7 +592,7 @@ pub fn refresh(
                     Popup::Help => free(Vec2::new((window.x - 560.0) * 0.5, body)),
                     Popup::Settings => free(Vec2::new(window.x - GAP - 340.0, body)),
                     Popup::Shells => place("picker"),
-                    Popup::Material => return None,
+                    Popup::Material | Popup::Role => return None,
                 };
                 show(
                     place,
@@ -570,6 +603,7 @@ pub fn refresh(
                             s.range.shell_idx,
                             s.range.persist_damage,
                             s.settings.pixel_size,
+                            s.settings.gore,
                             act::Flag::ALL.map(|f| f.of(&s.settings)),
                             (ui.popup == Some(Popup::Settings))
                                 .then(|| s.frames.note(s.range.setup.resolution)),
@@ -580,7 +614,7 @@ pub fn refresh(
             Root::Ghost => match &ui.drag {
                 Some(Drag::Part {
                     id, moved: true, ..
-                }) => show(free(cursor - 18.0), id.clone()),
+                }) => show(free(cursor - 18.0), id.clone().unwrap_or_default()),
                 _ => None,
             },
         }
@@ -645,14 +679,19 @@ pub fn refresh(
             Root::Tabs => panels::tabs(k, p, s.settings.view),
             Root::Buttons => panels::buttons(k, p, ui.popup),
             Root::Parts => panels::parts(k, p, &s.range, ui),
+            Root::Inspector if dummy.is_some() => {
+                let menu = ui.popup == Some(Popup::Role);
+                let (i, f) = dummy.expect("just checked");
+                panels::dummy(k, p, &s.range, &s.player, (i, &f.look), menu);
+            }
             Root::Inspector => {
                 let menu = ui.popup == Some(Popup::Material);
                 let i = selected.expect("shown only with a selection");
                 panels::inspector(k, p, &s.range, &s.player, i, menu);
             }
             Root::Actions => {
-                let i = selected.expect("shown only with a selection");
-                panels::actions(k, p, &s.range, i);
+                let pick = s.range.selected.expect("shown only with a selection");
+                panels::actions(k, p, &s.range, pick);
             }
             Root::Time => {
                 let replaying = s.player.replay.is_some();
@@ -672,6 +711,9 @@ pub fn refresh(
             },
             Root::Toast => panels::note(k, p, text, Face::Text),
             Root::Perf | Root::Debug | Root::UnderMouse => panels::note(k, p, text, Face::Mono),
+            Root::Ghost if text.is_empty() => {
+                p.spawn(k.icon(Icon::Crew, 36.0, k.cols.fine));
+            }
             Root::Ghost => {
                 let m = s.range.data.material_id(&text).unwrap_or_default();
                 p.spawn((
@@ -751,7 +793,7 @@ pub fn check_layout(
     parents: Query<&ChildOf>,
 ) {
     let Some(mut check) = check else { return };
-    const STATES: usize = 12;
+    const STATES: usize = 14;
     if check.state > STATES {
         return;
     }
@@ -854,8 +896,13 @@ pub fn check_layout(
             ctx.ui.tab = Tab::Armor;
             ctx.ui.popup = Some(Popup::Material);
         }
-        11 => ctx.run(Act::NextShell(1)),
-        12 => {}
+        11 => {
+            ctx.run(Act::NextShell(1));
+            ctx.place_dummy(Vec2::new(1300.0, 600.0));
+        }
+        12 => ctx.ui.popup = Some(Popup::Role),
+        13 => ctx.range.selected = Some(Pick::Dummy(0)),
+        14 => ctx.range.selected = Some(Pick::Plate(0)),
         _ => info!("ui check done: {} problems", check.found),
     }
 }
@@ -873,7 +920,7 @@ mod tests {
         let setups: Vec<SavedSetup> = ron::from_str(SETUPS).unwrap();
         let data = GameData::embedded();
         for s in &setups {
-            s.start(&data, SimParams::default()).unwrap();
+            s.start(&data, SimParams::test_range()).unwrap();
         }
     }
 
@@ -896,13 +943,7 @@ mod tests {
         w.init_resource::<ButtonInput<KeyCode>>();
         w.init_resource::<Messages<AppExit>>();
         w.insert_resource(Palettes::embedded());
-        w.insert_resource(crate::render::CamState {
-            user_ppc: None,
-            center: None,
-            ppc: 1,
-            fit_ppc: 1,
-            scale_factor: 1.0,
-        });
+        w.init_resource::<crate::render::CamState>();
         w.spawn(Window::default());
         let laid = |size: Vec2| {
             let node = ComputedNode { size, ..default() };
@@ -943,7 +984,7 @@ mod tests {
     #[test]
     fn a_slider_follows_the_mouse_until_it_is_let_go() {
         let mut w = world(Act::Slider(Dim::Thickness), 1);
-        w.resource_mut::<Range>().selected = Some(0);
+        w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
         let thick = |w: &World| w.resource::<Range>().setup.plates[0].thickness_mm;
         point(&mut w, Vec2::new(150.0, 100.0), true);
         let quarter = scale(Dim::Thickness).at(0.25);
@@ -981,7 +1022,7 @@ mod tests {
         let new = range.setup.plates.last().unwrap();
         assert_eq!(new.material, "hhs");
         assert_eq!((new.center.x, new.center.y), (500.0, 300.0));
-        assert_eq!(range.selected, Some(before));
+        assert_eq!(range.selected, Some(Pick::Plate(before)));
     }
 
     #[test]
@@ -1024,7 +1065,7 @@ mod tests {
         assert_eq!(read, Ok(()));
         let stock = w.resource::<UiState>().stock;
         act(&mut w, Act::SaveSetup);
-        w.resource_mut::<Range>().selected = Some(0);
+        w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
         act(&mut w, Act::Change(Dim::Thickness, 35.0));
         act(&mut w, Act::SaveSetup);
         let saved = w.resource::<UiState>().setups.clone();
@@ -1054,10 +1095,13 @@ mod tests {
     fn plates_can_be_duplicated_deleted_and_loaded() {
         let mut w = world(Act::Fire, 1);
         let n = w.resource::<Range>().setup.plates.len();
-        w.resource_mut::<Range>().selected = Some(0);
+        w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
         act(&mut w, Act::Duplicate);
         let r = w.resource::<Range>();
-        assert_eq!((r.setup.plates.len(), r.selected), (n + 1, Some(n)));
+        assert_eq!(
+            (r.setup.plates.len(), r.selected),
+            (n + 1, Some(Pick::Plate(n)))
+        );
         let (old, new) = (&r.setup.plates[0], &r.setup.plates[n]);
         assert_eq!(old.material, new.material);
         assert!(new.center.x > old.center.x + old.thickness_mm);
@@ -1067,11 +1111,59 @@ mod tests {
         // Saving and loading brings a setup back.
         let saved = r.setup.clone();
         act(&mut w, Act::SaveSetup);
-        w.resource_mut::<Range>().selected = Some(0);
+        w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
         act(&mut w, Act::Change(Dim::Thickness, 35.0));
         assert_ne!(w.resource::<Range>().setup, saved);
         act(&mut w, Act::LoadSetup(0));
         assert_eq!(w.resource::<Range>().setup, saved);
+    }
+
+    #[test]
+    fn a_dummy_can_be_placed_posed_and_deleted() {
+        let mut w = world(Act::DummyPart, 1);
+        w.resource_mut::<Hover>().world = Some(Vec2::new(1200.0, 500.0));
+        // Dropped with its middle at half a metre, it stands on the floor.
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), false);
+        let r = w.resource::<Range>();
+        assert_eq!(r.selected, Some(Pick::Dummy(0)));
+        let at = r.setup.dummies[0].at;
+        assert_eq!((at.x, at.y), (1200.0, 0.0));
+        act(&mut w, Act::Role("gunner".into()));
+        act(&mut w, Act::Pose("seated".into()));
+        act(&mut w, Act::Duplicate);
+        let r = w.resource::<Range>();
+        assert_eq!(r.selected, Some(Pick::Dummy(1)));
+        let (a, b) = (&r.setup.dummies[0], &r.setup.dummies[1]);
+        assert_eq!(
+            (&*a.role, &*b.role, &*b.pose),
+            ("gunner", "gunner", "seated")
+        );
+        assert!(b.at.x > a.at.x);
+        // What acts on plates leaves dummies alone.
+        let before = r.setup.clone();
+        act(&mut w, Act::Change(Dim::Thickness, 35.0));
+        act(&mut w, Act::NextMaterial(1));
+        act(&mut w, Act::Repair);
+        assert_eq!(w.resource::<Range>().setup, before);
+        // The sim has them too.
+        w.run_system_once(|mut p: ResMut<Player>| {
+            while p.computing() {
+                p.advance(crate::player::Tick {
+                    dt: 0.0,
+                    speed: 0.0,
+                    step: false,
+                });
+            }
+            assert_eq!(p.scene.crew.len(), 2);
+            assert_eq!(p.scene.crew[1].look.spec.pose, "seated");
+        })
+        .unwrap();
+        act(&mut w, Act::Delete);
+        let r = w.resource::<Range>();
+        assert_eq!((r.setup.dummies.len(), r.selected), (1, None));
+        assert_eq!(r.setup.plates.len(), before.plates.len());
     }
 
     #[test]

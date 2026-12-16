@@ -25,6 +25,8 @@ pub struct Hover {
     pub world: Option<Vec2>,
     pub screen: Option<Vec2>,
     pub plate: Option<usize>,
+    /// Dummy, and which of its parts.
+    pub dummy: Option<(usize, usize)>,
 }
 
 pub fn draw(
@@ -138,12 +140,14 @@ pub fn draw(
 
     // Plates: selection and hover outlines.
     for (i, p) in range.setup.plates.iter().enumerate() {
-        if Some(i) == range.selected {
+        if Some(Pick::Plate(i)) == range.selected {
             outline(&mut lines, &p.shape(), pal.file.ui.brass.color(), width);
         } else if Some(i) == hover.plate {
             outline(&mut lines, &p.shape(), faded(cols.hover, 0.45), width);
         }
     }
+
+    crate::dolls::outlines(&mut lines, &range, &player, &hover, &pal, width);
 
     // Tracer trail (HDR head so it blooms slightly).
     if feel.trail.len() > 1 {

@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use overmatch_core::flight::FlightResult;
 use overmatch_core::setup::Fire;
 use overmatch_core::{
-    GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup, SimParams, V2,
+    DummySpec, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup, SimParams, V2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +57,13 @@ impl Speed {
     }
 }
 
+/// Something on the range, by its number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    Plate(usize),
+    Dummy(usize),
+}
+
 #[derive(Resource)]
 pub struct Range {
     pub data: GameData,
@@ -65,7 +72,7 @@ pub struct Range {
     pub seed: u64,
     pub shell_idx: usize,
     pub gun: Gun,
-    pub selected: Option<usize>,
+    pub selected: Option<Pick>,
     pub persist_damage: bool,
     /// Shots fired; each world gets a seed of its own from it.
     pub shots: u64,
@@ -75,7 +82,7 @@ pub const DEFAULT_SEED: u64 = 0x0E7A_A7C4;
 
 impl Range {
     pub fn new(data: GameData) -> Self {
-        let params = SimParams::default();
+        let params = SimParams::test_range();
         let setup = RangeSetup::single_plate(Resolution::DEFAULT, "rha", 80.0, 30.0);
         let shell_idx = data.shells.iter().position(|s| s.id == "ap").unwrap_or(0);
         let mut r = Range {
@@ -91,12 +98,28 @@ impl Range {
                 aim_x_mm: 800.0,
                 elevation_deg: 0.0,
             },
-            selected: Some(0),
+            selected: Some(Pick::Plate(0)),
             persist_damage: false,
             shots: 0,
         };
         r.solve_aim();
         r
+    }
+
+    /// The selected plate, if it is a plate.
+    pub fn plate(&self) -> Option<usize> {
+        match self.selected? {
+            Pick::Plate(i) if i < self.setup.plates.len() => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The selected dummy, if it is a dummy.
+    pub fn dummy(&self) -> Option<usize> {
+        match self.selected? {
+            Pick::Dummy(k) if k < self.setup.dummies.len() => Some(k),
+            _ => None,
+        }
     }
 
     pub fn cell_mm(&self) -> f64 {
@@ -144,6 +167,15 @@ impl Range {
                     .next()
                     .map(|(_, m)| m.id.clone())
                     .unwrap_or_default();
+            }
+        }
+        let crew = &self.data.crew;
+        for d in &mut self.setup.dummies {
+            if crew.pose(&d.pose).is_none() {
+                d.pose = crew.poses[0].id.clone();
+            }
+            if crew.role(&d.role).is_none() {
+                d.role = crew.roles[0].id.clone();
             }
         }
         player.set_data(&self.data);
@@ -229,7 +261,7 @@ impl Range {
     pub fn add_plate(&mut self, at: V2, material: Option<String>, player: &mut Player) {
         let material = material
             .or_else(|| {
-                let p = self.setup.plates.get(self.selected?)?;
+                let p = &self.setup.plates[self.plate()?];
                 Some(p.material.clone())
             })
             .unwrap_or_else(|| "rha".into());
@@ -241,8 +273,73 @@ impl Range {
             center: at,
         });
         let i = self.setup.plates.len() - 1;
-        self.selected = Some(i);
+        self.selected = Some(Pick::Plate(i));
         self.edit_plate(i, player);
+    }
+
+    /// Put dummy `k`, as it is in the setup, on the range: unhurt, and holding its pose.
+    pub fn edit_dummy(&self, k: usize, player: &mut Player) {
+        if let Some(spec) = self.setup.dummies.get(k).cloned() {
+            player.input(Input::SetDummy {
+                index: k,
+                spec: Some(spec),
+            });
+        }
+    }
+
+    pub fn remove_dummy(&mut self, k: usize, player: &mut Player) {
+        if k < self.setup.dummies.len() {
+            self.setup.dummies.remove(k);
+            player.input(Input::SetDummy {
+                index: k,
+                spec: None,
+            });
+        }
+    }
+
+    /// A new dummy with its middle at a point.
+    pub fn add_dummy(&mut self, at: V2, player: &mut Player) {
+        let crew = &self.data.crew;
+        let mut spec = DummySpec {
+            role: crew.roles[0].id.clone(),
+            pose: crew.poses[0].id.clone(),
+            at: V2::default(),
+        };
+        let high = crew.bounds(&crew.posture(&spec)).1.y;
+        spec.at = self.footing(at - V2::new(0.0, 0.5 * high), 300.0);
+        self.setup.dummies.push(spec);
+        let k = self.setup.dummies.len() - 1;
+        self.selected = Some(Pick::Dummy(k));
+        self.edit_dummy(k, player);
+    }
+
+    /// Where a dummy ends up that is let go at `at`: inside the range, and on the floor if it
+    /// is no more than `near` mm above it.
+    pub fn footing(&self, at: V2, near: f64) -> V2 {
+        let (w, h) = (self.params.window_w_mm, self.params.window_h_mm);
+        let y = if at.y < near { 0.0 } else { at.y };
+        V2::new(at.x.clamp(100.0, w as f64 - 100.0), y.min(h as f64 - 300.0))
+    }
+}
+
+/// How hits on the crew are drawn. Never changes what they do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Gore {
+    Off,
+    #[default]
+    Pixel,
+    Full,
+}
+
+impl Gore {
+    pub const ALL: [Gore; 3] = [Gore::Off, Gore::Pixel, Gore::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Gore::Off => "Off",
+            Gore::Pixel => "Pixel",
+            Gore::Full => "Full",
+        }
     }
 }
 
@@ -263,6 +360,7 @@ pub struct Settings {
     pub shake: bool,
     pub follow: bool,
     pub auto_replay: bool,
+    pub gore: Gore,
 }
 
 impl Default for Settings {
@@ -277,6 +375,7 @@ impl Default for Settings {
             shake: true,
             follow: false,
             auto_replay: false,
+            gore: Gore::default(),
         }
     }
 }

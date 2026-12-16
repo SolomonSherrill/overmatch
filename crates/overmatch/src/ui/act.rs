@@ -11,7 +11,7 @@ use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
-use overmatch_core::{Resolution, SavedSetup};
+use overmatch_core::{Resolution, SavedSetup, V2};
 
 /// What a slider or a drag changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,10 @@ pub enum Act {
     Search,
     /// A material slot: click to look at it, drag it onto the range to place it.
     Part(String),
+    /// The dummy's slot, likewise.
+    DummyPart,
+    Role(String),
+    Pose(String),
     SaveSetup,
     LoadSetup(usize),
     Deselect,
@@ -128,6 +132,7 @@ pub enum Act {
     Palette(bool),
     Home,
     Flag(Flag),
+    Gore(Gore),
     Quit,
 }
 
@@ -148,8 +153,32 @@ pub struct Ctx<'w> {
 impl Ctx<'_> {
     /// The selected plate, if any.
     pub fn plate(&self) -> Option<usize> {
-        let n = self.range.setup.plates.len();
-        self.range.selected.filter(|&i| i < n)
+        self.range.plate()
+    }
+
+    /// The place (as in its setup) by which dummy `k` is held when it is picked up at a point:
+    /// where it was put, or, if it has fallen since, as if it stood there.
+    pub fn grip(&self, k: usize, at: V2) -> V2 {
+        let spec = &self.range.setup.dummies[k];
+        let crew = &self.range.data.crew;
+        let posture = crew.posture(spec);
+        let shown = self.player.scene.crew.get(k);
+        if shown.is_none_or(|f| f.places == posture) {
+            return spec.at;
+        }
+        let (lo, hi) = crew.bounds(&posture);
+        at - V2::new(0.0, 0.5 * (hi.y - lo.y))
+    }
+
+    /// Change the selected dummy. It starts over, unhurt.
+    fn change_dummy(&mut self, f: impl FnOnce(&mut overmatch_core::DummySpec)) {
+        let Some(k) = self.range.dummy() else { return };
+        let mut new = self.range.setup.dummies[k].clone();
+        f(&mut new);
+        if new != self.range.setup.dummies[k] {
+            self.range.setup.dummies[k] = new;
+            self.range.edit_dummy(k, &mut self.player);
+        }
     }
 
     /// Set a dimension of the selected plate.
@@ -188,13 +217,25 @@ impl Ctx<'_> {
 
     /// A new plate of the given material, or of the selected plate's.
     pub fn place(&mut self, material: Option<String>, at: Vec2) {
-        let (w, h) = (self.range.params.window_w_mm, self.range.params.window_h_mm);
-        if at.x < 0.0 || at.y < 0.0 || at.x > w || at.y > h {
-            self.feel.say("plates go on the range, right of the tank");
-            return;
+        if self.on_range(at) {
+            let range = &mut *self.range;
+            range.add_plate(from_v2(at), material, &mut self.player);
         }
-        let range = &mut *self.range;
-        range.add_plate(from_v2(at), material, &mut self.player);
+    }
+
+    pub fn place_dummy(&mut self, at: Vec2) {
+        if self.on_range(at) {
+            self.range.add_dummy(from_v2(at), &mut self.player);
+        }
+    }
+
+    fn on_range(&mut self, at: Vec2) -> bool {
+        let (w, h) = (self.range.params.window_w_mm, self.range.params.window_h_mm);
+        let on = at.x >= 0.0 && at.y >= 0.0 && at.x <= w && at.y <= h;
+        if !on {
+            self.feel.say("that goes on the range, right of the tank");
+        }
+        on
     }
 
     pub fn run(&mut self, act: Act) {
@@ -211,6 +252,13 @@ impl Ctx<'_> {
             Act::Tab(t) => self.ui.tab = t,
             Act::Search => self.ui.typing = true,
             Act::Part(id) => self.ui.part = Some(id),
+            Act::DummyPart => {}
+            Act::Role(id) => {
+                self.ui.popup = None;
+                self.change_dummy(|d| d.role = id);
+            }
+            Act::Pose(id) => self.change_dummy(|d| d.pose = id),
+            Act::Gore(g) => self.settings.gore = g,
             Act::SaveSetup => {
                 let setup = SavedSetup {
                     name: self.ui.next_setup_name(),
@@ -264,6 +312,9 @@ impl Ctx<'_> {
                 if let Some(i) = self.plate() {
                     self.range.edit_plate(i, &mut self.player);
                     self.feel.say("plate repaired");
+                } else if let Some(k) = self.range.dummy() {
+                    self.range.edit_dummy(k, &mut self.player);
+                    self.feel.say("dummy reset");
                 }
             }
             Act::Duplicate => {
@@ -276,19 +327,33 @@ impl Ctx<'_> {
                     p.center.x = p.center.x.clamp(20.0, w - 20.0);
                     self.range.setup.plates.push(p);
                     let new = self.range.setup.plates.len() - 1;
-                    self.range.selected = Some(new);
+                    self.range.selected = Some(Pick::Plate(new));
                     self.range.edit_plate(new, &mut self.player);
+                } else if let Some(k) = self.range.dummy() {
+                    let mut d = self.range.setup.dummies[k].clone();
+                    d.at = self.range.footing(d.at + V2::new(450.0, 0.0), 0.0);
+                    self.range.setup.dummies.push(d);
+                    let new = self.range.setup.dummies.len() - 1;
+                    self.range.selected = Some(Pick::Dummy(new));
+                    self.range.edit_dummy(new, &mut self.player);
                 }
             }
             Act::Delete => {
                 if let Some(i) = self.plate() {
                     self.range.remove_plate(i, &mut self.player);
                     self.range.selected = None;
+                } else if let Some(k) = self.range.dummy() {
+                    self.range.remove_dummy(k, &mut self.player);
+                    self.range.selected = None;
                 }
             }
             Act::RepairAll => {
                 self.range.rebuild(&mut self.player);
-                self.feel.say("plates repaired");
+                self.feel.say(if self.range.setup.dummies.is_empty() {
+                    "plates repaired"
+                } else {
+                    "plates repaired, dummies reset"
+                });
             }
             Act::NewPlate(at) => self.place(None, at),
             Act::Persist => {

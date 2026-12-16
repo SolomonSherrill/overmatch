@@ -18,6 +18,9 @@ const AFTER_OUTCOME_S: f64 = 0.4e-3;
 
 /// A run of the sim: its recording, and what it takes to run it again.
 pub struct Take {
+    pub id: u64,
+    /// It began with an untouched range.
+    pub fresh: bool,
     pub rec: Recording,
     data: Arc<GameData>,
     log: InputLog,
@@ -223,24 +226,35 @@ impl Player {
     /// running).
     pub fn input(&mut self, input: Input) {
         if let Some(w) = self.waiting.take() {
-            // Not begun yet: one more thing to do at its start. Edits of the same plate
+            // Not begun yet: one more thing to do at its start. Edits of the same thing
             // replace each other, so dragging a slider does not pile them up.
             let mut inputs = w.inputs;
-            if let (
-                Some(Input::SetPlate {
-                    index: a,
-                    spec: Some(old),
-                }),
-                Input::SetPlate {
-                    index: b,
-                    spec: Some(new),
-                },
-            ) = (inputs.last_mut(), &input)
-                && a == b
-            {
-                *old = new.clone();
-            } else {
-                inputs.push(input);
+            let same = |a: &Input| match (a, &input) {
+                (
+                    Input::SetPlate {
+                        index: a,
+                        spec: Some(_),
+                    },
+                    Input::SetPlate {
+                        index: b,
+                        spec: Some(_),
+                    },
+                )
+                | (
+                    Input::SetDummy {
+                        index: a,
+                        spec: Some(_),
+                    },
+                    Input::SetDummy {
+                        index: b,
+                        spec: Some(_),
+                    },
+                ) => a == b,
+                _ => false,
+            };
+            match inputs.last_mut() {
+                Some(last) if same(last) => *last = input,
+                _ => inputs.push(input),
             }
             self.order(w.origin, inputs);
             return;
@@ -396,9 +410,11 @@ impl Player {
                         self.worker.send(Order::Discard(Box::new((base, rec))));
                         continue;
                     }
-                    self.waiting = None;
+                    let from = self.waiting.take().map(|w| w.origin);
                     self.run_id = id;
                     let take = Take {
+                        id,
+                        fresh: matches!(from, Some(Origin::Fresh { .. })),
                         rec: *rec,
                         data: self.data.clone(),
                         log: base.log.clone(),

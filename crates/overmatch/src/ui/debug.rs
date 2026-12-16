@@ -70,6 +70,28 @@ fn report(range: &Range, player: &Player) -> String {
         r.debris_left_slice,
         r.peak_stress_mpa
     );
+    for c in &r.crew {
+        let crew = &range.data.crew;
+        let spec = range.setup.dummies.get(c.dummy as usize - 1);
+        let role = spec
+            .and_then(|d| crew.role(&d.role))
+            .map_or("?", |r| &r.name);
+        s += &format!(
+            "\n  dummy {} ({role}) {}: {} hits, {:.1} kJ",
+            c.dummy,
+            c.state.label(),
+            c.hits,
+            c.energy_j * 1e-3
+        );
+        let parts = c
+            .parts
+            .iter()
+            .map(|(p, c)| format!("{} {}", p.name(crew), c.label()));
+        let parts: Vec<String> = parts.collect();
+        if !parts.is_empty() {
+            s += &format!("\n    {}", parts.join(", "));
+        }
+    }
     match take.verified {
         Some(true) => s += "\nreplay re-simulated from seed + inputs: identical (full state)",
         Some(false) => s += "\nWARNING: replay diverged",
@@ -130,10 +152,7 @@ pub fn status(
         f.velocity.len(),
         f.velocity.y.atan2(f.velocity.x).to_degrees()
     );
-    match range
-        .selected
-        .and_then(|i| range.setup.plates.get(i).map(|p| (i, p)))
-    {
+    match range.plate().map(|i| (i, &range.setup.plates[i])) {
         Some((i, p)) => {
             let m = range
                 .data
@@ -191,6 +210,21 @@ pub fn status(
 /// What is under the mouse on the range.
 pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &Hover) -> String {
     let scene = &player.scene;
+    let figures = crate::dolls::figures(range, player);
+    if let Some((k, i)) = hover.dummy
+        && let Some(f) = figures.get(k)
+    {
+        let crew = &range.data.crew;
+        let part = overmatch_core::BodyPart::ALL[i];
+        let role = crew.role(&f.look.spec.role).map_or("?", |r| &r.name);
+        return format!(
+            "dummy {}: {role}, {}\n{}: {}",
+            k + 1,
+            f.look.state.label(),
+            part.name(crew),
+            f.look.conditions[i].label()
+        );
+    }
     let mut ht = String::new();
     if let Some(w) = hover.world
         && let Some(k) = scene.cell_at(w.x, w.y).filter(|_| scene.w > 0)

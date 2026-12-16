@@ -13,6 +13,7 @@ pub fn hover(
     windows: Query<&Window>,
     cam_q: Single<(&Camera, &GlobalTransform)>,
     range: Res<Range>,
+    player: Res<crate::player::Player>,
     mut hover: ResMut<Hover>,
 ) {
     let Ok(win) = windows.single() else { return };
@@ -21,15 +22,20 @@ pub fn hover(
     hover.world = hover
         .screen
         .and_then(|c| camera.viewport_to_world_2d(gt, c).ok());
-    hover.plate = hover.world.and_then(|w| range.plate_at(from_v2(w)));
+    let at = hover.world.map(from_v2);
+    hover.dummy = at.and_then(|p| crate::dolls::at(&range, &player, p));
+    // (A dummy is in front of the plates.)
+    let free = at.filter(|_| hover.dummy.is_none());
+    hover.plate = free.and_then(|p| range.plate_at(p));
 }
 
 /// What the mouse holds on the range.
 #[derive(Default)]
 pub struct DragState {
-    /// Plate, and where on it.
-    plate: Option<(usize, Vec2)>,
+    /// What, and where on it.
+    held: Option<(Pick, Vec2)>,
     pan: Option<(Vec2, Vec2)>,
+    from: Vec2,
     moved: bool,
 }
 
@@ -50,10 +56,7 @@ pub fn mouse(
         wheel.clear();
     }
     let cell = ctx.range.cell_mm() as f32;
-    let default_center = Vec2::new(
-        (ctx.range.params.window_w_mm - 340.0) * 0.5,
-        ctx.range.params.window_h_mm * 0.5 - 30.0,
-    );
+    let default_center = ctx.cam.home;
 
     // Zoom: integer pixels per cell, about the cursor.
     for ev in wheel.read() {
@@ -98,16 +101,35 @@ pub fn mouse(
         }
     }
 
-    // Left: select and drag plates.
+    // Left: select and drag plates and dummies.
     if buttons.just_pressed(MouseButton::Left) && !over {
-        ctx.range.selected = hover.plate;
-        drag.plate = hover
-            .plate
-            .map(|i| (i, world - v2(ctx.range.setup.plates[i].center)));
+        let plate = hover.plate.map(Pick::Plate);
+        // (A replay of an earlier shot can show dummies that are gone.)
+        let n = ctx.range.setup.dummies.len();
+        let dummy = hover.dummy.filter(|d| d.0 < n).map(|d| Pick::Dummy(d.0));
+        ctx.range.selected = dummy.or(plate);
+        drag.held = ctx.range.selected.map(|p| {
+            let at = match p {
+                Pick::Plate(i) => v2(ctx.range.setup.plates[i].center),
+                Pick::Dummy(k) => v2(ctx.grip(k, from_v2(world))),
+            };
+            (p, world - at)
+        });
         drag.moved = false;
+        drag.from = world;
     }
     if buttons.pressed(MouseButton::Left)
-        && let Some((i, off)) = drag.plate
+        && let Some((Pick::Dummy(k), off)) = drag.held
+        && k < ctx.range.setup.dummies.len()
+    {
+        let at = from_v2(world - off);
+        drag.moved |= (world - drag.from).length() > 3.0;
+        if drag.moved {
+            ctx.range.setup.dummies[k].at = ctx.range.footing(at, 60.0);
+        }
+    }
+    if buttons.pressed(MouseButton::Left)
+        && let Some((Pick::Plate(i), off)) = drag.held
         && i < ctx.range.setup.plates.len()
     {
         let c = world - off;
@@ -120,12 +142,15 @@ pub fn mouse(
         }
     }
     if buttons.just_released(MouseButton::Left)
-        && let Some((i, _)) = drag.plate.take()
+        && let Some((held, _)) = drag.held.take()
         && drag.moved
     {
-        // Only the dragged plate is re-rasterized; the others keep their damage.
+        // Only what was dragged is set up anew; the others keep their damage.
         let ctx = &mut ctx;
-        ctx.range.edit_plate(i, &mut ctx.player);
+        match held {
+            Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
+            Pick::Dummy(k) => ctx.range.edit_dummy(k, &mut ctx.player),
+        }
     }
 
     // Right: aim through the cursor.

@@ -1,6 +1,6 @@
 //! Unattended runs for measuring: `OM_AUTORUN=seconds` fires a shot every few seconds,
 //! logs frame and sim timings once per second, and quits. `OM_VIEW=2` picks a view,
-//! `OM_CELL=2|4|8` the sim resolution, `OM_SETUP=file.ron` a saved setup (plates and
+//! `OM_CELL=2|4|8` the sim resolution, `OM_GORE=full` the gore setting, `OM_SETUP=file.ron` a saved setup (plates and
 //! shell), `OM_UI=1` goes through the panels and logs what does not fit, `OM_SIZE=1120x680`
 //! sets the window size.
 
@@ -79,6 +79,9 @@ pub fn configure(
             Ok("4") => settings.view = View::Armor,
             _ => {}
         }
+        let gore = std::env::var("OM_GORE").unwrap_or_default();
+        let named = |g: &Gore| g.label().eq_ignore_ascii_case(&gore);
+        settings.gore = Gore::ALL.into_iter().find(named).unwrap_or_default();
         #[cfg(feature = "native")]
         if let Ok(path) = std::env::var("OM_SETUP") {
             match std::fs::read_to_string(&path)
@@ -87,6 +90,9 @@ pub fn configure(
             {
                 Ok(s) => {
                     range.setup = s.range;
+                    if let overmatch_core::setup::Fire::Gun(gun) = s.fire {
+                        range.gun = gun;
+                    }
                     let shell = range.data.shells.iter().position(|d| d.id == s.shell);
                     range.shell_idx = shell.unwrap_or(0);
                 }

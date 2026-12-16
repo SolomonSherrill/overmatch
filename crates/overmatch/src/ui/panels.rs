@@ -9,6 +9,8 @@ use super::{Popup, Tab, UiState};
 use crate::player::Player;
 use crate::state::*;
 use bevy::prelude::*;
+use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
+use overmatch_core::dummy::{Condition, CrewResult, Look};
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
 use overmatch_core::{Resolution, ratings};
@@ -108,10 +110,7 @@ pub fn card_material(range: &Range, ui: &UiState) -> String {
         Some(Act::Part(id)) => Some(id.clone()),
         _ => None,
     };
-    let selected = || {
-        let p = range.setup.plates.get(range.selected?)?;
-        Some(p.material.clone())
-    };
+    let selected = || Some(range.setup.plates[range.plate()?].material.clone());
     hovered
         .or_else(|| ui.part.clone())
         .or_else(selected)
@@ -145,14 +144,21 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
             match ui.tab {
                 Tab::Armor => armor_tab(k, p, range, ui),
                 Tab::Crew => {
-                    p.spawn(k.text("CREW", Face::Strong, 12.0, k.cols.text_dim));
                     p.spawn(row(6.0)).with_children(|p| {
-                        slot(k, p, k.cols.line).with_children(|p| {
-                            p.spawn(k.icon(Icon::Crew, 36.0, k.cols.line));
-                            p.spawn(k.text("DUMMY", Face::Mono, 10.0, k.cols.line));
-                        });
+                        slot(k, p, k.cols.line)
+                            .insert(k.hit(Act::DummyPart, Some(k.cols.slot)))
+                            .with_children(|p| {
+                                p.spawn(k.icon(Icon::Crew, 42.0, k.cols.fine));
+                                p.spawn(k.text("DUMMY", Face::Mono, 10.0, k.cols.text));
+                            });
                     });
-                    let text = "Dummies can be placed once they are in the simulation (Phase 2).";
+                    let crew = &range.data.crew;
+                    let kg: f64 = BodyPart::ALL.iter().map(|&b| crew.part(b).mass_kg).sum();
+                    p.spawn(k.rule());
+                    p.spawn(k.text("Crew dummy", Face::Strong, 14.0, k.cols.text));
+                    let text = format!(
+                        "Life-size, {kg:.0} kg. Drag it onto the range. It holds its pose until something hits it."
+                    );
                     p.spawn(k.para(text, 12.0, k.cols.text_dim));
                 }
                 Tab::Setups => {
@@ -314,28 +320,10 @@ pub fn last_hit(player: &Player, i: usize) -> Option<(&'static str, f64, f64)> {
 
 pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usize, menu: bool) {
     let plate = &range.setup.plates[i];
-    let pair = |p: &mut Spawner, name: &str, value: String| {
-        p.spawn(Node {
-            justify_content: JustifyContent::SpaceBetween,
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn(k.text(name, Face::Text, 13.0, k.cols.text_dim));
-            p.spawn(k.text(value, Face::Mono, 13.0, k.cols.text));
-        });
-    };
+    let pair = |p: &mut Spawner, name: &str, value: String| pair(k, p, name, value);
     p.spawn(k.panel(pad(column_of(10.0), 10.0)))
         .with_children(|p| {
-            p.spawn(Node {
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|p| {
-                let name = format!("PLATE {}", i + 1);
-                p.spawn(k.text(name, Face::Strong, 15.0, k.cols.text));
-                k.icon_button(p, Act::Deselect, Tone::Normal, Icon::Close, 24.0);
-            });
+            header(k, p, format!("PLATE {}", i + 1));
             let mat = range.data.material_id(&plate.material).unwrap_or_default();
             let node = Node {
                 height: px(34.0),
@@ -419,20 +407,243 @@ pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usi
         });
 }
 
-pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
+/// One line: a name on the left, its value on the right.
+fn pair(k: Kit, p: &mut Spawner, name: &str, value: String) {
+    p.spawn(Node {
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    })
+    .with_children(|p| {
+        p.spawn(k.text(name, Face::Text, 13.0, k.cols.text_dim));
+        p.spawn(k.text(value, Face::Mono, 13.0, k.cols.text));
+    });
+}
 
-pub fn actions(k: Kit, p: &mut Spawner, range: &Range, i: usize) {
-    let plate = &range.setup.plates[i];
-    p.spawn(k.panel(pad(fill_row(5.0), 4.0)))
-        .insert(Outline::new(px(1.0), px(0.0), k.cols.brass.color()))
+/// The panel's name with a button to close it.
+fn header(k: Kit, p: &mut Spawner, name: String) {
+    p.spawn(Node {
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|p| {
+        p.spawn(k.text(name, Face::Strong, 15.0, k.cols.text));
+        k.icon_button(p, Act::Deselect, Tone::Normal, Icon::Close, 24.0);
+    });
+}
+
+const BODY: Vec2 = Vec2::new(86.0, 146.0);
+
+/// The dummy from the front, each part in the colour of its condition.
+fn body(k: Kit, p: &mut Spawner, look: &Look) {
+    p.spawn(Node {
+        width: px(BODY.x),
+        height: px(BODY.y),
+        flex_shrink: 0.0,
+        ..default()
+    })
+    .with_children(|p| {
+        for (part, condition) in BodyPart::ALL.into_iter().zip(look.conditions) {
+            // Left edge of the one on the right half, top, width, height.
+            let (x, y, w, h) = match part.kind {
+                PartKind::Head => (33.0, 0.0, 20.0, 22.0),
+                PartKind::Torso => (25.0, 24.0, 36.0, 52.0),
+                PartKind::UpperArm => (63.0, 26.0, 12.0, 28.0),
+                PartKind::LowerArm => (65.0, 56.0, 10.0, 30.0),
+                PartKind::UpperLeg => (44.0, 78.0, 16.0, 32.0),
+                PartKind::LowerLeg => (45.0, 112.0, 13.0, 32.0),
+            };
+            // (It faces us: its right is on our left.)
+            let x = if part.side == Side::Right {
+                BODY.x - x - w
+            } else {
+                x
+            };
+            let node = Node {
+                position_type: PositionType::Absolute,
+                left: px(x),
+                top: px(y),
+                width: px(w),
+                height: px(h),
+                ..default()
+            };
+            mark(k, p, node, condition);
+        }
+    });
+}
+
+/// A patch in the colour of a condition; empty for a part that is gone.
+fn mark(k: Kit, p: &mut Spawner, mut node: Node, condition: Condition) {
+    let (fill, line) = match condition {
+        Condition::Fine => (k.cols.fine, k.cols.outline),
+        Condition::Wounded => (k.cols.wounded, k.cols.outline),
+        Condition::Broken => (k.cols.broken, k.cols.outline),
+        Condition::Severed => (k.cols.slot, k.cols.text_dim),
+    };
+    node.border = UiRect::all(px(1.0));
+    p.spawn((
+        node,
+        BackgroundColor(fill.color()),
+        BorderColor::all(line.color()),
+    ));
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// What the shown shot did to dummy `i`.
+pub fn crew_hit(player: &Player, i: usize) -> Option<&CrewResult> {
+    player.shown().filter(|t| t.is_shot())?;
+    let mut crew = player.report()?.crew.iter();
+    crew.find(|r| r.dummy as usize == i + 1)
+}
+
+pub fn dummy(
+    k: Kit,
+    p: &mut Spawner,
+    range: &Range,
+    player: &Player,
+    (i, look): (usize, &Look),
+    menu: bool,
+) {
+    let crew = &range.data.crew;
+    let role = |id: &str| crew.role(id).map_or(id, |r| &*r.name).to_string();
+    p.spawn(k.panel(pad(column_of(10.0), 10.0)))
         .with_children(|p| {
+            header(k, p, format!("DUMMY {}", i + 1));
+            let node = Node {
+                height: px(34.0),
+                padding: UiRect::horizontal(px(7.0)),
+                column_gap: px(8.0),
+                justify_content: JustifyContent::FlexStart,
+                flex_shrink: 0.0,
+                ..default()
+            };
+            k.button(p, Act::Open(Popup::Role), Tone::Normal, node, |p, c| {
+                p.spawn(k.icon(Icon::Crew, 18.0, c));
+                p.spawn(k.text(role(&look.spec.role), Face::Strong, 13.0, c));
+                p.spawn(spacer());
+                p.spawn(k.icon(Icon::Down, 12.0, k.cols.text_dim));
+            });
+            let needs = crew.role(&look.spec.role).map_or("", |r| &r.description);
+            p.spawn(k.para(needs, 12.0, k.cols.text_dim));
+            p.spawn(row(4.0)).with_children(|p| {
+                for pose in &crew.poses {
+                    let on = pose.id == look.spec.pose;
+                    let tone = if on { Tone::White } else { Tone::Normal };
+                    let node = Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0.0),
+                        ..default()
+                    };
+                    k.text_button(p, Act::Pose(pose.id.clone()), tone, &pose.name, node);
+                }
+            });
+            p.spawn(k.rule());
+            p.spawn(Node {
+                align_items: AlignItems::FlexStart,
+                ..row(14.0)
+            })
+            .with_children(|p| {
+                body(k, p, look);
+                p.spawn(column(7.0)).with_children(|p| {
+                    let state = capital(look.state.label());
+                    p.spawn(k.text("State", Face::Text, 12.0, k.cols.text_dim));
+                    p.spawn(k.text(state, Face::Strong, 17.0, k.cols.text));
+                    for c in [
+                        Condition::Fine,
+                        Condition::Wounded,
+                        Condition::Broken,
+                        Condition::Severed,
+                    ] {
+                        p.spawn(row(7.0)).with_children(|p| {
+                            let n = look.conditions.iter().filter(|&&x| x == c).count();
+                            debug_assert!(n <= PARTS);
+                            let node = Node {
+                                width: px(10.0),
+                                height: px(10.0),
+                                ..default()
+                            };
+                            mark(k, p, node, c);
+                            let text = format!("{n} {}", c.label());
+                            p.spawn(k.text(text, Face::Text, 12.0, k.cols.text_dim));
+                        });
+                    }
+                });
+            });
+            p.spawn(k.rule());
+            p.spawn(column(4.0))
+                .with_children(|p| match crew_hit(player, i) {
+                    None => pair(k, p, "Last shot", "not hit".into()),
+                    Some(r) => {
+                        pair(k, p, "Hits, last shot", r.hits.to_string());
+                        let kj = format!("{:.1} kJ", r.energy_j * 1e-3);
+                        pair(k, p, "Energy taken", kj);
+                    }
+                });
+            if menu {
+                let k = Kit { layer: 2, ..k };
+                p.spawn(k.panel(Node {
+                    position_type: PositionType::Absolute,
+                    top: px(80.0),
+                    left: px(10.0),
+                    right: px(10.0),
+                    ..pad(column(3.0), 5.0)
+                }))
+                .insert(ZIndex(5))
+                .with_children(|p| {
+                    for r in &crew.roles {
+                        let on = r.id == look.spec.role;
+                        let tone = if on { Tone::Brass } else { Tone::Normal };
+                        let wide = Node {
+                            justify_content: JustifyContent::FlexStart,
+                            ..default()
+                        };
+                        k.text_button(p, Act::Role(r.id.clone()), tone, &r.name, wide);
+                    }
+                });
+            }
+        });
+}
+
+/// Size of the action bar over a plate and over a dummy.
+pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
+pub const DUMMY_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
+
+pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
+    let label = match pick {
+        Pick::Plate(i) => {
+            let plate = &range.setup.plates[i];
             let m = range.data.material_id(&plate.material);
-            let label = format!(
+            format!(
                 "{} · {:.0} mm · {:.0}°",
                 m.map_or("?", |m| &range.data.mat(m).short),
                 plate.thickness_mm,
                 plate.angle_deg
-            );
+            )
+        }
+        Pick::Dummy(i) => {
+            let (crew, d) = (&range.data.crew, &range.setup.dummies[i]);
+            let role = crew.role(&d.role).map_or("?", |r| &r.name);
+            let pose = crew.pose(&d.pose).map_or("?", |p| &p.name);
+            format!("{role} · {}", pose.to_lowercase())
+        }
+    };
+    let turn = [
+        (Act::Nudge(Dim::Angle), Icon::Rotate),
+        (Act::Nudge(Dim::Thickness), Icon::Thickness),
+    ];
+    let all = [
+        (Act::Repair, Icon::Repair),
+        (Act::Duplicate, Icon::Duplicate),
+    ];
+    let plate = matches!(pick, Pick::Plate(_));
+    p.spawn(k.panel(pad(fill_row(5.0), 4.0)))
+        .insert(Outline::new(px(1.0), px(0.0), k.cols.brass.color()))
+        .with_children(|p| {
             let node = Node {
                 height: percent(100.0),
                 padding: UiRect::horizontal(px(9.0)),
@@ -443,12 +654,7 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, i: usize) {
             p.spawn(node).with_children(|p| {
                 p.spawn(k.text(label, Face::Strong, 13.0, k.cols.text));
             });
-            for (act, icon) in [
-                (Act::Nudge(Dim::Angle), Icon::Rotate),
-                (Act::Nudge(Dim::Thickness), Icon::Thickness),
-                (Act::Repair, Icon::Repair),
-                (Act::Duplicate, Icon::Duplicate),
-            ] {
+            for (act, icon) in turn.into_iter().filter(|_| plate).chain(all) {
                 k.icon_button(p, act, Tone::Normal, icon, 28.0);
             }
             let node = Node {
@@ -731,7 +937,7 @@ pub fn menu(k: Kit, p: &mut Spawner) {
             ..default()
         };
         for (act, name) in [
-            (Act::RepairAll, "Repair all plates (R)"),
+            (Act::RepairAll, "Repair and reset all (R)"),
             (Act::Home, "Reset the camera (Home)"),
             (Act::Open(Popup::Settings), "Settings"),
             (Act::Open(Popup::Help), "Help"),
@@ -811,6 +1017,20 @@ pub fn settings(
             wide(),
         );
         p.spawn(k.rule());
+        head(p, "GORE (LOOKS ONLY)");
+        p.spawn(row(4.0)).with_children(|p| {
+            for g in Gore::ALL {
+                let on = g == settings.gore;
+                let tone = if on { Tone::White } else { Tone::Normal };
+                let node = Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0.0),
+                    ..default()
+                };
+                k.text_button(p, Act::Gore(g), tone, g.label(), node);
+            }
+        });
+        p.spawn(k.rule());
         let tick = |p: &mut Spawner, act: Act, on: bool, name: String| {
             let node = Node {
                 height: px(26.0),
@@ -840,7 +1060,7 @@ pub fn settings(
     });
 }
 
-const HELP: [(&str, &str); 7] = [
+const HELP: [(&str, &str); 8] = [
     (
         "Fire",
         "F fire   Tab shell   Up/Down aim   Left/Right range   PgUp/PgDn gun height   right-click: aim through the cursor",
@@ -848,6 +1068,10 @@ const HELP: [(&str, &str); 7] = [
     (
         "Plates",
         "drag a material onto the range   click selects, drag moves   Q/E angle   W/S thickness   A/D length   M material   N new at the cursor   Del delete   R repair all   G damage stays",
+    ),
+    (
+        "Crew",
+        "drag a dummy onto the range   click selects, drag moves   role and pose in its panel   Del delete   R reset all",
     ),
     (
         "Time",

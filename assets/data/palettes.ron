@@ -48,6 +48,16 @@
         debug_box: (1.00, 0.80, 0.20),
     ),
 
+    // Crew dummies: plain grey mannequins, and what shows when they are hit (by gore setting).
+    crew: (
+        body: (0.50, 0.51, 0.52),
+        dark: (0.31, 0.32, 0.34),
+        light: (0.62, 0.63, 0.64),
+        blood: (0.50, 0.07, 0.06),
+        blood_dark: (0.29, 0.04, 0.04),
+        bone: (0.80, 0.76, 0.66),
+    ),
+
     // Panels and buttons.
     ui: (
         panel: (0.125, 0.129, 0.141), // #202124
@@ -68,6 +78,10 @@
         fire: (0.886, 0.439, 0.184), // #E2702F
         // Delete icons only.
         danger: (0.820, 0.240, 0.210),
+        // Body diagram: parts by condition. (Severed ones are left empty.)
+        fine: (0.560, 0.580, 0.600),
+        wounded: (0.860, 0.780, 0.330),
+        broken: (0.620, 0.330, 0.600),
     ),
 
     palettes: [

@@ -5,6 +5,7 @@
 
 mod assets;
 mod autorun;
+mod dolls;
 mod input;
 mod overlay;
 mod palette;
@@ -107,6 +108,7 @@ fn main() {
     .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
+    .init_resource::<dolls::Blood>()
     .insert_resource(full_speed())
     .add_systems(Startup, (autorun::configure, render::setup).chain())
     .add_systems(
@@ -122,6 +124,7 @@ fn main() {
             render::camera,
             render::paint,
             render::bodies,
+            (dolls::draw, dolls::blood).chain(),
             overlay::draw,
             ui::refresh,
             ui::follow,

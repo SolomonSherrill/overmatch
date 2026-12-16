@@ -273,6 +273,10 @@ fn lit(c: C3, light: C3) -> C3 {
 #[derive(Resource)]
 pub struct BodyMesh(pub Handle<Mesh>);
 
+/// Blood on plates and floor (see `dolls`).
+#[derive(Resource)]
+pub struct BloodMesh(pub Handle<Mesh>);
+
 /// Lines over the plates but under the bodies (see `overlay`).
 #[derive(Resource)]
 pub struct LineMesh(pub Handle<Mesh>);
@@ -284,6 +288,40 @@ pub struct CamState {
     pub ppc: u32,
     pub fit_ppc: u32,
     pub scale_factor: f32,
+    /// What the camera shows when it is not told otherwise: so much of the range from its lower
+    /// left corner, mm, and the middle of that view.
+    pub view: Vec2,
+    pub home: Vec2,
+}
+
+impl Default for CamState {
+    fn default() -> Self {
+        CamState {
+            user_ppc: None,
+            center: None,
+            ppc: 4,
+            fit_ppc: 4,
+            scale_factor: 1.0,
+            view: CLOSE,
+            home: Vec2::ZERO,
+        }
+    }
+}
+
+/// The view while everything is in this part of the range: enough for plates.
+const CLOSE: Vec2 = Vec2::new(1600.0, 900.0);
+
+/// All of the range once a dummy stands in it or something is beyond the close view.
+fn home_view(range: &Range) -> Vec2 {
+    let far = |p: Vec2| p.x > CLOSE.x || p.y > CLOSE.y;
+    let mut plates = range.setup.plates.iter();
+    let beyond = plates.any(|p| far(v2(p.shape().bbox().1)))
+        || range.entry().is_some_and(|(p, _)| far(v2(p)));
+    if beyond || !range.setup.dummies.is_empty() {
+        Vec2::new(range.params.window_w_mm, range.params.window_h_mm)
+    } else {
+        CLOSE
+    }
 }
 
 fn new_image(w: usize, h: usize) -> Image {
@@ -303,11 +341,13 @@ fn new_image(w: usize, h: usize) -> Image {
     img
 }
 
-/// Depths of the layers over the plates (which are at 0): lines, then bodies and debris, so
-/// no outline or aim line crosses a shell.
+/// Depths of the layers over the plates (which are at 0): blood, lines, crew dummies, then
+/// bodies and debris, so no outline or aim line crosses a shell.
+const BLOOD_Z: f32 = 1.0;
 const LINES_Z: f32 = 2.0;
+pub const DOLLS_Z: f32 = 3.0;
 const BODIES_Z: f32 = 5.0;
-const _: () = assert!(0.0 < LINES_Z && LINES_Z < BODIES_Z);
+const _: () = assert!(BLOOD_Z < LINES_Z && LINES_Z < DOLLS_Z && DOLLS_Z + 1.5 < BODIES_Z);
 
 /// Coloured quads that make up one layer.
 #[derive(Default)]
@@ -318,6 +358,15 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    pub fn disc(&mut self, c: Vec2, r: f32, color: Color) {
+        const N: usize = 20;
+        let col = color.to_linear().to_f32_array();
+        let at = |k: usize| c + Vec2::from_angle(k as f32 / N as f32 * std::f32::consts::TAU) * r;
+        for k in (0..N).step_by(2) {
+            self.quad([c, at(k), at(k + 1), at(k + 2)], [col; 4]);
+        }
+    }
+
     pub fn quad(&mut self, corners: [Vec2; 4], colors: [[f32; 4]; 4]) {
         let base = self.pos.len() as u32;
         self.pos.extend(corners.map(|p| [p.x, p.y, 0.0]));
@@ -407,7 +456,7 @@ pub fn setup(
     commands.spawn((
         Sprite {
             color: Color::BLACK,
-            custom_size: Some(Vec2::new(4000.0, 300.0)),
+            custom_size: Some(Vec2::new(16000.0, 300.0)),
             ..default()
         },
         Anchor::TOP_CENTER,
@@ -429,15 +478,11 @@ pub fn setup(
         mesh
     };
     let (lines, bodies) = (layer(LINES_Z), layer(BODIES_Z));
+    let blood = layer(BLOOD_Z);
+    commands.insert_resource(BloodMesh(blood));
     commands.insert_resource(LineMesh(lines));
     commands.insert_resource(BodyMesh(bodies));
-    commands.insert_resource(CamState {
-        user_ppc: None,
-        center: None,
-        ppc: 4,
-        fit_ppc: 4,
-        scale_factor: 1.0,
-    });
+    commands.init_resource::<CamState>();
 }
 
 /// Is a cell drawn as cracked? Each cell gives way at its own amount of damage, so worse damage
@@ -1068,6 +1113,7 @@ pub fn camera(
     player: Res<Player>,
     settings: Res<Settings>,
     feel: Res<Feel>,
+    buttons: Res<ButtonInput<MouseButton>>,
     mut cam: ResMut<CamState>,
     q: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
@@ -1075,8 +1121,11 @@ pub fn camera(
     let sf = win.scale_factor();
     let (pw, ph) = (win.physical_width() as f32, win.physical_height() as f32);
     let cell = range.cell_mm() as f32;
-    let ww = range.params.window_w_mm;
-    let wh = range.params.window_h_mm;
+    // (Not while something is being dragged: it would slip from under the mouse.)
+    if !buttons.pressed(MouseButton::Left) {
+        cam.view = home_view(&range);
+    }
+    let Vec2 { x: ww, y: wh } = cam.view;
     let fit = ((pw / ((ww + 340.0) / cell)).min(ph / (wh / cell)))
         .floor()
         .max(1.0) as u32;
@@ -1084,7 +1133,7 @@ pub fn camera(
     cam.scale_factor = sf;
     // Some ground below the range, as far as there is room.
     let spare = (ph * cell / fit as f32 - wh).max(0.0) * 0.5;
-    let default_center = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - spare.min(30.0));
+    cam.home = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - spare.min(30.0));
     let focus = player.replay.as_ref().and_then(|r| r.focus);
     let (ppc, mut center) = if let Some(focus) = focus
         && cam.user_ppc.is_none()
@@ -1093,7 +1142,7 @@ pub fn camera(
         (fit.max(6), focus)
     } else {
         let ppc = cam.user_ppc.unwrap_or(fit);
-        let mut c = cam.center.unwrap_or(default_center);
+        let mut c = cam.center.unwrap_or(cam.home);
         if settings.follow
             && ppc > fit
             && let Some(b) = player.scene.bodies.iter().find(|b| b.primary)
