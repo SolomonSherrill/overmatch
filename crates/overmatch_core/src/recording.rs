@@ -48,19 +48,32 @@ fn gone(sim: &Sim, b: &Body, last: V2) -> bool {
     }
     let g = &sim.grid;
     let way = b.vel * (1.0 / b.speed().max(1e-9));
-    // (By chunks: near misses count as something ahead.)
+    // (By chunks, and a chunk to either side of its path: near misses count as something ahead.)
     let step = 0.5 * CHUNK as f64 * sim.cell_mm;
-    let mut p = b.pos;
-    while let Some((i, j)) = g.cell_at(p.x, p.y) {
-        if !g.mat.is_blank(g.tile(j / CHUNK * g.chunks_w + i / CHUNK)) {
-            return false;
+    let wide = b.radius() + 2.0 * step;
+    let lanes = (2.0 * wide / step).ceil() as usize;
+    for lane in 0..=lanes {
+        let mut p = b.pos + way.perp() * (2.0 * wide * lane as f64 / lanes as f64 - wide);
+        // (One beside the range comes in later, if at all.)
+        while let Some((i, j)) = g.cell_at(p.x, p.y.max(0.0)) {
+            if !g.mat.is_blank(g.tile(j / CHUNK * g.chunks_w + i / CHUNK)) {
+                return false;
+            }
+            p = p + way * step;
         }
-        p = p + way * step;
     }
     let near = |at: V2| {
         let d = at - b.pos;
         d.dot(way) > 0.0 && d.cross(way).abs() < 300.0
     };
+    // Pieces that it will catch up with. (A plug flies along in front of it.)
+    let caught = |o: &Body| {
+        let lies = o.alive && !o.exited && (o.asleep || (b.vel - o.vel).dot(way) > SPENT_M_S);
+        lies && o.id != b.id && near(o.pos)
+    };
+    if sim.bodies.iter().any(caught) {
+        return false;
+    }
     !(0..sim.crew.dummies.len()).any(|k| sim.crew.places(k).iter().any(|p| near(p.pos)))
 }
 
@@ -1159,6 +1172,49 @@ mod tests {
             rec.extend(b);
         }
         (rec, run)
+    }
+
+    /// A shell that has left everything behind counts as gone; one that still has something ahead,
+    /// even if it will only graze it, does not.
+    #[test]
+    fn a_shell_is_gone_once_nothing_is_ahead_of_it() {
+        let data = GameData::embedded();
+        let cell_mm = 4.0;
+        // A thin plate to go through, and 3.8 m further on one whose top edge is `over` mm
+        // under the shell's path (and just under the border of a chunk).
+        let rate_at_far_plate = |far: Option<(f64, f64)>| {
+            let mut setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 20.0, 0.0);
+            setup.plates[0].center.y = 640.0;
+            if let Some((x, over)) = far {
+                let mut p = setup.plates[0].clone();
+                p.thickness_mm = 60.0;
+                p.height_mm = 400.0;
+                p.center = V2::new(x, 640.0 - over - 200.0);
+                setup.plates.push(p);
+            }
+            let mut sim = crate::Sim::new(&data, SimParams::test_range(), &setup, 3);
+            sim.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(300.0, 640.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            });
+            let mut rec = Recorder::new(&sim, 0);
+            let mut batch = Batch::default();
+            let shell = |s: &Sim| s.bodies.iter().find(|b| b.primary).unwrap().pos.x;
+            while shell(&sim) < 4550.0 && sim.time < 0.02 {
+                sim.step();
+                rec.observe(&sim, &mut batch);
+            }
+            assert!(shell(&sim) >= 4550.0, "the shell did not get there");
+            rec.slow
+        };
+        assert!(!rate_at_far_plate(None), "slow with nothing ahead");
+        for over in [-150.0, 0.0, 10.0, 30.0] {
+            assert!(rate_at_far_plate(Some((4700.0, over))), "{over} mm over");
+        }
+        // Behind it there is nothing left to wait for.
+        assert!(!rate_at_far_plate(Some((700.0 + 1400.0, 600.0))));
     }
 
     /// Recording must not touch the sim, and running the inputs again must arrive at every

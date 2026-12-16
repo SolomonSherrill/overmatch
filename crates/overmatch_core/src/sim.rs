@@ -316,13 +316,14 @@ impl Sim {
         if !self.any_mech_active() {
             self.coef.reset();
             self.grid.pack();
+            self.seen.pack();
             self.unpacked = false;
         }
     }
 
     /// Memory taken by cells and by the stress solver, bytes.
     pub fn grid_bytes(&self) -> usize {
-        self.grid.bytes() + self.coef.bytes()
+        self.grid.bytes() + self.coef.bytes() + self.seen.bytes()
     }
 
     pub(crate) fn update_dt_fine(&mut self) {
@@ -1251,7 +1252,7 @@ impl Sim {
     /// None were left after the last look, so a new one has a cell that has changed since, or
     /// one next to it: only those are followed, and no further than it takes to see that a piece
     /// is big enough.
-    fn loose_islands(&mut self, min_cells: usize) -> Vec<Vec<usize>> {
+    pub(crate) fn loose_islands(&mut self, min_cells: usize) -> Vec<Vec<usize>> {
         let g = &mut self.grid;
         let up = g.stride();
         let disturbed = std::mem::take(&mut g.disturbed);

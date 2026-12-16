@@ -496,6 +496,22 @@ impl Painter<'_> {
         }
     }
 
+    /// The mean of the `lod` x `lod` cells from (i, j) on.
+    fn texel(&self, i: usize, j: usize, lod: usize) -> (C3, C3) {
+        let mut sum = ([0.0; 3], [0.0; 3]);
+        for q in 0..lod * lod {
+            let x = (i + q % lod).min(self.s.w - 1);
+            let y = (j + q / lod).min(self.s.h - 1);
+            let (b, e) = self.cell(x, y);
+            for n in 0..3 {
+                sum.0[n] += b[n];
+                sum.1[n] += e[n];
+            }
+        }
+        let share = 1.0 / (lod * lod) as f32;
+        (scale(sum.0, share), scale(sum.1, share))
+    }
+
     /// All texels of chunk `c`, each the mean of `lod` x `lod` cells, unless it is all air.
     fn chunk(&self, c: usize, lod: usize) -> Option<Vec<(C3, C3)>> {
         let look = self.s.chunk(c)?;
@@ -739,7 +755,7 @@ pub fn paint(
                 let (b, e) = match &slot.colors {
                     Some(colors) if own => colors[j % side * side + i % side],
                     // (The next chunk's, or air.)
-                    _ => painter.cell(i * lod, j * lod),
+                    _ => painter.texel(i * lod, j * lod, lod),
                 };
                 out[j - by][i - bx] = if lighting {
                     // In the light at the texel's middle.
@@ -950,6 +966,45 @@ mod tests {
             let (i, j) = (3 * 32 + x, 2 * 32 + y);
             let want = between(&map, i as usize, j as usize);
             assert!((inside(&here, x, y) - want).abs() < 1e-6, "{x} {y}");
+        }
+    }
+
+    /// Seen from far away, an empty chunk looks like the air in one that has something in it.
+    #[test]
+    fn empty_chunks_look_like_their_neighbours_from_afar() {
+        use overmatch_core::{RangeSetup, Resolution, Sim, SimParams};
+        let data = overmatch_core::GameData::embedded();
+        let setup = RangeSetup::single_plate(Resolution { cell_mm: 4.0 }, "rha", 20.0, 0.0);
+        let sim = Sim::new(&data, SimParams::default(), &setup, 1);
+        let mut rec = overmatch_core::recording::Recording::new(&sim);
+        let mut batch = overmatch_core::recording::Batch::default();
+        overmatch_core::recording::Recorder::new(&sim, 0).finish(&sim, &mut batch);
+        rec.extend(batch);
+        let mut scene = Scene::default();
+        scene.switch(&rec);
+        scene.show(&rec, 0, 0.0);
+        let look = Look::new(&Palettes::embedded(), &data);
+        let painter = Painter {
+            s: &scene,
+            look: &look,
+            view: View::Normal,
+            plates: &[],
+        };
+        let solid = (0..scene.chunks_w * scene.chunks_h)
+            .find(|&c| painter.chunk(c, 1).is_some())
+            .unwrap();
+        let (x0, y0) = (
+            solid % scene.chunks_w * CHUNK,
+            solid / scene.chunks_w * CHUNK,
+        );
+        for lod in [1, 2, 4, 8] {
+            let side = CHUNK / lod;
+            for (n, want) in painter.chunk(solid, lod).unwrap().into_iter().enumerate() {
+                let got = painter.texel(x0 + n % side * lod, y0 + n / side * lod, lod);
+                for k in 0..3 {
+                    assert!((got.0[k] - want.0[k]).abs() < 1e-5, "{lod}: texel {n}");
+                }
+            }
         }
     }
 }

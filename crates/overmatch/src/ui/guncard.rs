@@ -8,9 +8,9 @@ use crate::state::*;
 use bevy::prelude::*;
 
 /// Size in pixels; each is shown two logical pixels wide.
-pub const SIZE: (usize, usize) = (72, 45);
+pub const SIZE: (usize, usize) = (72, 42);
 /// Pixels per metre.
-const SCALE: f32 = 9.0;
+const SCALE: f32 = 8.0;
 /// The ground's height in the picture.
 const GROUND: f32 = 3.0;
 /// Where the gun turns, and how long it is.
