@@ -18,11 +18,17 @@ fn stress_pulse_is_stable() {
         for s in 0..3000 {
             sim.step_fields(dt);
             if s % 300 == 0 {
-                let m = sim.grid.p.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+                let m = sim
+                    .grid
+                    .solid_cells()
+                    .fold(0.0f32, |a, k| a.max(sim.grid.p[k].abs()));
                 maxes.push(m);
             }
         }
-        let m = sim.grid.p.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        let m = sim
+            .grid
+            .solid_cells()
+            .fold(0.0f32, |a, k| a.max(sim.grid.p[k].abs()));
         println!(
             "cell {cell}: {maxes:?} final {m} cells destroyed {}",
             sim.report.cells_destroyed

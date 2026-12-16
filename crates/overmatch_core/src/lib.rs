@@ -34,6 +34,7 @@ pub mod hash;
 pub mod outcome;
 pub mod overlap;
 pub mod params;
+pub mod plane;
 pub mod probe;
 pub mod pushed;
 pub mod ragdoll;

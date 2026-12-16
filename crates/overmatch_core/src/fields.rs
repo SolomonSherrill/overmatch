@@ -10,18 +10,18 @@
 //! wakes when a neighbour's reach its edge), and in them only the span of each row that
 //! has material. The arithmetic is in `wave.rs`.
 //!
-//! The solver works in bands of chunk rows. Each pass only writes inside its own band
-//! and only reads data that pass does not write, so bands could run on threads with
-//! bit-identical results. Measured on an M4 at 2 mm (about 45 us per substep): rayon over
+//! A chunk is stepped on its own pages, with copies of what it reads across its edges. Each
+//! pass only writes inside its own chunk and only reads data that pass does not write, so
+//! bands of chunk rows could run on threads with bit-identical results. Measured on an M4 at 2 mm (about 45 us per substep): rayon over
 //! bands took 25% off this solver with 3 threads and was slower with 4 or more; 2 to 4
 //! equal groups of bands gained nothing. That is not worth competing with the game's own
 //! threads. Threads are meant for running whole sims side by side (prediction).
 
-use crate::data::{AIR, MatId};
+use crate::data::AIR;
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK};
 use crate::sim::Sim;
-use crate::wave::{self, Coef, Step};
+use crate::wave::{self, Step};
 
 #[derive(Clone, Copy)]
 struct Ctx<'a> {
@@ -30,9 +30,6 @@ struct Ctx<'a> {
     /// Discs just ahead of each shell nose in contact (x, y, r^2, mm).
     zones: &'a [(f32, f32, f32)],
     src: (f32, f32),
-    mat: &'a [MatId],
-    co: &'a Coef,
-    active: &'a [bool],
 }
 
 impl Ctx<'_> {
@@ -87,17 +84,12 @@ fn chunk_range(cx: usize, cy: usize, w: usize, h: usize) -> (usize, usize, usize
     (i0, j0, i1, j1)
 }
 
-/// One band of the per-cell arrays written by the pressure pass:
-/// ((((p, strain), integrity), disp_x), disp_y).
-type CellBand<'a> = (
-    (
-        ((&'a mut [f32], &'a mut [f32]), &'a mut [f32]),
-        &'a mut [f32],
-    ),
-    &'a mut [f32],
-);
+/// A window of cells copied out of a plane: a chunk and what it reads around it. (A little
+/// wider than the 34 columns it needs, so that whole blocks can be loaded anywhere in it.)
+type Window = [[f32; CHUNK + 8]; CHUNK + 2];
+const BLANK: Window = [[0.0; CHUNK + 8]; CHUNK + 2];
 
-/// Per-band results of the pressure pass.
+/// Results of the pressure pass in a row of chunks.
 #[derive(Default)]
 struct BandOut {
     failed: Vec<usize>,
@@ -119,7 +111,8 @@ impl Sim {
             .map(|(p, r)| (p.x as f32, p.y as f32, r.max(self.cell_mm) as f32))
             .unwrap_or((-1e9, -1e9, 1.0));
         let dtf = dt as f32;
-        let active_flags = self.grid.chunk_active.clone();
+        let active = self.grid.chunk_active.clone();
+        let on: Vec<usize> = active.iter().collect();
         let zones: Vec<(f32, f32, f32)> = self
             .bodies
             .iter()
@@ -130,139 +123,147 @@ impl Sim {
                 (c.x as f32, c.y as f32, (r * r) as f32)
             })
             .collect();
-        let ranges = |c: usize| {
-            let (cx, cy) = (c % chunks_w, c / chunks_w);
-            chunk_range(cx, cy, w, h)
-        };
-        let crate::grid::Grid {
-            mat,
-            p: gp,
-            vx: gvx,
-            vy: gvy,
-            strain: gstrain,
-            integ: ginteg,
-            disp_x: gdx,
-            disp_y: gdy,
-            ..
-        } = &mut self.grid;
-        let mat: &[MatId] = mat;
-        let on = || (0..active_flags.len()).filter(|&c| active_flags[c]);
-        for c in on() {
-            // The chunk and one cell around it.
-            let (i0, j0, i1, j1) = ranges(c);
-            for j in j0 - 1..j1 + 1 {
-                self.coef
-                    .refresh(mat, &self.props, j * w + i0 - 1, j * w + i1 + 1);
-            }
+        for &c in &on {
+            self.coef.refresh_chunk(&self.grid, &self.props, c, &active);
         }
-        self.coef.settle_changes(gvx, gvy);
+        self.coef
+            .settle_changes(&mut self.grid.vx, &mut self.grid.vy);
+        let co = &self.coef;
+        let g = &mut self.grid;
         let ctx = Ctx {
             step: Step::new(dtf, self.cell_mm, r0, &self.params),
             cell_mm: self.cell_mm as f32,
             zones: &zones,
             src: (sx, sy),
-            mat,
-            co: &self.coef,
-            active: &active_flags,
         };
+        let tiles_w = g.tiles_w();
 
-        // ---- pass 1: face velocities (writes vx, vy rows of the band) ----
-        {
-            let p: &[f32] = gp;
-            let band_x = CHUNK * (w + 1);
-            let band_y = CHUNK * w;
-            let vy_main = &mut gvy[..h * w];
-            let work = |(cy, (vxb, vyb)): (usize, (&mut [f32], &mut [f32]))| {
-                for cx in 0..chunks_w {
-                    let c = cy * chunks_w + cx;
-                    if !ctx.active[c] {
-                        continue;
-                    }
-                    let i0 = cx * CHUNK;
-                    let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
-                    let x2 = ctx.x2_row(i0);
-                    // The right-most face is also ours if the neighbour is not stepping it.
-                    let i1 = i0 + CHUNK;
-                    let last = i1 < w && !ctx.active[c + 1];
-                    let (s, co) = (&ctx.step, ctx.co);
+        // ---- pass 1: face velocities ----
+        let mut near_p = BLANK;
+        for &c in &on {
+            let (cx, cy) = (c % chunks_w, c / chunks_w);
+            let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
+            let (i0, tile) = (cx * CHUNK, g.tile(c));
+            let top = cy * CHUNK;
+            let x2 = ctx.x2_row(i0);
+            let s = &ctx.step;
+            if let Some(spans) = co.spans(c) {
+                let rows = &spans[j0 - top..j1 - top];
+                let any_x = rows.iter().any(|r| r.fx.1 > 0);
+                let any_y = rows.iter().any(|r| r.fy.1 > 0);
+                if any_x || any_y {
+                    // From the cell to the left and the row below on.
+                    g.p.window(
+                        i0 as isize - 1,
+                        CHUNK + 1,
+                        top as isize - 1,
+                        &mut near_p[..CHUNK + 1],
+                    );
+                }
+                if any_x {
+                    let v = g.vx.page_mut(tile);
+                    let (rho, cs) = (co.rho_x.page(tile), co.c_x.page(tile));
                     for j in j0..j1 {
-                        let rx = (j - cy * CHUNK) * (w + 1) + i0;
-                        let ry = (j - cy * CHUNK) * w + i0;
-                        let k = j * w + i0;
-                        let y2 = ctx.y2(j);
-                        let span = co.spans(c, j - cy * CHUNK);
-                        let r = wave::range(span.fx);
-                        if !r.is_empty() {
-                            let v = &mut vxb[rx + r.start..rx + r.end];
-                            let (kb, x2) = (k + r.start, &x2[r]);
-                            wave::faces(s, v, p, &co.rho_x, &co.c_x, kb - 1, kb, x2, y2);
+                        let y = j - top;
+                        let r = wave::range(spans[y].fx);
+                        if r.is_empty() {
+                            continue;
                         }
-                        if last {
-                            let (v, kb) = (&mut vxb[rx + CHUNK], k + CHUNK);
-                            let x2 = x2[CHUNK];
-                            wave::one_face(s, v, p, &co.rho_x, &co.c_x, kb - 1, kb, x2, y2);
-                        }
-                        let r = wave::range(span.fy);
-                        if !r.is_empty() {
-                            let v = &mut vyb[ry + r.start..ry + r.end];
-                            let (kb, x2) = (k + r.start, &x2[r]);
-                            wave::faces(s, v, p, &co.rho_y, &co.c_y, kb - w, kb, x2, y2);
-                        }
+                        let q = y * CHUNK + r.start..y * CHUNK + r.end;
+                        let p = &near_p[y + 1][r.start..];
+                        let (v, rho, cs) = (&mut v[q.clone()], &rho[q.clone()], &cs[q]);
+                        wave::faces(s, v, p, &p[1..], rho, cs, &x2[r], ctx.y2(j));
                     }
                 }
-            };
-            gvx.chunks_mut(band_x)
-                .zip(vy_main.chunks_mut(band_y))
-                .enumerate()
-                .for_each(work);
-            // Top faces of active chunks whose upper neighbour is inactive (other band).
-            for cy in 0..chunks_h {
-                for cx in 0..chunks_w {
-                    let c = cy * chunks_w + cx;
-                    if !ctx.active[c] {
-                        continue;
+                if any_y {
+                    let v = g.vy.page_mut(tile);
+                    let (rho, cs) = (co.rho_y.page(tile), co.c_y.page(tile));
+                    for j in j0..j1 {
+                        let y = j - top;
+                        let r = wave::range(spans[y].fy);
+                        if r.is_empty() {
+                            continue;
+                        }
+                        let q = y * CHUNK + r.start..y * CHUNK + r.end;
+                        let (pa, pb) = (&near_p[y][r.start + 1..], &near_p[y + 1][r.start + 1..]);
+                        let (v, rho, cs) = (&mut v[q.clone()], &rho[q.clone()], &cs[q]);
+                        wave::faces(s, v, pa, pb, rho, cs, &x2[r], ctx.y2(j));
                     }
-                    let i0 = cx * CHUNK;
-                    let (_, _, _, j1) = chunk_range(cx, cy, w, h);
-                    if j1 < h && (cy + 1 >= chunks_h || !ctx.active[c + chunks_w]) {
-                        let x2 = ctx.x2_row(i0);
-                        let (k, n) = (j1 * w + i0, CHUNK.min(w - i0));
-                        let y2 = ctx.y2(j1);
-                        let (s, co, v) = (&ctx.step, ctx.co, &mut gvy[k..k + n]);
-                        wave::faces(s, v, p, &co.rho_y, &co.c_y, k - w, k, &x2, y2);
+                }
+            }
+            // The faces to the right and at the top are also ours if the neighbour is not
+            // stepping them.
+            let i1 = i0 + CHUNK;
+            if i1 < w && !active.get(c + 1) && !co.rho_x.is_blank(tile + 1) {
+                for j in j0..j1 {
+                    let k = g.idx(i1, j);
+                    let r2 = x2[CHUNK] + ctx.y2(j);
+                    let (rho, cs) = (co.rho_x[k], co.c_x[k]);
+                    let v = wave::one_face(s, g.vx[k], g.p[k - 1], g.p[k], rho, cs, r2);
+                    g.vx.put(k, v);
+                }
+            }
+            // (Up to the last row but one: the window's border does not step.)
+            if j1 < h && (cy + 1 >= chunks_h || !active.get(c + chunks_w)) {
+                let above = j1 / CHUNK * tiles_w + cx;
+                if !co.rho_y.is_blank(above) {
+                    let (k, n) = (g.idx(i0, j1), CHUNK.min(w - i0));
+                    let mut v = [0.0f32; CHUNK];
+                    v[..n].copy_from_slice(&g.vy.run(k)[..n]);
+                    let (pa, pb) = (g.p.run(k - g.stride()), g.p.run(k));
+                    let (rho, cs) = (co.rho_y.run(k), co.c_y.run(k));
+                    wave::faces(s, &mut v[..n], pa, pb, rho, cs, &x2, ctx.y2(j1));
+                    for (x, v) in v[..n].iter().enumerate() {
+                        g.vy.put(k + x, *v);
                     }
                 }
             }
         }
 
-        // ---- pass 2: pressure, damage, plastic flow (writes cell rows of the band) ----
-        let band = CHUNK * w;
-        let (vx, vy): (&[f32], &[f32]) = (gvx, gvy);
-        let work = |(cy, ((((pb, sb), ib), dxb), dyb)): (usize, CellBand)| -> BandOut {
-            let mut out = BandOut::default();
-            let base = cy * band;
-            let half = 0.5 * ctx.cell_mm;
-            for cx in 0..chunks_w {
-                let c = cy * chunks_w + cx;
-                if !ctx.active[c] {
-                    continue;
-                }
-                let i0 = cx * CHUNK;
-                let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
-                let mut maxp = 0.0f32;
-                let mut maxv = 0.0f32;
-                let mut edge_live = [false; 4];
-                let x2 = ctx.x2_row(i0);
-                let n = CHUNK.min(w - i0);
+        // ---- pass 2: pressure, damage, plastic flow ----
+        let half = 0.5 * ctx.cell_mm;
+        let mut outs: Vec<BandOut> = Vec::new();
+        let mut band = usize::MAX;
+        let (mut near_vx, mut near_vy) = (BLANK, BLANK);
+        for &c in &on {
+            let (cx, cy) = (c % chunks_w, c / chunks_w);
+            if cy != band {
+                band = cy;
+                outs.push(BandOut::default());
+            }
+            let out = outs.last_mut().unwrap();
+            let (_, j0, _, j1) = chunk_range(cx, cy, w, h);
+            let (i0, tile) = (cx * CHUNK, g.tile(c));
+            let top = cy * CHUNK;
+            let mut maxp = 0.0f32;
+            let mut maxv = 0.0f32;
+            let mut edge_live = [false; 4];
+            let x2 = ctx.x2_row(i0);
+            let n = CHUNK.min(w - i0);
+            let spans = co.spans(c).filter(|s| {
+                let rows = &s[j0 - top..j1 - top];
+                rows.iter().any(|r| r.cells.1 > 0)
+            });
+            if let Some(spans) = spans {
+                // Velocities from the row below on; `vy` also from the column to the left.
+                let (x, y) = (i0 as isize, top as isize);
+                g.vx.window(x, CHUNK + 1, y - 1, &mut near_vx);
+                g.vy.window(x - 1, CHUNK + 2, y, &mut near_vy[..CHUNK + 1]);
+                let (pb, sb) = (g.p.page_mut(tile), g.strain.page_mut(tile));
+                let ib = g.integ.page_mut(tile);
+                let (dxb, dyb) = (g.disp_x.page_mut(tile), g.disp_y.page_mut(tile));
+                let (bulk, cs) = (co.bulk.page(tile), co.c.page(tile));
+                let (damping, spall) = (co.damping.page(tile), co.spall.page(tile));
+                let (inside, strain_fail) = (co.inside.page(tile), co.strain_fail.page(tile));
                 for j in j0..j1 {
-                    let span = wave::range(ctx.co.spans(c, j - cy * CHUNK).cells);
+                    let y = j - top;
+                    let span = wave::range(spans[y].cells);
                     if span.is_empty() {
                         continue;
                     }
-                    let k0 = j * w + i0 + span.start;
-                    let len = span.len();
-                    let r = k0 - base..k0 - base + len;
-                    let quiet = ctx.contact_zone(i0 + span.start, len, j);
+                    let (a, len) = (span.start, span.len());
+                    let r = y * CHUNK + a..y * CHUNK + span.end;
+                    let quiet = ctx.contact_zone(i0 + a, len, j);
                     let row = wave::cells(
                         &ctx.step,
                         wave::CellRow {
@@ -270,13 +271,21 @@ impl Sim {
                             strain: &mut sb[r.clone()],
                             integ: &mut ib[r.clone()],
                             dx: &mut dxb[r.clone()],
-                            dy: &mut dyb[r],
+                            dy: &mut dyb[r.clone()],
                         },
-                        vx,
-                        vy,
-                        ctx.co,
-                        k0,
-                        w,
+                        wave::CellIn {
+                            vx: &near_vx[y + 1][a..],
+                            vx_up: &near_vx[y + 2][a..],
+                            vx_down: &near_vx[y][a..],
+                            vy: &near_vy[y][a..],
+                            vy_top: &near_vy[y + 1][a..],
+                            bulk: &bulk[r.clone()],
+                            c: &cs[r.clone()],
+                            damping: &damping[r.clone()],
+                            spall: &spall[r.clone()],
+                            inside: &inside[r.clone()],
+                            strain_fail: &strain_fail[r.clone()],
+                        },
                         &x2[span.clone()],
                         ctx.y2(j),
                         quiet.as_ref(),
@@ -291,64 +300,49 @@ impl Sim {
                     if !row.events {
                         continue;
                     }
-                    for k in k0..k0 + len {
-                        if ctx.co.bulk[k] == 0.0 {
+                    for q in r {
+                        if bulk[q] == 0.0 {
                             continue;
                         }
-                        let kl = k - base;
-                        if dxb[kl].abs() > half || dyb[kl].abs() > half {
-                            let to = if dxb[kl].abs() >= dyb[kl].abs() {
-                                if dxb[kl] > 0.0 { k + 1 } else { k - 1 }
-                            } else if dyb[kl] > 0.0 {
-                                k + w
+                        let i = i0 + q % CHUNK;
+                        if dxb[q].abs() > half || dyb[q].abs() > half {
+                            let (ti, tj) = if dxb[q].abs() >= dyb[q].abs() {
+                                (if dxb[q] > 0.0 { i + 1 } else { i - 1 }, j)
                             } else {
-                                k - w
+                                (i, if dyb[q] > 0.0 { j + 1 } else { j - 1 })
                             };
-                            if ctx.mat[to] == AIR
-                                && to % w != 0
-                                && to % w != w - 1
-                                && to / w != 0
-                                && to / w != h - 1
+                            let to = (tj << g.shift) | ti;
+                            if g.mat[to] == AIR && ti != 0 && ti != w - 1 && tj != 0 && tj != h - 1
                             {
-                                out.moves.push((k, to));
+                                out.moves.push(((j << g.shift) | i, to));
                             } else {
-                                dxb[kl] = dxb[kl].clamp(-half, half);
-                                dyb[kl] = dyb[kl].clamp(-half, half);
+                                dxb[q] = dxb[q].clamp(-half, half);
+                                dyb[q] = dyb[q].clamp(-half, half);
                             }
                         }
-                        if ib[kl] <= 0.0 {
-                            out.failed.push(k);
+                        if ib[q] <= 0.0 {
+                            out.failed.push((j << g.shift) | i);
                         }
                     }
                 }
-                out.peak = out.peak.max(maxp);
-                if edge_live[0] && cx > 0 {
-                    out.wake.push(c - 1);
-                }
-                if edge_live[1] && cx + 1 < chunks_w {
-                    out.wake.push(c + 1);
-                }
-                if edge_live[2] && cy > 0 {
-                    out.wake.push(c - chunks_w);
-                }
-                if edge_live[3] && cy + 1 < chunks_h {
-                    out.wake.push(c + chunks_w);
-                }
-                if maxp < 0.5 && maxv < 0.02 {
-                    out.sleep.push(c);
-                }
             }
-            out
-        };
-        let outs: Vec<BandOut> = gp
-            .chunks_mut(band)
-            .zip(gstrain.chunks_mut(band))
-            .zip(ginteg.chunks_mut(band))
-            .zip(gdx.chunks_mut(band))
-            .zip(gdy.chunks_mut(band))
-            .enumerate()
-            .map(work)
-            .collect();
+            out.peak = out.peak.max(maxp);
+            if edge_live[0] && cx > 0 {
+                out.wake.push(c - 1);
+            }
+            if edge_live[1] && cx + 1 < chunks_w {
+                out.wake.push(c + 1);
+            }
+            if edge_live[2] && cy > 0 {
+                out.wake.push(c - chunks_w);
+            }
+            if edge_live[3] && cy + 1 < chunks_h {
+                out.wake.push(c + chunks_w);
+            }
+            if maxp < 0.5 && maxv < 0.02 {
+                out.sleep.push(c);
+            }
+        }
 
         // ---- merge band results in band order (deterministic) ----
         let mut failed = Vec::new();
@@ -360,33 +354,35 @@ impl Sim {
         }
         self.report.peak_stress_mpa = peak;
         let g = &mut self.grid;
-        for (ver, &on) in g.chunk_version.iter_mut().zip(&active_flags) {
-            if on {
-                *ver = ver.wrapping_add(1);
-            }
+        for &c in &on {
+            g.chunk_version[c] = g.chunk_version[c].wrapping_add(1);
         }
         for o in outs {
             for c in o.sleep {
-                g.chunk_active[c] = false;
-                let (cx, cy) = (c % chunks_w, c / chunks_w);
-                let i0 = (cx * CHUNK).max(1);
-                let j0 = (cy * CHUNK).max(1);
-                let i1 = ((cx + 1) * CHUNK).min(w - 1);
-                let j1 = ((cy + 1) * CHUNK).min(h - 1);
-                for j in j0..j1 {
-                    for i in i0..i1 {
-                        g.p[j * w + i] = 0.0;
-                        g.vx[j * (w + 1) + i] = 0.0;
-                        g.vy[j * w + i] = 0.0;
+                g.chunk_active.set(c, false);
+                let (i0, j0, i1, j1) = chunk_range(c % chunks_w, c / chunks_w, w, h);
+                let tile = g.tile(c);
+                for plane in [&mut g.p, &mut g.vx, &mut g.vy] {
+                    if plane.uniform(tile).is_some_and(|v| v.to_bits() == 0) {
+                        continue;
                     }
-                    g.vx[j * (w + 1) + i1] = 0.0;
+                    let page = plane.page_mut(tile);
+                    for j in j0..j1 {
+                        let y = j % CHUNK * CHUNK;
+                        page[y + i0 % CHUNK..y + i1 - i0 / CHUNK * CHUNK].fill(0.0);
+                    }
+                }
+                for j in j0..j1 {
+                    let k = g.idx(i1, j);
+                    g.vx.put(k, 0.0);
                 }
                 for i in i0..i1 {
-                    g.vy[j1 * w + i] = 0.0;
+                    let k = g.idx(i, j1);
+                    g.vy.put(k, 0.0);
                 }
             }
             for c in o.wake {
-                g.chunk_active[c] = true;
+                g.chunk_active.set(c, true);
             }
             failed.extend(o.failed);
             moves.extend(o.moves);
@@ -412,8 +408,8 @@ impl Sim {
                 self.grid.disp_y[to] = dym - dym.signum() * cell_mm;
                 self.grid.disp_x[to] = dxm.clamp(-half, half);
             }
-            let (fi, fj) = (from % self.grid.w, from / self.grid.w);
-            let (ti, tj) = (to % self.grid.w, to / self.grid.w);
+            let (fi, fj) = self.grid.ij(from);
+            let (ti, tj) = self.grid.ij(to);
             self.grid.recompute_normals(fi, fj, 2);
             self.grid.recompute_normals(ti, tj, 1);
             self.report.cells_moved += 1;
@@ -424,7 +420,7 @@ impl Sim {
                 continue;
             }
             let brit = self.props[self.grid.mat[k] as usize].brittleness;
-            let w = self.grid.w;
+            let up = self.grid.stride();
             // Crushed brittle rubble has already failed: it cannot fail again in
             // tension. It stays as confined rubble until the shell eats it or it comes
             // loose as an island.
@@ -437,13 +433,14 @@ impl Sim {
                 } else {
                     f32::MIN
                 };
-                for nb in [k - 1, k + 1, k - w, k + w] {
+                for nb in [k - 1, k + 1, k - up, k + up] {
                     if self.grid.mat[nb] != AIR {
                         self.grid.integ[nb] = (self.grid.integ[nb] - 0.3 * brit).max(floor);
                     }
                 }
             }
-            self.break_cell(k % w, k / w, V2::ZERO, 0.0);
+            let (i, j) = self.grid.ij(k);
+            self.break_cell(i, j, V2::ZERO, 0.0);
         }
     }
 
@@ -452,6 +449,7 @@ impl Sim {
     pub(crate) fn step_thermal(&mut self, dt_total: f64) {
         let g = &mut self.grid;
         let (w, h) = (g.w, g.h);
+        let (chunks_w, chunks_h) = (g.chunks_w, g.chunks_h);
         let dx = self.cell_mm * 1e-3;
         // Split into stable substeps (alpha dt / dx^2 <= 0.2 for the most diffusive material).
         let alpha_max = 2.0e-5f64;
@@ -459,45 +457,48 @@ impl Sim {
         let n = (dt_total / dt_max).ceil().max(1.0) as usize;
         let dt = dt_total / n as f64;
         let cool = (dt / self.params.cool_time_s as f64) as f32;
-        let hot: Vec<usize> = (0..g.chunk_hot.len()).filter(|&c| g.chunk_hot[c]).collect();
+        let hot: Vec<usize> = g.chunk_hot.iter().collect();
         if hot.is_empty() {
             return;
         }
-        let scratch = &mut self.scratch_f;
+        // Hot chunks with the cells around them: what is there, and the temperatures before the
+        // substep.
+        let around = |c: usize| {
+            let (cx, cy) = (c % chunks_w, c / chunks_w);
+            ((cx * CHUNK) as isize - 1, (cy * CHUNK) as isize - 1)
+        };
+        let mut mats = vec![[[AIR; CHUNK + 2]; CHUNK + 2]; hot.len()];
+        for (&c, m) in hot.iter().zip(&mut mats) {
+            let (x, y) = around(c);
+            g.mat.window(x, CHUNK + 2, y, m);
+        }
+        let mut temps = vec![[[0.0f32; CHUNK + 2]; CHUNK + 2]; hot.len()];
         for _ in 0..n {
-            // Copy hot chunks (+1 ring) into scratch.
-            for &c in &hot {
-                let (cx, cy) = (c % g.chunks_w, c / g.chunks_w);
-                let i0 = (cx * CHUNK).saturating_sub(1);
-                let j0 = (cy * CHUNK).saturating_sub(1);
-                let i1 = ((cx + 1) * CHUNK + 1).min(w);
-                let j1 = ((cy + 1) * CHUNK + 1).min(h);
-                for j in j0..j1 {
-                    let r = j * w;
-                    scratch[r + i0..r + i1].copy_from_slice(&g.temp[r + i0..r + i1]);
-                }
+            for (&c, t) in hot.iter().zip(&mut temps) {
+                let (x, y) = around(c);
+                g.temp.window(x, CHUNK + 2, y, t);
             }
-            for &c in &hot {
-                let (cx, cy) = (c % g.chunks_w, c / g.chunks_w);
-                let i0 = (cx * CHUNK).max(1);
-                let j0 = (cy * CHUNK).max(1);
-                let i1 = ((cx + 1) * CHUNK).min(w - 1);
-                let j1 = ((cy + 1) * CHUNK).min(h - 1);
+            for ((&c, mat), temp) in hot.iter().zip(&mats).zip(&temps) {
+                if g.mat.uniform(g.tile(c)) == Some(AIR) {
+                    continue;
+                }
+                let (i0, j0, i1, j1) = chunk_range(c % chunks_w, c / chunks_w, w, h);
+                let page = g.temp.page_mut(g.tile(c));
                 for j in j0..j1 {
                     for i in i0..i1 {
-                        let k = j * w + i;
-                        let m = g.mat[k];
+                        let (x, y) = (i % CHUNK + 1, j % CHUNK + 1);
+                        let m = mat[y][x];
                         if m == AIR {
                             continue;
                         }
-                        let t = scratch[k];
+                        let t = temp[y][x];
                         let a = self.props[m as usize].alpha as f64;
                         let f = (a * dt / (dx * dx)) as f32;
                         let mut lap = 0.0;
                         let mut exposed = false;
-                        for nb in [k - 1, k + 1, k - w, k + w] {
-                            if g.mat[nb] != AIR {
-                                lap += scratch[nb] - t;
+                        for (x, y) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                            if mat[y][x] != AIR {
+                                lap += temp[y][x] - t;
                             } else {
                                 exposed = true;
                             }
@@ -510,7 +511,7 @@ impl Sim {
                         }
                         // (A hotter neighbour of another metal cannot heat it past its own
                         // melting point.)
-                        g.temp[k] = nt.min(self.props[m as usize].melt_k);
+                        page[j % CHUNK * CHUNK + i % CHUNK] = nt.min(self.props[m as usize].melt_k);
                     }
                 }
             }
@@ -525,7 +526,7 @@ impl Sim {
             let mut edge = [false; 4];
             for j in j0..j1 {
                 for i in i0..i1 {
-                    let k = j * w + i;
+                    let k = g.idx(i, j);
                     if g.mat[k] == AIR {
                         continue;
                     }
@@ -549,19 +550,19 @@ impl Sim {
             }
             g.chunk_version[c] = g.chunk_version[c].wrapping_add(1);
             if max_t < 3.0 {
-                g.chunk_hot[c] = false;
+                g.chunk_hot.set(c, false);
             }
             if edge[0] && cx > 0 {
-                g.chunk_hot[c - 1] = true;
+                g.chunk_hot.set(c - 1, true);
             }
-            if edge[1] && cx + 1 < g.chunks_w {
-                g.chunk_hot[c + 1] = true;
+            if edge[1] && cx + 1 < chunks_w {
+                g.chunk_hot.set(c + 1, true);
             }
             if edge[2] && cy > 0 {
-                g.chunk_hot[c - g.chunks_w] = true;
+                g.chunk_hot.set(c - chunks_w, true);
             }
-            if edge[3] && cy + 1 < g.chunks_h {
-                g.chunk_hot[c + g.chunks_w] = true;
+            if edge[3] && cy + 1 < chunks_h {
+                g.chunk_hot.set(c + chunks_w, true);
             }
         }
     }

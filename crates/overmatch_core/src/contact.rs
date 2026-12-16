@@ -141,14 +141,13 @@ impl Sim {
         let mut shell_failed = false;
         let mut contact_work = 0.0f64;
         let mut contacts_maxp = 0.0f64;
-        let w = self.grid.w;
         let reach = SURFACE_REACH_MM.min(self.bodies[si].penetrator_radius());
         let reach = (reach / cell).round().max(1.0) as i32;
 
         for &(k, ci) in &contacts {
             let k = k as usize;
             let ci = ci as usize;
-            let (i, j) = (k % w, k / w);
+            let (i, j) = self.grid.ij(k);
             let m = self.grid.mat[k];
             let tp = self.props[m as usize];
             let (p_world, v_i, cmat, carea, c_a) = {
@@ -365,7 +364,7 @@ impl Sim {
             {
                 let mut c = V2::ZERO;
                 for &(k, _) in &contacts {
-                    c = c + self.grid.center_mm(k as usize % w, k as usize / w);
+                    c = c + self.grid.center_of(k as usize);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
                 // Only the impact pulse (about one wave transit after contact begins)
@@ -394,7 +393,7 @@ impl Sim {
             if self.bodies[si].primary || self.stress_source.is_none() {
                 let mut c = V2::ZERO;
                 for &(k, _) in &contacts {
-                    c = c + self.grid.center_mm(k as usize % w, k as usize / w);
+                    c = c + self.grid.center_of(k as usize);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
                 let r0 = self.bodies[si].penetrator_radius();
@@ -774,7 +773,7 @@ impl Sim {
         } else {
             0.5 * b.caliber_mm
         });
-        let at = self.grid.center_mm(k % self.grid.w, k / self.grid.w);
+        let at = self.grid.center_of(k);
         let owner = self.grid.owner[k] as usize;
         let plate = owner.checked_sub(1).and_then(|o| self.shapes.get(o));
         let depth = plate.and_then(|p| p.ray_hit(at, out)).unwrap_or(0.0);
@@ -785,7 +784,7 @@ impl Sim {
     /// Is there no room in grid cell `k` for another cell's material (`cover` of it), because a
     /// body is there?
     pub(crate) fn body_in_the_way(&self, k: usize, cover: f32) -> bool {
-        let c = self.grid.center_mm(k % self.grid.w, k / self.grid.w);
+        let c = self.grid.center_of(k);
         self.bodies.iter().any(|b| {
             let r = b.radius() + 2.0 * self.cell_mm;
             b.alive
@@ -834,7 +833,7 @@ impl Sim {
         near.sort_unstable();
         near.dedup();
         for k in near {
-            let (i, j) = (k % self.grid.w, k / self.grid.w);
+            let (i, j) = self.grid.ij(k);
             let room = 1.0 - self.bodies[si].share_of_cell(&fr, self.grid.center_mm(i, j)) as f32;
             let (cover, eat) = (self.grid.cover[k], self.grid.eat[k]);
             let being_cut = cutting.binary_search(&k).is_ok();

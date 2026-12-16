@@ -870,7 +870,7 @@ fn heat_never_exceeds_kinetic_energy_lost() {
                 );
             }
             let g = &sim.grid;
-            for k in 0..g.mat.len() {
+            for k in g.solid_cells() {
                 assert!(
                     g.temp[k] <= melt[g.mat[k] as usize] + 0.5,
                     "{res:?}: grid cell above melting"

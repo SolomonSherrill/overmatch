@@ -57,6 +57,9 @@ struct Block {
 /// The solid cells of chunk `c`, in as few boxes as rows of equal runs make. A cell at an edge
 /// is solid if half of it is, or if it is the fullest one there (a thin plate has no full cells).
 fn boxes(g: &Grid, c: usize) -> Vec<[u8; 4]> {
+    if g.mat.is_blank(g.tile(c)) {
+        return Vec::new();
+    }
     let (x0, y0) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
     let plate = |k: usize| g.mat[k] != AIR && g.owner[k] != 0;
     let solid = |i: usize, j: usize| {
@@ -66,8 +69,8 @@ fn boxes(g: &Grid, c: usize) -> Vec<[u8; 4]> {
             && (g.cover[k] >= 0.5
                 || !(fuller(i > 0, k.wrapping_sub(1))
                     || fuller(i + 1 < g.w, k + 1)
-                    || fuller(j > 0, k.wrapping_sub(g.w))
-                    || fuller(j + 1 < g.h, k + g.w)))
+                    || fuller(j > 0, k.wrapping_sub(g.stride()))
+                    || fuller(j + 1 < g.h, k + g.stride())))
     };
     let (nx, ny) = (CHUNK.min(g.w - x0), CHUNK.min(g.h - y0));
     let (mut done, mut open): (Vec<[u8; 4]>, Vec<[u8; 4]>) = (Vec::new(), Vec::new());

@@ -51,7 +51,8 @@ fn main() {
                 }
             }
         }
-        let air_warm = (0..g.mat.len())
+        let air_warm = (0..g.h)
+            .flat_map(|j| (0..g.w).map(move |i| g.idx(i, j)))
             .filter(|&k| g.mat[k] == AIR && g.temp[k] != AMBIENT_K)
             .count();
         let (mut deb_in, mut deb_in_hot, mut deb_in_still) = (0, 0, 0);

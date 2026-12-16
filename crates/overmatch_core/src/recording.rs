@@ -15,6 +15,7 @@ use crate::events::{EventKind, SimEvent};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::outcome::{Outcome, ShotReport};
+use crate::plane::{Flags, PAGE};
 use crate::session::Session;
 use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
@@ -111,9 +112,9 @@ fn screen_time(rate: &mut f64, target: f64, dt: f64) -> f64 {
 /// How a grid cell looks, apart from stress and heat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct CellLook {
-    pub mat: MatId,
     /// Plate it came from, 1-based; 0 = none.
-    pub owner: u8,
+    pub owner: u16,
+    pub mat: MatId,
     cover: u8,
     sound: u8,
     /// 0 = none (inside the material), else the direction in 1/254 turns.
@@ -134,8 +135,8 @@ impl CellLook {
             1 + (turn * 254.0).round() as u8 % 254
         };
         CellLook {
+            owner: g.owner[k],
             mat: g.mat[k],
-            owner: g.owner[k].min(255) as u8,
             cover: (g.cover[k].clamp(0.0, 1.0) * 255.0).round() as u8,
             sound: (sound * 255.0).round() as u8,
             normal,
@@ -190,9 +191,9 @@ pub fn heat_kelvin(code: u8) -> f32 {
 
 const HEAT_SPAN_K: f32 = 3200.0;
 
-type Solid = [CellLook; CHUNK * CHUNK];
-type Stress = [i8; CHUNK * CHUNK];
-type Heat = [u8; CHUNK * CHUNK];
+type Solid = [CellLook; PAGE];
+type Stress = [i8; PAGE];
+type Heat = [u8; PAGE];
 
 /// A debris particle as drawn.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -322,8 +323,8 @@ pub struct Recorder {
     events: usize,
     first_event: usize,
     version: Vec<u32>,
-    was_active: Vec<bool>,
-    was_hot: Vec<bool>,
+    was_active: Flags,
+    was_hot: Flags,
     solid: Vec<Option<Arc<Solid>>>,
     stress: Vec<Option<Arc<Stress>>>,
     heat: Vec<Option<Arc<Heat>>>,
@@ -339,8 +340,10 @@ pub struct Recorder {
 /// Grid cells of chunk `c`: (place in the chunk, index in the grid).
 fn chunk_cells(g: &Grid, c: usize) -> impl Iterator<Item = (usize, usize)> {
     let (x0, y0) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
-    let (w, nx, ny) = (g.w, CHUNK.min(g.w - x0), CHUNK.min(g.h - y0));
-    (0..ny).flat_map(move |y| (0..nx).map(move |x| (y * CHUNK + x, (y0 + y) * w + x0 + x)))
+    let (nx, ny) = (CHUNK.min(g.w - x0), CHUNK.min(g.h - y0));
+    let first = g.idx(x0, y0);
+    let up = g.stride();
+    (0..ny).flat_map(move |y| (0..nx).map(move |x| (y * CHUNK + x, first + y * up + x)))
 }
 
 impl Recorder {
@@ -360,8 +363,8 @@ impl Recorder {
             events,
             first_event: events,
             version: vec![0; n],
-            was_active: vec![true; n],
-            was_hot: vec![true; n],
+            was_active: Flags::new(n),
+            was_hot: Flags::new(n),
             solid: vec![None; n],
             stress: vec![None; n],
             heat: vec![None; n],
@@ -423,18 +426,20 @@ impl Recorder {
             self.rate = SLOW;
         }
         self.next = sim.time + self.rate / motion.density() * 0.999;
-        if f == 0 {
-            // Room for a complete picture: everything below counts as changed.
-            self.version = g.chunk_version.iter().map(|v| v.wrapping_sub(1)).collect();
-        }
-        for c in 0..self.version.len() {
-            if waves && (g.chunk_active[c] || self.was_active[c]) {
-                self.was_active[c] = g.chunk_active[c];
-                let mut x: Stress = [0; CHUNK * CHUNK];
-                for (q, k) in chunk_cells(g, c) {
-                    // (Most cells of most chunks carry next to nothing.)
-                    if g.p[k].abs() >= 1.0 && g.mat[k] != AIR {
-                        x[q] = stress_code(g.p[k]);
+        // (The first is a complete picture: everything counts as changed.)
+        if waves {
+            let same = f > 0;
+            let mut due = g.chunk_active.clone();
+            self.was_active.iter().for_each(|c| due.set(c, true));
+            let all = (0..if same { 0 } else { self.version.len() }).filter(|&c| !due.get(c));
+            for c in due.iter().chain(all) {
+                let mut x: Stress = [0; PAGE];
+                // (Most cells of most chunks carry next to nothing.)
+                if !g.p.is_blank(g.tile(c)) {
+                    for (q, k) in chunk_cells(g, c) {
+                        if g.p[k].abs() >= 1.0 && g.mat[k] != AIR {
+                            x[q] = stress_code(g.p[k]);
+                        }
                     }
                 }
                 if keep(&mut self.stress[c], x, |x| x.iter().all(|&v| v == 0)) {
@@ -442,33 +447,40 @@ impl Recorder {
                     out.stress.push((c, f, self.stress[c].clone().unwrap()));
                 }
             }
-            if !looks {
+            self.was_active = g.chunk_active.clone();
+        }
+        for c in 0..if looks { self.version.len() } else { 0 } {
+            let changed = g.chunk_version[c] != self.version[c] || f == 0;
+            if !changed && !g.chunk_hot.get(c) && !self.was_hot.get(c) {
                 continue;
             }
-            let changed = g.chunk_version[c] != self.version[c];
+            let air = g.mat.is_blank(g.tile(c));
             if changed {
                 self.version[c] = g.chunk_version[c];
-                let mut x: Solid = [CellLook::default(); CHUNK * CHUNK];
-                for (q, k) in chunk_cells(g, c) {
-                    x[q] = CellLook::of(g, k);
-                }
-                if keep(&mut self.solid[c], x, |x| x.iter().all(|v| v.mat == AIR)) {
-                    out.bytes += size_of::<Solid>();
-                    out.solid.push((c, f, self.solid[c].clone().unwrap()));
-                }
-            }
-            if changed || g.chunk_hot[c] || self.was_hot[c] {
-                self.was_hot[c] = g.chunk_hot[c];
-                let mut x: Heat = [0; CHUNK * CHUNK];
-                for (q, k) in chunk_cells(g, c) {
-                    if g.mat[k] != AIR {
-                        x[q] = heat_code(g.temp[k]);
+                if !air || self.solid[c].is_some() {
+                    let mut x: Solid = [CellLook::default(); PAGE];
+                    for (q, k) in chunk_cells(g, c) {
+                        x[q] = CellLook::of(g, k);
+                    }
+                    if keep(&mut self.solid[c], x, |x| x.iter().all(|v| v.mat == AIR)) {
+                        out.bytes += size_of::<Solid>();
+                        out.solid.push((c, f, self.solid[c].clone().unwrap()));
                     }
                 }
-                if keep(&mut self.heat[c], x, |x| x.iter().all(|&v| v == 0)) {
-                    out.bytes += size_of::<Heat>();
-                    out.heat.push((c, f, self.heat[c].clone().unwrap()));
+            }
+            self.was_hot.set(c, g.chunk_hot.get(c));
+            if air && self.heat[c].is_none() {
+                continue;
+            }
+            let mut x: Heat = [0; PAGE];
+            for (q, k) in chunk_cells(g, c) {
+                if g.mat[k] != AIR {
+                    x[q] = heat_code(g.temp[k]);
                 }
+            }
+            if keep(&mut self.heat[c], x, |x| x.iter().all(|&v| v == 0)) {
+                out.bytes += size_of::<Heat>();
+                out.heat.push((c, f, self.heat[c].clone().unwrap()));
             }
         }
         if looks {
@@ -627,6 +639,8 @@ pub struct Recording {
     solid: Vec<Track<Solid>>,
     stress: Vec<Track<Stress>>,
     heat: Vec<Track<Heat>>,
+    /// Chunks with anything in their tracks.
+    used: Vec<usize>,
 }
 
 impl Recording {
@@ -656,6 +670,16 @@ impl Recording {
     }
 
     pub fn extend(&mut self, batch: Batch) {
+        let solid = batch.solid.iter().map(|x| x.0);
+        let stress = batch.stress.iter().map(|x| x.0);
+        for c in solid.chain(stress).chain(batch.heat.iter().map(|x| x.0)) {
+            if self.solid[c].is_empty() && self.stress[c].is_empty() && self.heat[c].is_empty() {
+                self.used.push(c);
+            }
+        }
+        // (A chunk can be new in more than one way.)
+        self.used.sort_unstable();
+        self.used.dedup();
         for (c, f, x) in batch.solid {
             self.solid[c].push((f, x));
         }
@@ -689,7 +713,8 @@ impl Recording {
     }
 }
 
-/// One frame of a recording laid out for drawing.
+/// One frame of a recording laid out for drawing. A cell of it is known by its chunk and its
+/// place in there, in one number: `chunk * PAGE + place`.
 #[derive(Default)]
 pub struct Scene {
     pub w: usize,
@@ -697,14 +722,17 @@ pub struct Scene {
     pub cell_mm: f32,
     pub chunks_w: usize,
     pub chunks_h: usize,
-    pub cells: Vec<CellLook>,
-    pub stress: Vec<i8>,
-    pub heat: Vec<u8>,
+    /// What each chunk shows (none: blank), shared with the recording.
+    solid: Vec<Option<Arc<Solid>>>,
+    stress: Vec<Option<Arc<Stress>>>,
+    heat: Vec<Option<Arc<Heat>>>,
     /// Bumped whenever something in the chunk changes: look and heat, and stress.
     pub version: Vec<u32>,
     pub stress_version: Vec<u32>,
     /// Version shown of each chunk's solid, stress and heat tracks (0: none, blank).
     shown: Vec<[usize; 3]>,
+    /// The next frame shown is the first of its recording.
+    fresh: bool,
     pub bodies: Vec<Body>,
     pub crew: Vec<Figure>,
     parts: Vec<Parts>,
@@ -720,22 +748,23 @@ impl Scene {
     /// its version counters), so chunks that look the same are not drawn again.
     pub fn switch(&mut self, rec: &Recording) {
         if (self.w, self.h, self.cell_mm) != (rec.w, rec.h, rec.cell_mm) {
-            let (n, c) = (rec.w * rec.h, rec.solid.len());
+            let c = rec.solid.len();
             *self = Scene {
                 w: rec.w,
                 h: rec.h,
                 cell_mm: rec.cell_mm,
                 chunks_w: rec.chunks_w,
                 chunks_h: c / rec.chunks_w.max(1),
-                cells: vec![CellLook::default(); n],
-                stress: vec![0; n],
-                heat: vec![0; n],
+                solid: vec![None; c],
+                stress: vec![None; c],
+                heat: vec![None; c],
                 version: vec![0; c],
                 stress_version: vec![0; c],
                 ..Default::default()
             };
         }
         self.shown = vec![[usize::MAX; 3]; self.version.len()];
+        self.fresh = true;
         self.parts.clear();
         self.bodies.clear();
     }
@@ -746,33 +775,28 @@ impl Scene {
             return;
         };
         let at = frame as u32;
-        let (w, cw) = (self.w, self.chunks_w);
-        for c in 0..self.shown.len() {
+        let all = 0..if self.fresh { self.shown.len() } else { 0 };
+        let used = if self.fresh { &[][..] } else { &rec.used };
+        for c in all.chain(used.iter().copied()) {
             let [a, b, d] = self.shown[c];
             let now = [
                 rec.solid[c].partition_point(|v| v.0 <= at),
                 rec.stress[c].partition_point(|v| v.0 <= at),
                 rec.heat[c].partition_point(|v| v.0 <= at),
             ];
-            if now == [a, b, d] {
-                continue;
-            }
             self.shown[c] = now;
-            let area = (c % cw * CHUNK, c / cw * CHUNK, w, self.h);
-            let (look, waves, hot) = (&rec.solid[c], &rec.stress[c], &rec.heat[c]);
             if a != now[0] {
-                let x = now[0].checked_sub(1).map(|q| &*look[q].1);
-                self.version[c] += copy(&mut self.cells, area, x.map(|x| &x[..])) as u32;
+                self.version[c] += turn_to(&mut self.solid[c], &rec.solid[c], now[0]) as u32;
             }
             if b != now[1] {
-                let x = now[1].checked_sub(1).map(|q| &*waves[q].1);
-                self.stress_version[c] += copy(&mut self.stress, area, x.map(|x| &x[..])) as u32;
+                self.stress_version[c] +=
+                    turn_to(&mut self.stress[c], &rec.stress[c], now[1]) as u32;
             }
             if d != now[2] {
-                let x = now[2].checked_sub(1).map(|q| &*hot[q].1);
-                self.version[c] += copy(&mut self.heat, area, x.map(|x| &x[..])) as u32;
+                self.version[c] += turn_to(&mut self.heat[c], &rec.heat[c], now[2]) as u32;
             }
         }
+        self.fresh = false;
         self.show_bodies(f);
         self.crew.clear();
         self.crew.extend_from_slice(&f.crew);
@@ -867,21 +891,60 @@ impl Scene {
     pub fn cell_at(&self, x: f32, y: f32) -> Option<usize> {
         let (i, j) = ((x / self.cell_mm).floor(), (y / self.cell_mm).floor());
         let inside = i >= 0.0 && j >= 0.0 && i < self.w as f32 && j < self.h as f32;
-        inside.then(|| j as usize * self.w + i as usize)
+        inside.then(|| self.cell(i as usize, j as usize))
     }
 
+    /// The cell in column `i`, row `j`.
+    #[inline]
+    pub fn cell(&self, i: usize, j: usize) -> usize {
+        let c = j / CHUNK * self.chunks_w + i / CHUNK;
+        c * PAGE + j % CHUNK * CHUNK + i % CHUNK
+    }
+
+    /// Column and row of cell `k`.
+    pub fn ij(&self, k: usize) -> (usize, usize) {
+        let (c, q) = (k / PAGE, k % PAGE);
+        (
+            c % self.chunks_w * CHUNK + q % CHUNK,
+            c / self.chunks_w * CHUNK + q / CHUNK,
+        )
+    }
+
+    /// Nothing but air in chunk `c`.
+    #[inline]
+    pub fn is_blank(&self, c: usize) -> bool {
+        self.solid[c].is_none()
+    }
+
+    #[inline]
+    pub fn look(&self, k: usize) -> CellLook {
+        let x = self.solid[k / PAGE].as_ref();
+        x.map_or(CellLook::default(), |x| x[k % PAGE])
+    }
+
+    /// Stress and heat codes of cell `k`.
+    #[inline]
+    pub fn stress(&self, k: usize) -> i8 {
+        self.stress[k / PAGE].as_ref().map_or(0, |x| x[k % PAGE])
+    }
+    #[inline]
+    pub fn heat(&self, k: usize) -> u8 {
+        self.heat[k / PAGE].as_ref().map_or(0, |x| x[k % PAGE])
+    }
+
+    #[inline]
     pub fn is_air(&self, k: usize) -> bool {
-        self.cells[k].mat == AIR
+        self.look(k).mat == AIR
     }
 
     /// Material of plate `owner` (any, if none is given) along a line, mm.
-    pub fn los_thickness(&self, from: V2, dir: V2, length: f64, owner: Option<u8>) -> f64 {
+    pub fn los_thickness(&self, from: V2, dir: V2, length: f64, owner: Option<u16>) -> f64 {
         let step = 0.25 * self.cell_mm as f64;
         let mut sum = 0.0;
         for q in 0..(length / step) as usize {
             let p = from + dir * (q as f64 * step);
             if let Some(k) = self.cell_at(p.x as f32, p.y as f32) {
-                let c = self.cells[k];
+                let c = self.look(k);
                 if c.mat != AIR && owner.is_none_or(|o| o == c.owner) {
                     sum += step * c.cover() as f64;
                 }
@@ -907,27 +970,21 @@ fn dress(b: &mut Body, skin: &Skin) {
     (b.extent.tail_a, b.extent.nose_a) = (tail, nose);
 }
 
-/// Copy a chunk (or blank) into the grid-wide array. True if that changed anything.
-fn copy<T: Copy + PartialEq + Default>(
-    to: &mut [T],
-    (x0, y0, w, h): (usize, usize, usize, usize),
-    from: Option<&[T]>,
+/// Show version `n` of a chunk (0: blank). True if that changed anything.
+fn turn_to<T: Copy + PartialEq + Default, const N: usize>(
+    shown: &mut Option<Arc<[T; N]>>,
+    track: &Track<[T; N]>,
+    n: usize,
 ) -> bool {
-    let blank = [T::default(); CHUNK];
-    let n = CHUNK.min(w - x0);
-    let mut changed = false;
-    for y in 0..CHUNK.min(h - y0) {
-        let src = match from {
-            Some(f) => &f[y * CHUNK..y * CHUNK + n],
-            None => &blank[..n],
-        };
-        let dst = &mut to[(y0 + y) * w + x0..][..n];
-        if dst != src {
-            dst.copy_from_slice(src);
-            changed = true;
-        }
-    }
-    changed
+    let new = n.checked_sub(1).map(|q| &track[q].1);
+    // (A chunk shot away altogether is as blank as one that never was.)
+    let new = new.filter(|x| x.iter().any(|v| *v != T::default()));
+    let same = match (&*shown, new) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    *shown = new.cloned();
+    !same
 }
 
 /// A session running on its own, recording itself, until nothing happens any more.
@@ -1059,11 +1116,13 @@ mod tests {
             scene.show(&rec, *f, 0.0);
             let g = &sim.grid;
             assert_eq!(scene.time, sim.time);
-            for k in 0..g.mat.len() {
-                assert!(scene.cells[k] == CellLook::of(g, k), "cell {k}, frame {f}");
+            for (i, j) in (0..g.h).flat_map(|j| (0..g.w).map(move |i| (i, j))) {
+                let (k, s) = (g.idx(i, j), scene.cell(i, j));
+                assert_eq!(scene.ij(s), (i, j));
+                assert!(scene.look(s) == CellLook::of(g, k), "cell {k}, frame {f}");
                 if g.mat[k] != AIR {
-                    assert_eq!(scene.stress[k], stress_code(g.p[k]), "stress, frame {f}");
-                    assert_eq!(scene.heat[k], heat_code(g.temp[k]), "heat, frame {f}");
+                    assert_eq!(scene.stress(s), stress_code(g.p[k]), "stress, frame {f}");
+                    assert_eq!(scene.heat(s), heat_code(g.temp[k]), "heat, frame {f}");
                 }
             }
             let live: Vec<&Body> = sim.bodies.iter().filter(|b| b.alive && !b.exited).collect();

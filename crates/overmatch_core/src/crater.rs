@@ -17,6 +17,7 @@
 //! near the entry face are thrown back out of the hole (splash).
 
 use crate::geom::V2;
+use crate::grid::CHUNK;
 use crate::{AIR, Sim};
 
 impl Sim {
@@ -76,7 +77,7 @@ impl Sim {
         let mut moves: Vec<(usize, usize)> = Vec::new();
         // Wall cells beside the nose that yield this substep, weighted by plastic work.
         let mut heated: Vec<(usize, usize, f64)> = Vec::new();
-        let gw = self.grid.w;
+        let gw = self.grid.stride();
         let mut yields = vec![false; (i1 + 1).saturating_sub(i0)];
         let mut row: Vec<usize> = Vec::with_capacity(yields.len());
         for j in j0..=j1 {
@@ -85,20 +86,24 @@ impl Sim {
             }
             // Most cells in reach carry too little stress to yield: sort those out first,
             // a row at a time (the margin keeps rounding from deciding).
-            let (k0, k1) = (j * gw + i0, j * gw + i1 + 1);
-            self.coef.refresh(&self.grid.mat, &self.props, k0, k1);
-            {
-                let (flow, p) = (&self.coef.flow[k0..k1], &self.grid.p[k0..k1]);
+            // (From chunk to chunk: that is how cells lie in memory.)
+            let mut at = i0;
+            while at <= i1 {
+                let k = self.grid.idx(at, j);
+                let n = (CHUNK - at % CHUNK).min(i1 + 1 - at);
+                self.coef.refresh(&self.grid, &self.props, k, n);
+                let (flow, p) = (&self.coef.flow.run(k)[..n], &self.grid.p.run(k)[..n]);
                 let dy = ((j as f64 + 0.5) * cell - c0.y) as f32;
                 let (a2, pa2) = ((a * a) as f32, (p_c * a * a) as f32);
                 let (cx, cellf) = (c0.x as f32, cell as f32);
-                let yields = &mut yields[..flow.len()];
-                for x in 0..flow.len() {
-                    let dx = ((i0 + x) as u32 as f32 + 0.5) * cellf - cx;
+                let yields = &mut yields[at - i0..at - i0 + n];
+                for x in 0..n {
+                    let dx = ((at + x) as u32 as f32 + 0.5) * cellf - cx;
                     let bound = flow[x] * 0.9999;
                     yields[x] =
                         (p[x].abs() * 1e6 >= bound) | (pa2 >= bound * (dx * dx + dy * dy).max(a2));
                 }
+                at += n;
             }
             row.clear();
             for (b, block) in yields.chunks(8).enumerate() {
@@ -241,7 +246,7 @@ impl Sim {
                     for to in order {
                         // Only out into free space, never toward the shell's axis.
                         if self.grid.mat[to] == AIR {
-                            let t = self.grid.center_mm(to % gw, to / gw) - c0;
+                            let t = self.grid.center_of(to) - c0;
                             let t_lat = (t - vh * t.dot(vh)).len();
                             if t_lat >= lat - 1e-6
                                 && (cos_t > 0.5 || t.len() >= r - 1e-6 || t_lat > lat + 0.1)
@@ -254,7 +259,6 @@ impl Sim {
                 }
             }
         }
-        let w = self.grid.w;
         let cell_f = cell as f32;
         for (from, to) in moves {
             if self.grid.mat[to] != AIR
@@ -272,8 +276,10 @@ impl Sim {
                 self.grid.disp_y[to] = dym - dym.signum() * cell_f;
                 self.grid.disp_x[to] = dxm.clamp(-0.5 * cell_f, 0.5 * cell_f);
             }
-            self.grid.recompute_normals(from % w, from / w, 2);
-            self.grid.recompute_normals(to % w, to / w, 1);
+            let (fi, fj) = self.grid.ij(from);
+            let (ti, tj) = self.grid.ij(to);
+            self.grid.recompute_normals(fi, fj, 2);
+            self.grid.recompute_normals(ti, tj, 1);
             self.report.cells_moved += 1;
         }
         // Spend the wall's share of the contact heat, in proportion to plastic work. Each

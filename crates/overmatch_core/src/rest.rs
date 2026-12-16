@@ -223,7 +223,7 @@ mod tests {
     use crate::params::{Resolution, SimParams};
     use crate::range::{PlateSpec, RangeSetup};
     use crate::sim::FireCommand;
-    use crate::{AIR, BodyKind, GameData, Sim};
+    use crate::{BodyKind, GameData, Sim};
 
     const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
 
@@ -248,8 +248,10 @@ mod tests {
 
     /// Cut plate `owner` loose as one chunk.
     fn cut(sim: &mut Sim, owner: u16, vel: V2) -> usize {
-        let ks: Vec<usize> = (0..sim.grid.mat.len())
-            .filter(|&k| sim.grid.mat[k] != AIR && sim.grid.owner[k] == owner)
+        let ks: Vec<usize> = sim
+            .grid
+            .solid_cells()
+            .filter(|&k| sim.grid.owner[k] == owner)
             .collect();
         sim.cells_to_chunk(&ks, None, vel);
         sim.bodies.len() - 1
@@ -257,8 +259,8 @@ mod tests {
 
     fn grid_kg(sim: &Sim) -> f64 {
         let cell = sim.cell_mm * 1e-3;
-        (0..sim.grid.mat.len())
-            .filter(|&k| sim.grid.mat[k] != AIR)
+        sim.grid
+            .solid_cells()
             .map(|k| {
                 sim.prop(sim.grid.mat[k]).rho as f64
                     * sim.grid.cover[k] as f64
@@ -338,9 +340,7 @@ mod tests {
     fn stopped_plug_stays_a_body_whatever_its_size() {
         for cell in CELLS {
             let mut sim = world(cell, vec![plate(8.0, 16.0, V2::new(800.0, 60.0))]);
-            let ks: Vec<usize> = (0..sim.grid.mat.len())
-                .filter(|&k| sim.grid.mat[k] != AIR)
-                .collect();
+            let ks: Vec<usize> = sim.grid.solid_cells().collect();
             let axis = (V2::new(796.0, 60.0), V2::new(1.0, 0.0), 8.0);
             sim.cells_to_chunk(&ks, Some(axis), V2::new(2.0, 0.0));
             let si = sim.bodies.len() - 1;

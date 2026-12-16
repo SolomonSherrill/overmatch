@@ -3,40 +3,44 @@
 //! time.
 
 use crate::data::{AIR, MatId};
-use crate::grid::CHUNK;
+use crate::grid::{CHUNK, Grid};
 use crate::params::SimParams;
+use crate::plane::{Flags, Plane};
 use crate::sim::MatProps;
 use wide::f32x4;
 
-/// Material coefficients per cell. Air has density 0. Rows are refreshed by comparing
-/// the grid's materials with the ones last seen, so nothing has to report changes.
+/// Material coefficients per cell, for the chunks the solver has been in since it was last
+/// quiet (`reset`). Air has density 0. Chunks are refreshed by comparing the grid's materials
+/// with the ones last seen, so nothing has to report changes.
 #[derive(Clone, Debug)]
 pub(crate) struct Coef {
-    seen: Vec<MatId>,
-    pub rho: crate::field::Field,
-    pub c: crate::field::Field,
+    seen: Plane<MatId>,
+    pub rho: Plane<f32>,
+    pub c: Plane<f32>,
     /// 0 also on the border of the window, whose cells are not stepped.
-    pub bulk: crate::field::Field,
-    pub damping: crate::field::Field,
-    pub spall: crate::field::Field,
-    pub strain_fail: crate::field::Field,
+    pub bulk: Plane<f32>,
+    pub damping: Plane<f32>,
+    pub spall: Plane<f32>,
+    pub strain_fail: Plane<f32>,
     /// Stress at which the material gives way in a crater (`MatProps::flow_pa`), Pa.
-    pub flow: crate::field::Field,
+    pub flow: Plane<f32>,
     /// Density and wave speed at the left and bottom face of each cell; density 0
     /// between two air cells.
-    pub rho_x: crate::field::Field,
-    pub c_x: crate::field::Field,
-    pub rho_y: crate::field::Field,
-    pub c_y: crate::field::Field,
+    pub rho_x: Plane<f32>,
+    pub c_x: Plane<f32>,
+    pub rho_y: Plane<f32>,
+    pub c_y: Plane<f32>,
     /// 1 for cells with material on all four sides.
-    pub inside: crate::field::Field,
+    pub inside: Plane<f32>,
     w: usize,
+    h: usize,
+    shift: u32,
     chunks_w: usize,
-    /// The part of each chunk row that has material, CHUNK rows per chunk.
-    spans: Vec<Spans>,
+    /// The part of each row of a chunk that has material.
+    spans: Vec<Option<Box<[Spans; CHUNK]>>>,
     /// Cells whose material changed since `settle_changes`.
     changed: Vec<usize>,
-    /// Scratch: chunk rows with a change (index into `spans`).
+    /// Scratch: chunk rows with a change (chunk * CHUNK + row).
     rows: Vec<usize>,
 }
 
@@ -68,98 +72,208 @@ pub(crate) fn range(s: (u8, u8)) -> std::ops::Range<usize> {
 }
 
 impl Coef {
-    pub fn new(w: usize, h: usize) -> Self {
-        let n = w * h;
-        let chunks_w = w.div_ceil(CHUNK);
-        let chunks = chunks_w * h.div_ceil(CHUNK);
+    pub fn new(g: &Grid) -> Self {
+        let plane = |blank: f32, slot: usize| Plane::new(g.shift, g.h + 1, blank, slot);
         Self {
-            w,
-            chunks_w,
-            spans: vec![Spans::default(); chunks * CHUNK],
+            w: g.w,
+            h: g.h,
+            shift: g.shift,
+            chunks_w: g.chunks_w,
+            spans: vec![None; g.chunks_w * g.chunks_h],
             changed: Vec::new(),
             rows: Vec::new(),
-            seen: vec![AIR; n],
-            rho: crate::field::Field::new(n, 0.0, 7),
-            c: crate::field::Field::new(n, 0.0, 8),
-            bulk: crate::field::Field::new(n, 0.0, 9),
-            damping: crate::field::Field::new(n, 0.0, 10),
-            spall: crate::field::Field::new(n, f32::INFINITY, 11),
-            strain_fail: crate::field::Field::new(n, 1.0, 12),
-            flow: crate::field::Field::new(n, f32::INFINITY, 13),
-            rho_x: crate::field::Field::new(n, 0.0, 14),
-            c_x: crate::field::Field::new(n, 0.0, 15),
-            rho_y: crate::field::Field::new(n, 0.0, 16),
-            c_y: crate::field::Field::new(n, 0.0, 17),
-            inside: crate::field::Field::new(n, 0.0, 18),
+            seen: Plane::new(g.shift, g.h + 1, AIR, 0),
+            rho: plane(0.0, 7),
+            c: plane(0.0, 8),
+            bulk: plane(0.0, 9),
+            damping: plane(0.0, 10),
+            spall: plane(f32::INFINITY, 11),
+            strain_fail: plane(1.0, 12),
+            flow: plane(f32::INFINITY, 13),
+            rho_x: plane(0.0, 14),
+            c_x: plane(0.0, 15),
+            rho_y: plane(0.0, 16),
+            c_y: plane(0.0, 17),
+            inside: plane(0.0, 18),
         }
     }
 
-    /// Bring cells `k0..k1` (part of one row) up to date.
-    #[inline]
-    pub fn refresh(&mut self, mat: &[MatId], props: &[MatProps], k0: usize, k1: usize) {
-        if self.seen[k0..k1] == mat[k0..k1] {
-            return;
+    /// Forget all of it and give the memory back, when no chunk is active: it is worked out
+    /// again where waves next run, as at the very start.
+    pub fn reset(&mut self) {
+        self.seen.clear();
+        for plane in [
+            &mut self.rho,
+            &mut self.c,
+            &mut self.bulk,
+            &mut self.damping,
+            &mut self.spall,
+            &mut self.strain_fail,
+            &mut self.flow,
+            &mut self.rho_x,
+            &mut self.c_x,
+            &mut self.rho_y,
+            &mut self.c_y,
+            &mut self.inside,
+        ] {
+            plane.clear();
         }
-        for k in k0..k1 {
-            let m = mat[k];
-            if self.seen[k] == m {
-                continue;
+        self.spans.fill(None);
+        self.changed.clear();
+    }
+
+    pub fn bytes(&self) -> usize {
+        let fields = [
+            &self.rho,
+            &self.c,
+            &self.bulk,
+            &self.damping,
+            &self.spall,
+            &self.strain_fail,
+            &self.flow,
+            &self.rho_x,
+            &self.c_x,
+            &self.rho_y,
+            &self.c_y,
+            &self.inside,
+        ];
+        let spans = self.spans.iter().flatten().count() * CHUNK * size_of::<Spans>();
+        self.seen.bytes()
+            + fields.iter().map(|f| f.bytes()).sum::<usize>()
+            + spans
+            + self.spans.len() * size_of::<usize>()
+    }
+
+    /// Bring chunk `c` and the cells around it up to date. (Chunks that are `active`
+    /// themselves have their own turn.)
+    #[inline]
+    pub fn refresh_chunk(&mut self, g: &Grid, props: &[MatProps], c: usize, active: &Flags) {
+        let tile = g.tile(c);
+        let (cx, cy) = (c % g.chunks_w, c / g.chunks_w);
+        let (i0, j0) = (cx * CHUNK, cy * CHUNK);
+        if self.seen.page(tile) != g.mat.page(tile) {
+            let (w, h) = (CHUNK.min(g.w - i0), CHUNK.min(g.h - j0));
+            for j in j0..j0 + h {
+                for i in i0..i0 + w {
+                    self.see(g, props, g.idx(i, j));
+                }
             }
-            self.seen[k] = m;
-            let (i, j) = (k % self.w, k / self.w);
-            self.changed.push(k);
-            if m == AIR {
-                self.rho[k] = 0.0;
-                self.c[k] = 0.0;
-                self.bulk[k] = 0.0;
-                self.damping[k] = 0.0;
-                self.spall[k] = f32::INFINITY;
-                self.strain_fail[k] = 1.0;
-                self.flow[k] = f32::INFINITY;
-            } else {
-                let q = &props[m as usize];
-                self.rho[k] = q.rho;
-                self.c[k] = q.c;
-                let border = i == 0 || j == 0 || i + 1 == self.w || k + self.w >= self.seen.len();
-                self.bulk[k] = if border { 0.0 } else { q.bulk_mpa };
-                self.damping[k] = q.damping;
-                self.spall[k] = q.spall_mpa;
-                self.strain_fail[k] = q.strain_fail;
-                self.flow[k] = q.flow_pa() as f32;
+        }
+        // One cell around it.
+        let (i1, j1) = (i0 + CHUNK, j0 + CHUNK);
+        let on = |dx: isize, dy: isize| {
+            let (x, y) = (cx as isize + dx, cy as isize + dy);
+            let there = x >= 0 && y >= 0 && x < g.chunks_w as isize && y < g.chunks_h as isize;
+            !there || active.get(y as usize * g.chunks_w + x as usize)
+        };
+        if !on(-1, 0) {
+            for j in j0..j1.min(g.h) {
+                self.see(g, props, g.idx(i0 - 1, j));
+            }
+        }
+        if !on(1, 0) {
+            for j in j0..j1.min(g.h) {
+                self.see(g, props, g.idx(i1, j));
+            }
+        }
+        if !on(0, -1) {
+            for i in i0..i1.min(g.w) {
+                self.see(g, props, g.idx(i, j0 - 1));
+            }
+        }
+        if !on(0, 1) {
+            for i in i0..i1.min(g.w) {
+                self.see(g, props, g.idx(i, j1));
+            }
+        }
+        for (dx, dy) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            if !on(dx, dy) {
+                let i = if dx < 0 { i0 - 1 } else { i1 };
+                let j = if dy < 0 { j0 - 1 } else { j1 };
+                self.see(g, props, g.idx(i, j));
             }
         }
     }
-}
 
-impl Coef {
-    /// Spans of row `row` (0..CHUNK) of a chunk.
+    /// Bring `n` cells from `k` on (part of one row of a chunk) up to date.
     #[inline]
-    pub fn spans(&self, chunk: usize, row: usize) -> Spans {
-        self.spans[chunk * CHUNK + row]
+    pub fn refresh(&mut self, g: &Grid, props: &[MatProps], k: usize, n: usize) {
+        if self.seen.run(k)[..n] != g.mat.run(k)[..n] {
+            for k in k..k + n {
+                self.see(g, props, k);
+            }
+        }
+    }
+
+    /// Bring cell `k` up to date.
+    #[inline(always)]
+    fn see(&mut self, g: &Grid, props: &[MatProps], k: usize) {
+        let m = g.mat[k];
+        if self.seen[k] != m {
+            self.note_change(g, props, k, m);
+        }
+    }
+
+    fn note_change(&mut self, g: &Grid, props: &[MatProps], k: usize, m: MatId) {
+        self.seen[k] = m;
+        let (i, j) = g.ij(k);
+        self.changed.push(k);
+        if m == AIR {
+            self.rho[k] = 0.0;
+            self.c[k] = 0.0;
+            self.bulk[k] = 0.0;
+            self.damping[k] = 0.0;
+            self.spall[k] = f32::INFINITY;
+            self.strain_fail[k] = 1.0;
+            self.flow[k] = f32::INFINITY;
+        } else {
+            let q = &props[m as usize];
+            self.rho[k] = q.rho;
+            self.c[k] = q.c;
+            let border = i == 0 || j == 0 || i + 1 == self.w || j + 1 == self.h;
+            self.bulk[k] = if border { 0.0 } else { q.bulk_mpa };
+            self.damping[k] = q.damping;
+            self.spall[k] = q.spall_mpa;
+            self.strain_fail[k] = q.strain_fail;
+            self.flow[k] = q.flow_pa() as f32;
+        }
+    }
+
+    /// Spans of the rows of a chunk; none if it has no material.
+    #[inline]
+    pub fn spans(&self, chunk: usize) -> Option<&[Spans; CHUNK]> {
+        self.spans[chunk].as_deref()
     }
 
     /// Once all active chunks are refreshed: update the faces, interior mask and spans
     /// around changed cells, and stop faces that now lie between two air cells.
-    pub fn settle_changes(&mut self, vx: &mut [f32], vy: &mut [f32]) {
-        let (w, h) = (self.w, self.seen.len() / self.w);
-        let changed = std::mem::take(&mut self.changed);
+    pub fn settle_changes(&mut self, vx: &mut Plane<f32>, vy: &mut Plane<f32>) {
+        if self.changed.is_empty() {
+            return;
+        }
+        let (w, h, up) = (self.w, self.h, 1usize << self.shift);
+        let mut changed = std::mem::take(&mut self.changed);
         self.rows.clear();
         for &k in &changed {
-            let (i, j) = (k % w, k / w);
+            let (i, j) = (k & (up - 1), k >> self.shift);
             let steps = |i: usize, j: usize| i > 0 && j > 0 && i + 1 < w && j + 1 < h;
             for (i, k) in [(i, k), (i + 1, k + 1)] {
                 if i > 0 && i < w && j > 0 && j + 1 < h {
-                    (self.rho_x[k], self.c_x[k]) = self.face(k - 1, k);
-                    if self.rho_x[k] == 0.0 {
-                        vx[k + j] = 0.0;
+                    let (rho, c) = self.face(k - 1, k);
+                    self.rho_x.put(k, rho);
+                    self.c_x.put(k, c);
+                    if rho == 0.0 {
+                        vx.put(k, 0.0);
                     }
                 }
             }
-            for (j, k) in [(j, k), (j + 1, k + w)] {
+            for (j, k) in [(j, k), (j + 1, k + up)] {
                 if j > 0 && j < h && i > 0 && i + 1 < w {
-                    (self.rho_y[k], self.c_y[k]) = self.face(k - w, k);
-                    if self.rho_y[k] == 0.0 {
-                        vy[k] = 0.0;
+                    let (rho, c) = self.face(k - up, k);
+                    self.rho_y.put(k, rho);
+                    self.c_y.put(k, c);
+                    if rho == 0.0 {
+                        vy.put(k, 0.0);
                     }
                 }
             }
@@ -169,11 +283,11 @@ impl Coef {
                     j.wrapping_add_signed(dj as isize),
                 );
                 if i < w && j < h && steps(i, j) {
-                    let k = j * w + i;
-                    let inside = [k, k - 1, k + 1, k - w, k + w]
+                    let k = j * up + i;
+                    let inside = [k, k - 1, k + 1, k - up, k + up]
                         .iter()
                         .all(|&q| self.rho[q] > 0.0);
-                    self.inside[k] = inside as u32 as f32;
+                    self.inside.put(k, inside as u32 as f32);
                 }
             }
             for (i, j) in [(i, j), (i + 1, j), (i, j + 1)] {
@@ -188,16 +302,18 @@ impl Coef {
         for &r in &self.rows {
             let chunk = r / CHUNK;
             let first = chunk % self.chunks_w * CHUNK;
-            let k = (chunk / self.chunks_w * CHUNK + r % CHUNK) * w + first;
+            let k = (chunk / self.chunks_w * CHUNK + r % CHUNK) * up + first;
             let n = (w - first).min(CHUNK);
-            self.spans[r] = Spans {
-                cells: span(n, |x| self.bulk[k + x] > 0.0),
-                fx: span(n, |x| self.rho_x[k + x] > 0.0),
-                fy: span(n, |x| self.rho_y[k + x] > 0.0),
+            let (bulk, rho_x, rho_y) = (self.bulk.run(k), self.rho_x.run(k), self.rho_y.run(k));
+            let new = Spans {
+                cells: span(n, |x| bulk[x] > 0.0),
+                fx: span(n, |x| rho_x[x] > 0.0),
+                fy: span(n, |x| rho_y[x] > 0.0),
             };
+            self.spans[chunk].get_or_insert_default()[r % CHUNK] = new;
         }
+        changed.clear();
         self.changed = changed;
-        self.changed.clear();
     }
 
     /// Density and wave speed of the face between cells `a` (low side) and `b`.
@@ -293,27 +409,25 @@ impl Step {
     }
 }
 
-/// New velocities of a row of faces between cells `ka + x` (low side) and `kb + x`, with
-/// densities `rho` and wave speeds `c` (indexed as `kb`). `x2` and `y2` are the squared
-/// distances to the stress source, mm^2. (Air cells have p = 0.)
+/// New velocities `v` of a row of faces between cells with stress `pa` (low side) and `pb`,
+/// densities `rho` and wave speeds `c`. `x2` and `y2` are the squared distances to the stress
+/// source, mm^2. (Air cells have p = 0.)
 #[inline]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn faces(
     s: &Step,
     v: &mut [f32],
-    p: &[f32],
+    pa: &[f32],
+    pb: &[f32],
     rho: &[f32],
     c: &[f32],
-    ka: usize,
-    kb: usize,
     x2: &[f32],
     y2: f32,
 ) {
     let n = v.len() / LANES;
     let y2 = all(y2);
     let v = blocks_mut(v, n);
-    let (pa, pb) = (blocks(p, ka, n), blocks(p, kb, n));
-    let (rho, c) = (blocks(rho, kb, n), blocks(c, kb, n));
+    let (pa, pb) = (blocks(pa, 0, n), blocks(pb, 0, n));
+    let (rho, c) = (blocks(rho, 0, n), blocks(c, 0, n));
     let x2 = blocks(x2, 0, n);
     for b in 0..n {
         let rho = get(&rho[b]);
@@ -326,26 +440,21 @@ pub(crate) fn faces(
     }
 }
 
-/// `faces` for a single face.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn one_face(
-    s: &Step,
-    v: &mut f32,
-    p: &[f32],
-    rho: &[f32],
-    c: &[f32],
-    ka: usize,
-    kb: usize,
-    x2: f32,
-    y2: f32,
-) {
-    let mut row = [*v, 0.0, 0.0, 0.0];
+/// `faces` for a single face: its new velocity.
+pub(crate) fn one_face(s: &Step, v: f32, pa: f32, pb: f32, rho: f32, c: f32, r2: f32) -> f32 {
+    let mut row = [v, 0.0, 0.0, 0.0];
     let pad = |x: f32| [x, 0.0, 0.0, 0.0];
-    let p = [p[ka], 0.0, 0.0, 0.0, p[kb], 0.0, 0.0, 0.0];
-    let (mut rho8, mut c8) = ([0.0; 8], [0.0; 8]);
-    (rho8[4], c8[4]) = (rho[kb], c[kb]);
-    faces(s, &mut row, &p, &rho8, &c8, 0, 4, &pad(x2), y2);
-    *v = row[0];
+    faces(
+        s,
+        &mut row,
+        &pad(pa),
+        &pad(pb),
+        &pad(rho),
+        &pad(c),
+        &pad(r2),
+        0.0,
+    );
+    row[0]
 }
 
 /// Cell arrays a row of the pressure pass writes.
@@ -355,6 +464,23 @@ pub(crate) struct CellRow<'a> {
     pub integ: &'a mut [f32],
     pub dx: &'a mut [f32],
     pub dy: &'a mut [f32],
+}
+
+/// What it reads: velocities at the faces of the row's cells and of the rows above and below
+/// (`vx` from the row's first left face on; `vy` from the column before it on, at the bottom
+/// and the top faces), and the coefficients of its cells.
+pub(crate) struct CellIn<'a> {
+    pub vx: &'a [f32],
+    pub vx_up: &'a [f32],
+    pub vx_down: &'a [f32],
+    pub vy: &'a [f32],
+    pub vy_top: &'a [f32],
+    pub bulk: &'a [f32],
+    pub c: &'a [f32],
+    pub damping: &'a [f32],
+    pub spall: &'a [f32],
+    pub inside: &'a [f32],
+    pub strain_fail: &'a [f32],
 }
 
 /// What a row of the pressure pass reports.
@@ -369,38 +495,30 @@ pub(crate) struct RowOut {
     pub events: bool,
 }
 
-/// Pressure, damage and plastic displacement of one row of cells starting at `k` (a whole
-/// number of blocks).
+/// Pressure, damage and plastic displacement of one row of cells (a whole number of blocks).
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cells(
     s: &Step,
     row: CellRow,
-    vx: &[f32],
-    vy: &[f32],
-    co: &Coef,
-    k: usize,
-    w: usize,
+    i: CellIn,
     x2: &[f32],
     y2: f32,
     quiet: Option<&[bool; CHUNK]>,
 ) -> RowOut {
     let n = row.p.len() / LANES;
-    let fx = k + k / w;
-    // Faces one row up or down.
-    let row_f = w + 1;
     let (zero, one, half) = (s.zero, s.one, s.half);
     let y2 = all(y2);
     let x2 = blocks(x2, 0, n);
-    let (x0, x1) = (blocks(vx, fx, n), blocks(vx, fx + 1, n));
-    let (y0, y1) = (blocks(vy, k, n), blocks(vy, k + w, n));
-    let (u0, u1) = (blocks(vx, fx + row_f, n), blocks(vx, fx + row_f + 1, n));
-    let (d0, d1) = (blocks(vx, fx - row_f, n), blocks(vx, fx - row_f + 1, n));
-    let (r0, r1) = (blocks(vy, k + 1, n), blocks(vy, k + 1 + w, n));
-    let (l0, l1) = (blocks(vy, k - 1, n), blocks(vy, k - 1 + w, n));
-    let (bulk, c) = (blocks(&co.bulk, k, n), blocks(&co.c, k, n));
-    let (damping, spall) = (blocks(&co.damping, k, n), blocks(&co.spall, k, n));
-    let (inside, lim) = (blocks(&co.inside, k, n), blocks(&co.strain_fail, k, n));
+    let (x0, x1) = (blocks(i.vx, 0, n), blocks(i.vx, 1, n));
+    let (y0, y1) = (blocks(i.vy, 1, n), blocks(i.vy_top, 1, n));
+    let (u0, u1) = (blocks(i.vx_up, 0, n), blocks(i.vx_up, 1, n));
+    let (d0, d1) = (blocks(i.vx_down, 0, n), blocks(i.vx_down, 1, n));
+    let (r0, r1) = (blocks(i.vy, 2, n), blocks(i.vy_top, 2, n));
+    let (l0, l1) = (blocks(i.vy, 0, n), blocks(i.vy_top, 0, n));
+    let (bulk, c) = (blocks(i.bulk, 0, n), blocks(i.c, 0, n));
+    let (damping, spall) = (blocks(i.damping, 0, n), blocks(i.spall, 0, n));
+    let (inside, lim) = (blocks(i.inside, 0, n), blocks(i.strain_fail, 0, n));
     let (pr, strain) = (blocks_mut(row.p, n), blocks_mut(row.strain, n));
     let integ = blocks_mut(row.integ, n);
     let (dx, dy) = (blocks_mut(row.dx, n), blocks_mut(row.dy, n));

@@ -130,7 +130,8 @@ impl Sim {
             let c = progress as f32 * 0.9;
             if self.grid.crush[k] < c {
                 self.grid.crush[k] = c;
-                self.grid.touch(k % self.grid.w, k / self.grid.w);
+                let (i, j) = self.grid.ij(k);
+                self.grid.touch(i, j);
             }
         }
         if progress < 1.0 || ks.len() < 2 {
@@ -142,24 +143,20 @@ impl Sim {
         // square of the distance (see `crater`).
         let tip = nose - vh * r;
         for &k in &band {
-            let rel = self.grid.center_mm(k % self.grid.w, k / self.grid.w) - tip;
+            let rel = self.grid.center_of(k) - tip;
             let far = rel.len().max(r);
             let outward = side * (rel.dot(side) / far);
             let aside = outward * (sp * (rel.dot(vh) / far).max(0.0) * (r / far).powi(2));
             if self.grid.mat[k] != AIR {
-                self.break_cell(
-                    k % self.grid.w,
-                    k / self.grid.w,
-                    vh * (sp * 0.4) + aside,
-                    sp,
-                );
+                let (i, j) = self.grid.ij(k);
+                self.break_cell(i, j, vh * (sp * 0.4) + aside, sp);
             }
         }
         self.bodies[si].plug_progress = 0.0;
         // Real 3D plug mass: strip of a cylinder of diameter d through each cell.
         let mut m_p = 0.0;
         for &k in &ks {
-            let lat = (self.grid.center_mm(k % self.grid.w, k / self.grid.w) - nose).dot(side);
+            let lat = (self.grid.center_of(k) - nose).dot(side);
             let area = strip_area(r, lat - cell * 0.5, lat + cell * 0.5);
             m_p += self.prop(self.grid.mat[k]).rho as f64
                 * self.grid.cover[k] as f64
@@ -205,11 +202,10 @@ impl Sim {
         vel: V2,
     ) {
         let cell = self.cell_mm;
-        let w = self.grid.w;
         let mut cells = Vec::with_capacity(ks.len());
         let mut vsum = V2::ZERO;
         for &k in ks {
-            let (i, j) = (k % w, k / w);
+            let (i, j) = self.grid.ij(k);
             let c = self.grid.center_mm(i, j);
             let m = self.grid.mat[k];
             let rho = self.prop(m).rho as f64;
@@ -246,11 +242,13 @@ impl Sim {
         let mut body = Body::chunk(&cells, v, spin, 2.0 * cell, cell);
         body.plug = plug_axis.is_some();
         for &k in ks {
-            self.grid.clear_cell(k % w, k / w);
+            let (i, j) = self.grid.ij(k);
+            self.grid.clear_cell(i, j);
             self.removed_since_islands += 1;
         }
         for &k in ks {
-            self.grid.recompute_normals(k % w, k / w, 2);
+            let (i, j) = self.grid.ij(k);
+            self.grid.recompute_normals(i, j, 2);
         }
         self.report.cells_destroyed += ks.len();
         self.add_body(body);
@@ -561,7 +559,7 @@ impl Sim {
             };
             let (i, j) = (r.i, r.j);
             let k = self.grid.idx(i, j);
-            self.grid.mat[k] = m;
+            self.grid.set_mat(k, m);
             self.grid.owner[k] = owner;
             self.grid.cover[k] = cv as f32;
             self.grid.integ[k] = integ.max(0.05);
@@ -609,7 +607,9 @@ mod tests {
             }],
         };
         let mut sim = Sim::new(&data, SimParams::default(), &setup, 3);
-        let ks: Vec<usize> = (0..sim.grid.mat.len())
+        let ks: Vec<usize> = sim
+            .grid
+            .solid_cells()
             .filter(|&k| sim.grid.mat[k] != AIR)
             .collect();
         sim.cells_to_chunk(&ks, None, V2::new(0.0, -speed));
@@ -650,7 +650,9 @@ mod tests {
         };
         let mut sim = Sim::new(&data, SimParams::default(), &setup, 5);
         let xr = 810.0 + cell as f64;
-        let ks: Vec<usize> = (0..sim.grid.mat.len())
+        let ks: Vec<usize> = sim
+            .grid
+            .solid_cells()
             .filter(|&k| sim.grid.owner[k] == 2)
             .collect();
         sim.cells_to_chunk(&ks, None, V2::new(speed, 0.0));
@@ -670,9 +672,11 @@ mod tests {
             .filter(|p| p.x > xr)
             .count();
         // Settled pieces behind the plate count too.
-        let settled_behind = (0..sim.grid.mat.len())
+        let settled_behind = sim
+            .grid
+            .solid_cells()
             .filter(|&k| sim.grid.mat[k] != AIR && sim.grid.owner[k] == 2)
-            .filter(|&k| sim.grid.center_mm(k % sim.grid.w, k / sim.grid.w).x > xr)
+            .filter(|&k| sim.grid.center_of(k).x > xr)
             .count();
         (behind + settled_behind, sim.report.cells_destroyed)
     }
@@ -774,7 +778,9 @@ mod tests {
             }],
         };
         let mut sim = Sim::new(&data, SimParams::default(), &setup, 3);
-        let ks: Vec<usize> = (0..sim.grid.mat.len())
+        let ks: Vec<usize> = sim
+            .grid
+            .solid_cells()
             .filter(|&k| sim.grid.mat[k] != AIR)
             .collect();
         sim.cells_to_chunk(&ks, None, V2::ZERO);
@@ -786,10 +792,10 @@ mod tests {
     /// Empty cells inside the settled shape (not reachable from outside through air).
     fn interior_holes(sim: &Sim) -> usize {
         let g = &sim.grid;
-        let solid: Vec<usize> = (0..g.mat.len()).filter(|&k| g.mat[k] != AIR).collect();
+        let solid: Vec<usize> = g.solid_cells().filter(|&k| g.mat[k] != AIR).collect();
         let (mut i0, mut i1, mut j0, mut j1) = (usize::MAX, 0, usize::MAX, 0);
         for &k in &solid {
-            let (i, j) = (k % g.w, k / g.w);
+            let (i, j) = g.ij(k);
             i0 = i0.min(i);
             i1 = i1.max(i);
             j0 = j0.min(j);
@@ -840,7 +846,8 @@ mod tests {
             .filter(|c| c.alive)
             .map(|c| rho(c.mat) * c.slice_area() as f64)
             .sum();
-        let m_after: f64 = (0..g.mat.len())
+        let m_after: f64 = g
+            .solid_cells()
             .filter(|&k| g.mat[k] != AIR)
             .map(|k| rho(g.mat[k]) * g.cover[k] as f64)
             .sum();
@@ -861,9 +868,11 @@ mod tests {
                 ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64)
             })
             .collect();
-        let settled: std::collections::BTreeSet<(i64, i64)> = (0..g.mat.len())
+        let settled: std::collections::BTreeSet<(i64, i64)> = g
+            .solid_cells()
             .filter(|&k| g.mat[k] != AIR)
-            .map(|k| ((k % g.w) as i64, (k / g.w) as i64))
+            .map(|k| g.ij(k))
+            .map(|(i, j)| (i as i64, j as i64))
             .collect();
         let near = |set: &std::collections::BTreeSet<(i64, i64)>, (i, j): (i64, i64)| {
             (-1..=1).any(|di| (-1..=1).any(|dj| set.contains(&(i + di, j + dj))))

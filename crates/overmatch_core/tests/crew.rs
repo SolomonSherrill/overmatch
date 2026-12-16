@@ -95,7 +95,10 @@ fn dummies_do_not_change_the_plate() {
         (
             sim.report.outcome,
             sim.report.residual_velocity,
-            sim.grid.integ.to_vec(),
+            sim.grid
+                .solid_cells()
+                .map(|k| (k, sim.grid.integ[k]))
+                .collect::<Vec<_>>(),
         )
     };
     let alone = RangeSetup {

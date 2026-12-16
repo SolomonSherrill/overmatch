@@ -1,6 +1,6 @@
 //! Plate temperature vs sim time for one shot: heat <shell> <thickness> <cell>
 use overmatch_core::scenario::ScenarioSpec;
-use overmatch_core::{AIR, GameData, Resolution, Sim, SimParams};
+use overmatch_core::{GameData, Resolution, Sim, SimParams};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let t: f64 = a[1].parse().unwrap();
@@ -21,18 +21,12 @@ fn main() {
         if sim.time >= next {
             let g = &sim.grid;
             let (mut tmax, mut n500, mut n800) = (0.0f32, 0, 0);
-            for k in 0..g.mat.len() {
-                if g.mat[k] != AIR {
-                    tmax = tmax.max(g.temp[k]);
-                    if g.temp[k] > 500.0 {
-                        n500 += 1
-                    }
-                    if g.temp[k] > 800.0 {
-                        n800 += 1
-                    }
-                }
+            for k in g.solid_cells() {
+                tmax = tmax.max(g.temp[k]);
+                n500 += (g.temp[k] > 500.0) as usize;
+                n800 += (g.temp[k] > 800.0) as usize;
             }
-            let hot_chunks = g.chunk_hot.iter().filter(|h| **h).count();
+            let hot_chunks = g.chunk_hot.count();
             let bodymax = sim
                 .bodies
                 .iter()

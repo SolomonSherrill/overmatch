@@ -8,6 +8,7 @@
 use crate::dummy::Crew;
 use crate::grid::{CHUNK, Grid};
 use crate::hash::Fnv;
+use crate::plane::{Plane, Value};
 use crate::sim::Sim;
 use std::fmt::Write;
 
@@ -19,6 +20,7 @@ impl Sim {
         for &v in &self.grid.chunk_version {
             h.u64(v as u64);
         }
+        write!(h, "{:?}{}", self.grid.disturbed, self.grid.reshaped).expect("hashing cannot fail");
         // (With the data goes the crew's definition.)
         let given = (&self.data, &self.params, self.resolution, self.seed);
         let placed = (&self.plates, &self.shapes);
@@ -70,9 +72,9 @@ impl Sim {
             diag: _,
             // Scratch space, rebuilt by whoever uses it.
             fresh_holes: _,
-            scratch_f: _,
-            scratch_u: _,
+            seen: _,
             coef: _,
+            unpacked: _,
             contacts: _,
         } = self;
         let mut h = Fnv::default();
@@ -114,6 +116,7 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         w,
         h: rows,
         cell_mm,
+        shift: _,
         mat,
         owner,
         cover,
@@ -135,53 +138,60 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         chunk_hot,
         // Counts changes, for whoever wants to know of them (see `state_hash`).
         chunk_version: _,
+        // Follows from `mat`.
+        count: _,
+        // Where to look for loose pieces next (see `state_hash`).
+        disturbed: _,
+        reshaped: _,
     } = g;
-    let (w, rows) = (*w, *rows);
-    for n in [w, rows, *chunks_w, *chunks_h] {
+    for n in [*w, *rows, *chunks_w, *chunks_h] {
         h.u64(n as u64);
     }
     h.f32(*cell_mm);
+    let zero = [cover, integ, nx, ny, p, disp_x, disp_y, strain, eat, crush];
     // (There is one more face than cells in a row or column.)
     for cy in 0..rows / CHUNK + 1 {
         for cx in 0..w / CHUNK + 1 {
-            let mut plane = |n: u64, blank: u32, at: &dyn Fn(usize, usize) -> Option<u32>| {
-                let mut x = [blank; CHUNK * CHUNK];
-                for (q, x) in x.iter_mut().enumerate() {
-                    let (i, j) = (cx * CHUNK + q % CHUNK, cy * CHUNK + q / CHUNK);
-                    *x = at(i, j).unwrap_or(blank);
-                }
-                let same = x.iter().all(|v| *v == x[0]);
-                if same && x[0] == blank {
-                    return;
-                }
-                h.u64(((cy as u64) << 40) | ((cx as u64) << 16) | n);
-                if same {
-                    h.u64(x[0] as u64);
-                } else {
-                    h.words(&x);
-                }
-            };
-            let cell = |i: usize, j: usize| (i < w && j < rows).then(|| j * w + i);
-            plane(0, 0, &|i, j| cell(i, j).map(|k| mat[k] as u32));
-            plane(1, 0, &|i, j| cell(i, j).map(|k| owner[k] as u32));
-            let zero: [&[f32]; 10] = [cover, integ, nx, ny, p, disp_x, disp_y, strain, eat, crush];
-            for (n, f) in zero.iter().enumerate() {
-                plane(2 + n as u64, 0, &|i, j| cell(i, j).map(|k| f[k].to_bits()));
+            let at = (cx, cy, cy * g.tiles_w() + cx);
+            hash_page(h, at, 0, mat, |v| v as u32);
+            hash_page(h, at, 1, owner, |v| v as u32);
+            for (n, f) in zero.into_iter().enumerate() {
+                hash_page(h, at, 2 + n as u64, f, f32::to_bits);
             }
-            let ambient = crate::grid::AMBIENT_K.to_bits();
-            plane(20, ambient, &|i, j| cell(i, j).map(|k| temp[k].to_bits()));
-            plane(21, 0, &|i, j| {
-                (i <= w && j < rows).then(|| vx[j * (w + 1) + i].to_bits())
-            });
-            plane(22, 0, &|i, j| {
-                (i < w && j <= rows).then(|| vy[j * w + i].to_bits())
-            });
+            hash_page(h, at, 20, temp, f32::to_bits);
+            hash_page(h, at, 21, vx, f32::to_bits);
+            hash_page(h, at, 22, vy, f32::to_bits);
         }
     }
     for (n, flags) in [chunk_active, chunk_hot].into_iter().enumerate() {
-        for c in (0..flags.len()).filter(|&c| flags[c]) {
+        for c in flags.iter() {
             h.u64(((n as u64) << 32) | c as u64);
         }
+    }
+}
+
+/// Hash plane number `n` of the chunk `at` (column, row, place in the plane's table).
+fn hash_page<T: Value>(
+    h: &mut Fnv,
+    (cx, cy, tile): (usize, usize, usize),
+    n: u64,
+    plane: &Plane<T>,
+    bits: fn(T) -> u32,
+) {
+    if plane.is_blank(tile) {
+        return;
+    }
+    let x = plane.page(tile).map(bits);
+    // (Whether a page is shared is not state: look.)
+    let same = x.iter().all(|v| *v == x[0]);
+    if same && x[0] == bits(plane.blank()) {
+        return;
+    }
+    h.u64(((cy as u64) << 40) | ((cx as u64) << 16) | n);
+    if same {
+        h.u64(x[0] as u64);
+    } else {
+        h.words(&x);
     }
 }
 
@@ -197,7 +207,7 @@ mod tests {
         let spec =
             ScenarioSpec::single_plate(Resolution { cell_mm: 8.0 }, "rha", 60.0, 20.0, "ap", 760.0);
         let (_, sim) = run_with(&GameData::embedded(), &SimParams::default(), &spec);
-        let k = (0..sim.grid.mat.len()).find(|&k| sim.grid.mat[k] != 0);
+        let k = sim.grid.solid_cells().find(|&k| sim.grid.mat[k] != 0);
         let k = k.unwrap();
         let h0 = sim.state_hash();
         assert_eq!(h0, sim.clone().state_hash());
@@ -206,7 +216,9 @@ mod tests {
             ("cell owner", |s, k| s.grid.owner[k] += 1),
             ("cell being eaten", |s, k| s.grid.eat[k] += 1e-6),
             ("surface normal", |s, k| s.grid.nx[k] += 1e-6),
-            ("chunk flag", |s, _| s.grid.chunk_hot[0] ^= true),
+            ("chunk flag", |s, _| {
+                s.grid.chunk_hot.set(0, !s.grid.chunk_hot.get(0))
+            }),
             ("particle mass", |s, _| s.debris[0].mass *= 1.000001),
             ("particle path", |s, _| s.debris[0].leave_dist *= 1.0001),
             ("body touch time", |s, _| s.bodies[0].touch_time += 1e-12),

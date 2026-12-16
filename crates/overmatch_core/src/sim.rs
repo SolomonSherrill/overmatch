@@ -114,9 +114,11 @@ pub struct Sim {
     pub(crate) thermal_acc: f64,
     pub(crate) removed_since_islands: usize,
     pub(crate) steps_since_islands: u32,
-    pub(crate) scratch_f: Vec<f32>,
     pub(crate) coef: crate::wave::Coef,
-    pub(crate) scratch_u: Vec<u32>,
+    /// Scratch: pieces found by `loose_islands`; all 0 between calls.
+    pub(crate) seen: crate::plane::Plane<u32>,
+    /// Waves have run since the grid was last packed.
+    pub(crate) unpacked: bool,
     pub(crate) contacts: Vec<(u32, u32)>,
     pub(crate) fired: bool,
     pub(crate) post_decision_steps: u64,
@@ -151,6 +153,7 @@ impl Sim {
         let cell = setup.resolution.cell_mm;
         let w = (params.window_w_mm / cell).ceil() as usize;
         let h = (params.window_h_mm / cell).ceil() as usize;
+        let grid = Grid::new(w, h, cell);
         let mut props = vec![MatProps::default()];
         for m in &data.materials {
             let rho = m.density;
@@ -178,7 +181,10 @@ impl Sim {
             params,
             resolution: setup.resolution,
             cell_mm: cell as f64,
-            grid: Grid::new(w, h, cell),
+            coef: crate::wave::Coef::new(&grid),
+            seen: crate::plane::Plane::new(grid.shift, h + 1, 0, 0),
+            unpacked: false,
+            grid,
             bodies: Vec::new(),
             debris: Vec::new(),
             rng: SimRng::new(seed),
@@ -198,9 +204,6 @@ impl Sim {
             removed_since_islands: 0,
             fresh_holes: Vec::new(),
             steps_since_islands: 0,
-            scratch_f: vec![0.0; w * h],
-            coef: crate::wave::Coef::new(w, h),
-            scratch_u: vec![0; w * h],
             contacts: Vec::new(),
             fired: false,
             post_decision_steps: 0,
@@ -233,6 +236,7 @@ impl Sim {
             }
         }
         self.grid.rasterize(&raster);
+        self.grid.pack();
         self.update_dt_fine();
     }
 
@@ -243,18 +247,18 @@ impl Sim {
     pub fn set_plate(&mut self, index: usize, spec: Option<PlateSpec>) {
         let owner = (index + 1) as u16;
         let (w, h) = (self.grid.w, self.grid.h);
-        let mut cleared = Vec::new();
+        let mut cleared: Vec<usize> = Vec::new();
         if index < self.plates.len() {
-            for k in 0..w * h {
-                if self.grid.mat[k] != AIR && self.grid.owner[k] == owner {
-                    self.grid.clear_cell(k % w, k / w);
-                    cleared.push(k);
-                }
+            let mine = |k: &usize| self.grid.owner[*k] == owner;
+            cleared = self.grid.solid_cells().filter(mine).collect();
+            for &k in &cleared {
+                let (i, j) = self.grid.ij(k);
+                self.grid.clear_cell(i, j);
             }
         }
         // Neighbouring plates that lost contact with the cleared cells get new normals.
         for &k in &cleared {
-            let (i, j) = (k % w, k / w);
+            let (i, j) = self.grid.ij(k);
             for dj in -1i32..=1 {
                 for di in -1i32..=1 {
                     let (ni, nj) = (i as i32 + di, j as i32 + dj);
@@ -284,11 +288,7 @@ impl Sim {
                 if index < self.plates.len() {
                     self.plates.remove(index);
                     self.shapes.remove(index);
-                    for o in self.grid.owner.iter_mut() {
-                        if *o > owner {
-                            *o -= 1;
-                        }
-                    }
+                    self.grid.drop_owner(owner);
                     for b in self.bodies.iter_mut() {
                         for c in b.cells.iter_mut() {
                             if c.owner > owner {
@@ -307,17 +307,29 @@ impl Sim {
         self.removed_since_islands += cleared.len();
         self.wake_unsupported();
         self.update_dt_fine();
+        self.unpacked = true;
+    }
+
+    /// Give back memory that the last shot took and that holds nothing any more. Goes by itself
+    /// once the waves have died down; changes nothing the sim does.
+    pub fn pack(&mut self) {
+        if !self.any_mech_active() {
+            self.coef.reset();
+            self.grid.pack();
+            self.unpacked = false;
+        }
+    }
+
+    /// Memory taken by cells and by the stress solver, bytes.
+    pub fn grid_bytes(&self) -> usize {
+        self.grid.bytes() + self.coef.bytes()
     }
 
     pub(crate) fn update_dt_fine(&mut self) {
         let mut c_max: f32 = 1000.0;
-        let mut seen = [false; 256];
-        for &m in &self.grid.mat {
-            seen[m as usize] = true;
-        }
-        for (i, s) in seen.iter().enumerate() {
-            if *s && i != 0 {
-                c_max = c_max.max(self.props[i].c);
+        for (m, p) in self.props.iter().enumerate().skip(1) {
+            if self.grid.has(m as MatId) {
+                c_max = c_max.max(p.c);
             }
         }
         let dx = self.cell_mm * 1e-3;
@@ -382,7 +394,7 @@ impl Sim {
     }
 
     pub fn any_mech_active(&self) -> bool {
-        self.grid.chunk_active.iter().any(|&a| a)
+        self.grid.chunk_active.any()
     }
 
     pub fn any_shell_moving(&self) -> bool {
@@ -393,8 +405,7 @@ impl Sim {
 
     /// Anything still cooling: grid cells or bodies.
     fn any_heat(&self) -> bool {
-        self.grid.chunk_hot.iter().any(|&h| h)
-            || self.bodies.iter().any(|b| b.alive && !b.exited && b.hot)
+        self.grid.chunk_hot.any() || self.bodies.iter().any(|b| b.alive && !b.exited && b.hot)
     }
 
     pub fn phase(&self) -> SimPhase {
@@ -511,6 +522,9 @@ impl Sim {
             // A coarser step can only be the one on which contact began, somewhere in its
             // span: the waves start at its end (one step within the solver's CFL limit).
             self.step_fields(dt.min(self.dt_fine));
+            self.unpacked = true;
+        } else if self.unpacked && self.steps.is_multiple_of(256) {
+            self.pack();
         }
         probe.lap(Part::Stress);
         self.debris_acc += dt;
@@ -1094,7 +1108,7 @@ impl Sim {
         if !self.open_for_rubble(i, j) {
             return;
         }
-        let w = self.grid.w;
+        let w = self.grid.stride();
         let k = self.grid.idx(i, j);
         if [k - 1, k + 1, k - w, k + w]
             .iter()
@@ -1208,47 +1222,9 @@ impl Sim {
     fn detach_islands(&mut self) {
         self.removed_since_islands = 0;
         self.steps_since_islands = 0;
-        let (w, h) = (self.grid.w, self.grid.h);
-        let labels = &mut self.scratch_u;
-        labels.iter_mut().for_each(|l| *l = 0);
-        // Islands lying on the ground stay where they are.
-        let mut sizes: Vec<u32> = vec![0];
-        let mut stack: Vec<usize> = Vec::new();
-        let mut next = 1u32;
-        for k in 0..w * h {
-            if self.grid.mat[k] == AIR || labels[k] != 0 {
-                continue;
-            }
-            let mut count = 0u32;
-            let mut grounded = false;
-            labels[k] = next;
-            stack.push(k);
-            while let Some(q) = stack.pop() {
-                count += 1;
-                grounded |= q / w <= 1;
-                for nb in [q - 1, q + 1, q - w, q + w] {
-                    if self.grid.mat[nb] != AIR && labels[nb] == 0 {
-                        labels[nb] = next;
-                        stack.push(nb);
-                    }
-                }
-            }
-            sizes.push(if grounded { u32::MAX } else { count });
-            next += 1;
-        }
         let cell2 = (self.cell_mm * self.cell_mm) as f32;
-        let min_cells = ((600.0 / cell2).ceil() as u32).max(2);
-        // Group small islands by label (in scan order, deterministic).
-        let mut groups: Vec<(u32, Vec<usize>)> = Vec::new();
-        for (k, &l) in self.scratch_u.iter().enumerate().take(w * h) {
-            if l != 0 && sizes[l as usize] < min_cells {
-                match groups.iter_mut().find(|g| g.0 == l) {
-                    Some(g) => g.1.push(k),
-                    None => groups.push((l, vec![k])),
-                }
-            }
-        }
-        for (_, cells) in groups {
+        let min_cells = ((600.0 / cell2).ceil() as usize).max(2);
+        for cells in self.loose_islands(min_cells) {
             let n = cells.len();
             let alive_chunks = self
                 .bodies
@@ -1256,16 +1232,88 @@ impl Sim {
                 .filter(|b| b.alive && !b.asleep && b.kind == crate::shell::BodyKind::Chunk)
                 .count();
             if n >= 2 && alive_chunks < self.params.max_chunks {
-                let c = self.grid.center_mm(cells[0] % w, cells[0] / w);
+                let c = self.grid.center_of(cells[0]);
                 self.cells_to_chunk(&cells, None, V2::ZERO);
                 self.emit(c, EventKind::PlateFracture { cells: n as u32 });
             } else {
                 for k in cells {
-                    self.break_cell(k % w, k / w, V2::ZERO, 0.0);
+                    let (i, j) = self.grid.ij(k);
+                    self.break_cell(i, j, V2::ZERO, 0.0);
                 }
             }
         }
         self.removed_since_islands = 0;
+    }
+
+    /// Pieces of fewer than `min_cells` joined cells that do not lie on the ground (those stay
+    /// where they are), each with its cells in order, in the order of their first cells.
+    ///
+    /// None were left after the last look, so a new one has a cell that has changed since, or
+    /// one next to it: only those are followed, and no further than it takes to see that a piece
+    /// is big enough.
+    fn loose_islands(&mut self, min_cells: usize) -> Vec<Vec<usize>> {
+        let g = &mut self.grid;
+        let up = g.stride();
+        let disturbed = std::mem::take(&mut g.disturbed);
+        let mut starts: Vec<usize> = if std::mem::take(&mut g.reshaped) {
+            g.solid_cells().collect()
+        } else {
+            let (w, h) = (g.w, g.h);
+            let around = |&k: &usize| {
+                let (i, j) = g.ij(k);
+                let inner = i > 0 && j > 0 && i + 1 < w && j + 1 < h;
+                let near = [k, k.wrapping_sub(1), k + 1, k.wrapping_sub(up), k + up];
+                near.into_iter().take(if inner { 5 } else { 1 })
+            };
+            disturbed.iter().flat_map(around).collect()
+        };
+        starts.sort_unstable();
+        starts.dedup();
+        const BIG: u32 = 1;
+        let seen = &mut self.seen;
+        let mut touched: Vec<usize> = Vec::new();
+        let mut loose: Vec<Vec<usize>> = Vec::new();
+        for (n, &start) in starts.iter().enumerate() {
+            if g.mat[start] == AIR || seen[start] != 0 {
+                continue;
+            }
+            let id = n as u32 + 2;
+            let mut cells = vec![start];
+            seen[start] = id;
+            let mut next = 0;
+            let mut big = false;
+            while next < cells.len() && !big {
+                let q = cells[next];
+                next += 1;
+                big = g.ij(q).1 <= 1 || cells.len() >= min_cells;
+                for nb in [q - 1, q + 1, q - up, q + up] {
+                    if g.mat[nb] == AIR {
+                        continue;
+                    }
+                    match seen[nb] {
+                        0 => {
+                            seen[nb] = id;
+                            cells.push(nb);
+                        }
+                        // Part of one that is known to be big. (Others are complete: nothing
+                        // else touches them.)
+                        BIG => big = true,
+                        _ => {}
+                    }
+                }
+            }
+            big |= cells.len() >= min_cells;
+            touched.extend_from_slice(&cells);
+            if big {
+                cells.iter().for_each(|&k| seen[k] = BIG);
+            } else {
+                cells.sort_unstable();
+                loose.push(cells);
+            }
+        }
+        touched.iter().for_each(|&k| seen[k] = 0);
+        loose.sort_unstable_by_key(|cells| cells[0]);
+        loose
     }
 
     /// Outcome bookkeeping for shells after each step.

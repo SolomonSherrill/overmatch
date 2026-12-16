@@ -179,6 +179,36 @@ impl Shape {
         }
     }
 
+    /// At most the distance from `p` to the outline: within it there is no boundary.
+    pub fn clearance(&self, p: V2) -> f64 {
+        match self {
+            Shape::Polygon { points } => {
+                let n = points.len();
+                let far = |i: usize| seg_dist2(p, points[i], points[(i + 1) % n]);
+                (0..n).map(far).fold(f64::MAX, f64::min).sqrt()
+            }
+            Shape::Arc {
+                center,
+                r_inner,
+                r_outer,
+                start_deg,
+                end_deg,
+            } => {
+                let r = (p - *center).len();
+                let round = (r_outer - r).abs().min((r - r_inner).abs());
+                let (s, span) = Self::arc_span(*start_deg, *end_deg);
+                if span >= 360.0 {
+                    return round;
+                }
+                let end = |deg: f64| {
+                    let e = V2::from_angle(deg.to_radians());
+                    seg_dist2(p, *center + e * *r_inner, *center + e * *r_outer).sqrt()
+                };
+                round.min(end(s)).min(end(s + span))
+            }
+        }
+    }
+
     /// Outward unit normal of the boundary closest to `p`.
     pub fn outward_normal_near(&self, p: V2) -> V2 {
         match self {
