@@ -9,7 +9,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  # The slow tests side by side, each building only what it needs (the examples are left to
+  # clippy). Golden runs and what else could depend on threads run with threads and without.
+  core:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: physics
+            tests: --test physics
+          - name: tanks
+            tests: --test tanks --test crew
+          - name: the rest
+            tests: --lib --test golden --test debris --test world
+          - name: threads
+            tests: --features native --lib --test golden
+    name: core (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - name: Test
+        run: cargo test -p overmatch_core --release ${{ matrix.tests }}
+
+  game:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,9 +43,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Test (core)
-        run: cargo test -p overmatch_core --release
-      - name: Test (game)
+      - name: Test
         run: cargo test -p overmatch
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

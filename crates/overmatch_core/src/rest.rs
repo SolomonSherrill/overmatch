@@ -559,7 +559,7 @@ mod tests {
                 ("apcr", false, 0.02),
             ] {
                 if cell < 4.0 && (shell, thin) != ("ap", wait_s == 0.0) {
-                    continue; // (It takes long, and is no different.)
+                    continue; // (Two of the four cases will do at the size that takes longest.)
                 }
                 let all = volley(cell, shell, thin, &heights, wait_s);
                 for (y, kg) in heights.iter().zip(&all) {
