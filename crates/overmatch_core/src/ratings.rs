@@ -93,6 +93,22 @@ mod tests {
         assert!(rising(HARD, &[rub, liner, ms, cast, rha, hhs, cer]));
         assert!(rising(TOUGH, &[cer, cast, hhs, rha]));
         assert!(rising(WEIGHT, &[rub, liner, cer, cast, rha]));
+        // What tanks are filled with, against the steels.
+        let [fha, fuel, powder, filler, engine] = [
+            "face_hardened",
+            "fuel",
+            "propellant",
+            "explosive",
+            "engine_metal",
+        ]
+        .map(|id| of(&data, id));
+        assert!(rising(
+            POWER,
+            &[fuel, powder, filler, engine, ms, rha, fha, hhs]
+        ));
+        assert!(rising(HARD, &[engine, rha, fha, hhs]));
+        assert!(rising(TOUGH, &[engine, fha, rha]));
+        assert!(rising(WEIGHT, &[fuel, powder, filler, engine, cast]));
         assert_eq!(segments(cer[TOUGH]), 0);
         assert_eq!(segments(rha[WEIGHT]), 5);
     }

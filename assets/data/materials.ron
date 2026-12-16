@@ -85,10 +85,9 @@
     ),
     // For tanks. Nothing burns or goes off yet: for now these only stop, slow and weigh.
     (
-        // Hard face on a softer back, as one material with values in between. (A layer recipe
-        // of two steels shows the two apart.)
+        // A hard face on a softer back, for now as one even material with values in between.
         id: "face_hardened", name: "Face-hardened steel", short: "FHA", category: Armor,
-        description: "Hard face on a tougher back. Good at breaking up shot, but more brittle than rolled plate.",
+        description: "Harder than rolled plate, and a little better against solid steel shot. It cracks sooner.",
         density: 7850.0, hardness_bhn: 420.0, yield_mpa: 1180.0, uts_mpa: 1350.0, elongation: 0.085,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 42.0, damping: 0.0,
         melt_k: 1765.0, fusion_kj_kg: 270.0,
@@ -101,9 +100,12 @@
         melt_k: 560.0, fusion_kj_kg: 250.0,
     ),
     (
+        // Loose grains and sticks: they shift and flow rather than crack, hence the elongation.
+        // (As a brittle block it would break up far ahead of a shell, which then met less of it
+        // the thicker it was.)
         id: "propellant", name: "Gun propellant", short: "PROP", category: Internal,
         description: "Powder charges in their cases. Light and weak: it protects nothing.",
-        density: 1000.0, hardness_bhn: 4.0, yield_mpa: 12.0, uts_mpa: 8.0, elongation: 0.05,
+        density: 1000.0, hardness_bhn: 4.0, yield_mpa: 12.0, uts_mpa: 8.0, elongation: 0.3,
         wave_speed: 1600.0, heat_capacity: 1400.0, conductivity: 0.2, damping: 0.05,
         melt_k: 450.0, fusion_kj_kg: 200.0,
     ),

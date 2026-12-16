@@ -127,7 +127,7 @@ fn more_thickness_less_residual_velocity() {
 }
 
 /// What tanks are filled with stops less than armor does, in the order its strength and weight
-/// suggest, and every material can be shot at without numbers running away.
+/// suggest, and more of it stops more.
 #[test]
 fn fillings_slow_a_shell_less_than_steel() {
     let data = GameData::embedded();
@@ -141,7 +141,7 @@ fn fillings_slow_a_shell_less_than_steel() {
         };
         let [engine, mild, rha, fha] =
             ["engine_metal", "mild_steel", "rha", "face_hardened"].map(v);
-        // Fuel and ammunition weigh a fifth of steel or less and have no strength to speak of.
+        // Fuel and ammunition are light and have no strength to speak of.
         let weak = ["fuel", "propellant", "explosive"].map(v);
         println!("{res:?}: {weak:.0?} {engine:.0} {mild:.0} {rha:.0} {fha:.0}");
         for lost in weak.map(|v| 760.0 - v) {
@@ -155,6 +155,15 @@ fn fillings_slow_a_shell_less_than_steel() {
             engine > mild && mild > rha && rha > fha,
             "{res:?}: {engine}, {mild}, {rha}, {fha}"
         );
+        for mat in ["fuel", "propellant", "explosive", "engine_metal"] {
+            let thicker = [60.0, 100.0, 150.0, 200.0, 300.0, 400.0];
+            let left =
+                thicker.map(|mm| shot(&data, res, "ap", mat, mm, 0.0, 760.0).residual_velocity);
+            assert!(
+                left.windows(2).all(|v| v[0] > v[1]),
+                "{mat} @ {res:?}: {left:.0?}"
+            );
+        }
     }
 }
 
