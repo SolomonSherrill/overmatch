@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 /// Wall-clock time the sim may take from a frame where it has no thread of its own, s.
 const SIM_BUDGET_S: f64 = 0.0065;
+/// With less than this recorded ahead of the display the run gets all the machine has, s.
+const CLOSE_S: f64 = 0.1;
 /// A replay starts this long before contact, s.
 const BEFORE_CONTACT_S: f64 = 120e-6;
 
@@ -147,6 +149,10 @@ pub struct Player {
     want_check: bool,
     /// The world at the start of the current run, and at its end once that is reached.
     base: Option<Arc<Session>>,
+    /// Steps the current run had to take again before it could begin.
+    again: u64,
+    /// How long the display has been waiting for an ordered run, s.
+    pub waited_s: f64,
     end: Option<Arc<Session>>,
     pub take: Option<Take>,
     /// The last shot, if the current run is not one.
@@ -190,6 +196,8 @@ impl Player {
             check_id: 0,
             want_check: false,
             base: None,
+            again: 0,
+            waited_s: 0.0,
             end: None,
             take: None,
             past: None,
@@ -415,7 +423,12 @@ impl Player {
     fn receive(&mut self) {
         for n in self.worker.pump(SIM_BUDGET_S) {
             match n {
-                News::Started { id, base, rec } => {
+                News::Started {
+                    id,
+                    base,
+                    rec,
+                    again,
+                } => {
                     if self.waiting.as_ref().is_none_or(|w| w.id != id) {
                         self.worker.send(Order::Discard(Box::new((base, rec))));
                         continue;
@@ -428,6 +441,7 @@ impl Player {
                         _ => self.data.clone(),
                     };
                     self.run_id = id;
+                    self.again = again;
                     let take = Take {
                         id,
                         fresh: matches!(from, Some(Origin::Fresh { .. })),
@@ -512,8 +526,10 @@ impl Player {
         // A run that has been ordered but not begun: hold the picture (a few ms; longer
         // only when a world in motion has to be brought to the moment of the input).
         if self.waiting.is_some() {
+            self.waited_s += tick.dt;
             return;
         }
+        self.waited_s = 0.0;
         let Some(take) = &self.take else { return };
         if let Some(r) = &mut self.replay {
             let t = match r.past {
@@ -559,6 +575,12 @@ impl Player {
             self.news
                 .extend_from_slice(&take.rec.events[self.seen.min(events)..events]);
             self.seen = events;
+        }
+        if let Some(t) = &self.take {
+            let frame = t.rec.frame_at(self.live).0;
+            let close = !t.complete && self.ahead_s() < CLOSE_S;
+            self.worker
+                .show(self.run_id, t.rec.frames[frame].step, close);
         }
         self.lay_out();
     }
@@ -807,5 +829,107 @@ mod tests {
         p.scrub(from, false);
         play(&mut p, |p| p.replay.is_none());
         assert_eq!(p.live, live);
+    }
+
+    /// A shot at the side of a tank with damage that stays.
+    fn at_a_tank(tank: &str, cell_mm: f32) -> (Range, Player) {
+        let (mut r, mut p) = range(cell_mm);
+        r.persist_damage = true;
+        r.setup.plates.clear();
+        r.add_tank(tank, Facing::Side, V2::ZERO, &mut p).unwrap();
+        r.gun.aim_mm = 1300.0;
+        r.solve_aim();
+        finish(&mut p);
+        r.fire(&mut p).unwrap();
+        (r, p)
+    }
+
+    /// Firing again does not run the last shot again up to what is on screen: that is ready, and
+    /// comes to the same world.
+    #[test]
+    fn firing_again_starts_at_once() {
+        let (mut r, mut p) = at_a_tank("hartmann", 8.0);
+        for shown in [20, 200, 600] {
+            for _ in 0..shown {
+                p.advance(TICK);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            while p.waiting.is_some() || p.worker.shown().lag() > 0 {
+                p.advance(Tick { speed: 0.0, ..TICK });
+            }
+            let step = p.frame().unwrap().step;
+            r.fire(&mut p).unwrap();
+            while p.waiting.is_some() {
+                p.advance(TICK);
+            }
+            assert_eq!(p.again, 0);
+            assert_eq!(p.base.as_ref().unwrap().sim.steps, step);
+        }
+        finish(&mut p);
+        assert_eq!(end_hash(&p).1, rerun_hash(&p, &r.data));
+    }
+
+    /// How long that takes, at the finest cells, played at 120 fps.
+    /// cargo test --release -p overmatch how_long -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_firing_again_takes() {
+        use std::time::{Duration, Instant};
+        let frame = Duration::from_secs_f64(TICK.dt);
+        let busy = frame.mul_f64(0.4);
+        for cell_mm in [2.0, 4.0] {
+            for (what, after_s) in [("decided", 0.0), ("2 s later", 2.0), ("8 s later", 8.0)] {
+                let (mut r, mut p) = at_a_tank("hartmann", cell_mm);
+                let mut left = None;
+                while left != Some(0) {
+                    let t = Instant::now();
+                    p.advance(TICK);
+                    if p.report().is_some_and(|r| r.outcome.is_some()) && p.waiting.is_none() {
+                        left = Some(left.map_or((after_s / TICK.dt) as u32, |n: u32| n - 1));
+                    }
+                    // (Drawing keeps the machine awake, which counts: the clock of an idle one is
+                    // low.)
+                    while t.elapsed() < busy {
+                        std::hint::spin_loop();
+                    }
+                    std::thread::sleep(frame.saturating_sub(t.elapsed()));
+                }
+                let lag = p.worker.shown().lag();
+                let t = Instant::now();
+                r.fire(&mut p).unwrap();
+                while p.waiting.is_some() {
+                    p.advance(TICK);
+                    std::thread::yield_now();
+                }
+                println!(
+                    "{cell_mm} mm, {what}: {:.1} ms, {} steps run again (the copy was {lag} behind)",
+                    t.elapsed().as_secs_f64() * 1e3,
+                    p.again
+                );
+            }
+        }
+    }
+
+    /// How long playback has to wait for the sim, at the finest cells, played at 120 fps.
+    /// cargo test --release -p overmatch how_long_playback -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_playback_waits() {
+        use std::time::{Duration, Instant};
+        for tank in ["hartmann", "kupol", "warden"] {
+            let (_r, mut p) = at_a_tank(tank, 2.0);
+            let t0 = Instant::now();
+            while p.computing() {
+                let t = Instant::now();
+                p.advance(TICK);
+                std::thread::sleep(Duration::from_secs_f64(TICK.dt).saturating_sub(t.elapsed()));
+            }
+            println!(
+                "{tank}: {} waits, {:.2} s in all; computed in {:.1} s",
+                p.lead.stalls,
+                p.lead.stalled_s,
+                t0.elapsed().as_secs_f64()
+            );
+        }
     }
 }

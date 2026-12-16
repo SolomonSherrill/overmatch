@@ -2,11 +2,13 @@
 //! frames otherwise. It takes orders and reports what comes out; the order of steps and
 //! inputs is fixed by the order itself, never by timing.
 
+use crate::shadow::Shadow;
 use overmatch_core::recording::{Batch, Recording, Run};
 use overmatch_core::session::Rerun;
 use overmatch_core::{GameData, Input, InputLog, RangeSetup, Session, SimParams};
 use std::any::Any;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Where a run begins.
 #[derive(Clone)]
@@ -47,6 +49,8 @@ pub enum News {
         id: u64,
         base: Arc<Session>,
         rec: Box<Recording>,
+        /// Steps that had to be run again to get to where the inputs were given.
+        again: u64,
     },
     More {
         id: u64,
@@ -67,6 +71,9 @@ enum Task {
         id: u64,
         session: Box<Session>,
         step: u64,
+        from: u64,
+        /// The start of the run it goes on from.
+        base: Option<Arc<Session>>,
         inputs: Vec<Input>,
     },
     Run {
@@ -85,10 +92,57 @@ struct Check {
 /// Steps per slice of work: a millisecond or so at the finest resolution.
 const SLICE: usize = 16;
 
+/// Where the display is, and the copy of the world that is kept there. (See `shadow`.)
+#[derive(Default)]
+pub struct Shown {
+    run: AtomicU64,
+    step: AtomicU64,
+    /// The run is hardly ahead of the display, or the display waits for it.
+    close: AtomicBool,
+    /// Someone needs the copy: whoever is stepping it lets go.
+    wanted: AtomicU64,
+    shadow: Mutex<Shadow>,
+}
+
+impl Shown {
+    /// The display shows step `step` of run `run`, with hardly more recorded if `close`.
+    fn set(&self, run: u64, step: u64, close: bool) {
+        self.close.store(close, Relaxed);
+        self.step.store(step, Relaxed);
+        self.run.store(run, Release);
+    }
+
+    fn shadow(&self) -> MutexGuard<'_, Shadow> {
+        self.wanted.fetch_add(1, Relaxed);
+        let shadow = self.shadow.lock().unwrap();
+        self.wanted.fetch_sub(1, Relaxed);
+        shadow
+    }
+
+    /// Where the copy is, and where it should be.
+    #[cfg(test)]
+    pub fn lag(&self) -> u64 {
+        let to = self.step.load(Acquire);
+        to - self.shadow().step().unwrap_or(0).min(to)
+    }
+
+    /// Bring the copy a little closer. False if there is nothing to do.
+    fn work(&self) -> bool {
+        // (The two may be of different runs for a moment: then the copy stays put or goes less
+        // far than it could. It never goes by the step of another run.)
+        let run = self.run.load(Acquire);
+        let step = self.step.load(Relaxed);
+        let mut shadow = self.shadow.lock().unwrap();
+        self.run.load(Relaxed) == run && shadow.work(run, step, self.close.load(Relaxed))
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     task: Option<Task>,
+    old: Option<Task>,
     check: Option<Check>,
+    shown: Arc<Shown>,
 }
 
 impl Engine {
@@ -96,18 +150,42 @@ impl Engine {
         match order {
             Order::Run { id, origin, inputs } => {
                 self.check = None;
-                let (session, step) = match origin {
+                // (Edits of the same thing follow each other faster than they can begin: what the
+                // last order was to start from will do.)
+                let last = match self.task.take() {
+                    Some(Task::Rewind { base, session, .. }) => base.zip(Some(session)),
+                    // (Large: let go of once the new run has begun.)
+                    other => {
+                        self.old = other;
+                        None
+                    }
+                };
+                let (session, step, base) = match origin {
                     Origin::Fresh {
                         data,
                         params,
                         setup,
                         seed,
-                    } => (Session::new(&data, *params, &setup, seed), 0),
-                    Origin::At { base, step } => ((*base).clone(), step),
+                    } => {
+                        let new = Session::new(&data, *params, &setup, seed);
+                        (Box::new(new), 0, None)
+                    }
+                    Origin::At { base, step } => {
+                        let near = self.shown.shadow().give(&base, step);
+                        let fits = |l: &(Arc<Session>, Box<Session>)| {
+                            Arc::ptr_eq(&l.0, &base) && l.1.sim.steps <= step
+                        };
+                        let last = last.filter(fits);
+                        let near = near.or(last.map(|l| l.1));
+                        let near = near.unwrap_or_else(|| Box::new((*base).clone()));
+                        (near, step, Some(base))
+                    }
                 };
                 self.task = Some(Task::Rewind {
                     id,
-                    session: Box::new(session),
+                    from: session.sim.steps,
+                    session,
+                    base,
                     step,
                     inputs,
                 });
@@ -141,10 +219,13 @@ impl Engine {
                 id,
                 mut session,
                 step,
+                from,
+                base: start,
                 inputs,
             }) => {
                 for _ in 0..SLICE {
                     if session.sim.steps >= step {
+                        let session_steps = session.sim.steps;
                         let old_events = session.sim.events.len();
                         for i in &inputs {
                             session.input(i.clone());
@@ -155,7 +236,14 @@ impl Engine {
                         let mut batch = Batch::default();
                         run.advance(1, &mut batch);
                         rec.extend(batch);
-                        news.push(News::Started { id, base, rec });
+                        self.shown.shadow().follow(id, &base);
+                        let again = session_steps - from;
+                        news.push(News::Started {
+                            id,
+                            base,
+                            rec,
+                            again,
+                        });
                         self.continue_run(id, run, news);
                         return;
                     }
@@ -165,15 +253,24 @@ impl Engine {
                     id,
                     session,
                     step,
+                    from,
+                    base: start,
                     inputs,
                 });
             }
             Some(Task::Run { id, mut run }) => {
+                self.old = None;
                 let mut batch = Batch::default();
                 run.advance(SLICE, &mut batch);
                 if !batch.is_empty() {
                     news.push(News::More { id, batch });
                 }
+                let mut shadow = self.shown.shadow();
+                let close = self.shown.close.load(Relaxed);
+                if shadow.wants(id, run.session.sim.steps, close) {
+                    shadow.offer(&run.session);
+                }
+                drop(shadow);
                 self.continue_run(id, run, news);
             }
             None => self.work_on_check(news),
@@ -221,33 +318,57 @@ impl Engine {
 #[cfg(feature = "native")]
 mod imp {
     use super::*;
-    use std::sync::Mutex;
+    use std::sync::Weak;
     use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
     pub struct Worker {
         orders: Mutex<Sender<Order>>,
         news: Mutex<Receiver<News>>,
         lost: bool,
+        shown: Arc<Shown>,
+        follower: std::thread::Thread,
     }
 
     impl Default for Worker {
         fn default() -> Self {
             let (orders, inbox) = channel();
             let (outbox, news) = channel();
+            let engine = Engine::default();
+            let shown = engine.shown.clone();
+            let weak = Arc::downgrade(&shown);
             std::thread::Builder::new()
                 .name("sim".into())
-                .spawn(move || run(inbox, outbox))
+                .spawn(move || run(engine, inbox, outbox))
+                .expect("cannot start the sim thread");
+            let follower = std::thread::Builder::new()
+                .name("sim shadow".into())
+                .spawn(move || follow(weak))
                 .expect("cannot start the sim thread");
             Worker {
                 orders: Mutex::new(orders),
                 news: Mutex::new(news),
                 lost: false,
+                shown,
+                follower: follower.thread().clone(),
             }
         }
     }
 
-    fn run(inbox: Receiver<Order>, outbox: Sender<News>) {
-        let mut engine = Engine::default();
+    /// Keep the copy of the world at the moment on screen, until the display is gone.
+    fn follow(shown: Weak<Shown>) {
+        overmatch_core::share::alone();
+        while let Some(shown) = shown.upgrade() {
+            if shown.wanted.load(Relaxed) > 0 {
+                std::thread::yield_now();
+            } else if !shown.work() {
+                drop(shown);
+                // (Woken at every frame; now and then it looks whether it is still needed.)
+                std::thread::park_timeout(std::time::Duration::from_secs(1));
+            }
+        }
+    }
+
+    fn run(mut engine: Engine, inbox: Receiver<Order>, outbox: Sender<News>) {
         let mut news = Vec::new();
         loop {
             if engine.idle() {
@@ -276,6 +397,17 @@ mod imp {
         pub fn send(&mut self, order: Order) {
             // (If the thread is gone, `pump` says so.)
             let _ = self.orders.get_mut().unwrap().send(order);
+        }
+
+        #[cfg(test)]
+        pub fn shown(&self) -> &Shown {
+            &self.shown
+        }
+
+        /// The display shows step `step` of run `run`, with hardly more recorded if `close`.
+        pub fn show(&mut self, run: u64, step: u64, close: bool) {
+            self.shown.set(run, step, close);
+            self.follower.unpark();
         }
 
         /// What has come out since the last call.
@@ -313,11 +445,21 @@ mod imp {
             self.engine.take(order);
         }
 
+        /// The display shows step `step` of run `run`, with hardly more recorded if `close`.
+        pub fn show(&mut self, run: u64, step: u64, close: bool) {
+            self.engine.shown.set(run, step, close);
+        }
+
         /// Work for about `budget_s` and return what came out.
         pub fn pump(&mut self, budget_s: f64) -> Vec<News> {
             let start = Instant::now();
             let mut out = Vec::new();
-            while !self.engine.idle() && start.elapsed().as_secs_f64() < budget_s {
+            let shown = self.engine.shown.clone();
+            loop {
+                let busy = !self.engine.idle();
+                if !(busy | shown.work()) || start.elapsed().as_secs_f64() >= budget_s {
+                    break;
+                }
                 self.engine.work(&mut out);
             }
             out

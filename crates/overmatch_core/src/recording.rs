@@ -170,6 +170,15 @@ pub struct CellLook {
 }
 
 impl CellLook {
+    /// What all cells of a chunk look like, if that is the same and takes no looking at each.
+    fn of_all(g: &Grid, tile: usize, k: usize) -> Option<Self> {
+        let f = [&g.integ, &g.crush, &g.eat, &g.cover, &g.nx, &g.ny];
+        let same = g.mat.uniform(tile).is_some()
+            && g.owner.uniform(tile).is_some()
+            && f.iter().all(|p| p.uniform(tile).is_some());
+        same.then(|| Self::of(g, k))
+    }
+
     fn of(g: &Grid, k: usize) -> Self {
         if g.mat[k] == AIR {
             return Self::default();
@@ -529,8 +538,11 @@ impl Recorder {
                 self.version[c] = g.chunk_version[c];
                 if !air || self.solid[c].is_some() {
                     let mut x: Solid = [CellLook::default(); PAGE];
-                    for (q, k) in chunk_cells(g, c) {
-                        x[q] = CellLook::of(g, k);
+                    let cells = chunk_cells(g, c);
+                    let first = g.idx(c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+                    match CellLook::of_all(g, g.tile(c), first) {
+                        Some(one) => cells.for_each(|(q, _)| x[q] = one),
+                        None => cells.for_each(|(q, k)| x[q] = CellLook::of(g, k)),
                     }
                     if keep(&mut self.solid[c], x, |x| x.iter().all(|v| v.mat == AIR)) {
                         out.bytes += size_of::<Solid>();
@@ -543,9 +555,12 @@ impl Recorder {
                 continue;
             }
             let mut x: Heat = [0; PAGE];
-            for (q, k) in chunk_cells(g, c) {
-                if g.mat[k] != AIR {
-                    x[q] = heat_code(g.temp[k]);
+            // (Most chunks are as cool as the air.)
+            if g.temp.uniform(g.tile(c)) != Some(AMBIENT_K) {
+                for (q, k) in chunk_cells(g, c) {
+                    if g.mat[k] != AIR {
+                        x[q] = heat_code(g.temp[k]);
+                    }
                 }
             }
             if keep(&mut self.heat[c], x, |x| x.iter().all(|&v| v == 0)) {

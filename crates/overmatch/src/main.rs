@@ -13,6 +13,7 @@ mod overlay;
 mod palette;
 mod player;
 mod render;
+mod shadow;
 mod state;
 mod stepping;
 mod storage;

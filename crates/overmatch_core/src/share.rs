@@ -21,7 +21,7 @@ const THREADS: usize = 4;
 #[cfg(feature = "native")]
 pub(crate) fn share<T: Send>(jobs: &mut [T], cells: u64, work: &(impl Fn(&mut [T]) + Sync)) {
     let threads = limit::get();
-    let pool = if threads > 1 && cells >= WORTH_IT {
+    let pool = if threads > 1 && !ALONE.get() && cells >= WORTH_IT {
         pool()
     } else {
         None
@@ -47,6 +47,17 @@ pub(crate) fn share<T: Send>(jobs: &mut [T], cells: u64, work: &(impl Fn(&mut [T
 #[cfg(not(feature = "native"))]
 pub(crate) fn share<T>(jobs: &mut [T], _cells: u64, work: &impl Fn(&mut [T])) {
     work(jobs);
+}
+
+#[cfg(feature = "native")]
+thread_local! {
+    static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// From now on, what this thread steps it steps alone: the helpers are for something more urgent.
+#[cfg(feature = "native")]
+pub fn alone() {
+    ALONE.set(true);
 }
 
 /// The helpers (none if the machine has no cores for them, or will not give any).

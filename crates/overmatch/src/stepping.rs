@@ -8,6 +8,9 @@ use bevy::window::{Monitor, PrimaryMonitor};
 use overmatch_core::EventKind;
 use overmatch_core::recording::Motion;
 
+/// A wait for what was ordered (a shot, an edit) that is long enough to wonder about, s.
+const LONG_WAIT_S: f64 = 0.1;
+
 pub fn advance(
     time: Res<Time>,
     mut clock: ResMut<Clock>,
@@ -50,6 +53,10 @@ pub fn advance(
     };
     let replaying = player.replay.is_some();
     player.advance(Tick { dt, speed, step });
+    if player.waited_s > LONG_WAIT_S {
+        // (Gone as soon as there is something to see.)
+        feel.toast = Some(("preparing...".into(), 0.1));
+    }
     if replaying && player.replay.is_none() {
         feel.trail.clear();
     }
