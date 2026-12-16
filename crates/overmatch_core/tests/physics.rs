@@ -126,6 +126,38 @@ fn more_thickness_less_residual_velocity() {
     }
 }
 
+/// What tanks are filled with stops less than armor does, in the order its strength and weight
+/// suggest, and every material can be shot at without numbers running away.
+#[test]
+fn fillings_slow_a_shell_less_than_steel() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let v = |mat: &str| {
+            let r = shot(&data, res, "ap", mat, 60.0, 0.0, 760.0);
+            assert_eq!(r.outcome, Some(Outcome::Penetrated), "{mat} @ {res:?}");
+            assert!(r.residual_velocity.is_finite() && r.peak_stress_mpa.is_finite());
+            assert!(r.heat_j <= r.ke_fired_j, "{mat} @ {res:?}: {} J", r.heat_j);
+            r.residual_velocity
+        };
+        let [engine, mild, rha, fha] =
+            ["engine_metal", "mild_steel", "rha", "face_hardened"].map(v);
+        // Fuel and ammunition weigh a fifth of steel or less and have no strength to speak of.
+        let weak = ["fuel", "propellant", "explosive"].map(v);
+        println!("{res:?}: {weak:.0?} {engine:.0} {mild:.0} {rha:.0} {fha:.0}");
+        for lost in weak.map(|v| 760.0 - v) {
+            assert!(
+                lost > 0.0 && lost < 0.5 * (760.0 - mild),
+                "{res:?}: {weak:?}"
+            );
+        }
+        assert!(weak.iter().all(|&w| w > engine), "{res:?}: {weak:?}");
+        assert!(
+            engine > mild && mild > rha && rha > fha,
+            "{res:?}: {engine}, {mild}, {rha}, {fha}"
+        );
+    }
+}
+
 #[test]
 fn steeper_angle_longer_path() {
     let data = GameData::embedded();

@@ -14,6 +14,8 @@ pub const AIR: MatId = 0;
 pub enum MaterialCategory {
     /// Offered for plates and tanks.
     Armor,
+    /// What tanks are filled with: modules, fuel, ammunition. Not offered as plates.
+    Internal,
     /// Only used inside shells.
     Projectile,
 }

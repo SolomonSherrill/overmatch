@@ -11,6 +11,7 @@
 // than melt_k, extra heat melts them away instead.
 // "description" is the one line shown in the game; the ratings next to it come from
 // overmatch_core::ratings. Display colours live in palettes.ron (visual only).
+// New materials go at the end: a material's number is its place in this list.
 [
     (
         id: "mild_steel", name: "Mild steel", short: "MS", category: Armor,
@@ -81,5 +82,44 @@
         density: 2800.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 450.0, elongation: 0.10,
         wave_speed: 6300.0, heat_capacity: 900.0, conductivity: 150.0, damping: 0.0,
         melt_k: 900.0, fusion_kj_kg: 390.0,
+    ),
+    // For tanks. Nothing burns or goes off yet: for now these only stop, slow and weigh.
+    (
+        // Hard face on a softer back, as one material with values in between. (A layer recipe
+        // of two steels shows the two apart.)
+        id: "face_hardened", name: "Face-hardened steel", short: "FHA", category: Armor,
+        description: "Hard face on a tougher back. Good at breaking up shot, but more brittle than rolled plate.",
+        density: 7850.0, hardness_bhn: 420.0, yield_mpa: 1180.0, uts_mpa: 1350.0, elongation: 0.085,
+        wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 42.0, damping: 0.0,
+        melt_k: 1765.0, fusion_kj_kg: 270.0,
+    ),
+    (
+        id: "fuel", name: "Diesel fuel", short: "FUEL", category: Internal,
+        description: "Liquid in the tanks. Slows fragments a little and stops no shell.",
+        density: 840.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 1.0, elongation: 0.5,
+        wave_speed: 1350.0, heat_capacity: 2000.0, conductivity: 0.13, damping: 0.05,
+        melt_k: 560.0, fusion_kj_kg: 250.0,
+    ),
+    (
+        id: "propellant", name: "Gun propellant", short: "PROP", category: Internal,
+        description: "Powder charges in their cases. Light and weak: it protects nothing.",
+        density: 1000.0, hardness_bhn: 4.0, yield_mpa: 12.0, uts_mpa: 8.0, elongation: 0.05,
+        wave_speed: 1600.0, heat_capacity: 1400.0, conductivity: 0.2, damping: 0.05,
+        melt_k: 450.0, fusion_kj_kg: 200.0,
+    ),
+    (
+        id: "explosive", name: "Explosive filler", short: "HE", category: Internal,
+        description: "Cast explosive inside shells. Brittle, and about as strong as chalk.",
+        density: 1650.0, hardness_bhn: 8.0, yield_mpa: 35.0, uts_mpa: 5.0, elongation: 0.01,
+        wave_speed: 2700.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.02,
+        melt_k: 480.0, fusion_kj_kg: 120.0,
+    ),
+    (
+        // Castings with the hollows between them evened out, hence the low density.
+        id: "engine_metal", name: "Engine metal", short: "ENG", category: Internal,
+        description: "Engine and gearbox castings, hollows included. A thick block of it stops fragments.",
+        density: 3400.0, hardness_bhn: 180.0, yield_mpa: 220.0, uts_mpa: 200.0, elongation: 0.02,
+        wave_speed: 4300.0, heat_capacity: 520.0, conductivity: 45.0, damping: 0.02,
+        melt_k: 1450.0, fusion_kj_kg: 240.0,
     ),
 ]
