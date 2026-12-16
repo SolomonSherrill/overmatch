@@ -105,10 +105,13 @@ pub struct UiCols {
     pub white: Rgb,
     pub fire: Rgb,
     pub danger: Rgb,
-    /// Body diagram, by condition. (What is severed is left empty.)
+    /// Body diagram, by condition (see `art::patch`).
     pub fine: Rgb,
     pub wounded: Rgb,
+    pub hatching: Rgb,
     pub broken: Rgb,
+    pub cracks: Rgb,
+    pub severed: Rgb,
 }
 
 /// palettes.ron.

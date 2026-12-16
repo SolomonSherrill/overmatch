@@ -1,13 +1,14 @@
 //! Pictures for the UI, made at run time: icons from pixel drawings, material swatches with
 //! the same texture as the plates, and shells from their cell layouts.
 
-use crate::palette::{MatCols, Palettes};
+use super::panels::PATCHES;
+use crate::palette::{MatCols, Palettes, Rgb, UiCols};
 use crate::render::{mix, texture};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use overmatch_core::{GameData, MatId, ShellDef};
+use overmatch_core::{Condition, GameData, MatId, ShellDef};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -309,6 +310,8 @@ pub struct Art {
     /// By material id (0 = air, unused).
     swatches: Vec<Handle<Image>>,
     shells: Vec<Handle<Image>>,
+    /// Parts of the body diagram: size, then condition.
+    patches: Vec<[Handle<Image>; 4]>,
     /// Palette generation and data the pictures were made for.
     made_for: Option<(u64, GameData)>,
 }
@@ -322,6 +325,12 @@ impl Art {
     }
     pub fn shell(&self, i: usize) -> Handle<Image> {
         self.shells.get(i).cloned().unwrap_or_default()
+    }
+    /// A part of the body diagram, of one of the sizes in `PATCHES`.
+    pub fn patch(&self, size: (usize, usize), c: Condition) -> Handle<Image> {
+        let of_size = PATCHES.iter().position(|&s| s == size);
+        let all = of_size.and_then(|i| self.patches.get(i));
+        all.map(|p| p[c as usize].clone()).unwrap_or_default()
     }
 }
 
@@ -381,6 +390,64 @@ fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
     image(cols, rows, px)
 }
 
+const CONDITIONS: [Condition; 4] = [
+    Condition::Fine,
+    Condition::Wounded,
+    Condition::Broken,
+    Condition::Severed,
+];
+
+/// A part of the body diagram: whole in plain light grey, wounded hatched, broken dark and
+/// cracked, severed only an outline.
+fn patch((w, h): (usize, usize), condition: Condition, cols: &UiCols) -> Image {
+    let (fill, marks, edge) = match condition {
+        Condition::Fine => (Some(cols.fine), cols.fine, cols.outline),
+        Condition::Wounded => (Some(cols.wounded), cols.hatching, cols.outline),
+        Condition::Broken => (Some(cols.broken), cols.cracks, cols.outline),
+        Condition::Severed => (None, cols.severed, cols.severed),
+    };
+    let mut marked = vec![false; w * h];
+    match condition {
+        Condition::Wounded => {
+            for (q, m) in marked.iter_mut().enumerate() {
+                *m = (q % w + q / w) % 4 == 0;
+            }
+        }
+        Condition::Broken => {
+            // One crack winds down from the top, and others leave it to both sides.
+            const TURNS: [i32; 9] = [0, 1, 1, 0, -1, 1, -1, -1, 0];
+            let mut x = w as i32 / 2;
+            for y in 1..h - 1 {
+                x = (x + TURNS[y % TURNS.len()]).clamp(1, w as i32 - 2);
+                marked[y * w + x as usize] = true;
+                if y % 7 == 3 {
+                    let way = if y % 2 == 0 { 1 } else { -1 };
+                    let (mut bx, mut by) = (x + way, y + 1);
+                    while (1..w as i32 - 1).contains(&bx) && by < h - 1 {
+                        marked[by * w + bx as usize] = true;
+                        bx += way;
+                        by += (bx % 2 == 0) as usize;
+                    }
+                }
+            }
+        }
+        Condition::Fine | Condition::Severed => {}
+    }
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    let solid = |c: Rgb| [byte(c.0), byte(c.1), byte(c.2), 255];
+    let px = (0..w * h).flat_map(|q| {
+        let (x, y) = (q % w, q / w);
+        if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+            solid(edge)
+        } else if marked[q] {
+            solid(marks)
+        } else {
+            fill.map_or([0; 4], solid)
+        }
+    });
+    image(w, h, px.collect())
+}
+
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let icons = ICONS
         .iter()
@@ -394,6 +461,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         icons,
         swatches: Vec::new(),
         shells: Vec::new(),
+        patches: Vec::new(),
         made_for: None,
     });
 }
@@ -410,6 +478,11 @@ pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: 
         .shells
         .iter()
         .map(|s| images.add(shell(s, data, &mats)))
+        .collect();
+    let cols = &pal.file.ui;
+    art.patches = PATCHES
+        .iter()
+        .map(|&size| CONDITIONS.map(|c| images.add(patch(size, c, cols))))
         .collect();
     art.made_for = Some((pal.generation, data.clone()));
     true
@@ -441,6 +514,40 @@ mod tests {
                     assert_eq!(px[at..at + 4], want, "{} at {i}, {j}", s.id);
                 }
             }
+        }
+    }
+
+    /// The conditions are told apart by brightness and pattern alone: nothing is coloured.
+    #[test]
+    fn the_body_diagram_is_grey() {
+        let cols = Palettes::embedded().file.ui.clone();
+        for (i, &size) in PATCHES.iter().enumerate() {
+            let inside = |c: Condition| {
+                let img = patch(size, c, &cols);
+                let px: Vec<[u8; 4]> = (img.data.unwrap().chunks(4))
+                    .map(|p| p.try_into().unwrap())
+                    .collect();
+                assert_eq!(px.len(), size.0 * size.1);
+                assert!(px.iter().all(|p| p[0] == p[1] && p[1] == p[2]), "{c:?}");
+                let (w, h) = size;
+                let at =
+                    move |q: &usize| (1..w - 1).contains(&(q % w)) && (1..h - 1).contains(&(q / w));
+                (0..w * h).filter(at).map(|q| px[q]).collect::<Vec<_>>()
+            };
+            let mean =
+                |px: &[[u8; 4]]| px.iter().map(|p| p[0] as f32).sum::<f32>() / px.len() as f32;
+            let marks = |px: &[[u8; 4]]| {
+                let top = px.iter().map(|p| p[0]).max();
+                px.iter().filter(|p| Some(p[0]) != top).count() as f32 / px.len() as f32
+            };
+            let (fine, wounded) = (inside(Condition::Fine), inside(Condition::Wounded));
+            let broken = inside(Condition::Broken);
+            assert_eq!(marks(&fine), 0.0);
+            assert!((0.1..0.5).contains(&marks(&wounded)), "part {i}");
+            assert!((0.05..0.5).contains(&marks(&broken)), "part {i}");
+            assert!(mean(&fine) > mean(&wounded) + 40.0);
+            assert!(mean(&wounded) > mean(&broken) + 40.0);
+            assert!(inside(Condition::Severed).iter().all(|p| p[3] == 0));
         }
     }
 

@@ -78,10 +78,14 @@
         fire: (0.886, 0.439, 0.184), // #E2702F
         // Delete icons only.
         danger: (0.820, 0.240, 0.210),
-        // Body diagram: parts by condition. (Severed ones are left empty.)
-        fine: (0.560, 0.580, 0.600),
-        wounded: (0.860, 0.780, 0.330),
-        broken: (0.620, 0.330, 0.600),
+        // Body diagram, in greys only: whole parts, wounded ones and the hatching on them, broken
+        // ones and the cracks in them, and the outline that is left of a severed one.
+        fine: (0.780, 0.780, 0.780),
+        wounded: (0.520, 0.520, 0.520),
+        hatching: (0.300, 0.300, 0.300),
+        broken: (0.270, 0.270, 0.270),
+        cracks: (0.040, 0.040, 0.040),
+        severed: (0.620, 0.620, 0.620),
     ),
 
     palettes: [

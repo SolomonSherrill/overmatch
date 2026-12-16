@@ -434,7 +434,19 @@ fn header(k: Kit, p: &mut Spawner, name: String) {
 
 const BODY: Vec2 = Vec2::new(86.0, 146.0);
 
-/// The dummy from the front, each part in the colour of its condition.
+/// Sizes of the pictures that show a condition: the parts in the order of `PartKind`, and the key.
+pub const PATCHES: [(usize, usize); 7] = [
+    (36, 52),
+    (20, 22),
+    (12, 28),
+    (10, 30),
+    (16, 32),
+    (13, 32),
+    (10, 10),
+];
+const KEY: (usize, usize) = PATCHES[6];
+
+/// The dummy from the front, each part by its condition.
 fn body(k: Kit, p: &mut Spawner, look: &Look) {
     p.spawn(Node {
         width: px(BODY.x),
@@ -444,18 +456,19 @@ fn body(k: Kit, p: &mut Spawner, look: &Look) {
     })
     .with_children(|p| {
         for (part, condition) in BodyPart::ALL.into_iter().zip(look.conditions) {
-            // Left edge of the one on the right half, top, width, height.
-            let (x, y, w, h) = match part.kind {
-                PartKind::Head => (33.0, 0.0, 20.0, 22.0),
-                PartKind::Torso => (25.0, 24.0, 36.0, 52.0),
-                PartKind::UpperArm => (63.0, 26.0, 12.0, 28.0),
-                PartKind::LowerArm => (65.0, 56.0, 10.0, 30.0),
-                PartKind::UpperLeg => (44.0, 78.0, 16.0, 32.0),
-                PartKind::LowerLeg => (45.0, 112.0, 13.0, 32.0),
+            // Left edge of the one on the right half, and top.
+            let (x, y) = match part.kind {
+                PartKind::Head => (33.0, 0.0),
+                PartKind::Torso => (25.0, 24.0),
+                PartKind::UpperArm => (63.0, 26.0),
+                PartKind::LowerArm => (65.0, 56.0),
+                PartKind::UpperLeg => (44.0, 78.0),
+                PartKind::LowerLeg => (45.0, 112.0),
             };
+            let size = PATCHES[part.kind as usize];
             // (It faces us: its right is on our left.)
             let x = if part.side == Side::Right {
-                BODY.x - x - w
+                BODY.x - x - size.0 as f32
             } else {
                 x
             };
@@ -463,28 +476,23 @@ fn body(k: Kit, p: &mut Spawner, look: &Look) {
                 position_type: PositionType::Absolute,
                 left: px(x),
                 top: px(y),
-                width: px(w),
-                height: px(h),
                 ..default()
             };
-            mark(k, p, node, condition);
+            mark(k, p, node, size, condition);
         }
     });
 }
 
-/// A patch in the colour of a condition; empty for a part that is gone.
-fn mark(k: Kit, p: &mut Spawner, mut node: Node, condition: Condition) {
-    let (fill, line) = match condition {
-        Condition::Fine => (k.cols.fine, k.cols.outline),
-        Condition::Wounded => (k.cols.wounded, k.cols.outline),
-        Condition::Broken => (k.cols.broken, k.cols.outline),
-        Condition::Severed => (k.cols.slot, k.cols.text_dim),
-    };
-    node.border = UiRect::all(px(1.0));
+/// A patch that shows a condition.
+fn mark(k: Kit, p: &mut Spawner, node: Node, size: (usize, usize), condition: Condition) {
     p.spawn((
-        node,
-        BackgroundColor(fill.color()),
-        BorderColor::all(line.color()),
+        ImageNode::new(k.art.patch(size, condition)),
+        Node {
+            width: px(size.0 as f32),
+            height: px(size.1 as f32),
+            flex_shrink: 0.0,
+            ..node
+        },
     ));
 }
 
@@ -562,12 +570,7 @@ pub fn dummy(
                         p.spawn(row(7.0)).with_children(|p| {
                             let n = look.conditions.iter().filter(|&&x| x == c).count();
                             debug_assert!(n <= PARTS);
-                            let node = Node {
-                                width: px(10.0),
-                                height: px(10.0),
-                                ..default()
-                            };
-                            mark(k, p, node, c);
+                            mark(k, p, Node::default(), KEY, c);
                             let text = format!("{n} {}", c.label());
                             p.spawn(k.text(text, Face::Text, 12.0, k.cols.text_dim));
                         });
