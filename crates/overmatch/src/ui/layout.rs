@@ -5,7 +5,7 @@ use bevy::math::{Rect, Vec2};
 /// Gap to the window edge and between panels.
 pub const GAP: f32 = 10.0;
 pub const TOP_H: f32 = 40.0;
-pub const TOP_LEFT_W: f32 = 316.0;
+pub const TOP_LEFT_W: f32 = 340.0;
 pub const TABS_W: f32 = 460.0;
 pub const TOP_RIGHT_W: f32 = 124.0;
 pub const PARTS_W: f32 = 236.0;
@@ -20,6 +20,10 @@ pub const GUN_H: f32 = 112.0;
 pub const PICKER_W: f32 = 384.0;
 /// Room for one shell in the picker.
 pub const SHELL_H: f32 = 172.0;
+/// The editor's tool bar, and its readout of weight and line of sight.
+pub const TOOLS_W: f32 = 650.0;
+pub const READOUT_W: f32 = 300.0;
+pub const READOUT_H: f32 = 150.0;
 /// The smallest window the panels fit in.
 pub const MIN_WINDOW: Vec2 = Vec2::new(1120.0, 680.0);
 
@@ -58,6 +62,24 @@ pub fn above(at: Vec2, size: Vec2, window: Vec2) -> Vec2 {
     p.clamp(Vec2::new(GAP, top), max)
 }
 
+/// In the middle, or where the panel at its left ends.
+fn tabs_place(w: f32) -> Rect {
+    let x = ((w - TABS_W) * 0.5).max(2.0 * GAP + TOP_LEFT_W);
+    Rect::new(x, GAP, x + TABS_W, GAP + TOP_H)
+}
+
+/// The panels' places while the editor is open.
+pub fn editor_places(window: Vec2) -> Vec<(&'static str, Rect)> {
+    let Vec2 { x: w, y: h } = window;
+    let at = |x: f32, y: f32, pw: f32, ph: f32| Rect::new(x, y, x + pw, y + ph);
+    let mut v = places(window, 0);
+    v.retain(|p| !["time", "timeline", "gun"].contains(&p.0));
+    v.push(("tools", at(GAP, h - GAP - TIME_H, TOOLS_W, TIME_H)));
+    let (x, y) = (w - GAP - READOUT_W, h - GAP - READOUT_H);
+    v.push(("readout", at(x, y, READOUT_W, READOUT_H)));
+    v
+}
+
 /// The panels' places in a window, with the shell picker open or closed.
 pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
     let Vec2 { x: w, y: h } = window;
@@ -65,7 +87,7 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
     let body = TOP_H + 2.0 * GAP;
     let mut v = vec![
         ("title", at(GAP, GAP, TOP_LEFT_W, TOP_H)),
-        ("tabs", at((w - TABS_W) * 0.5, GAP, TABS_W, TOP_H)),
+        ("tabs", tabs_place(w)),
         (
             "buttons",
             at(w - GAP - TOP_RIGHT_W, GAP, TOP_RIGHT_W, TOP_H),
@@ -103,8 +125,8 @@ mod tests {
         ] {
             // (Three shells take a taller window; more than that will need scrolling.)
             let most = if window == MIN_WINDOW { 2 } else { 3 };
-            for picker in [0, 2, most] {
-                let v = places(window, picker);
+            let range = [0, 2, most].map(|picker| places(window, picker));
+            for v in range.into_iter().chain([editor_places(window)]) {
                 let inside = Rect::from_corners(Vec2::ZERO, window);
                 for (i, (a, ra)) in v.iter().enumerate() {
                     assert_eq!(inside.intersect(*ra), *ra, "{a} leaves {window}");

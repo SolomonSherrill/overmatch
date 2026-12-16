@@ -2,6 +2,7 @@
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
+use crate::editor::Editor;
 use crate::player::Player;
 use crate::state::{Feel, Range};
 use bevy::asset::io::Reader;
@@ -77,6 +78,7 @@ fn reload(
     mut range: ResMut<Range>,
     mut player: ResMut<Player>,
     mut feel: ResMut<Feel>,
+    mut editor: ResMut<Editor>,
 ) {
     let files = [
         &handles.materials,
@@ -117,7 +119,11 @@ fn reload(
     match read.map(|d| range.with_own_tanks(d)) {
         Ok(data) => {
             if data != range.data {
-                range.set_data(data, &mut player);
+                range.set_data(data.clone(), &mut player);
+                if let Some((range, player)) = editor.away() {
+                    let own = range.with_own_tanks(data);
+                    range.set_data(own, player);
+                }
                 feel.say("data files changed: range reset with the new data");
             }
         }

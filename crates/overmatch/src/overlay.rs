@@ -15,7 +15,7 @@ use overmatch_core::plane::PAGE;
 use overmatch_core::tank::{Origin, shifted};
 use overmatch_core::{BodyKind, Shape};
 
-fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
+pub fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     let pts: Vec<Vec2> = shape.outline().into_iter().map(v2).collect();
     for (k, &p) in pts.iter().enumerate() {
         let next = pts[(k + 1) % pts.len()];
@@ -102,6 +102,7 @@ pub fn draw(
     cam: Res<CamState>,
     canvas: Res<Canvas>,
     hover: Res<Hover>,
+    editor: Res<crate::editor::Editor>,
     line_mesh: Res<LineMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
@@ -125,6 +126,9 @@ pub fn draw(
     // Where the shell comes in, and from there its line to the aim point.
     let white = pal.file.ui.white;
     match range.entry() {
+        _ if editor.is_open() => {
+            crate::editor::draw::draw(&mut lines, &editor, &range, &hover, &pal, px, width);
+        }
         Some((entry, vel)) => {
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);
@@ -184,7 +188,8 @@ pub fn draw(
 
     // Tanks: what is inside, always; the armor when selected or under the mouse.
     for (t, spec) in range.setup.tanks.iter().enumerate() {
-        let Some(section) = range.section(t) else {
+        // (On the drawing board the editor does that.)
+        let Some(section) = range.section(t).filter(|_| !editor.is_open()) else {
             continue;
         };
         let chosen = Some(Pick::Tank(t)) == range.selected;

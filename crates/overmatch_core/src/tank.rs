@@ -548,6 +548,17 @@ impl Section {
         out
     }
 
+    /// As `line_of_sight`, in the order in which the line meets them.
+    pub fn armor_met(&self, data: &GameData, from: V2, dir: V2) -> Vec<(usize, f64)> {
+        let mut met = self.line_of_sight(data, from, dir);
+        let reach = |i: usize| {
+            let shape = self.armor[i].outline.shape();
+            shape.ray_hit(from, dir).unwrap_or(f64::MAX)
+        };
+        met.sort_by(|a, b| reach(a.0).total_cmp(&reach(b.0)));
+        met
+    }
+
     /// The dummies that sit in it when its origin is at `at`.
     pub fn dummies(&self, at: V2) -> Vec<DummySpec> {
         let seat = |s: &Seat| DummySpec {

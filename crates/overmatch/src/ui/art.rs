@@ -8,7 +8,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use overmatch_core::tank::{Origin, raster};
+use overmatch_core::tank::{Origin, Recipe, raster};
 use overmatch_core::{Condition, GameData, Grid, MatId, ShellDef, TankDef, V2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,13 +42,12 @@ pub enum Icon {
     Array,
     Undo,
     Redo,
-    Save,
-    Plus,
+    Brush,
     Grid,
 }
 
 /// In the order of `Icon`.
-const ICONS: [[&str; 12]; 31] = [
+const ICONS: [[&str; 12]; 30] = [
     [
         "............",
         "............",
@@ -443,30 +442,16 @@ const ICONS: [[&str; 12]; 31] = [
     ],
     [
         "............",
-        ".....##.....",
-        ".....##.....",
-        ".....##.....",
-        "..########..",
-        "...######...",
-        "....####....",
-        ".....##.....",
-        ".##......##.",
-        ".##......##.",
-        ".##########.",
-        "............",
-    ],
-    [
-        "............",
-        "............",
-        ".....##.....",
-        ".....##.....",
-        ".....##.....",
-        "..########..",
-        "..########..",
-        ".....##.....",
-        ".....##.....",
-        ".....##.....",
-        "............",
+        ".........##.",
+        "........###.",
+        ".......###..",
+        "......###...",
+        ".....###....",
+        "...####.....",
+        "..#####.....",
+        "..#####.....",
+        ".#####......",
+        ".###........",
         "............",
     ],
     [
@@ -493,6 +478,8 @@ pub struct Art {
     shells: Vec<Handle<Image>>,
     /// Small pictures of the tanks, in their order.
     tanks: Vec<Handle<Image>>,
+    /// The layer recipes cut through, in their order.
+    recipes: Vec<Handle<Image>>,
     /// Parts of the body diagram: size, then condition.
     patches: Vec<[Handle<Image>; 4]>,
     /// The tank in the firing panel (see `guncard`).
@@ -513,6 +500,9 @@ impl Art {
     }
     pub fn tank(&self, i: usize) -> Handle<Image> {
         self.tanks.get(i).cloned().unwrap_or_default()
+    }
+    pub fn recipe(&self, i: usize) -> Handle<Image> {
+        self.recipes.get(i).cloned().unwrap_or_default()
     }
     /// A part of the body diagram, of one of the sizes in `PATCHES`.
     pub fn patch(&self, size: (usize, usize), c: Condition) -> Handle<Image> {
@@ -576,6 +566,42 @@ fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
         }
     }
     image(cols, rows, px)
+}
+
+/// Is it the same data, but for the tank on the editor's board? (That one has no picture, and
+/// changes all the time.)
+fn looks_the_same(a: &GameData, b: &GameData) -> bool {
+    let tanks = |d: &GameData| {
+        let on_board = |t: &TankDef| t.id == crate::editor::ON_BOARD;
+        d.tanks.iter().take_while(|t| !on_board(t)).count()
+    };
+    let (na, nb) = (tanks(a), tanks(b));
+    a.materials == b.materials
+        && a.shells == b.shells
+        && a.crew == b.crew
+        && a.recipes == b.recipes
+        && a.tanks[..na] == b.tanks[..nb]
+}
+
+/// A recipe cut through, the outside at the left. Gaps stay empty.
+fn recipe(r: &Recipe, data: &GameData, mats: &[MatCols]) -> Image {
+    let mut px = Vec::new();
+    let side = 2 * SWATCH;
+    let layer = |i: usize| {
+        let at = (i as f64 + 0.5) / side as f64 * r.total_mm();
+        let mut reached = 0.0;
+        r.layers.iter().find(|l| {
+            reached += l.mm;
+            at < reached
+        })
+    };
+    for j in 0..side {
+        for i in 0..side {
+            let id = layer(i).and_then(|l| data.material_id(l.material.as_ref()?));
+            px.extend(id.map_or([0; 4], |m| srgb8(texture(&mats[m as usize], i, j))));
+        }
+    }
+    image(side, side, px)
 }
 
 /// Size of a tank's picture in its slot, pixels.
@@ -693,6 +719,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         swatches: Vec::new(),
         shells: Vec::new(),
         tanks: Vec::new(),
+        recipes: Vec::new(),
         patches: Vec::new(),
         gun_card: images.add(image(1, 1, vec![0; 4])),
         made_for: None,
@@ -701,7 +728,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// Draw swatches and shells again when the palette or the data changes. True if so.
 pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: &GameData) -> bool {
-    let same = |(g, d): &(u64, GameData)| *g == pal.generation && d == data;
+    let same = |(g, d): &(u64, GameData)| *g == pal.generation && looks_the_same(d, data);
     if art.made_for.as_ref().is_some_and(same) {
         return false;
     }
@@ -711,6 +738,10 @@ pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: 
         .shells
         .iter()
         .map(|s| images.add(shell(s, data, &mats)))
+        .collect();
+    let recipes = data.recipes.iter();
+    art.recipes = recipes
+        .map(|r| images.add(recipe(r, data, &mats)))
         .collect();
     let tanks = data.tanks.iter();
     art.tanks = tanks.map(|t| images.add(tank(t, data, &mats))).collect();

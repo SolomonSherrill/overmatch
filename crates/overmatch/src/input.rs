@@ -1,9 +1,10 @@
 //! Keyboard, and the mouse on the range itself (on panels it is `ui::mouse`'s).
 
+use crate::editor::{Press, Tool, close_polygon};
 use crate::overlay::Hover;
 use crate::render::{whole_scale, zoomed};
 use crate::state::*;
-use crate::ui::act::{Act, Ctx, Dim, Flag};
+use crate::ui::act::{Act, Ctx, Dim, Field, Flag};
 use bevy::input::ButtonState;
 use bevy::input::gestures::PinchGesture;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -81,6 +82,7 @@ pub fn mouse(
     buttons: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
     mut pinch: MessageReader<PinchGesture>,
+    keys: Res<ButtonInput<KeyCode>>,
     hover: Res<Hover>,
     mut ctx: Ctx,
     mut drag: Local<DragState>,
@@ -129,6 +131,19 @@ pub fn mouse(
         let px = (screen - last) * ctx.cam.scale_factor;
         ctx.cam.pan(px, cell);
         drag.pan = buttons.pressed(MouseButton::Middle).then_some(screen);
+    }
+
+    if ctx.editor.is_open() {
+        let left = MouseButton::Left;
+        let press = Press {
+            down: buttons.just_pressed(left) && !over,
+            held: buttons.pressed(left),
+            up: buttons.just_released(left),
+            shift: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+        };
+        let px = cell / ctx.cam.ppc * ctx.cam.scale_factor;
+        crate::editor::mouse(&mut ctx, &hover, press, px);
+        return;
     }
 
     // Left: select and drag plates, dummies and tanks.
@@ -206,11 +221,29 @@ pub fn mouse(
     }
 }
 
-/// Typing in the search box. Returns true if the keys are taken.
+/// Typing in the search box or a name. Returns true if the keys are taken.
 fn typing(ctx: &mut Ctx, input: &mut MessageReader<KeyboardInput>) -> bool {
-    if !ctx.ui.typing {
+    let Some(field) = ctx.ui.typing else {
         input.clear();
         return false;
+    };
+    if field == Field::TankName {
+        for e in input.read().filter(|e| e.state == ButtonState::Pressed) {
+            match &e.logical_key {
+                Key::Character(c) => ctx.rename(|n| {
+                    if n.chars().count() < 20 {
+                        n.push_str(c);
+                    }
+                }),
+                Key::Space => ctx.rename(|n| n.push(' ')),
+                Key::Backspace => ctx.rename(|n| {
+                    n.pop();
+                }),
+                Key::Enter | Key::Tab | Key::Escape => ctx.ui.typing = None,
+                _ => {}
+            }
+        }
+        return true;
     }
     for e in input.read().filter(|e| e.state == ButtonState::Pressed) {
         match &e.logical_key {
@@ -221,13 +254,77 @@ fn typing(ctx: &mut Ctx, input: &mut MessageReader<KeyboardInput>) -> bool {
             }
             Key::Escape => {
                 ctx.ui.search.clear();
-                ctx.ui.typing = false;
+                ctx.ui.typing = None;
             }
-            Key::Enter | Key::Tab => ctx.ui.typing = false,
+            Key::Enter | Key::Tab => ctx.ui.typing = None,
             _ => {}
         }
     }
     true
+}
+
+/// Keys in the editor. (Those for the picture are the same as on the range.)
+fn editor_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, shift: bool) {
+    use KeyCode as K;
+    let command = [K::SuperLeft, K::SuperRight, K::ControlLeft, K::ControlRight];
+    if keys.any_pressed(command) {
+        for (key, act) in [
+            (K::KeyZ, if shift { Act::Redo } else { Act::Undo }),
+            (K::KeyY, Act::Redo),
+            (K::KeyS, Act::SaveTank),
+            (K::KeyD, Act::Duplicate),
+        ] {
+            if keys.just_pressed(key) {
+                ctx.run(act);
+            }
+        }
+        return;
+    }
+    let fine = if shift { 0.2 } else { 1.0 };
+    let table = [
+        (K::Digit1, Act::View(View::Normal)),
+        (K::Digit2, Act::View(View::Stress)),
+        (K::Digit3, Act::View(View::Temperature)),
+        (K::Digit4, Act::View(View::Armor)),
+        (K::KeyV, Act::Tool(Tool::Select)),
+        (K::KeyB, Act::Tool(Tool::Brush)),
+        (K::KeyP, Act::Tool(Tool::Plate)),
+        (K::KeyO, Act::Tool(Tool::Polygon)),
+        (K::KeyC, Act::Tool(Tool::Arc)),
+        (K::KeyM, Act::Mirror),
+        (K::KeyD, Act::Duplicate),
+        (K::KeyA, Act::Array),
+        (K::KeyQ, Act::Change(Dim::Angle, -5.0 * fine)),
+        (K::KeyE, Act::Change(Dim::Angle, 5.0 * fine)),
+        (K::KeyW, Act::Change(Dim::Thickness, 5.0 * fine)),
+        (K::KeyS, Act::Change(Dim::Thickness, -5.0 * fine)),
+        (K::KeyG, Act::SnapGrid),
+        (K::KeyU, if shift { Act::Redo } else { Act::Undo }),
+        (K::Delete, Act::Delete),
+        (K::Backspace, Act::Delete),
+        (K::Home, Act::Home),
+        (K::KeyH, Act::HideUi),
+    ];
+    for (key, act) in table {
+        if keys.just_pressed(key) {
+            ctx.run(act);
+        }
+    }
+    if keys.just_pressed(K::Enter) && ctx.editor.tool == Tool::Polygon {
+        close_polygon(ctx);
+    }
+    if keys.just_pressed(K::Escape) {
+        if ctx.ui.popup.is_some() {
+            ctx.run(Act::Close);
+        } else {
+            ctx.editor.drop_tool();
+        }
+    }
+    for f in [Flag::Labels, Flag::Perf] {
+        if keys.just_pressed(f.about().2) {
+            ctx.run(Act::Flag(f));
+        }
+    }
 }
 
 pub fn keyboard(
@@ -240,6 +337,9 @@ pub fn keyboard(
         return;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if ctx.editor.is_open() {
+        return editor_keys(&mut ctx, &keys, shift);
+    }
     let way = if shift { -1 } else { 1 };
     let fine = if shift { 0.2 } else { 1.0 };
     let aim = if shift { 50.0 } else { 5.0 };

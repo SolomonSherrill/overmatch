@@ -320,13 +320,18 @@ impl Range {
         }
     }
 
+    /// Take dummy `k` out of the setup. The crews of tanks keep theirs.
+    fn drop_dummy(&mut self, k: usize) {
+        self.setup.dummies.remove(k);
+        for t in &mut self.setup.tanks {
+            t.crew.retain(|&c| c != k);
+            t.crew.iter_mut().filter(|c| **c > k).for_each(|c| *c -= 1);
+        }
+    }
+
     pub fn remove_dummy(&mut self, k: usize, player: &mut Player) {
         if k < self.setup.dummies.len() {
-            self.setup.dummies.remove(k);
-            for t in &mut self.setup.tanks {
-                t.crew.retain(|&c| c != k);
-                t.crew.iter_mut().filter(|c| **c > k).for_each(|c| *c -= 1);
-            }
+            self.drop_dummy(k);
             player.input(Input::SetDummy {
                 index: k,
                 spec: None,
@@ -425,11 +430,48 @@ impl Range {
     }
 
     fn dismiss(&mut self, t: usize, player: &mut Player) {
-        let mut crew = std::mem::take(&mut self.setup.tanks[t].crew);
-        crew.sort_unstable();
-        for k in crew.into_iter().rev() {
+        for k in self.crew_of(t) {
             self.remove_dummy(k, player);
         }
+    }
+
+    /// The dummies that came with tank `t`, from the last on: each can be removed without
+    /// changing the numbers of those still to come.
+    fn crew_of(&self, t: usize) -> Vec<usize> {
+        let mut crew = self.setup.tanks[t].crew.clone();
+        crew.sort_unstable();
+        crew.into_iter().rev().collect()
+    }
+
+    /// Is this one of the player's own tanks?
+    pub fn is_own(&self, id: &str) -> bool {
+        let on_board = id == crate::editor::ON_BOARD;
+        let own = self.data.tanks.iter().skip(self.stock_tanks);
+        !on_board && own.into_iter().any(|t| t.id == id)
+    }
+
+    /// New data in which the tanks `changed` are not what they were (or gone): the range is set
+    /// up anew, with the crews where they sit now.
+    pub fn renew_tanks(&mut self, data: GameData, changed: &[String], player: &mut Player) {
+        for t in (0..self.setup.tanks.len()).rev() {
+            if !changed.contains(&self.setup.tanks[t].tank) {
+                continue;
+            }
+            for k in self.crew_of(t) {
+                self.drop_dummy(k);
+            }
+            if data.tank(&self.setup.tanks[t].tank).is_none() {
+                self.setup.tanks.remove(t);
+            }
+        }
+        self.selected = None;
+        self.data = data.clone();
+        for t in 0..self.setup.tanks.len() {
+            if changed.contains(&self.setup.tanks[t].tank) {
+                self.man(t);
+            }
+        }
+        self.set_data(data, player);
     }
 
     /// Remove tank `t` and the crew that came with it.

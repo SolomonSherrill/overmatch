@@ -2,6 +2,7 @@
 //! `Ctx::run`, so they cannot drift apart.
 
 use super::{Popup, Tab, UiState};
+use crate::editor::{EditTab, Editor, Hold, Tool};
 use crate::palette::Palettes;
 use crate::player::Player;
 use crate::render::CamState;
@@ -11,6 +12,7 @@ use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
+use overmatch_core::tank::{Group, ModuleKind};
 use overmatch_core::{Facing, Input, Resolution, SavedSetup, V2};
 
 /// What a slider or a drag changes.
@@ -19,6 +21,20 @@ pub enum Dim {
     Thickness,
     Angle,
     Length,
+    /// Of an arc in the editor.
+    Radius,
+    Start,
+    End,
+    /// Of an array there.
+    Count,
+    Gap,
+}
+
+/// Something the keys can be typed into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Search,
+    TankName,
 }
 
 /// On/off settings.
@@ -89,8 +105,7 @@ pub enum Act {
     Close,
     View(View),
     Tab(Tab),
-    /// Type into the search box.
-    Search,
+    Type(Field),
     /// A material slot: click to look at it, drag it onto the range to place it.
     Part(String),
     /// The dummy's slot, likewise.
@@ -138,6 +153,28 @@ pub enum Act {
     Flag(Flag),
     Gore(Gore),
     Quit,
+    /// Open or close the armor editor. What follows is done there.
+    Editor(bool),
+    EditTab(EditTab),
+    Tool(Tool),
+    Recipe(String),
+    /// The cross-section to work on.
+    Cut(Facing),
+    SnapGrid,
+    SnapAngle,
+    Undo,
+    Redo,
+    Mirror,
+    Array,
+    /// One behind the other?
+    ArrayWay(bool),
+    MakeArray,
+    Group(Group),
+    ModuleKind(ModuleKind),
+    SaveTank,
+    NewTank,
+    OpenTank(String),
+    DeleteTank,
 }
 
 #[derive(SystemParam)]
@@ -151,6 +188,7 @@ pub struct Ctx<'w> {
     pub pal: ResMut<'w, Palettes>,
     pub frames: Res<'w, FrameTimes>,
     pub ui: ResMut<'w, UiState>,
+    pub editor: ResMut<'w, Editor>,
     exit: MessageWriter<'w, AppExit>,
 }
 
@@ -191,6 +229,9 @@ impl Ctx<'_> {
 
     /// Set a dimension of the selected plate.
     pub fn set(&mut self, dim: Dim, v: f64) {
+        if self.editor.is_open() {
+            return self.set_on_board(dim, v);
+        }
         let Some(i) = self.plate() else { return };
         let aim = self.range.entry().map(|(p, v)| (p, v * (1.0 / v.len())));
         let before = self.range.setup.plates[i].clone();
@@ -199,18 +240,37 @@ impl Ctx<'_> {
             Dim::Thickness => p.set_thickness(v),
             Dim::Angle => p.set_angle(v, aim),
             Dim::Length => p.set_length(v),
+            _ => {}
         }
         if *p != before {
             self.range.edit_plate(i, &mut self.player);
         }
     }
 
+    /// As `set`, by a slider that is let go when it is `done`.
+    pub fn slide(&mut self, dim: Dim, v: f64, done: bool) {
+        if self.editor.is_open() {
+            self.editor.hold = Some(Hold::Slider);
+            self.set_on_board(dim, v);
+            if done {
+                self.editor.hold = None;
+                self.editor.doc.settle();
+            }
+        } else {
+            self.set(dim, v);
+        }
+    }
+
     pub fn value(&self, dim: Dim) -> Option<f64> {
+        if self.editor.is_open() {
+            return self.board_value(dim);
+        }
         let p = &self.range.setup.plates[self.plate()?];
         Some(match dim {
             Dim::Thickness => p.thickness_mm,
             Dim::Angle => p.angle_deg,
             Dim::Length => p.height_mm,
+            _ => return None,
         })
     }
 
@@ -274,7 +334,25 @@ impl Ctx<'_> {
         on
     }
 
+    /// Between the test range and the editor.
+    fn switch(&mut self, editor: bool) {
+        if editor == self.editor.is_open() {
+            return;
+        }
+        self.ui.popup = None;
+        if editor {
+            self.editor.open(&mut self.range, &mut self.player);
+        } else {
+            self.editor.close(&mut self.range, &mut self.player);
+        }
+        *self.feel = Feel::default();
+        self.cam.automatic();
+    }
+
     pub fn run(&mut self, act: Act) {
+        if self.editor.is_open() && self.run_in_editor(&act) {
+            return;
+        }
         match act {
             Act::HideUi => {
                 self.ui.hidden = !self.ui.hidden;
@@ -286,7 +364,8 @@ impl Ctx<'_> {
             Act::Close => self.ui.popup = None,
             Act::View(v) => self.settings.view = v,
             Act::Tab(t) => self.ui.tab = t,
-            Act::Search => self.ui.typing = true,
+            Act::Type(f) => self.ui.typing = Some(f),
+            Act::Editor(on) => self.switch(on),
             Act::Part(id) => self.ui.part = Some(id),
             Act::DummyPart => {}
             Act::TankPart(id) => self.ui.tank = Some(id),
@@ -346,6 +425,25 @@ impl Ctx<'_> {
             }
             // (These follow the mouse; see `mouse` in this module's parent.)
             Act::Slider(_) | Act::Nudge(_) | Act::Timeline => {}
+            // (These are the editor's.)
+            Act::EditTab(_)
+            | Act::Tool(_)
+            | Act::Recipe(_)
+            | Act::Cut(_)
+            | Act::SnapGrid
+            | Act::SnapAngle
+            | Act::Undo
+            | Act::Redo
+            | Act::Mirror
+            | Act::Array
+            | Act::ArrayWay(_)
+            | Act::MakeArray
+            | Act::Group(_)
+            | Act::ModuleKind(_)
+            | Act::SaveTank
+            | Act::NewTank
+            | Act::OpenTank(_)
+            | Act::DeleteTank => {}
             Act::Change(dim, by) => {
                 if let Some(v) = self.value(dim) {
                     self.set(dim, v + by);

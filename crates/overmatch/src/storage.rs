@@ -1,7 +1,10 @@
-//! Texts the game keeps between runs, by name (the player's saved setups).
+//! Texts the game keeps between runs, by name (the player's saved setups and tanks).
 //!
 //! Native builds keep each in a file in the user's folder for application data, web builds in
 //! the browser's local storage. Where there is neither, nothing is kept.
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Where texts are kept.
 #[derive(Clone, Debug, Default)]
@@ -26,6 +29,24 @@ impl Store {
     /// Keep `text` under `name`, in place of what was there.
     pub fn save(&self, name: &str, text: &str) -> Result<(), String> {
         self.0.save(name, text)
+    }
+
+    /// The list kept under `name`; empty if there is none. What cannot be read is put aside,
+    /// so that the next save does not destroy it.
+    pub fn load_list<T: DeserializeOwned>(&self, name: &str) -> Result<Vec<T>, String> {
+        let Some(text) = self.load(name)? else {
+            return Ok(Vec::new());
+        };
+        ron::from_str(&text).or_else(|e| {
+            let aside = format!("{name}-unreadable");
+            self.save(&aside, &text)?;
+            Err(format!("{e}; kept as \"{aside}\""))
+        })
+    }
+
+    pub fn save_list<T: Serialize>(&self, name: &str, list: &[T]) -> Result<(), String> {
+        let text = ron::ser::to_string_pretty(list, ron::ser::PrettyConfig::default());
+        self.save(name, &text.map_err(|e| e.to_string())?)
     }
 }
 

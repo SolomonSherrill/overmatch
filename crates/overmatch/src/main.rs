@@ -7,6 +7,7 @@ mod assets;
 mod autorun;
 mod canvas;
 mod dolls;
+mod editor;
 mod input;
 mod overlay;
 mod palette;
@@ -109,11 +110,18 @@ fn main() {
     .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
+    .init_resource::<editor::Editor>()
     .init_resource::<dolls::Blood>()
     .insert_resource(full_speed())
     .add_systems(
         Startup,
-        (autorun::configure, canvas::setup, render::setup).chain(),
+        (
+            editor::load_tanks,
+            autorun::configure,
+            canvas::setup,
+            render::setup,
+        )
+            .chain(),
     )
     .add_systems(
         Update,
@@ -122,6 +130,7 @@ fn main() {
             ui::mouse,
             input::keyboard,
             input::mouse,
+            editor::sync,
             stepping::advance,
             stepping::handle_events,
             stepping::feel_tick,

@@ -1,7 +1,7 @@
 //! What is in each panel. Each function fills a panel's root from the current state; the
 //! parent module decides when.
 
-use super::act::{Act, Dim, Flag};
+use super::act::{Act, Dim, Field, Flag};
 use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
@@ -21,6 +21,7 @@ pub fn scale(dim: Dim) -> Scale {
         Dim::Thickness => (THICKNESS_MM, 5.0),
         Dim::Angle => (ANGLE_DEG, 1.0),
         Dim::Length => (LENGTH_MM, 10.0),
+        _ => return super::editpanels::scale(dim),
     };
     Scale { min, max, step }
 }
@@ -40,16 +41,32 @@ fn spacer() -> Node {
     }
 }
 
-pub fn title(k: Kit, p: &mut Spawner) {
+pub fn title(k: Kit, p: &mut Spawner, editing: bool) {
     p.spawn(k.panel(pad(Node { ..fill_row(10.0) }, 5.0)))
         .with_children(|p| {
             k.icon_button(p, Act::Open(Popup::Menu), Tone::Normal, Icon::Menu, 27.0);
-            p.spawn(k.text("OVERMATCH", Face::Logo, 21.0, k.cols.text));
-            p.spawn(k.text("TEST RANGE", Face::Strong, 12.0, k.cols.text_dim));
+            p.spawn(k.text("OVERMATCH", Face::Logo, 19.0, k.cols.text));
+            p.spawn(row(3.0)).with_children(|p| {
+                for (on, name) in [(false, "TEST RANGE"), (true, "EDITOR")] {
+                    let tone = if on == editing {
+                        Tone::Brass
+                    } else {
+                        Tone::Normal
+                    };
+                    let node = Node {
+                        height: px(26.0),
+                        padding: UiRect::horizontal(px(7.0)),
+                        ..default()
+                    };
+                    k.button(p, Act::Editor(on), tone, node, |p, c| {
+                        p.spawn(k.text(name, Face::Strong, 11.0, c));
+                    });
+                }
+            });
         });
 }
 
-fn fill_row(gap: f32) -> Node {
+pub fn fill_row(gap: f32) -> Node {
     Node {
         align_items: AlignItems::Center,
         column_gap: px(gap),
@@ -182,14 +199,14 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
 }
 
 /// Full width, as high as what is in it.
-fn column_of(gap: f32) -> Node {
+pub fn column_of(gap: f32) -> Node {
     Node {
         width: percent(100.0),
         ..column(gap)
     }
 }
 
-fn slot<'a>(k: Kit, p: &'a mut Spawner, ring: crate::palette::Rgb) -> EntityCommands<'a> {
+pub fn slot<'a>(k: Kit, p: &'a mut Spawner, ring: crate::palette::Rgb) -> EntityCommands<'a> {
     p.spawn(k.slot(
         Node {
             width: px(67.0),
@@ -203,8 +220,9 @@ fn slot<'a>(k: Kit, p: &'a mut Spawner, ring: crate::palette::Rgb) -> EntityComm
     ))
 }
 
-fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
-    let ring = if ui.typing { k.cols.white } else { k.cols.line };
+pub fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
+    let typing = ui.typing == Some(Field::Search);
+    let ring = if typing { k.cols.white } else { k.cols.line };
     p.spawn(k.slot(
         Node {
             height: px(28.0),
@@ -214,10 +232,10 @@ fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         },
         ring,
     ))
-    .insert(k.hit(Act::Search, None))
+    .insert(k.hit(Act::Type(Field::Search), None))
     .with_children(|p| {
         p.spawn(k.icon(Icon::Search, 14.0, k.cols.text_dim));
-        let (text, color) = match (ui.search.as_str(), ui.typing) {
+        let (text, color) = match (ui.search.as_str(), typing) {
             ("", false) => ("Search".to_string(), k.cols.text_dim),
             (s, true) => (format!("{s}_"), k.cols.text),
             (s, false) => (s.to_string(), k.cols.text),
@@ -340,7 +358,14 @@ pub fn material_name(range: &Range, id: &str) -> String {
 }
 
 /// A slider with its name and value.
-fn slider(k: Kit, p: &mut Spawner, dim: Dim, name: &str, value: f64, unit: &str) {
+pub fn slider(
+    k: Kit,
+    p: &mut Spawner,
+    (dim, scale): (Dim, Scale),
+    name: &str,
+    value: f64,
+    unit: &str,
+) {
     p.spawn(column(4.0)).with_children(|p| {
         p.spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
@@ -362,7 +387,7 @@ fn slider(k: Kit, p: &mut Spawner, dim: Dim, name: &str, value: f64, unit: &str)
         ))
         .insert(k.hit(Act::Slider(dim), None))
         .with_children(|p| {
-            let on = scale(dim).filled(value);
+            let on = scale.filled(value);
             for i in 0..STEPS {
                 let c = if i < on { k.cols.white } else { k.cols.button };
                 p.spawn((
@@ -442,12 +467,7 @@ pub fn tank(
             p.spawn(k.rule());
             let dir = range.shot_dir();
             let from = range.entry().map_or(V2::ZERO, |e| e.0) - spec.at;
-            let mut met = section.line_of_sight(&range.data, from, dir);
-            let reach = |i: usize| {
-                let shape = section.armor[i].outline.shape();
-                shape.ray_hit(from, dir).unwrap_or(f64::MAX)
-            };
-            met.sort_by(|a, b| reach(a.0).total_cmp(&reach(b.0)));
+            let met = section.armor_met(&range.data, from, dir);
             p.spawn(column(3.0)).with_children(|p| {
                 let label = "Armor on the aim line, front to back";
                 p.spawn(k.text(label, Face::Text, 12.0, k.cols.text_dim));
@@ -509,9 +529,30 @@ pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usi
                 p.spawn(spacer());
                 p.spawn(k.icon(Icon::Down, 12.0, k.cols.text_dim));
             });
-            slider(k, p, Dim::Thickness, "Thickness", plate.thickness_mm, " mm");
-            slider(k, p, Dim::Angle, "Angle", plate.angle_deg, "°");
-            slider(k, p, Dim::Length, "Length", plate.height_mm, " mm");
+            slider(
+                k,
+                p,
+                (Dim::Thickness, scale(Dim::Thickness)),
+                "Thickness",
+                plate.thickness_mm,
+                " mm",
+            );
+            slider(
+                k,
+                p,
+                (Dim::Angle, scale(Dim::Angle)),
+                "Angle",
+                plate.angle_deg,
+                "°",
+            );
+            slider(
+                k,
+                p,
+                (Dim::Length, scale(Dim::Length)),
+                "Length",
+                plate.height_mm,
+                " mm",
+            );
             p.spawn(k.rule());
             p.spawn(column(0.0)).with_children(|p| {
                 let eff = plate.effective_mm(range.shot_dir());
@@ -570,7 +611,7 @@ pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usi
 }
 
 /// One line: a name on the left, its value on the right.
-fn pair(k: Kit, p: &mut Spawner, name: &str, value: String) {
+pub fn pair(k: Kit, p: &mut Spawner, name: &str, value: String) {
     p.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
         ..default()
@@ -582,7 +623,7 @@ fn pair(k: Kit, p: &mut Spawner, name: &str, value: String) {
 }
 
 /// The panel's name with a button to close it.
-fn header(k: Kit, p: &mut Spawner, name: String) {
+pub fn header(k: Kit, p: &mut Spawner, name: String) {
     p.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
         align_items: AlignItems::Center,
@@ -1292,7 +1333,40 @@ const HELP: [(&str, &str); 9] = [
     ),
 ];
 
-pub fn help(k: Kit, p: &mut Spawner) {
+/// The same for the editor.
+const EDITOR_HELP: [(&str, &str); 7] = [
+    (
+        "Tools",
+        "V select   B brush   P plate   O polygon (Enter or the first corner closes it)   C arc   Esc put the tool down",
+    ),
+    (
+        "Select",
+        "click, Shift-click for several   drag moves   pull the white squares: ends, corners, inner face   the outer face stays where it is",
+    ),
+    (
+        "Change",
+        "Q/E angle   W/S thickness   M mirror   D duplicate   A array   Del delete   U undo   Shift+U redo (or Cmd+Z)",
+    ),
+    (
+        "Snapping",
+        "G grid   5° button for angles   corners join by themselves   hold Shift for none",
+    ),
+    (
+        "Mirror",
+        "copies go to the other side of the dashed line; drag it by its square on the ground",
+    ),
+    (
+        "Tank",
+        "Front and Side are two cuts through it: for shots at its front and at its side   Cmd+S save   saved tanks are in the Tanks tab of the test range",
+    ),
+    (
+        "View",
+        "1-4 views   L label the armor (Armor view)   wheel or pinch zoom   middle-drag or two fingers pan   Home whole tank   H hide the panels",
+    ),
+];
+
+pub fn help(k: Kit, p: &mut Spawner, editing: bool) {
+    let lines: &[(&str, &str)] = if editing { &EDITOR_HELP } else { &HELP };
     p.spawn(k.panel(Node {
         width: px(560.0),
         ..pad(column(8.0), 12.0)
@@ -1307,7 +1381,7 @@ pub fn help(k: Kit, p: &mut Spawner) {
             p.spawn(k.text("HELP", Face::Strong, 15.0, k.cols.text));
             k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
         });
-        for (name, keys) in HELP {
+        for &(name, keys) in lines {
             p.spawn(k.rule());
             p.spawn(Node {
                 column_gap: px(12.0),

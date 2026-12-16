@@ -5,23 +5,27 @@
 pub mod act;
 mod art;
 mod debug;
+mod editpanels;
 pub mod guncard;
 mod kit;
 mod layout;
 mod panels;
 
 use crate::canvas::Canvas;
+use crate::editor::doc::Part;
+use crate::editor::{EditTab, Editor};
 use crate::overlay::Hover;
 use crate::palette::Palettes;
 use crate::player::Player;
 use crate::state::*;
 use crate::storage::Store;
-use act::{Act, Ctx, Dim};
+use act::{Act, Ctx, Dim, Field};
 use art::{Art, Icon};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use kit::{Block, Face, Fonts, Hit, Kit};
 use layout::*;
+use overmatch_core::tank::Outline;
 use overmatch_core::{RangeSetup, SavedSetup, V2};
 use panels::{Moving, scale};
 
@@ -105,7 +109,7 @@ pub struct UiState {
     pub tank: Option<String>,
     pub search: String,
     /// Keys go to the search box.
-    pub typing: bool,
+    pub typing: Option<Field>,
     /// The setups that come with the game, then the player's own.
     pub setups: Vec<SavedSetup>,
     /// How many of them come with the game.
@@ -128,23 +132,7 @@ impl UiState {
     /// Add the player's own setups from `store`, and keep new ones there. Err says what is
     /// wrong with it, if anything; the game goes on without them.
     pub fn keep_setups_in(&mut self, store: Store) -> Result<(), String> {
-        let Some(text) = store.load(SAVED)? else {
-            self.store = store;
-            return Ok(());
-        };
-        let own: Result<Vec<SavedSetup>, _> = ron::from_str(&text);
-        // What cannot be read is put aside, so that the next save does not destroy it.
-        let read = match own {
-            Ok(own) => {
-                self.setups.extend(own);
-                Ok(())
-            }
-            Err(e) => {
-                let aside = format!("{SAVED}-unreadable");
-                store.save(&aside, &text)?;
-                Err(format!("{e}; kept as \"{aside}\""))
-            }
-        };
+        let read = store.load_list(SAVED).map(|own| self.setups.extend(own));
         self.store = store;
         read
     }
@@ -152,9 +140,7 @@ impl UiState {
     /// Add one of the player's own setups and keep it for the next run.
     pub fn save_setup(&mut self, setup: SavedSetup) -> Result<(), String> {
         self.setups.push(setup);
-        let own = &self.setups[self.stock..];
-        let text = ron::ser::to_string_pretty(own, ron::ser::PrettyConfig::default());
-        self.store.save(SAVED, &text.map_err(|e| e.to_string())?)
+        self.store.save_list(SAVED, &self.setups[self.stock..])
     }
 
     /// A name for the next setup: the number after the highest one in use.
@@ -203,6 +189,9 @@ pub enum Root {
     Time,
     Timeline,
     Gun,
+    /// The editor's tools, and what it says about the tank.
+    Tools,
+    Readout,
     Perf,
     Debug,
     Toast,
@@ -211,7 +200,7 @@ pub enum Root {
     Ghost,
 }
 
-const ROOTS: [Root; 15] = [
+const ROOTS: [Root; 17] = [
     Root::Actions,
     Root::Title,
     Root::Tabs,
@@ -221,6 +210,8 @@ const ROOTS: [Root; 15] = [
     Root::Time,
     Root::Timeline,
     Root::Gun,
+    Root::Tools,
+    Root::Readout,
     Root::Perf,
     Root::Debug,
     Root::Toast,
@@ -281,7 +272,7 @@ pub fn mouse(
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let at = cursor.unwrap_or_default();
     if buttons.just_pressed(MouseButton::Left) {
-        ctx.ui.typing = false;
+        ctx.ui.typing = None;
         // A click anywhere else closes what is open.
         if ctx.ui.popup.is_some() && top.is_none_or(|l| l < 2) && hot != ctx.ui.popup.map(Act::Open)
         {
@@ -324,9 +315,14 @@ pub fn mouse(
     if let Some(mut drag) = ctx.ui.drag.take() {
         match &mut drag {
             Drag::Slider { dim, left, width } => {
-                let v = scale(*dim).at((at.x - *left) / *width);
+                let scale = if ctx.editor.is_open() {
+                    editpanels::scale(*dim)
+                } else {
+                    scale(*dim)
+                };
+                let v = scale.at((at.x - *left) / *width);
                 if cursor.is_some() {
-                    ctx.set(*dim, v);
+                    ctx.slide(*dim, v, released);
                 }
             }
             Drag::Timeline { left, width } => {
@@ -409,6 +405,7 @@ pub struct Shown<'w> {
     pal: Res<'w, Palettes>,
     hover: Res<'w, Hover>,
     fonts: Res<'w, Fonts>,
+    editor: Res<'w, Editor>,
 }
 
 /// A panel that is to be shown: where, and what its contents depend on.
@@ -482,7 +479,12 @@ pub fn refresh(
     } else {
         0
     };
-    let places = places(window, shells);
+    let editing = s.editor.is_open();
+    let places = if editing {
+        editor_places(window)
+    } else {
+        places(window, shells)
+    };
     let place = |name: &str| {
         let p = places.iter().find(|p| p.0 == name);
         p.map_or(Rect::default(), |p| p.1)
@@ -501,8 +503,16 @@ pub fn refresh(
         if ui.hidden && r != Root::Ghost {
             return None;
         }
+        if editing && let Some(name) = editpanels::place_of(r) {
+            let key = editpanels::key(r, &s.editor, &s.range, &s.hover, ui)?;
+            let place = place(name);
+            let grows = matches!(r, Root::Parts | Root::Inspector);
+            return show(if grows { grow(place) } else { place }, key);
+        }
         match r {
-            Root::Title => show(place("title"), String::new()),
+            Root::Time | Root::Timeline | Root::Gun | Root::Actions if editing => None,
+            Root::Tools | Root::Readout => None,
+            Root::Title => show(place("title"), format!("{editing}")),
             Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
             Root::Buttons => show(place("buttons"), format!("{:?}", ui.popup)),
             Root::Parts => show(
@@ -632,6 +642,10 @@ pub fn refresh(
                 if ui.over || s.hover.screen.is_none() {
                     return None;
                 }
+                // (The readout says it all; the rest is about hits.)
+                if editing && s.settings.view == View::Normal {
+                    return None;
+                }
                 let t = debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover);
                 let at = cursor + Vec2::new(16.0, 14.0);
                 (!t.is_empty()).then(|| show(free(at), t))?
@@ -687,13 +701,13 @@ pub fn refresh(
             }
             continue;
         };
-        let up = root == Root::Popup && picking;
+        let up = root == Root::Popup && picking || root == Root::Readout;
         let size = show.place.size();
         let size = if up { Vec2::new(size.x, 0.0) } else { size };
         let val = |v: f32| if v > 0.0 { px(v) } else { Val::Auto };
         let new = Node {
             left: px(show.place.min.x),
-            // (The picker grows up from the shell button.)
+            // (The picker grows up from the shell button, the readout from its corner.)
             top: if up { Val::Auto } else { px(show.place.min.y) },
             bottom: if up {
                 px(window.y - show.place.max.y)
@@ -726,7 +740,11 @@ pub fn refresh(
         let mut e = commands.entity(entity);
         e.despawn_related::<Children>();
         e.with_children(|p| match root {
-            Root::Title => panels::title(k, p),
+            _ if editing && editpanels::place_of(root).is_some() => {
+                editpanels::fill(root, k, p, &s.editor, &s.range, &s.hover, ui);
+            }
+            Root::Tools | Root::Readout => {}
+            Root::Title => panels::title(k, p, editing),
             Root::Tabs => panels::tabs(k, p, s.settings.view),
             Root::Buttons => panels::buttons(k, p, ui.popup),
             Root::Parts => panels::parts(k, p, &s.range, ui),
@@ -756,7 +774,7 @@ pub fn refresh(
             Root::Gun => panels::gun(k, p, &s.range, picking),
             Root::Popup => match ui.popup {
                 Some(Popup::Menu) => panels::menu(k, p),
-                Some(Popup::Help) => panels::help(k, p),
+                Some(Popup::Help) => panels::help(k, p, editing),
                 Some(Popup::Settings) => {
                     let name = &s.pal.cur().name;
                     panels::settings(k, p, (&s.range, &s.settings, &s.frames, name));
@@ -864,14 +882,15 @@ pub fn check_layout(
     parents: Query<&ChildOf>,
 ) {
     let Some(mut check) = check else { return };
-    const STATES: usize = 16;
+    const HIT: usize = 16;
+    const STATES: usize = 24;
     if check.state > STATES {
         return;
     }
-    // (The last state is after a hit: with the timeline and a full inspector,
+    // (One state is after a hit: with the timeline and a full inspector,
     // given time to be laid out.)
     let hit = |i| panels::last_hit(&ctx.player, i).is_some() && seen_marks(&ctx.player).is_some();
-    if check.state == STATES && !ctx.plate().is_some_and(hit) {
+    if check.state == HIT && !ctx.plate().is_some_and(hit) {
         check.wait = 0;
         return;
     }
@@ -983,10 +1002,46 @@ pub fn check_layout(
             ctx.range.remove_tank(t, &mut ctx.player);
             ctx.ui.tab = Tab::Armor;
         }
-        16 => ctx.range.selected = Some(Pick::Plate(0)),
+        HIT => ctx.range.selected = Some(Pick::Plate(0)),
+        17 => ctx.run(Act::Editor(true)),
+        18 => {
+            ctx.run(Act::OpenTank("warden".into()));
+            ctx.editor.doc.picked = vec![Part::Armor(0)];
+        }
+        19 => {
+            ctx.run(Act::EditTab(EditTab::Layers));
+            ctx.run(Act::Recipe("composite_heavy".into()));
+            ctx.editor.doc.picked = vec![Part::Armor(0), Part::Module(0)];
+        }
+        20 => {
+            ctx.run(Act::EditTab(EditTab::Modules));
+            ctx.editor.doc.picked = vec![Part::Module(0)];
+        }
+        21 => {
+            ctx.run(Act::EditTab(EditTab::Crew));
+            ctx.editor.doc.picked = vec![Part::Seat(0)];
+        }
+        22 => {
+            ctx.run(Act::OpenTank("kupol".into()));
+            ctx.run(Act::OpenTank("kupol".into()));
+            ctx.run(Act::EditTab(EditTab::Tanks));
+            let armor = ctx.editor.doc.section().armor.iter();
+            let arc = armor
+                .clone()
+                .position(|p| matches!(p.outline, Outline::Arc { .. }));
+            ctx.editor.doc.picked = arc.map(Part::Armor).into_iter().collect();
+        }
+        23 => ctx.run(Act::Array),
+        24 => {
+            ctx.ui.popup = Some(Popup::Help);
+            ctx.run(Act::Array);
+        }
         _ => info!("ui check done: {} problems", check.found),
     }
 }
+
+#[cfg(test)]
+pub use tests::world_for_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1005,6 +1060,11 @@ mod tests {
         }
     }
 
+    /// The same for tests elsewhere.
+    pub fn world_for_tests() -> World {
+        world(Act::Close, 1)
+    }
+
     /// A range with the panels' state, and one thing on screen that reacts to the mouse.
     fn world(act: Act, layer: u8) -> World {
         let mut w = World::new();
@@ -1019,6 +1079,7 @@ mod tests {
         w.init_resource::<Feel>();
         w.init_resource::<FrameTimes>();
         w.init_resource::<UiState>();
+        w.init_resource::<Editor>();
         w.init_resource::<Hover>();
         w.init_resource::<ButtonInput<MouseButton>>();
         w.init_resource::<ButtonInput<KeyCode>>();
