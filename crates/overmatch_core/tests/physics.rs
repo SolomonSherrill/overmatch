@@ -3,6 +3,7 @@
 
 use overmatch_core::calibration::{ballistic_limit, demarre_mm, penetrator_of};
 use overmatch_core::outcome::Outcome;
+use overmatch_core::overlap::overlaps;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::{GameData, Resolution, Sim, SimParams};
 
@@ -517,6 +518,46 @@ fn non_penetrating_hit_only_spalls_from_the_rear_face() {
             behind.len()
         );
     }
+}
+
+/// A moving body and the plate never share space for long: the hole is cut where the body
+/// is, not half a cell behind its outline. Adds up, over each grid cell a moving body
+/// reaches, the share that body and solid material both claim. (What is left is a cell being
+/// cut this very step, and loose pieces shearing along the wall.)
+#[test]
+fn moving_bodies_do_not_overlap_the_plate() {
+    const MOST_CELLS: f64 = 0.4;
+    let data = GameData::embedded();
+    let mut failures = Vec::new();
+    for res in presets() {
+        for (shell, mm, deg) in [
+            ("ap", 120.0, 0.0),
+            ("ap", 80.0, 30.0),
+            ("ap", 60.0, 60.0),
+            ("apcr", 80.0, 0.0),
+        ] {
+            let v = data.shell(shell).unwrap().muzzle_velocity;
+            let spec = ScenarioSpec::single_plate(res, "rha", mm, deg, shell, v);
+            let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+            sim.fire(&spec.fire_command());
+            let (mut steps, mut sum) = (0, 0.0);
+            while sim.report.decided_at_s.is_none_or(|t| sim.time < t + 2e-4) {
+                sim.step();
+                steps += 1;
+                sum += overlaps(&mut sim).iter().map(|o| o.excess).sum::<f64>();
+            }
+            let mean = sum / steps as f64;
+            let name = format!(
+                "{shell} into {mm} mm at {deg} deg, {} mm cells",
+                res.cell_mm
+            );
+            println!("{name}: {mean:.2} cells shared, on average");
+            if mean > MOST_CELLS {
+                failures.push(format!("{name}: {mean:.2}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "cells shared: {failures:?}");
 }
 
 /// Through a long contact the plate gives way progressively and only ahead of the

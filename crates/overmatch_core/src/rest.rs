@@ -68,7 +68,11 @@ impl Sim {
         if b.asleep || in_plate || rest_time >= STILL_S {
             b.fresh_shape();
         }
-        let lying = rest_time >= STILL_S && (rest_time >= BALANCED_S || self.is_stable(si));
+        // (A contact only counts as over some way off, so the plate may be gone by now.)
+        let in_plate = in_plate && self.touches_fixed(si);
+        let lying = rest_time >= STILL_S
+            && (rest_time >= BALANCED_S || self.is_stable(si))
+            && self.is_held(si);
         if !(self.bodies[si].asleep || in_plate || lying) {
             return;
         }
@@ -144,6 +148,16 @@ impl Sim {
             .iter()
             .any(|&(dx, dy)| b.covers(&fb, p + V2::new(dx, dy)))
         })
+    }
+
+    /// Something at rest holds body `si`: the ground, a grid cell or a sleeping body. (Pieces
+    /// that start to fall side by side touch each other and are slow for a while, too.)
+    fn is_held(&self, si: usize) -> bool {
+        self.touches_fixed(si)
+            || (0..self.bodies.len()).any(|o| {
+                let b = &self.bodies[o];
+                o != si && b.alive && !b.exited && b.asleep && self.bodies_touch(si, o)
+            })
     }
 
     /// Wake sleeping bodies that nothing holds up any more: neither the ground nor a

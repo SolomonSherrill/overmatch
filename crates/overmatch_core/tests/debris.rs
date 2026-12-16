@@ -150,7 +150,8 @@ fn pushed_material_leaves_at_the_rear_face() {
                     kg += m;
                     far += if born > 80.0 { m } else { 0.0 };
                     let v = V2::new(d.vx as f64, d.vy as f64);
-                    back += if v.dot(away) <= 0.0 { m } else { 0.0 };
+                    // (A piece left all but still at the lip of the hole is not flying.)
+                    back += if v.dot(away) <= -10.0 { m } else { 0.0 };
                 }
                 seen = new;
             }

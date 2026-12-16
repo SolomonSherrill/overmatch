@@ -34,6 +34,11 @@ pub struct ShellCell {
 }
 
 impl ShellCell {
+    /// Where its leading face is, from its centre along the way it moves, mm: half a cell
+    /// ahead, or further back once it has worn.
+    pub fn face_mm(&self, cell: f64) -> f64 {
+        (self.integ.clamp(0.0, 1.0) as f64 - 0.5) * cell
+    }
     /// Slice area of material this cell stands for, in cells (coverage less what has
     /// melted off).
     pub fn slice_area(&self) -> f32 {
@@ -279,6 +284,9 @@ pub enum BodyKind {
     Chunk,
 }
 
+/// No cell at this place (see `BodyShape::occ`).
+const NO_CELL: u32 = u32::MAX;
+
 /// A body's cells as an occupancy grid in its own frame, for collisions with other
 /// bodies and debris.
 #[derive(Clone, Debug, Default)]
@@ -287,7 +295,8 @@ pub struct BodyShape {
     bmin: f64,
     na: usize,
     nb: usize,
-    occ: Vec<bool>,
+    /// Index of the live cell at each place, or `NO_CELL`.
+    occ: Vec<u32>,
     /// Cells on the outline (a lattice neighbour is missing).
     pub rim: Vec<u32>,
     /// Distance from the centre of mass to the farthest cell centre, mm.
@@ -298,12 +307,17 @@ impl BodyShape {
     /// Is the body-frame point (a, b) inside a live cell?
     #[inline]
     pub fn contains(&self, a: f64, b: f64, cell: f64) -> bool {
+        self.cell_at(a, b, cell).is_some()
+    }
+    /// The live cell at a place in the body frame.
+    fn cell_at(&self, a: f64, b: f64, cell: f64) -> Option<usize> {
         let ia = ((a - self.amin) / cell + 0.5).floor();
         let ib = ((b - self.bmin) / cell + 0.5).floor();
         if ia < 0.0 || ib < 0.0 || ia as usize >= self.na || ib as usize >= self.nb {
-            return false;
+            return None;
         }
-        self.occ[ib as usize * self.na + ia as usize]
+        let ci = self.occ[ib as usize * self.na + ia as usize];
+        (ci != NO_CELL).then_some(ci as usize)
     }
     /// Cells across the body, perpendicular to its axis.
     pub fn width_cells(&self) -> usize {
@@ -488,6 +502,8 @@ pub struct Body {
     pub contact_point: V2,
     /// How far a shear plug ahead of the nose has formed (0..1); cut free at 1.
     pub plug_progress: f64,
+    /// Centre of mass and tip when it last cleared the space it moves into (`make_room`).
+    pub(crate) room_made: (V2, V2),
     /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
     /// anything caching the body's shape knows to redraw it.
     pub shape_version: u32,
@@ -557,6 +573,7 @@ impl Body {
             contact_normal: V2::ZERO,
             contact_point: V2::ZERO,
             plug_progress: 0.0,
+            room_made: (V2::ZERO, V2::ZERO),
             shape_version: 0,
         }
     }
@@ -809,15 +826,15 @@ impl Body {
         s.bmin = bmin;
         s.na = ((amax - amin) / cell).round() as usize + 1;
         s.nb = ((bmax - bmin) / cell).round() as usize + 1;
-        s.occ.resize(s.na * s.nb, false);
+        s.occ.resize(s.na * s.nb, NO_CELL);
         let slot = |c: &ShellCell| {
             let ia = (((c.a - amin) / cell).round() as usize).min(s.na - 1);
             let ib = (((c.b - bmin) / cell).round() as usize).min(s.nb - 1);
             (ia, ib)
         };
-        for c in self.cells.iter().filter(|c| c.alive) {
+        for (ci, c) in self.cells.iter().enumerate().filter(|(_, c)| c.alive) {
             let (ia, ib) = slot(c);
-            s.occ[ib * s.na + ia] = true;
+            s.occ[ib * s.na + ia] = ci as u32;
         }
         // Of the near-surface cells, the outermost ones.
         for &ci in &self.surface {
@@ -826,10 +843,10 @@ impl Body {
                 || ib == 0
                 || ia + 1 == s.na
                 || ib + 1 == s.nb
-                || !s.occ[ib * s.na + ia - 1]
-                || !s.occ[ib * s.na + ia + 1]
-                || !s.occ[(ib - 1) * s.na + ia]
-                || !s.occ[(ib + 1) * s.na + ia];
+                || s.occ[ib * s.na + ia - 1] == NO_CELL
+                || s.occ[ib * s.na + ia + 1] == NO_CELL
+                || s.occ[(ib - 1) * s.na + ia] == NO_CELL
+                || s.occ[(ib + 1) * s.na + ia] == NO_CELL;
             if edge {
                 s.rim.push(ci);
             }
@@ -980,6 +997,24 @@ impl Body {
     pub fn covers(&self, fr: &Frame, w: V2) -> bool {
         let (a, b) = fr.local(w);
         self.shape.contains(a, b, self.cell_mm)
+    }
+    /// Share of the grid cell centred at `c` that the body fills (0..1), from 4 x 4 points.
+    /// A worn cell of the body only reaches as far as its worn face (`face_mm`).
+    pub fn share_of_cell(&self, fr: &Frame, c: V2) -> f64 {
+        let cell = self.cell_mm;
+        let at = |n: i32| (n as f64 - 1.5) * 0.25 * cell;
+        let filled = |n: &i32| {
+            let w = c + V2::new(at(n % 4), at(n / 4));
+            let (a, b) = fr.local(w);
+            self.shape.cell_at(a, b, cell).is_some_and(|ci| {
+                let q = &self.cells[ci];
+                q.integ >= 1.0 || {
+                    let at = fr.world(q);
+                    (w - at).dot(fr.point_vel(at).norm()) <= q.face_mm(cell)
+                }
+            })
+        };
+        (0..16).filter(filled).count() as f64 / 16.0
     }
     /// Change in velocity of the contact point, along unit vector `n`, per unit of
     /// impulse along `n` applied at `w` (1/kg).

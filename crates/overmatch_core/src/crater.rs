@@ -256,7 +256,10 @@ impl Sim {
         let w = self.grid.w;
         let cell_f = cell as f32;
         for (from, to) in moves {
-            if self.grid.mat[to] != AIR || self.grid.mat[from] == AIR {
+            if self.grid.mat[to] != AIR
+                || self.grid.mat[from] == AIR
+                || self.body_in_the_way(to, self.grid.cover[from])
+            {
                 continue;
             }
             let (dxm, dym) = (self.grid.disp_x[from], self.grid.disp_y[from]);

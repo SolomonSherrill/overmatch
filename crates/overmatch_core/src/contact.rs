@@ -49,6 +49,9 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
     }
 }
 
+/// A body makes room for itself again after moving this far, in cells.
+const ROOM_STEP: f64 = 0.2;
+
 impl Sim {
     pub(crate) fn step_bodies(&mut self, dt: f64, probe: &mut impl Probe) {
         for si in 0..self.bodies.len() {
@@ -80,7 +83,13 @@ impl Sim {
                 if !c.alive {
                     continue;
                 }
-                let p = fr.world(c);
+                // A cell meets what is ahead of it with its leading face: half a cell in front
+                // of its centre, or further back once it has worn. (Looking from the centre
+                // lets the body sink half a cell into the plate before they touch, and stay
+                // that far inside it; ignoring the wear lets a coarse nose reach further than
+                // a fine one, which loses its worn cells sooner.)
+                let at = fr.world(c);
+                let p = at + fr.point_vel(at).norm() * c.face_mm(cell);
                 if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
                     let k = self.grid.idx(i, j);
                     if self.grid.mat[k] != AIR {
@@ -274,8 +283,12 @@ impl Sim {
                 shell_failed = true;
             }
 
-            // Consume the target cell as the interface advances through it.
-            self.grid.eat[k] += (u * dt * 1000.0 / cell) as f32;
+            // Consume the target cell as the interface advances through it. Across a slanting
+            // face it advances at u along the normal, but crosses the cell along the way the
+            // body moves, which takes it less time (the force above is charged the same way:
+            // pressure times frontal area, over the distance the body goes).
+            let swept = u / (vn / sp).max(0.3);
+            self.grid.eat[k] += (swept * dt * 1000.0 / cell) as f32;
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
                 consumed.push((i, j, ci, p_iface));
@@ -577,6 +590,8 @@ impl Sim {
         let _ = removed_any;
         let _ = cellf;
 
+        self.make_room(si, &contacts);
+
         // ---- failed shell cells (including cracks spread last step) ----
         shell_failed |= std::mem::take(&mut self.bodies[si].cracked);
         if shell_failed {
@@ -697,6 +712,80 @@ impl Sim {
         }
         self.release_pushed(si);
         probe.lap(Part::Contact);
+    }
+
+    /// Is there no room in grid cell `k` for another cell's material (`cover` of it), because a
+    /// body is there?
+    pub(crate) fn body_in_the_way(&self, k: usize, cover: f32) -> bool {
+        let c = self.grid.center_mm(k % self.grid.w, k / self.grid.w);
+        self.bodies.iter().any(|b| {
+            let r = b.radius() + 2.0 * self.cell_mm;
+            b.alive
+                && !b.exited
+                && (b.com_world() - c).len2() <= r * r
+                && b.share_of_cell(&b.frame(), c) as f32 + cover > 1.1
+        })
+    }
+
+    /// Clear the plate's material out of the space body `si` has moved into. The cells ahead of
+    /// it are cut by the contact; this is for the wall beside it: a body's side rarely lines up
+    /// with the grid, so it covers part of a row of cells that nothing cuts. They keep what
+    /// fits beside the body. The rest is squeezed into the wall; the shell has paid for it, as
+    /// its frontal area is that of the round body, not of whole rows of cells.
+    /// `contacts`: the cells being cut right now, in order; those are left alone.
+    fn make_room(&mut self, si: usize, contacts: &[(u32, u32)]) {
+        let cell = self.cell_mm;
+        let b = &self.bodies[si];
+        let tip = b.com_world() + b.dir() * b.radius();
+        let moved = (b.com_world() - b.room_made.0)
+            .len()
+            .max((tip - b.room_made.1).len());
+        if moved < ROOM_STEP * cell || !b.alive {
+            return;
+        }
+        self.bodies[si].room_made = (b.com_world(), tip);
+        self.bodies[si].fresh_shape();
+        let b = &self.bodies[si];
+        let fr = b.frame();
+        // Grid cells the outline runs through.
+        let mut near: Vec<usize> = Vec::new();
+        for &ci in &b.shape.rim {
+            let p = fr.world(&b.cells[ci as usize]);
+            for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+                let q = p + (fr.d * x + fr.p * y) * cell;
+                if let Some((i, j)) = self.grid.cell_at(q.x, q.y) {
+                    let k = self.grid.idx(i, j);
+                    if self.grid.mat[k] != AIR {
+                        near.push(k);
+                    }
+                }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        for k in near {
+            let (i, j) = (k % self.grid.w, k / self.grid.w);
+            let room = 1.0 - self.bodies[si].share_of_cell(&fr, self.grid.center_mm(i, j)) as f32;
+            let (cover, eat) = (self.grid.cover[k], self.grid.eat[k]);
+            let being_cut = contacts.binary_search_by_key(&(k as u32), |c| c.0).is_ok();
+            if being_cut || cover * (1.0 - eat) <= room {
+                continue;
+            }
+            if eat > 0.0 && room >= 0.1 {
+                // Cut part of the way, then passed by.
+                self.grid.eat[k] = 1.0 - room / cover;
+                self.grid.touch(i, j);
+                continue;
+            }
+            if room < 0.1 {
+                self.grid.clear_cell(i, j);
+                self.removed_since_islands += 1;
+            } else {
+                self.grid.cover[k] = room;
+                self.grid.touch(i, j);
+            }
+            self.grid.recompute_normals(i, j, 1);
+        }
     }
 
     /// Remove failed shell cells (as fragments), spread cracks in brittle material and

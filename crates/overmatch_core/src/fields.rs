@@ -395,7 +395,10 @@ impl Sim {
         let cell_mm = self.cell_mm as f32;
         // Apply plastic moves in a fixed order.
         for (from, to) in moves {
-            if self.grid.mat[to] != AIR || self.grid.mat[from] == AIR {
+            if self.grid.mat[to] != AIR
+                || self.grid.mat[from] == AIR
+                || self.body_in_the_way(to, self.grid.cover[from])
+            {
                 continue;
             }
             let dxm = self.grid.disp_x[from];

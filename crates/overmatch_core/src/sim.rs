@@ -960,7 +960,11 @@ impl Sim {
                     let width = self.bodies[o.si].shape.width_cells();
                     for _ in 0..(2 * width + 4) {
                         q = q + step;
-                        if !self.in_target(o, q.x as f32, q.y as f32) {
+                        let wall = self
+                            .grid
+                            .cell_at(q.x, q.y)
+                            .is_none_or(|(i, j)| self.grid.mat[self.grid.idx(i, j)] != AIR);
+                        if wall || !self.in_target(o, q.x as f32, q.y as f32) {
                             break;
                         }
                     }

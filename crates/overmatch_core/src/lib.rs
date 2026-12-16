@@ -30,6 +30,7 @@ pub mod grid;
 pub mod gun;
 pub mod hash;
 pub mod outcome;
+pub mod overlap;
 pub mod params;
 pub mod probe;
 pub mod pushed;
