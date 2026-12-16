@@ -1,11 +1,14 @@
 //! Moves limp dummies: rigid parts on hinges, on rapier2d.
 //!
 //! Only dummies that have gone limp are in here; one that still holds its pose is plain data.
-//! The world is stepped at a fixed rate of its own (`STEP_S`), in metres. The plates are solid
-//! as drawn in the setup: a limp dummy leans on a holed plate as if it were whole.
+//! The world is stepped at a fixed rate of its own (`STEP_S`), in metres. A plate is solid where
+//! its cells still are, so a limb can hang through a hole. (Loose rubble on the floor does not
+//! carry a dummy.) The floor and the side edges of the range are walls.
 
 use crate::crew::{BodyPart, CrewDef, PARTS, Place};
-use crate::geom::{Shape, V2};
+use crate::data::AIR;
+use crate::geom::V2;
+use crate::grid::{CHUNK, Grid};
 use rapier2d::prelude::*;
 
 /// Time of one step, s.
@@ -41,6 +44,57 @@ struct Doll {
     hinges: [Option<ImpulseJointHandle>; PARTS],
 }
 
+/// The plates in one chunk of the grid.
+#[derive(Clone, Default)]
+struct Block {
+    /// The chunk's version this was made from.
+    version: Option<u32>,
+    /// Its solid cells in boxes: first and last cell across and up, in the chunk.
+    boxes: Vec<[u8; 4]>,
+    collider: Option<ColliderHandle>,
+}
+
+/// The solid cells of chunk `c`, in as few boxes as rows of equal runs make. A cell at an edge
+/// is solid if half of it is, or if it is the fullest one there (a thin plate has no full cells).
+fn boxes(g: &Grid, c: usize) -> Vec<[u8; 4]> {
+    let (x0, y0) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+    let plate = |k: usize| g.mat[k] != AIR && g.owner[k] != 0;
+    let solid = |i: usize, j: usize| {
+        let k = g.idx(i, j);
+        let fuller = |on: bool, n: usize| on && plate(n) && g.cover[n] > g.cover[k];
+        plate(k)
+            && (g.cover[k] >= 0.5
+                || !(fuller(i > 0, k.wrapping_sub(1))
+                    || fuller(i + 1 < g.w, k + 1)
+                    || fuller(j > 0, k.wrapping_sub(g.w))
+                    || fuller(j + 1 < g.h, k + g.w)))
+    };
+    let (nx, ny) = (CHUNK.min(g.w - x0), CHUNK.min(g.h - y0));
+    let (mut done, mut open): (Vec<[u8; 4]>, Vec<[u8; 4]>) = (Vec::new(), Vec::new());
+    for y in 0..ny {
+        let mut runs: Vec<[u8; 4]> = Vec::new();
+        for x in 0..nx {
+            if !solid(x0 + x, y0 + y) {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(r) if r[1] as usize + 1 == x => r[1] = x as u8,
+                _ => runs.push([x as u8, x as u8, y as u8, y as u8]),
+            }
+        }
+        // A run right above an equal one makes it higher.
+        for r in &mut runs {
+            if let Some(q) = open.iter().position(|o| o[..2] == r[..2]) {
+                r[2] = open.swap_remove(q)[2];
+            }
+        }
+        done.append(&mut open);
+        open = runs;
+    }
+    done.append(&mut open);
+    done
+}
+
 #[derive(Clone)]
 pub struct Ragdolls {
     settings: IntegrationParameters,
@@ -53,7 +107,8 @@ pub struct Ragdolls {
     multibodies: MultibodyJointSet,
     soft: SoftBodySet,
     ccd: CCDSolver,
-    plates: Vec<ColliderHandle>,
+    /// By chunk of the grid.
+    plates: Vec<Block>,
     /// By dummy; none while it holds its pose.
     dolls: Vec<Option<Doll>>,
 }
@@ -95,16 +150,23 @@ fn groups(own: Group, not: Group) -> InteractionGroups {
     InteractionGroups::new(own, Group::ALL & !not, InteractionTestMode::And)
 }
 
-impl Default for Ragdolls {
-    fn default() -> Self {
+impl Ragdolls {
+    /// The range is `width_mm` wide.
+    pub fn new(width_mm: f64) -> Self {
         let mut colliders = ColliderSet::new();
-        // The ground.
-        let ground = ColliderBuilder::cuboid(100.0, 1.0).translation(Vector::new(0.0, -1.0));
-        colliders.insert(
-            ground
-                .friction(FRICTION)
-                .collision_groups(groups(WORLD, WORLD)),
-        );
+        // The ground, and the edges of the range to both sides (as high as it takes).
+        for (at, inward) in [
+            (V2::ZERO, V2::new(0.0, 1.0)),
+            (V2::ZERO, V2::new(1.0, 0.0)),
+            (V2::new(width_mm, 0.0), V2::new(-1.0, 0.0)),
+        ] {
+            let n = Vector::new(inward.x as f32, inward.y as f32);
+            let wall = ColliderBuilder::new(SharedShape::halfspace(n)).translation(metres(at));
+            colliders.insert(
+                wall.friction(FRICTION)
+                    .collision_groups(groups(WORLD, WORLD)),
+            );
+        }
         Ragdolls {
             settings: IntegrationParameters {
                 dt: STEP_S as f32,
@@ -124,24 +186,57 @@ impl Default for Ragdolls {
             dolls: Vec::new(),
         }
     }
-}
 
-impl Ragdolls {
-    /// Make the plates solid (in place of those before).
-    pub fn set_plates(&mut self, shapes: &[Shape]) {
-        for h in self.plates.drain(..) {
-            self.colliders
-                .remove(h, &mut self.islands, &mut self.bodies, &mut self.soft, true);
-        }
-        for s in shapes {
-            let points: Vec<Vector> = s.outline().into_iter().map(metres).collect();
-            // (Test-range plates are convex. Cast turrets will have to be cut into convex
-            // pieces here.)
-            if let Some(c) = ColliderBuilder::convex_hull(&points) {
-                let c = c.friction(FRICTION).collision_groups(groups(WORLD, WORLD));
-                self.plates.push(self.colliders.insert(c));
+    /// Is anything in here that could meet a plate?
+    pub fn any(&self) -> bool {
+        self.dolls.iter().any(|d| d.is_some())
+    }
+
+    /// Make the plates solid where the grid has them now. Returns the corners of every chunk
+    /// where that changed something, mm.
+    pub fn fit_plates(&mut self, g: &Grid) -> Vec<(V2, V2)> {
+        self.plates
+            .resize_with(g.chunk_version.len(), Default::default);
+        let cell = g.cell_mm as f64;
+        let mut changed = Vec::new();
+        for (c, block) in self.plates.iter_mut().enumerate() {
+            if block.version == Some(g.chunk_version[c]) {
+                continue;
             }
+            block.version = Some(g.chunk_version[c]);
+            // (Most changes are heat or wear, which leave a cell as solid as it was.)
+            let new = boxes(g, c);
+            if new == block.boxes {
+                continue;
+            }
+            let at = |x: usize, y: usize| {
+                let (x0, y0) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+                V2::new((x0 + x) as f64, (y0 + y) as f64) * cell
+            };
+            if let Some(h) = block.collider.take() {
+                self.colliders
+                    .remove(h, &mut self.islands, &mut self.bodies, &mut self.soft, true);
+            }
+            let parts: Vec<_> = new
+                .iter()
+                .map(|b| {
+                    let b = b.map(|v| v as usize);
+                    let (lo, hi) = (at(b[0], b[2]), at(b[1] + 1, b[3] + 1));
+                    let half = metres((hi - lo) * 0.5);
+                    let mid = Pose::from_translation(metres((lo + hi) * 0.5));
+                    (mid, SharedShape::cuboid(half.x, half.y))
+                })
+                .collect();
+            if !parts.is_empty() {
+                let c = ColliderBuilder::compound(parts)
+                    .friction(FRICTION)
+                    .collision_groups(groups(WORLD, WORLD));
+                block.collider = Some(self.colliders.insert(c));
+            }
+            block.boxes = new;
+            changed.push((at(0, 0), at(CHUNK, CHUNK)));
         }
+        changed
     }
 
     /// Is dummy `k` limp?
@@ -228,6 +323,15 @@ impl Ragdolls {
         self.remove(k);
         if k < self.dolls.len() {
             self.dolls.remove(k);
+        }
+    }
+
+    /// Part `i` of dummy `k` stays where it is, whatever pulls at it.
+    pub fn hold(&mut self, k: usize, i: usize) {
+        if let Some(Some(doll)) = self.dolls.get(k)
+            && let Some(b) = self.bodies.get_mut(doll.parts[i])
+        {
+            b.set_body_type(RigidBodyType::Fixed, true);
         }
     }
 

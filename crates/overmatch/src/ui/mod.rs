@@ -1166,6 +1166,45 @@ mod tests {
         assert_eq!(r.setup.plates.len(), before.plates.len());
     }
 
+    /// Role and pose leave a wounded dummy wounded; only a reset heals it.
+    #[test]
+    fn role_and_pose_heal_nobody() {
+        let mut w = world(Act::DummyPart, 1);
+        // Behind a plate that does not hold.
+        w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
+        act(&mut w, Act::Change(Dim::Thickness, -200.0));
+        w.run_system_once(|mut ctx: Ctx| ctx.place_dummy(Vec2::new(1300.0, 600.0)))
+            .unwrap();
+        let mut shown = |acts: &[Act]| {
+            for a in acts {
+                act(&mut w, a.clone());
+            }
+            w.run_system_once(|mut p: ResMut<Player>| {
+                let tick = crate::player::Tick {
+                    dt: 10.0,
+                    speed: 1.0,
+                    step: false,
+                };
+                while p.computing() {
+                    p.advance(tick);
+                }
+                (0..20).for_each(|_| p.advance(tick));
+                let look = &p.scene.crew[0].look;
+                (look.wounds.clone(), look.state, look.spec.clone())
+            })
+            .unwrap()
+        };
+        let (wounds, state, _) = shown(&[Act::Fire]);
+        assert_ne!(state, overmatch_core::CrewState::Fine, "the shot missed");
+        let (same, _, spec) = shown(&[Act::Role("commander".into()), Act::Pose("seated".into())]);
+        assert_eq!((&*spec.role, &*spec.pose), ("commander", "seated"));
+        assert_eq!(same, wounds);
+        let (none, state, spec) = shown(&[Act::Repair]);
+        assert!(none.iter().all(|w| w.is_empty()));
+        assert_eq!(state, overmatch_core::CrewState::Fine);
+        assert_eq!(&*spec.pose, "seated");
+    }
+
     #[test]
     fn the_timeline_does_not_give_away_the_outcome() {
         let mut w = world(Act::Fire, 1);

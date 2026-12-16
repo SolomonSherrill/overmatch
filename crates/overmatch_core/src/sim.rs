@@ -170,6 +170,7 @@ impl Sim {
                 fusion_j: m.fusion_kj_kg * 1e3,
             });
         }
+        let window_mm = params.window_w_mm as f64;
         let mut sim = Sim {
             data: data.clone(),
             params,
@@ -207,7 +208,7 @@ impl Sim {
             spall_this_step: (0, V2::ZERO),
             shed: Vec::new(),
             next_body: 1,
-            crew: Crew::new(&data.crew, seed),
+            crew: Crew::new(&data.crew, seed, window_mm),
         };
         sim.set_plates(&setup.plates);
         for (k, d) in setup.dummies.iter().enumerate() {
@@ -216,8 +217,8 @@ impl Sim {
         sim
     }
 
-    /// Replace all plates (re-rasterizes from vector data; damage is lost).
-    pub fn set_plates(&mut self, plates: &[PlateSpec]) {
+    /// Put the plates on an empty range.
+    fn set_plates(&mut self, plates: &[PlateSpec]) {
         let (w, h, cell) = (self.grid.w, self.grid.h, self.grid.cell_mm);
         self.grid = Grid::new(w, h, cell);
         self.plates = plates.to_vec();
@@ -229,7 +230,6 @@ impl Sim {
             }
         }
         self.grid.rasterize(&raster);
-        self.crew.dolls.set_plates(&self.shapes);
         self.update_dt_fine();
     }
 
@@ -299,7 +299,7 @@ impl Sim {
         for v in self.grid.chunk_version.iter_mut() {
             *v = v.wrapping_add(1);
         }
-        self.crew.dolls.set_plates(&self.shapes);
+        self.crew.fit_plates(&self.grid);
         // Rubble that clung to the plate comes loose with it.
         self.removed_since_islands += cleared.len();
         self.wake_unsupported();

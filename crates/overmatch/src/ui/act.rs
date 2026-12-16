@@ -11,7 +11,7 @@ use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
-use overmatch_core::{Resolution, SavedSetup, V2};
+use overmatch_core::{Input, Resolution, SavedSetup, V2};
 
 /// What a slider or a drag changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,14 +170,18 @@ impl Ctx<'_> {
         at - V2::new(0.0, 0.5 * (hi.y - lo.y))
     }
 
-    /// Change the selected dummy. It starts over, unhurt.
+    /// Give the selected dummy another role or pose. It keeps its wounds.
     fn change_dummy(&mut self, f: impl FnOnce(&mut overmatch_core::DummySpec)) {
         let Some(k) = self.range.dummy() else { return };
         let mut new = self.range.setup.dummies[k].clone();
         f(&mut new);
         if new != self.range.setup.dummies[k] {
+            self.player.input(Input::ChangeDummy {
+                index: k,
+                role: new.role.clone(),
+                pose: new.pose.clone(),
+            });
             self.range.setup.dummies[k] = new;
-            self.range.edit_dummy(k, &mut self.player);
         }
     }
 

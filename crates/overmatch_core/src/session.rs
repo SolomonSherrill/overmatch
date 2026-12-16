@@ -25,6 +25,12 @@ pub enum Input {
         index: usize,
         spec: Option<DummySpec>,
     },
+    /// `Sim::change_dummy`.
+    ChangeDummy {
+        index: usize,
+        role: String,
+        pose: String,
+    },
 }
 
 /// Seed and inputs: all a replay needs besides the data files.
@@ -57,6 +63,9 @@ fn apply(sim: &mut Sim, input: &Input) {
         }
         Input::SetPlate { index, spec } => sim.set_plate(*index, spec.clone()),
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
+        Input::ChangeDummy { index, role, pose } => {
+            sim.change_dummy(*index, role.clone(), pose.clone())
+        }
     }
 }
 

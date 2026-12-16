@@ -4,6 +4,7 @@ use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
 use overmatch_core::debris::DebrisKind;
 use overmatch_core::dummy::CrewResult;
 use overmatch_core::events::EventKind;
+use overmatch_core::session::Input;
 use overmatch_core::spall::{Layer, series_shot};
 use overmatch_core::{
     Condition, CrewState, DummySpec, FireCommand, GameData, RangeSetup, Resolution, Session, Sim,
@@ -206,6 +207,164 @@ fn limbs_come_off_only_through_damage() {
     assert!(severed > 0, "nothing came off at all");
 }
 
+/// A dummy lying on a shelf, limp: the whole range with nothing else in it.
+fn on_a_shelf(cell_mm: f32) -> Sim {
+    let data = GameData::embedded();
+    let mut setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 40.0, 90.0);
+    setup.plates[0].height_mm = 2000.0;
+    setup.plates[0].center = V2::new(1200.0, 900.0);
+    setup.dummies = vec![dummy("gunner", "seated", 1200.0, 920.0)];
+    let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+    tap(&mut sim, 0);
+    sim
+}
+
+/// Let a dummy go with a tap that does next to no damage.
+fn tap(sim: &mut Sim, k: usize) {
+    let p = sim.crew.places(k)[0].world(V2::new(0.0, 250.0));
+    let rha = sim.data.material_id("rha").unwrap();
+    let from = V2::new(p.x - 250.0, p.y);
+    let v = V2::new(60.0, 0.0);
+    sim.spawn_debris(from, v, 0.012, rha, 300.0, DebrisKind::Spall);
+    sim.debris.last_mut().unwrap().leave_dist = 1e9;
+}
+
+fn lowest(sim: &Sim, k: usize) -> f64 {
+    sim.crew.def.bounds(&sim.crew.places(k)).0.y
+}
+
+/// What a limp dummy lies on is the plate as it is now: it stays on a whole one, falls through
+/// a hole in it, and falls when the plate is taken away from under it.
+#[test]
+fn a_limp_dummy_meets_the_plate_that_is_left() {
+    for res in presets() {
+        let mut whole = on_a_shelf(res.cell_mm);
+        settle(&mut whole, 6.0);
+        assert!(whole.crew.dummies[0].limp && whole.crew.dummies[0].still);
+        let low = lowest(&whole, 0);
+        assert!(
+            (900.0..940.0).contains(&low),
+            "{res:?}: lies at {low:.0} mm"
+        );
+
+        // With the middle of the shelf shot away.
+        let mut holed = on_a_shelf(res.cell_mm);
+        let (w, h) = (holed.grid.w, holed.grid.h);
+        for k in 0..w * h {
+            let (i, j) = (k % w, k / w);
+            if (holed.grid.center_mm(i, j).x - 1200.0).abs() < 750.0 {
+                holed.grid.clear_cell(i, j);
+            }
+        }
+        settle(&mut holed, 6.0);
+        let low = lowest(&holed, 0);
+        assert!(low < 20.0, "{res:?}: hangs at {low:.0} mm over a hole");
+
+        // It lies still on the shelf, and then the shelf goes.
+        whole.set_plate(0, None);
+        assert_ne!(whole.phase(), SimPhase::Idle);
+        let until = whole.time + 6.0;
+        settle(&mut whole, until);
+        let low = lowest(&whole, 0);
+        assert!(low < 20.0, "{res:?}: hangs at {low:.0} mm in the air");
+    }
+}
+
+/// The edges of the range hold a dummy, and what comes off it, however hard it is thrown.
+#[test]
+fn nobody_leaves_the_range() {
+    let data = GameData::embedded();
+    let width = SimParams::test_range().window_w_mm as f64;
+    for (x, way) in [(width - 400.0, 1.0), (400.0, -1.0)] {
+        let mut setup = crewed(Resolution { cell_mm: 8.0 }).0;
+        setup.plates.clear();
+        setup.dummies = vec![dummy("loader", "standing", x, 0.0)];
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 4);
+        let rha = data.material_id("rha").unwrap();
+        for y in [300.0, 800.0, 1000.0, 1200.0, 1400.0] {
+            let (at, v) = (V2::new(x - 350.0 * way, y), V2::new(700.0 * way, 0.0));
+            sim.spawn_debris(at, v, 0.6, rha, 300.0, DebrisKind::Spall);
+            sim.debris.last_mut().unwrap().leave_dist = 1e9;
+        }
+        let (mut far, mut fast) = (f64::MIN, 0.0f64);
+        while sim.time < 6.0 && sim.phase() != SimPhase::Idle {
+            sim.step();
+            for p in &sim.crew.dummies[0].parts {
+                let x = p.motion.place.pos.x;
+                far = far.max(x - width).max(-x);
+                fast = fast.max(p.motion.vel.x.abs());
+            }
+        }
+        assert!(fast > 5.0, "hardly thrown: {fast} m/s");
+        let (lo, hi) = sim.crew.def.bounds(&sim.crew.places(0));
+        println!("joints stayed {:.0} mm inside, {fast:.0} m/s", -far);
+        assert!(far < 0.0, "a joint got {far:.0} mm past the edge");
+        assert!(
+            lo.x > -20.0 && hi.x < width + 20.0,
+            "lies at {lo:?} to {hi:?}"
+        );
+    }
+}
+
+/// Another role or pose leaves every wound as it was; the role only changes what they mean. What
+/// has come off stays off, and where it fell.
+#[test]
+fn a_new_role_or_pose_heals_nothing() {
+    let data = GameData::embedded();
+    let (mut setup, cmd) = crewed(Resolution { cell_mm: 8.0 });
+    setup.dummies.truncate(1);
+    let mut s = Session::new(&data, SimParams::test_range(), &setup, 5);
+    s.fire(&cmd);
+    settle(&mut s.sim, 0.2);
+    let arm = part(PartKind::LowerArm, Side::Left);
+    let hurt = |s: &Sim| -> Vec<_> {
+        let parts = s.crew.dummies.iter().flat_map(|d| &d.parts);
+        parts
+            .map(|p| (p.left, p.joint_left, p.attached, p.wounds.clone()))
+            .collect()
+    };
+    // (In mid-fall: a forearm comes off on top of what the shot did.)
+    let d = &mut s.sim.crew.dummies[0];
+    assert!(d.limp, "nobody was hit");
+    (d.parts[arm].attached, d.parts[arm].joint_left) = (false, 0.0);
+    let before = hurt(&s.sim);
+    let change = |s: &mut Session, role: &str, pose: &str| {
+        s.input(Input::ChangeDummy {
+            index: 0,
+            role: role.into(),
+            pose: pose.into(),
+        });
+        let d = &s.sim.crew.dummies[0];
+        assert_eq!((&*d.spec.role, &*d.spec.pose), (role, pose));
+        assert_eq!(d.state, d.overall(&data.crew));
+    };
+    change(&mut s, "loader", "standing");
+    assert!(hurt(&s.sim) == before);
+    assert!(s.sim.crew.dummies[0].limp, "a role does not lift it up");
+    assert_eq!(s.sim.crew.dummies[0].state, CrewState::Incapacitated);
+    let fell = s.sim.crew.places(0)[arm];
+    change(&mut s, "commander", "seated");
+    assert!(hurt(&s.sim) == before);
+    let d = &s.sim.crew.dummies[0];
+    assert!(!d.limp && d.loose);
+    let posture = data.crew.posture(&d.spec);
+    let now = s.sim.crew.places(0);
+    assert_eq!(now[0], posture[0], "it sits");
+    assert_eq!(now[arm], fell, "the arm is not back on");
+    let until = s.sim.time + 6.0;
+    settle(&mut s.sim, until);
+    let after = s.sim.crew.places(0);
+    assert_eq!(after[0], posture[0], "it still sits");
+    assert!(after[arm].pos.y < 60.0, "the arm hangs at {:?}", after[arm]);
+    assert!(hurt(&s.sim) == before);
+    // Putting it there anew is what heals it.
+    s.input(Input::SetDummy {
+        index: 0,
+        spec: Some(setup.dummies[0].clone()),
+    });
+    assert_eq!(s.sim.crew.dummies[0].state, CrewState::Fine);
+}
+
 /// Roles: the same wounds put one crewman out of action and not another.
 #[test]
 fn what_a_role_needs_decides_who_is_out() {
@@ -240,6 +399,41 @@ fn what_a_role_needs_decides_who_is_out() {
     assert_eq!(state("driver", &legs), Incapacitated);
     assert_eq!(state("driver", &legs[..1]), Wounded);
     assert_eq!(state("commander", &[head]), Incapacitated);
+}
+
+/// Two limbs gone are too many for anyone, even for a role that needs none of them.
+#[test]
+fn two_severed_limbs_put_anyone_out() {
+    let data = GameData::embedded();
+    let state = |role: &str, off: &[(PartKind, Side)]| {
+        let setup = RangeSetup {
+            dummies: vec![dummy(role, "standing", 1000.0, 0.0)],
+            plates: Vec::new(),
+            ..crewed(Resolution { cell_mm: 8.0 }).0
+        };
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let d = &mut sim.crew.dummies[0];
+        for &(kind, side) in off {
+            d.parts[part(kind, side)].attached = false;
+        }
+        d.overall(&data.crew)
+    };
+    use PartKind::*;
+    use Side::*;
+    for r in &data.crew.roles {
+        for a in [LowerArm, UpperArm] {
+            for b in [LowerLeg, UpperLeg] {
+                for off in [[(a, Left), (b, Left)], [(a, Left), (b, Right)]] {
+                    assert_eq!(state(&r.id, &off), CrewState::Incapacitated, "{}", r.id);
+                }
+            }
+            let both = [(a, Left), (a, Right)];
+            assert_eq!(state(&r.id, &both), CrewState::Incapacitated, "{}", r.id);
+        }
+    }
+    // One limb that came apart twice is one limb.
+    let twice = [(UpperArm, Left), (LowerArm, Left)];
+    assert_eq!(state("commander", &twice), CrewState::Wounded);
 }
 
 /// The shot report and the events tell the same story as the dummies.

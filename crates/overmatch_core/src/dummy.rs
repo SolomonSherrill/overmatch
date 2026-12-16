@@ -21,6 +21,7 @@ use crate::crew::{
 use crate::debris::Debris;
 use crate::events::EventKind;
 use crate::geom::V2;
+use crate::grid::Grid;
 use crate::outcome::ShotReport;
 use crate::ragdoll::{Motion, Ragdolls, STEP_S};
 use crate::rng::SimRng;
@@ -124,7 +125,9 @@ pub struct Dummy {
     pub parts: [Part; PARTS],
     /// Hit, so no longer holding its pose.
     pub limp: bool,
-    /// Limp and lying still.
+    /// It holds a pose again, but limbs it has lost are still falling.
+    pub loose: bool,
+    /// What can fall lies still.
     pub still: bool,
     pub state: CrewState,
     /// Goes up with every change of condition or wounds.
@@ -249,6 +252,7 @@ impl Dummy {
             spec,
             parts: std::array::from_fn(part),
             limp: false,
+            loose: false,
             still: false,
             state: CrewState::Fine,
             version: 0,
@@ -284,9 +288,12 @@ impl Dummy {
         left.bone > 0.0 && left.flesh > 0.0 && self.connected(def, i)
     }
 
-    /// Can it still do its job?
+    /// Can it still do its job? Nobody can with two limbs gone, wherever those came off.
     pub fn overall(&self, def: &CrewDef) -> CrewState {
         use crate::crew::PartKind::*;
+        let on = |kind, side| self.connected(def, BodyPart { kind, side }.index());
+        let gone = |side| [LowerArm, LowerLeg].map(|end| !on(end, side) as usize);
+        let lost: usize = [Side::Left, Side::Right].into_iter().flat_map(gone).sum();
         let works = |kind, side| self.works(def, BodyPart { kind, side }.index());
         let limbs = |a, b| {
             let sides = [Side::Left, Side::Right].into_iter();
@@ -298,6 +305,7 @@ impl Dummy {
             || !works(Torso, Side::Middle)
             || limbs(UpperArm, LowerArm) < arms
             || limbs(UpperLeg, LowerLeg) < legs
+            || lost >= 2
         {
             CrewState::Incapacitated
         } else if (0..PARTS).any(|i| self.condition(def, i) != Condition::Fine) {
@@ -308,7 +316,14 @@ impl Dummy {
     }
 
     pub fn moving(&self) -> bool {
-        self.limp && !self.still
+        (self.limp || self.loose) && !self.still
+    }
+
+    /// Something has changed about what it lies on or how it is held.
+    fn stir(&mut self) {
+        self.still = false;
+        self.still_s = 0.0;
+        self.falling_s = 0.0;
     }
 
     pub fn look(&self, def: &CrewDef) -> Look {
@@ -323,11 +338,12 @@ impl Dummy {
 }
 
 impl Crew {
-    pub fn new(def: &CrewDef, seed: u64) -> Self {
+    /// For a range `width_mm` wide.
+    pub fn new(def: &CrewDef, seed: u64, width_mm: f64) -> Self {
         Crew {
             def: Arc::new(def.clone()),
             dummies: Vec::new(),
-            dolls: Ragdolls::default(),
+            dolls: Ragdolls::new(width_mm),
             rng: SimRng::new(seed ^ 0xC2E3_D011),
             acc: 0.0,
             pushes: Vec::new(),
@@ -356,6 +372,64 @@ impl Crew {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Give dummy `k` another role and pose. It keeps its wounds. In a new pose it stands (or
+    /// sits) again where it was placed, less the limbs it has lost: those stay where they lie.
+    fn change(&mut self, k: usize, role: String, pose: String) {
+        let def = self.def.clone();
+        let Some(d) = self.dummies.get_mut(k) else {
+            return;
+        };
+        let posed = d.spec.pose != pose;
+        (d.spec.role, d.spec.pose) = (role, pose);
+        d.version += 1;
+        d.state = d.overall(&def);
+        if !posed {
+            return;
+        }
+        self.pushes.retain(|p| p.0 != k);
+        let on: [bool; PARTS] = std::array::from_fn(|i| d.connected(&def, i));
+        for (i, place) in def.posture(&d.spec).into_iter().enumerate() {
+            if on[i] {
+                d.parts[i].motion = Motion {
+                    place,
+                    ..Default::default()
+                };
+            }
+        }
+        d.stir();
+        d.limp = false;
+        d.loose = on.contains(&false);
+        self.dolls.remove(k);
+        if d.loose {
+            let held = std::array::from_fn(|i| d.parts[i].motion.place);
+            let attached = std::array::from_fn(|i| d.parts[i].attached);
+            self.dolls.add(k, &def, &held, &attached);
+            (0..PARTS)
+                .filter(|&i| on[i])
+                .for_each(|i| self.dolls.hold(k, i));
+        }
+    }
+
+    /// The plates have changed, or may have: what lay still next to one may fall again.
+    pub(crate) fn fit_plates(&mut self, g: &Grid) {
+        if !self.dolls.any() {
+            return;
+        }
+        let near = 2.0 * g.cell_mm as f64;
+        for (lo, hi) in self.dolls.fit_plates(g) {
+            for k in 0..self.dummies.len() {
+                if !self.dummies[k].still {
+                    continue;
+                }
+                let (a, b) = self.def.bounds(&self.places(k));
+                if a.x - near < hi.x && b.x + near > lo.x && a.y - near < hi.y && b.y + near > lo.y
+                {
+                    self.dummies[k].stir();
+                }
+            }
         }
     }
 
@@ -454,6 +528,33 @@ impl Sim {
         self.bodies.iter_mut().for_each(|b| fix(&mut b.lane));
     }
 
+    /// Give dummy `k` another role and pose; unlike `set_dummy` this heals nothing.
+    pub fn change_dummy(&mut self, k: usize, role: String, pose: String) {
+        let Some(d) = self.crew.dummies.get(k) else {
+            return;
+        };
+        let (was, posed) = (d.state, d.spec.pose != pose);
+        self.crew.change(k, role, pose);
+        let (state, dummy) = (self.crew.dummies[k].state, k as u16 + 1);
+        if state != was {
+            let at = self.crew.places(k)[TORSO].pos;
+            self.emit(at, EventKind::CrewState { dummy, state });
+        }
+        if let Some(r) = self.report.crew.iter_mut().find(|r| r.dummy == dummy) {
+            r.state = state;
+        }
+        if posed {
+            // Nothing is inside it any more.
+            let out = |lane: &mut Lane| {
+                if lane.dummy == dummy {
+                    *lane = Lane::default();
+                }
+            };
+            self.debris.iter_mut().for_each(|d| out(&mut d.lane));
+            self.bodies.iter_mut().for_each(|b| out(&mut b.lane));
+        }
+    }
+
     /// The damage of one blow.
     fn hurt(&mut self, k: usize, b: &Blow) {
         let def = self.crew.def.clone();
@@ -528,15 +629,13 @@ impl Sim {
         let middle = self.crew.places(k)[TORSO].pos;
         let d = &mut self.crew.dummies[k];
         if !d.limp {
-            d.limp = true;
+            (d.limp, d.loose) = (true, false);
             let attached = std::array::from_fn(|i| d.parts[i].attached);
             let held: [Place; PARTS] = std::array::from_fn(|i| d.parts[i].motion.place);
             self.crew.dolls.add(k, &def, &held, &attached);
         }
         let d = &mut self.crew.dummies[k];
-        d.still = false;
-        d.still_s = 0.0;
-        d.falling_s = 0.0;
+        d.stir();
         let state = d.overall(&def);
         if state != d.state {
             d.state = state;
@@ -806,7 +905,7 @@ impl Sim {
     /// Move the limp dummies on.
     pub(crate) fn step_crew(&mut self, dt: f64) {
         let crew = &mut self.crew;
-        if !crew.moving() {
+        if !crew.dolls.any() {
             crew.acc = 0.0;
             crew.pushes.clear();
             return;
@@ -814,16 +913,23 @@ impl Sim {
         crew.acc += dt;
         while crew.acc >= STEP_S {
             crew.acc -= STEP_S;
+            crew.fit_plates(&self.grid);
+            if !crew.moving() {
+                continue;
+            }
             crew.dolls.step();
             // (Pushes come after the step, not before: until now every part has been taken to
             // move on as it did, and so it has.)
             for (k, i, at, push) in crew.pushes.drain(..) {
                 crew.dolls.push(k, i, at, push);
             }
-            for (k, d) in crew.dummies.iter_mut().enumerate().filter(|d| d.1.limp) {
+            let falls = |d: &(usize, &mut Dummy)| d.1.limp || d.1.loose;
+            for (k, d) in crew.dummies.iter_mut().enumerate().filter(falls) {
                 let mut top = 0.0f64;
+                let falls: [bool; PARTS] =
+                    std::array::from_fn(|i| d.limp || !d.connected(&crew.def, i));
                 for (i, p) in d.parts.iter_mut().enumerate() {
-                    if let Some(m) = crew.dolls.motion(k, i) {
+                    if let Some(m) = crew.dolls.motion(k, i).filter(|_| falls[i]) {
                         p.motion = m;
                         top = top.max(m.vel.len() + 0.25 * m.spin.abs());
                     }

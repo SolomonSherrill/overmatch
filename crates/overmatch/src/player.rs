@@ -168,6 +168,7 @@ pub struct Player {
 }
 
 /// What moves playback on in one frame.
+#[derive(Clone, Copy)]
 pub struct Tick {
     /// Seconds since the last frame.
     pub dt: f64,
@@ -249,7 +250,10 @@ impl Player {
                         index: b,
                         spec: Some(_),
                     },
-                ) => a == b,
+                )
+                | (Input::ChangeDummy { index: a, .. }, Input::ChangeDummy { index: b, .. }) => {
+                    a == b
+                }
                 _ => false,
             };
             match inputs.last_mut() {
