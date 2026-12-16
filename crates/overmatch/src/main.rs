@@ -19,6 +19,7 @@ mod worker;
 
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResizeConstraints};
+use bevy::winit::{UpdateMode, WinitSettings};
 use overmatch_core::GameData;
 use state::*;
 
@@ -50,6 +51,18 @@ fn asset_root() -> String {
         }
     }
     "assets".into()
+}
+
+/// Full speed whether or not the window has the focus. Bevy's own setting for games puts a
+/// window without it on a 60 Hz timer, and a game started from a terminal does not always
+/// get it. The timer here is faster than the display, so vsync sets the pace; it only
+/// counts when the window cannot be seen and nothing else holds the game back.
+fn full_speed() -> WinitSettings {
+    let timer = std::time::Duration::from_secs_f64(1.0 / 240.0);
+    WinitSettings {
+        focused_mode: UpdateMode::Continuous,
+        unfocused_mode: UpdateMode::reactive_low_power(timer),
+    }
 }
 
 fn main() {
@@ -87,6 +100,7 @@ fn main() {
     .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
     .init_resource::<overlay::Hover>()
+    .insert_resource(full_speed())
     .add_systems(Startup, (autorun::configure, render::setup).chain())
     .add_systems(
         Update,

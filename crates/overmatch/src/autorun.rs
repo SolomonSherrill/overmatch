@@ -103,6 +103,7 @@ pub fn tick(
     mut range: ResMut<Range>,
     mut player: ResMut<Player>,
     times: Res<DrawTimes>,
+    window: Query<&Window>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use overmatch_core::recording::Motion;
@@ -151,7 +152,8 @@ pub fn tick(
         let n = s.frames as f64;
         let lead = player.lead;
         info!(
-            "autorun t={t:.1}s fps={:.0} max={:.2}ms paint={:.2}/{:.2}ms mesh={:.2}ms gpu={:.0}kB/frame ahead={:.2}s least_lead={:.0}ms stalls={} rec={:.0}MB {motion:?} sim_t={:.3}ms outcome={:?}",
+            "autorun focus={} t={t:.1}s fps={:.0} max={:.2}ms paint={:.2}/{:.2}ms mesh={:.2}ms gpu={:.0}kB/frame ahead={:.2}s least_lead={:.0}ms stalls={} rec={:.0}MB {motion:?} sim_t={:.3}ms outcome={:?}",
+            window.single().is_ok_and(|w| w.focused),
             1000.0 * n / s.sum_ms,
             s.max_ms,
             s.paint_ms / n,
