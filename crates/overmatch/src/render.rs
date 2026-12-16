@@ -12,6 +12,7 @@ use crate::state::*;
 use crate::upload::{CanvasPatches, Patch};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::image::ImageSampler;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::time::Instant;
@@ -272,6 +273,10 @@ fn lit(c: C3, light: C3) -> C3 {
 #[derive(Resource)]
 pub struct BodyMesh(pub Handle<Mesh>);
 
+/// Lines over the plates but under the bodies (see `overlay`).
+#[derive(Resource)]
+pub struct LineMesh(pub Handle<Mesh>);
+
 #[derive(Resource)]
 pub struct CamState {
     pub user_ppc: Option<u32>,
@@ -296,6 +301,65 @@ fn new_image(w: usize, h: usize) -> Image {
     );
     img.sampler = ImageSampler::nearest();
     img
+}
+
+/// Depths of the layers over the plates (which are at 0): lines, then bodies and debris, so
+/// no outline or aim line crosses a shell.
+const LINES_Z: f32 = 2.0;
+const BODIES_Z: f32 = 5.0;
+const _: () = assert!(0.0 < LINES_Z && LINES_Z < BODIES_Z);
+
+/// Coloured quads that make up one layer.
+#[derive(Default)]
+pub struct Shapes {
+    pos: Vec<[f32; 3]>,
+    col: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+
+impl Shapes {
+    pub fn quad(&mut self, corners: [Vec2; 4], colors: [[f32; 4]; 4]) {
+        let base = self.pos.len() as u32;
+        self.pos.extend(corners.map(|p| [p.x, p.y, 0.0]));
+        self.col.extend(colors);
+        self.idx
+            .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+    }
+
+    /// A line `width` wide from `a` to `b`, with square ends that close corners.
+    pub fn line(&mut self, (a, ca): (Vec2, Color), (b, cb): (Vec2, Color), width: f32) {
+        let along = (b - a).normalize_or_zero() * (0.5 * width);
+        let side = along.perp();
+        let (a, b) = (a - along, b + along);
+        let [ca, cb] = [ca, cb].map(|c| c.to_linear().to_f32_array());
+        self.quad([a - side, b - side, b + side, a + side], [ca, cb, cb, ca]);
+    }
+
+    fn fill(mut self, mesh: &mut Mesh) {
+        // (A mesh cannot be empty.)
+        if self.idx.is_empty() {
+            self.quad([Vec2::ZERO; 4], [[0.0; 4]; 4]);
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.col);
+        mesh.insert_indices(Indices::U32(self.idx));
+    }
+
+    fn mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        self.fill(&mut mesh);
+        mesh
+    }
+
+    /// Show these shapes in the layer drawn from `mesh`.
+    pub fn show(self, meshes: &mut Assets<Mesh>, mesh: &Handle<Mesh>) {
+        if let Some(mut m) = meshes.get_mut(mesh) {
+            self.fill(&mut m);
+        }
+    }
 }
 
 pub fn setup(
@@ -350,24 +414,23 @@ pub fn setup(
         Transform::from_xyz(800.0, 0.0, -1.0),
         Ground,
     ));
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 3]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; 3]);
-    mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
-    let mh = meshes.add(mesh);
-    commands.spawn((
-        Mesh2d(mh.clone()),
-        MeshMaterial2d(materials.add(ColorMaterial {
-            color: Color::WHITE,
-            alpha_mode: AlphaMode2d::Blend,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, 0.0, 5.0),
-    ));
-    commands.insert_resource(BodyMesh(mh));
+    let mut layer = |z: f32| {
+        let mesh = meshes.add(Shapes::default().mesh());
+        commands.spawn((
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(materials.add(ColorMaterial {
+                color: Color::WHITE,
+                alpha_mode: AlphaMode2d::Blend,
+                ..default()
+            })),
+            Transform::from_xyz(0.0, 0.0, z),
+            NoFrustumCulling,
+        ));
+        mesh
+    };
+    let (lines, bodies) = (layer(LINES_Z), layer(BODIES_Z));
+    commands.insert_resource(LineMesh(lines));
+    commands.insert_resource(BodyMesh(bodies));
     commands.insert_resource(CamState {
         user_ppc: None,
         center: None,
@@ -375,6 +438,13 @@ pub fn setup(
         fit_ppc: 4,
         scale_factor: 1.0,
     });
+}
+
+/// Is a cell drawn as cracked? Each cell gives way at its own amount of damage, so worse damage
+/// shows as more cracked cells. (Darkening every cell by its damage put a soft grey disc round
+/// a nose in the plate, where the metal is squeezed but whole, and it read as a shadow.)
+fn cracked(sound: f32, i: usize, j: usize) -> bool {
+    1.0 - sound > 0.6 + 0.3 * hash(i * 5 + 2, j * 11 + 7)
 }
 
 /// Surface colour and glow of grid cell `k`.
@@ -408,15 +478,13 @@ fn cell_colors(
                     mix(rgb, dark, -l * 0.6)
                 };
             }
-            // Damage darkens a cell.
-            let sound = c.sound();
-            if sound < 0.999 {
+            if cracked(c.sound(), i, j) {
                 let crack = if hash(j * 7 + 3, i * 13 + 1) > 0.2 {
                     0.25
                 } else {
                     0.5
                 };
-                rgb = mix(scale(dark, crack), rgb, 0.3 + 0.7 * sound);
+                rgb = mix(scale(dark, crack), rgb, 0.5 * c.sound());
             }
             let glow = look.glow[s.heat[k] as usize];
             (heated(mix(look.bg, rgb, cov), glow), glow)
@@ -908,16 +976,9 @@ pub fn bodies(
     let cell = s.cell_mm;
     let n = canvas.block.max(1) as i32;
     let px = cell * n as f32;
-    let mut pos: Vec<[f32; 3]> = Vec::new();
-    let mut col: Vec<[f32; 4]> = Vec::new();
-    let mut idx: Vec<u32> = Vec::new();
+    let mut shapes = Shapes::default();
     let mut poly = |corners: [Vec2; 4], color: C3, alpha: f32| {
-        let base = pos.len() as u32;
-        for p in corners {
-            pos.push([p.x, p.y, 0.0]);
-            col.push([color[0], color[1], color[2], alpha]);
-        }
-        idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        shapes.quad(corners, [[color[0], color[1], color[2], alpha]; 4]);
     };
     let square = |c: Vec2| {
         let r = px * 0.5;
@@ -996,16 +1057,7 @@ pub fn bodies(
         };
         poly(square(p), c, d.alpha());
     }
-    if idx.is_empty() {
-        pos = vec![[0.0; 3]; 3];
-        col = vec![[0.0; 4]; 3];
-        idx = vec![0, 1, 2];
-    }
-    if let Some(mut m) = meshes.get_mut(&mesh.0) {
-        m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
-        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
-        m.insert_indices(Indices::U32(idx));
-    }
+    shapes.show(&mut meshes, &mesh.0);
     times.mesh_ms = start.elapsed().as_secs_f64() * 1e3;
 }
 
@@ -1071,6 +1123,35 @@ pub fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Metal squeezed round a nose but still whole keeps its colour; worse damage shows as
+    /// more cracked cells among whole ones, not as an even shade.
+    #[test]
+    fn damage_shows_as_cracked_cells_not_as_a_shadow() {
+        let share = |sound: f32| {
+            let n = (0..10_000).filter(|k| cracked(sound, k % 100, k / 100));
+            n.count() as f32 / 1e4
+        };
+        assert_eq!(share(1.0), 0.0);
+        assert_eq!(share(0.75), 0.0);
+        assert!((0.2..0.5).contains(&share(0.5)), "{}", share(0.5));
+        assert!(share(0.5) < share(0.3) && share(0.3) < share(0.15));
+        assert_eq!(share(0.0), 1.0);
+    }
+
+    #[test]
+    fn lines_close_their_corners_and_keep_their_width() {
+        let mut s = Shapes::default();
+        let c = Color::WHITE;
+        s.line((Vec2::ZERO, c), (Vec2::new(10.0, 0.0), c), 2.0);
+        let (mut lo, mut hi) = (Vec2::MAX, Vec2::MIN);
+        for p in &s.pos {
+            lo = lo.min(Vec2::new(p[0], p[1]));
+            hi = hi.max(Vec2::new(p[0], p[1]));
+        }
+        assert_eq!((lo, hi), (Vec2::new(-1.0, -1.0), Vec2::new(11.0, 1.0)));
+        assert_eq!((s.col.len(), s.idx.len()), (4, 6));
+    }
 
     #[test]
     fn glow_ramps_smoothly_from_dull_red_to_white() {

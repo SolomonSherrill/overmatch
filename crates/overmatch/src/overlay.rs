@@ -1,19 +1,22 @@
 //! Screen-resolution line overlays: trajectory, tank, selection, tracer trail, labels
 //! and the developer debug overlay.
+//!
+//! Gizmos always draw over everything else. So whatever can meet a shell or chunk (aim line,
+//! plate outlines, tracer) is drawn in a layer of its own under the bodies instead; gizmos
+//! are for the tank, the text and the debug overlay.
 
 use crate::palette::Rgb;
 use crate::player::Player;
-use crate::render::{CamState, plate_eff};
+use crate::render::{CamState, LineMesh, Shapes, plate_eff};
 use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::{BodyKind, Shape};
 
-fn outline(gizmos: &mut Gizmos, shape: &Shape, color: Color) {
+fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     let pts: Vec<Vec2> = shape.outline().into_iter().map(v2).collect();
-    if pts.len() > 1 {
-        let mut closed = pts.clone();
-        closed.push(pts[0]);
-        gizmos.linestrip_2d(closed, color);
+    for (k, &p) in pts.iter().enumerate() {
+        let next = pts[(k + 1) % pts.len()];
+        lines.line((p, color), (next, color), width);
     }
 }
 
@@ -33,12 +36,16 @@ pub fn draw(
     feel: Res<Feel>,
     cam: Res<CamState>,
     hover: Res<Hover>,
+    line_mesh: Res<LineMesh>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    let mut lines = Shapes::default();
     let scene = &player.scene;
     let cols = &pal.file.scene;
     let faded = |c: Rgb, a: f32| Color::srgba(c.0, c.1, c.2, a);
     let cell = range.cell_mm() as f32;
     let px = cell / cam.ppc as f32 * cam.scale_factor; // mm per logical pixel
+    let width = 2.0 * cell / cam.ppc as f32; // two screen pixels, as the gizmos have
     let text = |g: &mut Gizmos, at: Vec2, s: &str, size_px: f32, color: Color| {
         g.text_2d(
             Isometry2d::from_translation(at),
@@ -92,7 +99,8 @@ pub fn draw(
         Some((entry, vel)) => {
             let d = vel * (1.0 / vel.len());
             let e = v2(entry);
-            gizmos.line_2d(muzzle, e, faded(cols.flight, 0.25));
+            let flight = faded(cols.flight, 0.25);
+            lines.line((muzzle, flight), (e, flight), width);
             let mut t = 0.0f64;
             let mut end = e;
             while t < 2400.0 {
@@ -109,9 +117,15 @@ pub fn draw(
                 t += cell as f64 * 0.5;
             }
             let tr = pal.file.ui.white;
-            gizmos.line_2d(e, end, faded(tr, 0.55));
+            lines.line((e, faded(tr, 0.55)), (end, faded(tr, 0.55)), width);
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
-            gizmos.cross_2d(Isometry2d::from_translation(aim), 8.0 * px, faded(tr, 0.8));
+            for arm in [Vec2::X, Vec2::Y].map(|d| d * 8.0 * px) {
+                lines.line(
+                    (aim - arm, faded(tr, 0.8)),
+                    (aim + arm, faded(tr, 0.8)),
+                    width,
+                );
+            }
         }
         None => text(
             &mut gizmos,
@@ -125,21 +139,25 @@ pub fn draw(
     // Plates: selection and hover outlines.
     for (i, p) in range.setup.plates.iter().enumerate() {
         if Some(i) == range.selected {
-            outline(&mut gizmos, &p.shape(), pal.file.ui.brass.color());
+            outline(&mut lines, &p.shape(), pal.file.ui.brass.color(), width);
         } else if Some(i) == hover.plate {
-            outline(&mut gizmos, &p.shape(), faded(cols.hover, 0.45));
+            outline(&mut lines, &p.shape(), faded(cols.hover, 0.45), width);
         }
     }
 
     // Tracer trail (HDR head so it blooms slightly).
     if feel.trail.len() > 1 {
         let n = feel.trail.len();
-        let pts = feel.trail.iter().enumerate().map(|(k, p)| {
+        let at = |k: usize| {
             let a = k as f32 / n as f32;
-            (*p, Color::linear_rgba(1.6 * a, 0.9 * a, 0.3 * a, a * 0.9))
-        });
-        gizmos.linestrip_gradient_2d(pts);
+            let color = Color::linear_rgba(1.6 * a, 0.9 * a, 0.3 * a, a * 0.9);
+            (feel.trail[k], color)
+        };
+        for k in 1..n {
+            lines.line(at(k - 1), at(k), width);
+        }
     }
+    lines.show(&mut meshes, &line_mesh.0);
 
     // Effective-armor labels.
     if settings.view == View::Armor && settings.label_all {
