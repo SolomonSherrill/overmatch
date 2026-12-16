@@ -920,16 +920,23 @@ mod tests {
         for tank in ["hartmann", "kupol", "warden"] {
             let (_r, mut p) = at_a_tank(tank, 2.0);
             let t0 = Instant::now();
+            let mut took = Vec::new();
             while p.computing() {
                 let t = Instant::now();
                 p.advance(TICK);
+                took.push(t.elapsed());
                 std::thread::sleep(Duration::from_secs_f64(TICK.dt).saturating_sub(t.elapsed()));
             }
+            took.sort();
             println!(
-                "{tank}: {} waits, {:.2} s in all; computed in {:.1} s",
+                "{tank}: {} waits, {:.2} s in all; computed in {:.1} s; to show a frame takes {:.2?}, \
+                 99 of 100 {:.2?}, at most {:.2?}",
                 p.lead.stalls,
                 p.lead.stalled_s,
-                t0.elapsed().as_secs_f64()
+                t0.elapsed().as_secs_f64(),
+                took[took.len() / 2],
+                took[took.len() * 99 / 100],
+                took[took.len() - 1],
             );
         }
     }

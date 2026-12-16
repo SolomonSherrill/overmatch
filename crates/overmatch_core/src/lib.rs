@@ -34,6 +34,7 @@ pub mod hash;
 pub mod nose;
 pub mod outcome;
 pub mod overlap;
+mod pack;
 pub mod params;
 pub mod plane;
 pub mod probe;

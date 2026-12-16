@@ -3,7 +3,8 @@
 //! The sim runs as fast as it can; what is on screen is read from the recording. Frames are
 //! taken closely enough for the slowest playback speed. Everything is stored as it is drawn
 //! (a byte or so per cell and quantity), and only what changed: each grid chunk has its own
-//! list of versions, so any frame can be shown directly, forward or backward.
+//! list of versions, so any frame can be shown directly, forward or backward. They are kept packed,
+//! without loss (`pack`).
 //!
 //! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
 
@@ -15,6 +16,7 @@ use crate::events::{EventKind, SimEvent};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::outcome::{Outcome, ShotReport};
+use crate::pack::{KEY_EVERY, pack, pack_sparse, unpack};
 use crate::plane::{Flags, PAGE};
 use crate::session::Session;
 use crate::shell::{Body, BodyKind, ShellCell};
@@ -252,6 +254,61 @@ type Solid = [CellLook; PAGE];
 type Stress = [i8; PAGE];
 type Heat = [u8; PAGE];
 
+/// A picture of a chunk as bytes, each kind of them together.
+trait Page: Sized {
+    const BYTES: usize;
+    /// It is much the same from one version to the next.
+    const STEADY: bool = true;
+    fn to_bytes(&self) -> Vec<u8>;
+    fn from_bytes(b: &[u8]) -> Self;
+}
+
+impl Page for Solid {
+    const BYTES: usize = 6 * PAGE;
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut b = vec![0; Self::BYTES];
+        for (q, c) in self.iter().enumerate() {
+            let [low, high] = c.owner.to_le_bytes();
+            let all = [low, high, c.mat, c.cover, c.sound, c.normal];
+            for (plane, v) in all.into_iter().enumerate() {
+                b[plane * PAGE + q] = v;
+            }
+        }
+        b
+    }
+    fn from_bytes(b: &[u8]) -> Self {
+        let b: [&[u8]; 6] = std::array::from_fn(|plane| &b[plane * PAGE..][..PAGE]);
+        std::array::from_fn(|q| CellLook {
+            owner: u16::from_le_bytes([b[0][q], b[1][q]]),
+            mat: b[2][q],
+            cover: b[3][q],
+            sound: b[4][q],
+            normal: b[5][q],
+        })
+    }
+}
+
+impl Page for Stress {
+    const BYTES: usize = PAGE;
+    const STEADY: bool = false;
+    fn to_bytes(&self) -> Vec<u8> {
+        self.iter().map(|&v| v as u8).collect()
+    }
+    fn from_bytes(b: &[u8]) -> Self {
+        std::array::from_fn(|q| b[q] as i8)
+    }
+}
+
+impl Page for Heat {
+    const BYTES: usize = PAGE;
+    fn to_bytes(&self) -> Vec<u8> {
+        self.to_vec()
+    }
+    fn from_bytes(b: &[u8]) -> Self {
+        std::array::from_fn(|q| b[q])
+    }
+}
+
 /// A debris particle as drawn.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Speck {
@@ -282,15 +339,231 @@ impl Speck {
     }
 }
 
+/// The particles of a frame, packed: alone, or as what has become of those of another.
+#[derive(Debug, Default)]
+struct Specks {
+    key: Option<Arc<Specks>>,
+    /// Time since then, s.
+    dt: f32,
+    len: usize,
+    data: Box<[u8]>,
+}
+
+/// Bytes that describe a particle: which one of the key's it is (2), place and speed (4 x 4), and
+/// the rest.
+const SPECK_BYTES: usize = 22;
+/// In place of a number: it is not among the key's.
+const NEW: u16 = u16::MAX;
+
+impl Speck {
+    const NONE: Speck = Speck {
+        x: 0.0,
+        y: 0.0,
+        vx: 0.0,
+        vy: 0.0,
+        mat: AIR,
+        heat: 0,
+        alpha: 0,
+        kind: DebrisKind::Spall,
+    };
+
+    /// What it would be `dt` later if nothing happened to it.
+    fn expected(self, dt: f32) -> Speck {
+        let (x, y) = self.after(dt);
+        Speck { x, y, ..self }
+    }
+
+    fn words(self) -> [u32; 4] {
+        [self.x, self.y, self.vx, self.vy].map(f32::to_bits)
+    }
+}
+
+impl Specks {
+    /// `all` with the number of each among those of the key.
+    fn pack(all: &[Speck], of: &[u16], key: Option<(&Arc<Specks>, &[Speck])>, dt: f32) -> Self {
+        let n = all.len();
+        let mut b = vec![0u8; n * SPECK_BYTES];
+        let mut next = 0u16;
+        for (i, (s, &k)) in all.iter().zip(of).enumerate() {
+            let mut put = |plane: usize, v: u8| b[plane * n + i] = v;
+            let was = match key {
+                Some((_, key)) if k != NEW => key[k as usize].expected(dt),
+                _ => Speck::NONE,
+            };
+            // (Mostly they follow in the same order.)
+            let step = k.wrapping_sub(next).to_le_bytes();
+            put(0, step[0]);
+            put(1, step[1]);
+            if k != NEW {
+                next = k + 1;
+            }
+            for (w, (now, was)) in s.words().into_iter().zip(was.words()).enumerate() {
+                let d = now.wrapping_sub(was) as i32;
+                let d = ((d << 1) ^ (d >> 31)) as u32;
+                for (p, v) in d.to_le_bytes().into_iter().enumerate() {
+                    put(2 + 4 * w + p, v);
+                }
+            }
+            put(18, s.mat.wrapping_sub(was.mat));
+            put(19, s.heat.wrapping_sub(was.heat));
+            put(20, s.alpha.wrapping_sub(was.alpha));
+            put(21, s.kind as u8);
+        }
+        Specks {
+            key: key.map(|k| k.0.clone()),
+            dt,
+            len: n,
+            data: pack(&b, None),
+        }
+    }
+
+    fn unpack(&self) -> Vec<Speck> {
+        let n = self.len;
+        if n == 0 {
+            return Vec::new();
+        }
+        let key = self.key.as_ref().map(|k| k.unpack());
+        let b = unpack(&self.data, n * SPECK_BYTES, None);
+        let mut next = 0u16;
+        let speck = |i: usize| {
+            let get = |plane: usize| b[plane * n + i];
+            let k = next.wrapping_add(u16::from_le_bytes([get(0), get(1)]));
+            let was = match &key {
+                Some(key) if k != NEW => key[k as usize].expected(self.dt),
+                _ => Speck::NONE,
+            };
+            if k != NEW {
+                next = k + 1;
+            }
+            let words = was.words();
+            let [x, y, vx, vy] = std::array::from_fn(|w| {
+                let d = u32::from_le_bytes(std::array::from_fn(|p| get(2 + 4 * w + p)));
+                let d = (d >> 1) ^ (d & 1).wrapping_neg();
+                f32::from_bits(words[w].wrapping_add(d))
+            });
+            Speck {
+                x,
+                y,
+                vx,
+                vy,
+                mat: was.mat.wrapping_add(get(18)),
+                heat: was.heat.wrapping_add(get(19)),
+                alpha: was.alpha.wrapping_add(get(20)),
+                kind: match get(21) {
+                    0 => DebrisKind::Spall,
+                    1 => DebrisKind::Ejecta,
+                    _ => DebrisKind::ShellFragment,
+                },
+            }
+        };
+        (0..n).map(speck).collect()
+    }
+}
+
+/// The particles last recorded, and their key.
+struct SpecksNow {
+    /// In the order of the sim, with the numbers they have there.
+    now: Vec<Speck>,
+    packed: Arc<Specks>,
+    key: Arc<Specks>,
+    key_now: Vec<Speck>,
+    /// Number in the sim and place in the key, sorted.
+    key_ids: Vec<(u32, u16)>,
+    key_time: f64,
+    since: u8,
+}
+
+impl SpecksNow {
+    fn new(time: f64) -> Self {
+        SpecksNow {
+            now: Vec::new(),
+            packed: Arc::default(),
+            key: Arc::default(),
+            key_now: Vec::new(),
+            key_ids: Vec::new(),
+            key_time: time,
+            since: KEY_EVERY,
+        }
+    }
+
+    /// Those of now. The bytes they take, if they are not the same.
+    fn take(&mut self, all: Vec<Speck>, ids: &[u32], time: f64) -> usize {
+        if all == self.now {
+            return 0;
+        }
+        self.since += 1;
+        // (Their places in it must fit.)
+        let fits = self.key_now.len() < NEW as usize;
+        if self.since < KEY_EVERY && fits {
+            let mut next = 0;
+            let of = |id: &u32| {
+                // (Nearly always the one after the last.)
+                let k = match ids_at(&self.key_ids, next, *id) {
+                    Some(k) => k,
+                    None => return NEW,
+                };
+                next = k.0 + 1;
+                k.1
+            };
+            let of: Vec<u16> = ids.iter().map(of).collect();
+            let dt = (time - self.key_time) as f32;
+            let key = Some((&self.key, &self.key_now[..]));
+            self.packed = Arc::new(Specks::pack(&all, &of, key, dt));
+        } else {
+            self.since = 0;
+            self.packed = Arc::new(Specks::pack(&all, &vec![NEW; all.len()], None, 0.0));
+            self.key = self.packed.clone();
+            self.key_now = all.clone();
+            let places = ids.iter().enumerate().take(NEW as usize);
+            self.key_ids = places.map(|(i, &id)| (id, i as u16)).collect();
+            self.key_ids.sort_unstable();
+            self.key_time = time;
+        }
+        self.now = all;
+        self.packed.data.len() + size_of::<Specks>()
+    }
+}
+
+/// Where `id` is in a sorted list (try `guess` first), and its place.
+fn ids_at(list: &[(u32, u16)], guess: usize, id: u32) -> Option<(usize, u16)> {
+    let i = match list.get(guess) {
+        Some(g) if g.0 == id => guess,
+        _ => list.binary_search_by_key(&id, |k| k.0).ok()?,
+    };
+    Some((i, list[i].1))
+}
+
 /// Where a body's cells are in its own frame. Shared by all frames until it bends.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Layout {
     bent: f64,
     cells: Vec<(f32, f32, i32, i32, MatId, f32)>,
 }
 
-/// Integrity (0: gone) and heat of each cell of a body.
-type Skin = Vec<(u8, u8)>;
+/// Integrity (0: gone) of each cell of a body, then the heat of each; packed.
+#[derive(Debug)]
+struct Skin {
+    key: Option<Arc<Skin>>,
+    len: usize,
+    data: Box<[u8]>,
+}
+
+impl Skin {
+    fn unpack(&self) -> Vec<u8> {
+        let key = self.key.as_ref().map(|k| k.unpack());
+        unpack(&self.data, self.len, key.as_deref())
+    }
+}
+
+/// A body as last recorded.
+struct Known {
+    layout: Arc<Layout>,
+    skin: Arc<Skin>,
+    now: Vec<u8>,
+    key: Arc<Skin>,
+    key_now: Vec<u8>,
+    since: u8,
+}
 
 type Parts = (Arc<Layout>, Arc<Skin>);
 
@@ -337,21 +610,108 @@ pub struct Frame {
     pub report: Arc<ShotReport>,
     poses: Box<[Pose]>,
     crew: Arc<[Figure]>,
-    debris: Arc<[Speck]>,
+    debris: Arc<Specks>,
     /// When the particles were looked at.
     debris_time: f64,
 }
 
-/// The versions of one chunk: the frame from which each holds.
-type Track<T> = Vec<(u32, Arc<T>)>;
+/// The versions of one chunk, packed one behind the other.
+#[derive(Clone, Default)]
+struct Track {
+    at: Vec<Version>,
+    data: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+struct Version {
+    /// The frame from which it holds.
+    frame: u32,
+    start: u32,
+    /// The version it is the difference from (or itself).
+    key: u32,
+}
+
+impl Track {
+    /// How many of them have begun by frame `f`.
+    fn by(&self, f: u32) -> usize {
+        self.at.partition_point(|v| v.frame <= f)
+    }
+
+    fn push(&mut self, frame: u32, p: Packed) {
+        let n = self.at.len() as u32;
+        self.at.push(Version {
+            frame,
+            start: self.data.len() as u32,
+            key: match p.whole {
+                true => n,
+                false => self.at.last().map_or(n, |v| v.key),
+            },
+        });
+        self.data.extend_from_slice(&p.data);
+    }
+
+    fn get<T: Page>(&self, n: usize) -> T {
+        let v = self.at[n];
+        let key = (v.key as usize != n).then(|| self.bytes(v.key as usize, T::BYTES, None));
+        T::from_bytes(&self.bytes(n, T::BYTES, key.as_deref()))
+    }
+
+    fn bytes(&self, n: usize, len: usize, key: Option<&[u8]>) -> Vec<u8> {
+        unpack(&self.data[self.at[n].start as usize..], len, key)
+    }
+}
+
+/// A new version of a chunk.
+struct Packed {
+    /// A key, not the difference from the last one.
+    whole: bool,
+    data: Box<[u8]>,
+}
+
+/// A chunk as last recorded (empty: never), and its key.
+#[derive(Clone, Default)]
+struct Last {
+    now: Vec<u8>,
+    key: Vec<u8>,
+    since: u8,
+}
+
+impl Last {
+    /// Pack what it looks like now, if that is something new. (Nothing at all needs no entry
+    /// where there has never been anything.)
+    fn take<T: Page>(&mut self, x: &T) -> Option<Packed> {
+        let x = x.to_bytes();
+        let same = match self.now.is_empty() {
+            true => x.iter().all(|&v| v == 0),
+            false => self.now == x,
+        };
+        if same {
+            return None;
+        }
+        if !T::STEADY {
+            let data = pack_sparse(&x);
+            self.now = x;
+            return Some(Packed { whole: true, data });
+        }
+        self.since += 1;
+        let whole = self.now.is_empty() || self.since >= KEY_EVERY;
+        let data = pack(&x, (!whole).then_some(&self.key[..]));
+        if whole {
+            self.since = 0;
+            self.key.clone_from(&x);
+        }
+        self.now = x;
+        Some(Packed { whole, data })
+    }
+}
 
 /// New frames, on their way from the recorder to the recording.
 #[derive(Default)]
 pub struct Batch {
     frames: Vec<Frame>,
-    solid: Vec<(usize, u32, Arc<Solid>)>,
-    stress: Vec<(usize, u32, Arc<Stress>)>,
-    heat: Vec<(usize, u32, Arc<Heat>)>,
+    solid: Vec<(usize, u32, Packed)>,
+    stress: Vec<(usize, u32, Packed)>,
+    heat: Vec<(usize, u32, Packed)>,
     events: Vec<SimEvent>,
     bytes: usize,
     /// Steps at which the live sim's state was hashed, with the hash.
@@ -389,14 +749,14 @@ pub struct Recorder {
     version: Vec<u32>,
     was_active: Flags,
     was_hot: Flags,
-    solid: Vec<Option<Arc<Solid>>>,
-    stress: Vec<Option<Arc<Stress>>>,
-    heat: Vec<Option<Arc<Heat>>>,
-    bodies: BTreeMap<u32, Parts>,
+    solid: Vec<Last>,
+    stress: Vec<Last>,
+    heat: Vec<Last>,
+    bodies: BTreeMap<u32, Known>,
     /// Each dummy's look, and the version it is of.
     looks: Vec<(u32, Arc<Look>)>,
     crew: Arc<[Figure]>,
-    debris: Arc<[Speck]>,
+    debris: SpecksNow,
     debris_time: f64,
     report: Arc<ShotReport>,
 }
@@ -430,13 +790,13 @@ impl Recorder {
             version: vec![0; n],
             was_active: Flags::new(n),
             was_hot: Flags::new(n),
-            solid: vec![None; n],
-            stress: vec![None; n],
-            heat: vec![None; n],
+            solid: vec![Last::default(); n],
+            stress: vec![Last::default(); n],
+            heat: vec![Last::default(); n],
             bodies: BTreeMap::new(),
             looks: Vec::new(),
             crew: Arc::new([]),
-            debris: Arc::new([]),
+            debris: SpecksNow::new(sim.time),
             debris_time: sim.time,
             report: Arc::new(sim.report.clone()),
         }
@@ -521,9 +881,9 @@ impl Recorder {
                         }
                     }
                 }
-                if keep(&mut self.stress[c], x, |x| x.iter().all(|&v| v == 0)) {
-                    out.bytes += size_of::<Stress>();
-                    out.stress.push((c, f, self.stress[c].clone().unwrap()));
+                if let Some(p) = self.stress[c].take(&x) {
+                    out.bytes += p.data.len() + size_of::<Version>();
+                    out.stress.push((c, f, p));
                 }
             }
             self.was_active = g.chunk_active.clone();
@@ -536,7 +896,7 @@ impl Recorder {
             let air = g.mat.is_blank(g.tile(c));
             if changed {
                 self.version[c] = g.chunk_version[c];
-                if !air || self.solid[c].is_some() {
+                if !air || !self.solid[c].now.is_empty() {
                     let mut x: Solid = [CellLook::default(); PAGE];
                     let cells = chunk_cells(g, c);
                     let first = g.idx(c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
@@ -544,14 +904,14 @@ impl Recorder {
                         Some(one) => cells.for_each(|(q, _)| x[q] = one),
                         None => cells.for_each(|(q, k)| x[q] = CellLook::of(g, k)),
                     }
-                    if keep(&mut self.solid[c], x, |x| x.iter().all(|v| v.mat == AIR)) {
-                        out.bytes += size_of::<Solid>();
-                        out.solid.push((c, f, self.solid[c].clone().unwrap()));
+                    if let Some(p) = self.solid[c].take(&x) {
+                        out.bytes += p.data.len() + size_of::<Version>();
+                        out.solid.push((c, f, p));
                     }
                 }
             }
             self.was_hot.set(c, g.chunk_hot.get(c));
-            if air && self.heat[c].is_none() {
+            if air && self.heat[c].now.is_empty() {
                 continue;
             }
             let mut x: Heat = [0; PAGE];
@@ -563,9 +923,9 @@ impl Recorder {
                     }
                 }
             }
-            if keep(&mut self.heat[c], x, |x| x.iter().all(|&v| v == 0)) {
-                out.bytes += size_of::<Heat>();
-                out.heat.push((c, f, self.heat[c].clone().unwrap()));
+            if let Some(p) = self.heat[c].take(&x) {
+                out.bytes += p.data.len() + size_of::<Version>();
+                out.heat.push((c, f, p));
             }
         }
         if looks {
@@ -586,12 +946,10 @@ impl Recorder {
                     kind: d.kind,
                 }
             });
-            let specks: Vec<Speck> = specks.collect();
+            let ids = sim.debris.iter().filter(|d| d.alive).map(|d| d.id);
+            let ids: Vec<u32> = ids.collect();
             self.debris_time = sim.time;
-            if specks[..] != self.debris[..] {
-                out.bytes += specks.len() * size_of::<Speck>();
-                self.debris = specks.into();
-            }
+            out.bytes += self.debris.take(specks.collect(), &ids, sim.time);
         }
         let bodies = sim.bodies.iter().filter(|b| b.alive && !b.exited);
         let poses: Vec<Pose> = bodies.map(|b| self.pose(b, looks, out)).collect();
@@ -638,16 +996,53 @@ impl Recorder {
             report: self.report.clone(),
             poses: poses.into(),
             crew: self.crew.clone(),
-            debris: self.debris.clone(),
+            debris: self.debris.packed.clone(),
             debris_time: self.debris_time,
         });
+    }
+
+    /// The skin of body `id` now.
+    fn skin(&mut self, id: u32, now: Vec<u8>, out: &mut Batch) -> Arc<Skin> {
+        let len = now.len();
+        if let Some(k) = self.bodies.get_mut(&id).filter(|k| k.now.len() == len) {
+            if k.now == now {
+                return k.skin.clone();
+            }
+            k.since += 1;
+            if k.since < KEY_EVERY {
+                let data = pack(&now, Some(&k.key_now));
+                out.bytes += data.len() + size_of::<Skin>();
+                let key = Some(k.key.clone());
+                k.skin = Arc::new(Skin { key, len, data });
+                k.now = now;
+                return k.skin.clone();
+            }
+        }
+        let data = pack(&now, None);
+        out.bytes += data.len() + size_of::<Skin>();
+        let skin = Arc::new(Skin {
+            key: None,
+            len,
+            data,
+        });
+        let layout = self.bodies.get(&id).map(|k| k.layout.clone());
+        let known = Known {
+            layout: layout.unwrap_or_default(),
+            skin: skin.clone(),
+            key: skin.clone(),
+            key_now: now.clone(),
+            now,
+            since: 0,
+        };
+        self.bodies.insert(id, known);
+        skin
     }
 
     fn pose(&mut self, b: &Body, looks: bool, out: &mut Batch) -> Pose {
         let known = self.bodies.get(&b.id);
         // (A bend of 2 mrad moves the tip of a shell a fraction of a millimetre.)
         let layout = match known {
-            Some((l, _)) if (l.bent - b.bent).abs() < 2e-3 => l.clone(),
+            Some(k) if (k.layout.bent - b.bent).abs() < 2e-3 => k.layout.clone(),
             _ => {
                 let cell = |c: &ShellCell| (c.a as f32, c.b as f32, c.ka, c.kb, c.mat, c.cover);
                 let cells: Vec<_> = b.cells.iter().map(cell).collect();
@@ -657,26 +1052,22 @@ impl Recorder {
             }
         };
         let skin = match known {
-            Some((_, s)) if !looks => s.clone(),
+            Some(k) if !looks => k.skin.clone(),
             _ => {
-                let cell = |c: &ShellCell| match c.alive {
-                    true => (
-                        1 + (c.integ.clamp(0.0, 1.0) * 254.0).round() as u8,
-                        heat_code(c.temp),
-                    ),
-                    false => (0, 0),
+                let whole = |c: &ShellCell| match c.alive {
+                    true => 1 + (c.integ.clamp(0.0, 1.0) * 254.0).round() as u8,
+                    false => 0,
                 };
-                let now: Skin = b.cells.iter().map(cell).collect();
-                match known {
-                    Some((_, s)) if **s == now => s.clone(),
-                    _ => {
-                        out.bytes += now.len() * 2;
-                        Arc::new(now)
-                    }
-                }
+                let heat = |c: &ShellCell| match c.alive {
+                    true => heat_code(c.temp),
+                    false => 0,
+                };
+                let now = b.cells.iter().map(whole).chain(b.cells.iter().map(heat));
+                self.skin(b.id, now.collect(), out)
             }
         };
-        self.bodies.insert(b.id, (layout.clone(), skin.clone()));
+        let known = self.bodies.get_mut(&b.id).expect("it has a skin");
+        known.layout = layout.clone();
         Pose {
             id: b.id,
             kind: b.kind,
@@ -696,19 +1087,6 @@ impl Recorder {
     }
 }
 
-/// Replace `old` by `new` if it looks different. A chunk never seen before that is blank
-/// needs no entry.
-fn keep<T: PartialEq>(old: &mut Option<Arc<T>>, new: T, blank: impl Fn(&T) -> bool) -> bool {
-    let same = match old {
-        Some(o) => **o == new,
-        None => blank(&new),
-    };
-    if !same {
-        *old = Some(Arc::new(new));
-    }
-    !same
-}
-
 /// Everything recorded so far.
 #[derive(Default)]
 pub struct Recording {
@@ -721,9 +1099,9 @@ pub struct Recording {
     pub hashes: Vec<(u64, u64)>,
     /// Memory taken, bytes (about).
     pub bytes: usize,
-    solid: Vec<Track<Solid>>,
-    stress: Vec<Track<Stress>>,
-    heat: Vec<Track<Heat>>,
+    solid: Vec<Track>,
+    stress: Vec<Track>,
+    heat: Vec<Track>,
     /// Chunks with anything in their tracks.
     used: Vec<usize>,
 }
@@ -738,9 +1116,9 @@ impl Recording {
             h: g.h,
             cell_mm: g.cell_mm,
             chunks_w: g.chunks_w,
-            solid: vec![Vec::new(); n],
-            stress: vec![Vec::new(); n],
-            heat: vec![Vec::new(); n],
+            solid: vec![Track::default(); n],
+            stress: vec![Track::default(); n],
+            heat: vec![Track::default(); n],
             ..Default::default()
         }
     }
@@ -758,7 +1136,8 @@ impl Recording {
         let solid = batch.solid.iter().map(|x| x.0);
         let stress = batch.stress.iter().map(|x| x.0);
         for c in solid.chain(stress).chain(batch.heat.iter().map(|x| x.0)) {
-            if self.solid[c].is_empty() && self.stress[c].is_empty() && self.heat[c].is_empty() {
+            let all = [&self.solid[c], &self.stress[c], &self.heat[c]];
+            if all.iter().all(|t| t.at.is_empty()) {
                 self.used.push(c);
             }
         }
@@ -766,13 +1145,13 @@ impl Recording {
         self.used.sort_unstable();
         self.used.dedup();
         for (c, f, x) in batch.solid {
-            self.solid[c].push((f, x));
+            self.solid[c].push(f, x);
         }
         for (c, f, x) in batch.stress {
-            self.stress[c].push((f, x));
+            self.stress[c].push(f, x);
         }
         for (c, f, x) in batch.heat {
-            self.heat[c].push((f, x));
+            self.heat[c].push(f, x);
         }
         self.frames.extend(batch.frames);
         self.events.extend(batch.events);
@@ -807,7 +1186,7 @@ pub struct Scene {
     pub cell_mm: f32,
     pub chunks_w: usize,
     pub chunks_h: usize,
-    /// What each chunk shows (none: blank), shared with the recording.
+    /// What each chunk shows (none: blank).
     solid: Vec<Option<Arc<Solid>>>,
     stress: Vec<Option<Arc<Stress>>>,
     heat: Vec<Option<Arc<Heat>>>,
@@ -821,7 +1200,9 @@ pub struct Scene {
     pub bodies: Vec<Body>,
     pub crew: Vec<Figure>,
     parts: Vec<Parts>,
-    debris: Option<Arc<[Speck]>>,
+    debris: Vec<Speck>,
+    /// What those are unpacked from.
+    specks: Option<Arc<Specks>>,
     /// Time since the particles were looked at, s.
     debris_age: f32,
     pub time: f64,
@@ -882,9 +1263,9 @@ impl Scene {
         for c in all.chain(used.iter().copied()) {
             let [a, b, d] = self.shown[c];
             let now = [
-                rec.solid[c].partition_point(|v| v.0 <= at),
-                rec.stress[c].partition_point(|v| v.0 <= at),
-                rec.heat[c].partition_point(|v| v.0 <= at),
+                rec.solid[c].by(at),
+                rec.stress[c].by(at),
+                rec.heat[c].by(at),
             ];
             self.shown[c] = now;
             if a != now[0] {
@@ -921,7 +1302,14 @@ impl Scene {
                 }
             }
         }
-        self.debris = Some(f.debris.clone());
+        if !self
+            .specks
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, &f.debris))
+        {
+            self.debris = f.debris.unpack();
+            self.specks = Some(f.debris.clone());
+        }
         self.debris_age = (self.time - f.debris_time) as f32;
         self.motion = Some(f.motion);
     }
@@ -986,8 +1374,7 @@ impl Scene {
     /// The particles and where they are now.
     pub fn debris(&self) -> impl Iterator<Item = (Speck, (f32, f32))> {
         let age = self.debris_age;
-        let all = self.debris.iter().flat_map(|d| d.iter());
-        all.map(move |&d| (d, d.after(age)))
+        self.debris.iter().map(move |&d| (d, d.after(age)))
     }
 
     pub fn cell_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -1066,7 +1453,9 @@ impl Scene {
 }
 
 fn dress(b: &mut Body, skin: &Skin) {
-    for (c, &(integ, heat)) in b.cells.iter_mut().zip(skin) {
+    let skin = skin.unpack();
+    let (whole, heat) = skin.split_at(skin.len() / 2);
+    for (c, (&integ, &heat)) in b.cells.iter_mut().zip(whole.iter().zip(heat)) {
         c.alive = integ > 0;
         c.integ = (integ.max(1) - 1) as f32 / 254.0;
         c.temp = heat_kelvin(heat);
@@ -1084,17 +1473,20 @@ fn dress(b: &mut Body, skin: &Skin) {
 /// Show version `n` of a chunk (0: blank). True if that changed anything.
 fn turn_to<T: Copy + PartialEq + Default, const N: usize>(
     shown: &mut Option<Arc<[T; N]>>,
-    track: &Track<[T; N]>,
+    track: &Track,
     n: usize,
-) -> bool {
-    let new = n.checked_sub(1).map(|q| &track[q].1);
+) -> bool
+where
+    [T; N]: Page,
+{
+    let new = n.checked_sub(1).map(|q| track.get::<[T; N]>(q));
     // (A chunk shot away altogether is as blank as one that never was.)
     let new = new.filter(|x| x.iter().any(|v| *v != T::default()));
-    let same = match (&*shown, new) {
-        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+    let same = match (&*shown, &new) {
+        (Some(a), Some(b)) => **a == *b,
         (a, b) => a.is_none() && b.is_none(),
     };
-    *shown = new.cloned();
+    *shown = new.map(Arc::new);
     !same
 }
 
@@ -1285,9 +1677,27 @@ mod tests {
                 assert_eq!((a.id, a.pos, a.angle), (b.id, b.pos, b.angle));
                 let alive = |b: &Body| b.cells.iter().map(|c| c.alive).collect::<Vec<_>>();
                 assert_eq!(alive(a), alive(b));
+                let heat = |b: &Body| {
+                    b.cells
+                        .iter()
+                        .map(|c| heat_code(c.temp))
+                        .collect::<Vec<_>>()
+                };
+                let heat_b: Vec<u8> = heat(b)
+                    .into_iter()
+                    .zip(alive(b))
+                    .map(|(h, a)| if a { h } else { 0 })
+                    .collect();
+                assert_eq!(heat(a), heat_b);
             }
-            let n = sim.debris.iter().filter(|d| d.alive).count();
-            assert_eq!(scene.debris().count(), n);
+            let live: Vec<_> = sim.debris.iter().filter(|d| d.alive).collect();
+            assert_eq!(scene.debris().count(), live.len());
+            for ((s, at), d) in scene.debris().zip(live) {
+                assert_eq!((at, s.mat, s.kind), ((d.x, d.y), d.mat, d.kind));
+                assert_eq!(s.heat, heat_code(d.temp));
+                let v = if d.resting { (0.0, 0.0) } else { (d.vx, d.vy) };
+                assert_eq!((s.vx, s.vy), v);
+            }
             assert_eq!(scene.crew.len(), sim.crew.dummies.len());
             for (k, f) in scene.crew.iter().enumerate() {
                 assert_eq!(f.places, sim.crew.places(k));
