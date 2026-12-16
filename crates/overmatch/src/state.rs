@@ -488,8 +488,10 @@ pub struct Feel {
     pub trail: Vec<Vec2>,
     pub toast: Option<(String, f64)>,
     pub flash: f32,
-    /// Where the last shell came in.
-    pub muzzle: Option<Vec2>,
+    /// Where the last shell came in, and which way it was going.
+    pub muzzle: Option<(Vec2, Vec2)>,
+    /// Seconds since the gun fired.
+    pub fired_s: Option<f32>,
     /// Seconds until the automatic replay starts.
     pub replay_in: Option<f64>,
 }

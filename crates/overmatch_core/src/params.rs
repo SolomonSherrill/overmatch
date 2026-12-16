@@ -114,12 +114,12 @@ pub struct SimParams {
 }
 
 impl SimParams {
-    /// The test range in the game: room for life-size dummies, standing, four behind a plate.
-    /// (The default is a smaller window, enough for a plate and quicker to run.)
+    /// The test range in the game: room for a tank and what stands around it. Only what is
+    /// there takes memory and time, so its size is free. (The default is a smaller window.)
     pub fn test_range() -> Self {
         SimParams {
-            window_w_mm: 2400.0,
-            window_h_mm: 2000.0,
+            window_w_mm: 12_000.0,
+            window_h_mm: 4_500.0,
             ..Default::default()
         }
     }

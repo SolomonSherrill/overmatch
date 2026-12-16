@@ -1,15 +1,17 @@
-//! Screen-resolution line overlays: trajectory, tank, selection, tracer trail, labels
-//! and the developer debug overlay.
+//! Screen-resolution line overlays: the marker where the shell comes in, the aim line,
+//! selection, tracer trail, labels and the developer debug overlay.
 //!
 //! Gizmos always draw over everything else. So whatever can meet a shell or chunk (aim line,
 //! plate outlines, tracer) is drawn in a layer of its own under the bodies instead; gizmos
-//! are for the tank, the text and the debug overlay.
+//! are for the text and the debug overlay.
 
+use crate::canvas::Canvas;
 use crate::palette::Rgb;
 use crate::player::Player;
 use crate::render::{CamState, LineMesh, Shapes, plate_eff};
 use crate::state::*;
 use bevy::prelude::*;
+use overmatch_core::plane::PAGE;
 use overmatch_core::{BodyKind, Shape};
 
 fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
@@ -17,6 +19,64 @@ fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     for (k, &p) in pts.iter().enumerate() {
         let next = pts[(k + 1) % pts.len()];
         lines.line((p, color), (next, color), width);
+    }
+}
+
+/// Degrees above the horizontal of something that goes `way`.
+fn angle(way: Vec2) -> f32 {
+    way.y.atan2(way.x).to_degrees()
+}
+
+/// The marker for a shot that enters the range at `at`, going `way`, from any side: an arrow
+/// head with its point there, and a short tail. `px` is a logical pixel in mm.
+fn marker(lines: &mut Shapes, at: Vec2, way: Vec2, px: f32, [color, tail]: [Color; 2]) {
+    let side = way.perp();
+    let place = |along: f32, across: f32| at + (way * along + side * across) * px;
+    let c = color.to_linear().to_f32_array();
+    let wing = |s: f32| {
+        [
+            place(0.0, 0.0),
+            place(-16.0, 10.0 * s),
+            place(-11.0, 0.0),
+            place(-11.0, 0.0),
+        ]
+    };
+    lines.quad(wing(1.0), [c; 4]);
+    lines.quad(wing(-1.0), [c; 4]);
+    for k in 0..4 {
+        let (a, b) = (-20.0 - 12.0 * k as f32, -27.0 - 12.0 * k as f32);
+        lines.line((place(a, 0.0), tail), (place(b, 0.0), tail), 2.0 * px);
+    }
+}
+
+/// Muzzle flash at the marker: a few hot blocks thrown forward. `strength` falls from 1.
+fn flash(lines: &mut Shapes, at: Vec2, way: Vec2, px: f32, strength: f32) {
+    let side = way.perp();
+    let size = 6.0 * px;
+    for (n, (along, across, heat)) in [
+        (0.0, 0.0, 6.0),
+        (1.0, 0.0, 5.0),
+        (2.0, 0.0, 3.5),
+        (3.0, 0.0, 2.0),
+        (1.0, 1.0, 2.5),
+        (1.0, -1.0, 2.5),
+        (2.0, 1.0, 1.4),
+        (2.0, -1.0, 1.4),
+        (4.0, 0.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // (The outer ones go first.)
+        if strength < n as f32 * 0.08 {
+            continue;
+        }
+        let c = at + (way * along + side * across) * size * 2.0;
+        let h = heat * strength;
+        let color = [h, 0.55 * h, 0.2 * h, 1.0];
+        let r = Vec2::splat(size);
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        lines.quad(corners.map(|(x, y)| c + r * Vec2::new(x, y)), [color; 4]);
     }
 }
 
@@ -37,6 +97,7 @@ pub fn draw(
     settings: Res<Settings>,
     feel: Res<Feel>,
     cam: Res<CamState>,
+    canvas: Res<Canvas>,
     hover: Res<Hover>,
     line_mesh: Res<LineMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -46,8 +107,8 @@ pub fn draw(
     let cols = &pal.file.scene;
     let faded = |c: Rgb, a: f32| Color::srgba(c.0, c.1, c.2, a);
     let cell = range.cell_mm() as f32;
-    let px = cell / cam.ppc as f32 * cam.scale_factor; // mm per logical pixel
-    let width = 2.0 * cell / cam.ppc as f32; // two screen pixels, as the gizmos have
+    let px = cell / cam.ppc * cam.scale_factor; // mm per logical pixel
+    let width = 2.0 * cell / cam.ppc; // two screen pixels, as the gizmos have
     let text = |g: &mut Gizmos, at: Vec2, s: &str, size_px: f32, color: Color| {
         g.text_2d(
             Isometry2d::from_translation(at),
@@ -58,84 +119,55 @@ pub fn draw(
         );
     };
 
-    // Tank at the left edge (stylised; range is not to scale).
-    let tank = Vec2::new(-220.0, 0.0);
-    let hull = [
-        tank + Vec2::new(-110.0, 8.0),
-        tank + Vec2::new(120.0, 8.0),
-        tank + Vec2::new(140.0, 60.0),
-        tank + Vec2::new(-120.0, 60.0),
-        tank + Vec2::new(-110.0, 8.0),
-    ];
-    let grey = cols.tank.color();
-    gizmos.linestrip_2d(hull, grey);
-    let turret = [
-        tank + Vec2::new(-60.0, 60.0),
-        tank + Vec2::new(60.0, 60.0),
-        tank + Vec2::new(45.0, 100.0),
-        tank + Vec2::new(-50.0, 100.0),
-        tank + Vec2::new(-60.0, 60.0),
-    ];
-    gizmos.linestrip_2d(turret, grey);
-    let el = (range.gun.elevation_deg as f32).to_radians();
-    let pivot = tank + Vec2::new(40.0, 82.0);
-    let muzzle = pivot + Vec2::new(el.cos(), el.sin()) * 140.0;
-    gizmos.line_2d(pivot, muzzle, grey);
-    for k in 0..5 {
-        gizmos.circle_2d(
-            Isometry2d::from_translation(tank + Vec2::new(-80.0 + k as f32 * 45.0, 20.0)),
-            14.0,
-            cols.tank_wheel.color(),
-        );
-    }
-    text(
-        &mut gizmos,
-        tank + Vec2::new(0.0, 140.0),
-        &format!("{:.0} m", range.gun.range_m),
-        13.0,
-        cols.label.color(),
-    );
-
-    // Trajectory across the window.
+    // Where the shell comes in, and from there its line to the aim point.
+    let white = pal.file.ui.white;
     match range.entry() {
         Some((entry, vel)) => {
-            let d = vel * (1.0 / vel.len());
-            let e = v2(entry);
-            let flight = faded(cols.flight, 0.25);
-            lines.line((muzzle, flight), (e, flight), width);
-            let mut t = 0.0f64;
-            let mut end = e;
-            while t < 2400.0 {
-                let p = entry + d * t;
-                match scene.cell_at(p.x as f32, p.y as f32) {
-                    Some(k) if scene.is_air(k) => end = v2(p),
-                    Some(_) => break,
-                    None => {
-                        if p.x > 10.0 {
-                            break;
-                        }
-                    }
-                }
-                t += cell as f64 * 0.5;
-            }
-            let tr = pal.file.ui.white;
-            lines.line((e, faded(tr, 0.55)), (end, faded(tr, 0.55)), width);
+            let at = v2(entry);
+            let way = v2(vel).normalize_or(Vec2::X);
+            marker(
+                &mut lines,
+                at,
+                way,
+                px,
+                [white, cols.flight].map(|c| c.color()),
+            );
+            let label = format!("{:.0} m   {:+.1}°", range.gun.range_m, angle(way));
+            let place = at - way * 40.0 * px + Vec2::Y * 30.0 * px;
+            text(&mut gizmos, place, &label, 13.0, cols.label.color());
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
+            // (Fainter where something is in the way.)
+            let long = (aim - at).dot(way).max(0.0);
+            let solid = |t: f32| {
+                let p = at + way * t;
+                scene.cell_at(p.x, p.y).is_some_and(|k| !scene.is_air(k))
+            };
+            let steps = (long / (0.5 * cell)) as usize;
+            let hit = (0..steps)
+                .map(|n| n as f32 * 0.5 * cell)
+                .find(|&t| solid(t));
+            let hit = at + way * hit.unwrap_or(long);
+            let end = at + way * long;
+            for (a, b, alpha) in [(at, hit, 0.55), (hit, end, 0.2)] {
+                if a.distance(b) > 0.1 {
+                    lines.line((a, faded(white, alpha)), (b, faded(white, alpha)), width);
+                }
+            }
             for arm in [Vec2::X, Vec2::Y].map(|d| d * 8.0 * px) {
-                lines.line(
-                    (aim - arm, faded(tr, 0.8)),
-                    (aim + arm, faded(tr, 0.8)),
-                    width,
-                );
+                let c = faded(white, 0.8);
+                lines.line((aim - arm, c), (aim + arm, c), width);
             }
         }
         None => text(
             &mut gizmos,
-            Vec2::new(200.0, 860.0),
-            "trajectory misses the window",
+            cam.at,
+            "the shot passes the range by",
             14.0,
             cols.warning.color(),
         ),
+    }
+    if let Some((at, way)) = feel.muzzle.filter(|_| feel.flash > 0.02) {
+        flash(&mut lines, at, way, px, feel.flash);
     }
 
     // Plates: selection and hover outlines.
@@ -196,9 +228,13 @@ pub fn draw(
     if settings.debug_overlay {
         // Surface normals.
         let step = (8.0 / cell).ceil().max(1.0) as usize;
-        for j in (0..scene.h).step_by(step) {
-            for i in (0..scene.w).step_by(step) {
-                if let Some((nx, ny)) = scene.cells[j * scene.w + i].normal() {
+        for c in canvas.chunks_in_view(scene) {
+            for k in c * PAGE..(c + 1) * PAGE {
+                let (i, j) = scene.ij(k);
+                if i % step != 0 || j % step != 0 {
+                    continue;
+                }
+                if let Some((nx, ny)) = scene.look(k).normal() {
                     let c = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * cell;
                     gizmos.line_2d(
                         c,

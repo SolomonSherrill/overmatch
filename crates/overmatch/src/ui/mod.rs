@@ -5,14 +5,15 @@
 pub mod act;
 mod art;
 mod debug;
+pub mod guncard;
 mod kit;
 mod layout;
 mod panels;
 
+use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::palette::Palettes;
 use crate::player::Player;
-use crate::render::Canvas;
 use crate::state::*;
 use crate::storage::Store;
 use act::{Act, Ctx, Dim};
@@ -557,7 +558,10 @@ pub fn refresh(
                 let on = s.settings.perf_overlay;
                 let text = || {
                     let note = s.frames.note(s.range.setup.resolution);
-                    format!("{}\n{note}", debug::perf(&s.clock, &s.times, &s.player))
+                    format!(
+                        "{}\n{note}",
+                        debug::perf(&s.clock, &s.times, &s.player, &s.canvas)
+                    )
                 };
                 let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 40.0);
                 on.then(text).and_then(|t| show(free(at), t))

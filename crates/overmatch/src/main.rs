@@ -5,6 +5,7 @@
 
 mod assets;
 mod autorun;
+mod canvas;
 mod dolls;
 mod input;
 mod overlay;
@@ -110,7 +111,10 @@ fn main() {
     .init_resource::<overlay::Hover>()
     .init_resource::<dolls::Blood>()
     .insert_resource(full_speed())
-    .add_systems(Startup, (autorun::configure, render::setup).chain())
+    .add_systems(
+        Startup,
+        (autorun::configure, canvas::setup, render::setup).chain(),
+    )
     .add_systems(
         Update,
         (
@@ -122,10 +126,11 @@ fn main() {
             stepping::handle_events,
             stepping::feel_tick,
             render::camera,
-            render::paint,
+            canvas::paint,
             render::bodies,
             (dolls::draw, dolls::blood).chain(),
             overlay::draw,
+            ui::guncard::refresh,
             ui::refresh,
             ui::follow,
             ui::tint,

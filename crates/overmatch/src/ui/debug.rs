@@ -1,8 +1,8 @@
 //! Text for the overlays: the debug text (O), performance (F3), and what is under the mouse.
 
+use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::player::Player;
-use crate::render::Canvas;
 use crate::state::*;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
@@ -100,14 +100,14 @@ fn report(range: &Range, player: &Player) -> String {
     s
 }
 
-pub fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
+pub fn perf(clock: &Clock, times: &DrawTimes, player: &Player, canvas: &Canvas) -> String {
     let mb = player
         .take
         .as_ref()
         .map_or(0.0, |t| t.rec.bytes as f64 / 1e6);
     let lead = &player.lead;
     format!(
-        "frame {:.2} ms ({:.0} fps)   paint {:.2} ms   bodies {:.2} ms   {:.0} kB to the GPU\nsim {} {:.2} s ahead of the display   recording {mb:.0} MB\nleast lead during the impact {}   waited for the sim {}x, {:.0} ms\nsim time {:.4} ms   {:?}",
+        "frame {:.2} ms ({:.0} fps)   paint {:.2} ms   bodies {:.2} ms   {:.0} kB to the GPU\nsim {} {:.2} s ahead of the display   recording {mb:.0} MB\nleast lead during the impact {}   waited for the sim {}x, {:.0} ms\nsim time {:.4} ms   {:?}   picture {:.0} MB, texture {:.0} MB",
         clock.frame_ms,
         1000.0 / clock.frame_ms.max(0.01),
         times.paint_ms,
@@ -125,6 +125,8 @@ pub fn perf(clock: &Clock, times: &DrawTimes, player: &Player) -> String {
         lead.stalled_s * 1e3,
         player.scene.time * 1e3,
         player.scene.motion.unwrap_or(Motion::Idle),
+        canvas.bytes() as f64 / 1e6,
+        canvas.texture_bytes() as f64 / 1e6,
     )
 }
 
@@ -227,7 +229,7 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
     if let Some(w) = hover.world
         && let Some(k) = scene.cell_at(w.x, w.y).filter(|_| scene.w > 0)
     {
-        let c = scene.cells[k];
+        let c = scene.look(k);
         if settings.view == View::Armor {
             let plates = &range.setup.plates;
             if let Some(p) = plates
@@ -257,8 +259,8 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
                 "{}\nintegrity {:.0}%\n{:.0} C\nstress {:.0} MPa",
                 range.data.mat(c.mat).name,
                 c.sound() * 100.0,
-                heat_kelvin(scene.heat[k]) - 273.15,
-                stress_mpa(scene.stress[k])
+                heat_kelvin(scene.heat(k)) - 273.15,
+                stress_mpa(scene.stress(k))
             );
         }
     }

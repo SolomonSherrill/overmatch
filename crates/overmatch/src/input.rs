@@ -1,6 +1,7 @@
 //! Keyboard, and the mouse on the range itself (on panels it is `ui::mouse`'s).
 
 use crate::overlay::Hover;
+use crate::render::{whole_scale, zoomed};
 use crate::state::*;
 use crate::ui::act::{Act, Ctx, Dim, Flag};
 use bevy::input::ButtonState;
@@ -105,15 +106,15 @@ pub fn mouse(
         let steps = scroll.wheel.trunc();
         scroll.wheel -= steps;
         if steps != 0.0 {
-            let ppc = (ctx.cam.ppc as f32 + steps).max(1.0);
-            ctx.cam.zoom_to(ppc as u32, world, cell);
+            let ppc = zoomed(ctx.cam.ppc, steps as i32);
+            ctx.cam.zoom_to(ppc, world, cell);
         }
         if pinched != 1.0 {
-            if scroll.pinch.round() as u32 != ctx.cam.ppc {
-                scroll.pinch = ctx.cam.ppc as f32;
+            if scroll.pinch <= 0.0 || whole_scale(scroll.pinch) != ctx.cam.ppc {
+                scroll.pinch = ctx.cam.ppc;
             }
-            scroll.pinch = (scroll.pinch * pinched).clamp(1.0, 40.0);
-            ctx.cam.zoom_to(scroll.pinch.round() as u32, world, cell);
+            scroll.pinch = (scroll.pinch * pinched).clamp(0.1, 40.0);
+            ctx.cam.zoom_to(scroll.pinch, world, cell);
         }
         // Pan with two fingers...
         ctx.cam.pan(pan, cell);

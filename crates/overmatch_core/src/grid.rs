@@ -121,6 +121,12 @@ impl Grid {
     pub fn stride(&self) -> usize {
         1 << self.shift
     }
+    /// Does the chunk with cell (i, j) in it keep values of its own for each of its cells?
+    pub fn is_unpacked(&self, i: usize, j: usize) -> bool {
+        let tile = self.tile(j / CHUNK * self.chunks_w + i / CHUNK);
+        self.mat.is_own(tile) || self.integ.is_own(tile) || self.p.is_own(tile)
+    }
+
     /// Chunk `c`'s place in the planes' tables.
     #[inline(always)]
     pub(crate) fn tile(&self, c: usize) -> usize {

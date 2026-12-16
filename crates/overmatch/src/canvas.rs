@@ -1,0 +1,955 @@
+//! The cell grid on screen: painted on the CPU into a texture with one texel per cell, lit at
+//! a quarter of that resolution, and drawn by the camera's whole-number scale with nearest
+//! filtering. Seen from so far that a cell is less than a pixel, a texel is the mean of 2, 4
+//! or 8 cells each way.
+//!
+//! The texture is as large as the window, not as the range. Each chunk in view has a place in
+//! it, by its position modulo the texture's size, so moving the view only paints the chunks
+//! that come into it; up to four sprites put the pieces together. Only chunks whose cells or
+//! light changed are painted, and only those are sent to the GPU (`upload`).
+
+use crate::palette::Palettes;
+use crate::player::Player;
+use crate::render::*;
+use crate::state::*;
+use crate::upload::{CanvasPatches, Patch};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::image::ImageSampler;
+use bevy::platform::time::Instant;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::sprite::Anchor;
+use half::{f16, slice::HalfFloatSliceExt};
+use overmatch_core::V2;
+use overmatch_core::grid::CHUNK;
+use overmatch_core::plane::PAGE;
+use overmatch_core::recording::Scene;
+
+/// Light with nothing in the way, and inside (behind armor), as a share of full colour.
+pub const AMBIENT: f32 = 0.9;
+pub const INTERIOR: f32 = 0.42;
+const WARM: C3 = [1.0, 0.55, 0.25];
+
+/// Light is kept for squares of 4 x 4 cells: so many of them along a chunk.
+const Q: usize = CHUNK / 4;
+type Quarters = [f32; Q * Q];
+
+/// What the whole picture depends on: view, palette, display block, cells per texel, plate
+/// colours.
+type Key = (View, u64, usize, usize, Vec<i32>);
+
+/// A place in the texture.
+#[derive(Default)]
+struct Slot {
+    /// The chunk painted there.
+    chunk: Option<usize>,
+    /// Versions of its cells, its stress and the ambient light around it when it was painted.
+    cells: (u32, u32),
+    ambient: u32,
+    /// Colour and glow of its texels, row by row from the bottom; none if it is all air.
+    colors: Option<Vec<(C3, C3)>>,
+    glows: bool,
+    /// Lit by something that glows when it was last painted.
+    lit: bool,
+}
+
+#[derive(Resource)]
+pub struct Canvas {
+    pub image: Handle<Image>,
+    sprites: [Entity; 4],
+    /// The scene's size in cells, and the cells' in mm.
+    w: usize,
+    h: usize,
+    cell: f32,
+    chunks_w: usize,
+    /// Cells per display block.
+    pub block: u32,
+    /// The texture's size in texels.
+    size: (usize, usize),
+    slots: Vec<Slot>,
+    /// Chunks in view: first column and row, and the ones after the last.
+    view: [usize; 4],
+    key: Option<Key>,
+    pub ambient: Ambient,
+    /// What the glowing things in view give off, in quarter cells from the first chunk in view
+    /// on, and a buffer for blurring it.
+    light: Vec<C3>,
+    blur: Vec<C3>,
+}
+
+/// The texture's size for a window: there is always room for what is in view and a chunk more
+/// on each side.
+fn texture_size(window: Vec2) -> (usize, usize) {
+    let side = |px: f32| (px.max(1.0) as usize + 4 * CHUNK).next_multiple_of(256);
+    (side(window.x), side(window.y))
+}
+
+fn new_image(w: usize, h: usize) -> Image {
+    let mut img = Image::new_fill(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0u8; 8],
+        TextureFormat::Rgba16Float,
+        // (Painted chunks go to the GPU directly; the main world needs no copy.)
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    img
+}
+
+pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    // (Sized when the first scene arrives.)
+    let image = images.add(new_image(1, 1));
+    let sprites = [(); 4].map(|_| {
+        let sprite = Sprite {
+            image: image.clone(),
+            custom_size: Some(Vec2::ONE),
+            ..default()
+        };
+        commands
+            .spawn((
+                sprite,
+                Anchor::BOTTOM_LEFT,
+                Visibility::Hidden,
+                NoFrustumCulling,
+            ))
+            .id()
+    });
+    commands.insert_resource(Canvas {
+        image,
+        sprites,
+        w: 0,
+        h: 0,
+        cell: 1.0,
+        chunks_w: 0,
+        block: 1,
+        size: (0, 0),
+        slots: Vec::new(),
+        view: [0; 4],
+        key: None,
+        ambient: Ambient::default(),
+        light: Vec::new(),
+        blur: Vec::new(),
+    });
+}
+
+impl Canvas {
+    /// Light falling on a point (world mm) that is no cell of the grid: bodies and debris.
+    pub fn light_on(&self, p: Vec2) -> C3 {
+        if self.w == 0 {
+            return [AMBIENT; 3];
+        }
+        let at = |v: f32, n: usize| ((v / self.cell).max(0.0) as usize).min(n - 1);
+        let (i, j) = (at(p.x, self.w), at(p.y, self.h));
+        let a = between(&|x, y| self.ambient.at(x, y), i, j);
+        let l = between(&|x, y| self.glow_at(x, y), i, j);
+        [l[0] + a, l[1] + a, l[2] + a]
+    }
+
+    /// Light of glowing things at a quarter cell.
+    fn glow_at(&self, x: isize, y: isize) -> C3 {
+        let [x0, y0, x1, y1] = self.view.map(|v| (v * Q) as isize);
+        if x < x0 || y < y0 || x >= x1 || y >= y1 || self.light.is_empty() {
+            return [0.0; 3];
+        }
+        self.light[((y - y0) * (x1 - x0) + x - x0) as usize]
+    }
+
+    /// Is anything within `r` of a point (world mm) on screen?
+    pub fn sees(&self, p: V2, r: f64) -> bool {
+        let side = (CHUNK as f32 * self.cell) as f64;
+        let [x0, y0, x1, y1] = self.view.map(|v| v as f64 * side);
+        p.x + r >= x0 && p.y + r >= y0 && p.x - r <= x1 && p.y - r <= y1
+    }
+
+    /// Chunks in view that show something.
+    pub fn chunks_in_view<'a>(&self, s: &'a Scene) -> impl Iterator<Item = usize> + 'a {
+        let [x0, y0, x1, y1] = self.view;
+        let all = (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
+        all.filter(|&(cx, cy)| cx < s.chunks_w && cy < s.chunks_h)
+            .map(|(cx, cy)| cy * s.chunks_w + cx)
+            .filter(|&c| !s.is_blank(c))
+    }
+
+    /// Memory taken by what is painted, bytes.
+    pub fn bytes(&self) -> usize {
+        let painted = self.slots.iter().flat_map(|s| &s.colors);
+        painted.map(Vec::capacity).sum::<usize>() * size_of::<(C3, C3)>()
+            + self.slots.capacity() * size_of::<Slot>()
+            + (self.light.capacity() + self.blur.capacity()) * size_of::<C3>()
+            + self.ambient.bytes()
+    }
+
+    /// Memory taken by the texture, bytes.
+    pub fn texture_bytes(&self) -> usize {
+        self.size.0 * self.size.1 * 8
+    }
+}
+
+/// Chunks of a range of `w` x `h` cells that a window shows, with one more on each side.
+fn in_view(at: Vec2, half: Vec2, cell: f32, (w, h): (usize, usize)) -> [usize; 4] {
+    let side = CHUNK as f32 * cell;
+    let (lo, hi) = ((at - half) / side, (at + half) / side);
+    let (cw, ch) = (w.div_ceil(CHUNK), h.div_ceil(CHUNK));
+    let first = |v: f32, n: usize| ((v.floor() - 1.0).max(0.0) as usize).min(n);
+    let last = |v: f32, n: usize| ((v.floor() + 2.0).max(0.0) as usize).min(n);
+    let (x0, y0) = (first(lo.x, cw), first(lo.y, ch));
+    [x0, y0, last(hi.x, cw).max(x0), last(hi.y, ch).max(y0)]
+}
+
+/// A stretch of texels `from..to` on one axis, cut where the texture (`n` texels) starts over.
+fn pieces(from: usize, to: usize, n: usize) -> [(usize, usize); 2] {
+    let cut = (from / n * n + n).min(to);
+    [(from, cut), (cut, to)]
+}
+
+/// A value that light can be made of.
+trait Blend: Copy {
+    fn mix(self, to: Self, t: f32) -> Self;
+}
+impl Blend for f32 {
+    #[inline]
+    fn mix(self, to: f32, t: f32) -> f32 {
+        self + (to - self) * t
+    }
+}
+impl Blend for C3 {
+    #[inline]
+    fn mix(self, to: C3, t: f32) -> C3 {
+        mix(self, to, t)
+    }
+}
+
+/// A map of quarter cells at cell (i, j), interpolated between their centres so light falls
+/// off smoothly instead of in 4x4 blocks.
+fn between<T: Blend>(map: &dyn Fn(isize, isize) -> T, i: usize, j: usize) -> T {
+    let (x, fx) = quarter(i as isize);
+    let (y, fy) = quarter(j as isize);
+    let low = map(x, y).mix(map(x + 1, y), fx);
+    let high = map(x, y + 1).mix(map(x + 1, y + 1), fx);
+    low.mix(high, fy)
+}
+
+/// The quarter cell whose centre is at or before cell `i`, and how far `i` is on the way to
+/// the next one.
+#[inline]
+fn quarter(i: isize) -> (isize, f32) {
+    let q = (i - 2).div_euclid(4);
+    (q, ((i - 2).rem_euclid(4) as f32 + 0.5) / 4.0)
+}
+
+/// The quarter cells of a chunk and one more on each side.
+type Around<T> = [[T; Q + 2]; Q + 2];
+
+fn around<T: Copy + Default>(
+    (cx, cy): (usize, usize),
+    map: impl Fn(isize, isize) -> T,
+) -> Around<T> {
+    let mut out = [[T::default(); Q + 2]; Q + 2];
+    for (y, row) in out.iter_mut().enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            let at = |c: usize, n: usize| (c * Q + n) as isize - 1;
+            *v = map(at(cx, x), at(cy, y));
+        }
+    }
+    out
+}
+
+/// Such a map at a cell, counted from the chunk's first.
+#[inline]
+fn inside<T: Blend>(map: &Around<T>, x: isize, y: isize) -> T {
+    let (qx, fx) = quarter(x);
+    let (qy, fy) = quarter(y);
+    let (a, b) = ((qx + 1) as usize, (qy + 1) as usize);
+    let low = map[b][a].mix(map[b][a + 1], fx);
+    let high = map[b + 1][a].mix(map[b + 1][a + 1], fx);
+    low.mix(high, fy)
+}
+
+/// Ambient light on the whole range: full where nothing stands between a place and the open
+/// side (left, where the gun is), dim behind armor, with a soft edge. A hole lets the light
+/// through.
+#[derive(Default)]
+pub struct Ambient {
+    cw: usize,
+    ch: usize,
+    /// Versions of the chunks taken into account.
+    seen: Vec<Option<u32>>,
+    /// Solid share of each quarter cell; none where all is air.
+    solid: Vec<Option<Box<Quarters>>>,
+    /// What stands before it: 0 = nothing, 1 = armor. And the light that leaves, its edges
+    /// softened.
+    shade: Vec<Quarters>,
+    light: Vec<Quarters>,
+    /// Counts the changes of each chunk's light.
+    version: Vec<u32>,
+}
+
+impl Ambient {
+    fn new(cw: usize, ch: usize) -> Self {
+        let n = cw * ch;
+        Ambient {
+            cw,
+            ch,
+            seen: vec![None; n],
+            solid: vec![None; n],
+            shade: vec![[0.0; Q * Q]; n],
+            light: vec![[AMBIENT; Q * Q]; n],
+            version: vec![0; n],
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        let solid = self.solid.iter().flatten().count();
+        (self.shade.len() * 2 + solid) * size_of::<Quarters>() + self.seen.len() * 20
+    }
+
+    /// The light at a quarter cell, or at the nearest one on the range.
+    fn at(&self, x: isize, y: isize) -> f32 {
+        Self::of(&self.light, (self.cw, self.ch), x, y)
+    }
+
+    #[inline]
+    fn of(map: &[Quarters], (cw, ch): (usize, usize), x: isize, y: isize) -> f32 {
+        let x = x.clamp(0, (cw * Q) as isize - 1) as usize;
+        let y = y.clamp(0, (ch * Q) as isize - 1) as usize;
+        map[y / Q * cw + x / Q][y % Q * Q + x % Q]
+    }
+
+    /// Take in how the scene looks now.
+    fn follow(&mut self, s: &Scene) {
+        let mut new = Vec::new();
+        for c in 0..self.seen.len() {
+            if self.seen[c] != Some(s.version[c]) {
+                self.seen[c] = Some(s.version[c]);
+                let solid = s.chunk(c).map(|look| {
+                    let mut sum = Box::new([0.0; Q * Q]);
+                    for q in 0..PAGE {
+                        let (cell, ..) = look.at(q);
+                        sum[q / CHUNK / 4 * Q + q % CHUNK / 4] += cell.cover() / 16.0;
+                    }
+                    sum
+                });
+                new.push((c, solid));
+            }
+        }
+        self.change(new);
+    }
+
+    /// Other cells in some chunks: cast the shadows of the rows they are in anew.
+    fn change(&mut self, new: Vec<(usize, Option<Box<Quarters>>)>) {
+        let mut rows = vec![false; self.ch];
+        for (c, solid) in new {
+            if self.solid[c] != solid {
+                self.solid[c] = solid;
+                rows[c / self.cw] = true;
+            }
+        }
+        let mut soften = vec![false; self.seen.len()];
+        for cy in (0..self.ch).filter(|&cy| rows[cy]) {
+            // Most solid quarter cell of the plates passed so far, and of the one being crossed.
+            let (mut behind, mut plate) = ([0.0f32; Q], [0.0f32; Q]);
+            for cx in 0..self.cw {
+                let c = cy * self.cw + cx;
+                let mut shade = [0.0; Q * Q];
+                for y in 0..Q {
+                    for x in 0..Q {
+                        let s = self.solid[c].as_ref().map_or(0.0, |s| s[y * Q + x]);
+                        if s > 0.25 {
+                            plate[y] = plate[y].max(s);
+                        } else {
+                            behind[y] = behind[y].max(plate[y]);
+                            plate[y] = 0.0;
+                        }
+                        shade[y * Q + x] = behind[y];
+                    }
+                }
+                if self.shade[c] != shade {
+                    self.shade[c] = shade;
+                    for y in cy.saturating_sub(1)..(cy + 2).min(self.ch) {
+                        for x in cx.saturating_sub(1)..(cx + 2).min(self.cw) {
+                            soften[y * self.cw + x] = true;
+                        }
+                    }
+                }
+            }
+        }
+        for c in (0..soften.len()).filter(|&c| soften[c]) {
+            let light = self.soft(c);
+            let old = &self.light[c];
+            if light.iter().zip(old).any(|(a, b)| (a - b).abs() > 2e-3) {
+                self.light[c] = light;
+                self.version[c] = self.version[c].wrapping_add(1);
+            }
+        }
+    }
+
+    /// The light in a chunk: two box blurs each way over the shade, which reach one chunk far.
+    fn soft(&self, c: usize) -> Quarters {
+        const R: usize = Q / 2;
+        const N: usize = 3 * Q;
+        let light = |shade: f32| AMBIENT + (INTERIOR - AMBIENT) * shade;
+        let from = |c: usize| (c * Q) as isize - Q as isize;
+        let (x0, y0) = (from(c % self.cw), from(c / self.cw));
+        let mut v = [[0.0f32; N]; N];
+        for (y, row) in v.iter_mut().enumerate() {
+            for (x, v) in row.iter_mut().enumerate() {
+                let (x, y) = (x0 + x as isize, y0 + y as isize);
+                *v = Self::of(&self.shade, (self.cw, self.ch), x, y);
+            }
+        }
+        if v.iter().flatten().all(|s| *s == v[0][0]) {
+            return [light(v[0][0]); Q * Q];
+        }
+        for _ in 0..2 {
+            for row in &mut v {
+                let old = *row;
+                for x in R..N - R {
+                    row[x] = old[x - R..=x + R].iter().sum::<f32>() / (2 * R + 1) as f32;
+                }
+            }
+            let old = v;
+            for y in R..N - R {
+                for x in 0..N {
+                    let sum: f32 = old[y - R..=y + R].iter().map(|r| r[x]).sum();
+                    v[y][x] = sum / (2 * R + 1) as f32;
+                }
+            }
+        }
+        let mut out = [0.0; Q * Q];
+        for (q, o) in out.iter_mut().enumerate() {
+            *o = light(v[Q + q / Q][Q + q % Q]);
+        }
+        out
+    }
+
+    /// The version of the light a chunk is drawn in, which is its neighbours' as well.
+    fn version_around(&self, c: usize) -> u32 {
+        let (cx, cy) = (c % self.cw, c / self.cw);
+        let mut sum = 0u32;
+        for y in cy.saturating_sub(1)..(cy + 2).min(self.ch) {
+            for x in cx.saturating_sub(1)..(cx + 2).min(self.cw) {
+                sum = sum.wrapping_add(self.version[y * self.cw + x]);
+            }
+        }
+        sum
+    }
+}
+
+/// Blur the light of `cw` x `ch` chunks. Each of the three passes spreads it by two quarter cells,
+/// so it gets no further than the chunks next to one with a source in it: only those (`near`)
+/// are looked at.
+fn blur(light: &mut [C3], tmp: &mut Vec<C3>, (cw, ch): (usize, usize), near: &[bool]) {
+    let (lw, lh) = (cw * Q, ch * Q);
+    tmp.clear();
+    tmp.resize(lw * lh, [0.0; 3]);
+    // The mean of five in a row, `step` apart, around number `n` of `count`.
+    let mean = |from: &[C3], at: usize, step: usize, n: usize, count: usize, gain: f32| {
+        let mut s = [0.0; 3];
+        for d in 0..5 {
+            let m = (n + d).saturating_sub(2).min(count - 1);
+            let v = from[at + m * step - n * step];
+            s = [s[0] + v[0], s[1] + v[1], s[2] + v[2]];
+        }
+        scale(s, gain)
+    };
+    let cells = || {
+        let chunks = (0..cw * ch).filter(|&c| near[c]);
+        chunks.flat_map(move |c| {
+            let (x0, y0) = (c % cw * Q, c / cw * Q);
+            (0..Q * Q).map(move |q| (x0 + q % Q, y0 + q / Q))
+        })
+    };
+    for _ in 0..3 {
+        for (i, j) in cells() {
+            tmp[j * lw + i] = mean(light, j * lw + i, 1, i, lw, 0.2);
+        }
+        for (i, j) in cells() {
+            light[j * lw + i] = mean(tmp, j * lw + i, lw, j, lh, 0.2 * 1.6);
+        }
+    }
+}
+
+/// What the cells are painted with.
+struct Painter<'a> {
+    s: &'a Scene,
+    look: &'a Look,
+    view: View,
+    plates: &'a [C3],
+}
+
+impl Painter<'_> {
+    /// Surface colour and glow of any cell of the range.
+    fn cell(&self, i: usize, j: usize) -> (C3, C3) {
+        let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
+        match self.s.chunk(c) {
+            Some(look) => {
+                let at = look.at(j % CHUNK * CHUNK + i % CHUNK);
+                cell_colors(self.look, self.view, self.plates, at, self.s.cell_mm, i, j)
+            }
+            None => (air(self.look, self.s.cell_mm, i, j), [0.0; 3]),
+        }
+    }
+
+    /// All texels of chunk `c`, each the mean of `lod` x `lod` cells, unless it is all air.
+    fn chunk(&self, c: usize, lod: usize) -> Option<Vec<(C3, C3)>> {
+        let look = self.s.chunk(c)?;
+        let (x0, y0) = (c % self.s.chunks_w * CHUNK, c / self.s.chunks_w * CHUNK);
+        let side = CHUNK / lod;
+        let mut out = vec![([0.0; 3], [0.0; 3]); side * side];
+        let share = 1.0 / (lod * lod) as f32;
+        for q in 0..PAGE {
+            let (x, y) = (q % CHUNK, q / CHUNK);
+            let cell = self.s.cell_mm;
+            let (i, j) = (x0 + x, y0 + y);
+            let (b, e) = cell_colors(self.look, self.view, self.plates, look.at(q), cell, i, j);
+            let o = &mut out[y / lod * side + x / lod];
+            for n in 0..3 {
+                o.0[n] += b[n] * share;
+                o.1[n] += e[n] * share;
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The most cells along a chunk when the display blocks that overlap it are completed (blocks
+/// of 3 cells do not divide a chunk).
+const WIDE: usize = CHUNK + 4;
+
+pub fn paint(
+    range: Res<Range>,
+    pal: Res<Palettes>,
+    player: Res<Player>,
+    settings: Res<Settings>,
+    feel: Res<Feel>,
+    cam: Res<CamState>,
+    mut canvas: ResMut<Canvas>,
+    mut images: ResMut<Assets<Image>>,
+    mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility)>,
+    mut patches: ResMut<CanvasPatches>,
+    mut times: ResMut<DrawTimes>,
+) {
+    let start = Instant::now();
+    times.paint_ms = 0.0;
+    times.sent = 0;
+    let s = &player.scene;
+    if s.w == 0 {
+        return;
+    }
+    let c = &mut *canvas;
+    let (w, h) = (s.w, s.h);
+    if (w, h, s.cell_mm) != (c.w, c.h, c.cell) {
+        (c.w, c.h, c.cell, c.chunks_w) = (w, h, s.cell_mm, s.chunks_w);
+        c.ambient = Ambient::new(s.chunks_w, s.chunks_h);
+        c.key = None;
+    }
+    let size = texture_size(cam.window);
+    if size != c.size {
+        c.size = size;
+        c.image = images.add(new_image(size.0, size.1));
+        c.key = None;
+    }
+    let look = Look::new(&pal, &range.data);
+    let view = settings.view;
+    // Cells per texel, and per display block.
+    let lod = cam.cells_per_texel();
+    let block = match settings.pixel_size {
+        PixelSize::Fixed(n) => n as usize,
+        PixelSize::Auto => ((cam.ppc / 6.0).round() as usize).clamp(1, 4),
+    }
+    .next_multiple_of(lod);
+    let plates: Vec<usize> = plate_eff(&range.setup.plates, range.shot_dir())
+        .iter()
+        .map(|&e| armor_level(e))
+        .collect();
+    let plate_cols: Vec<C3> = plates.iter().map(|&l| look.armor[l]).collect();
+    let plate_key = match view {
+        View::Armor => plates.iter().map(|&l| l as i32).collect(),
+        _ => Vec::new(),
+    };
+    let key = (view, pal.generation, block, lod, plate_key);
+    // Texels and slots along a chunk and along the texture.
+    let side = CHUNK / lod;
+    let (nx, ny) = (size.0 / side, size.1 / side);
+    if c.key.as_ref() != Some(&key) {
+        c.key = Some(key);
+        c.slots.clear();
+        c.slots.resize_with(nx * ny, Slot::default);
+    }
+    c.block = block as u32;
+    let lighting = view == View::Normal;
+    if lighting {
+        c.ambient.follow(s);
+    }
+    let half = cam.window * (0.5 * s.cell_mm / cam.ppc);
+    c.view = in_view(cam.at, half, s.cell_mm, (w, h));
+    let [x0, y0, x1, y1] = c.view;
+    let in_view = |cx: usize, cy: usize| cx >= x0 && cx < x1 && cy >= y0 && cy < y1;
+    for slot in &mut c.slots {
+        let gone = |c: usize| !in_view(c % s.chunks_w, c / s.chunks_w);
+        if slot.chunk.is_some_and(gone) {
+            *slot = Slot::default();
+        }
+    }
+    let painter = Painter {
+        s,
+        look: &look,
+        view,
+        plates: &plate_cols,
+    };
+    let visible = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
+    let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
+    let mut dirty = vec![false; (x1 - x0) * (y1 - y0)];
+    let place = |cx: usize, cy: usize| (cy - y0) * (x1 - x0) + cx - x0;
+    for (cx, cy) in visible() {
+        let ci = cy * s.chunks_w + cx;
+        let slot = &mut c.slots[slot_of(cx, cy)];
+        // (Stress is only drawn in its own view.)
+        let stress = match view {
+            View::Stress => s.stress_version[ci],
+            _ => 0,
+        };
+        let now = (s.version[ci], stress);
+        if slot.chunk != Some(ci) || slot.cells != now {
+            slot.colors = painter.chunk(ci, lod);
+            let mut texels = slot.colors.iter().flatten();
+            slot.glows = texels.any(|c| c.1[0] > 0.0);
+            slot.cells = now;
+            // (Blocks that do not divide a chunk also show cells of the next one.)
+            let reach = !CHUNK.is_multiple_of(block) as usize;
+            for y in cy.saturating_sub(reach).max(y0)..(cy + reach + 1).min(y1) {
+                for x in cx.saturating_sub(reach).max(x0)..(cx + reach + 1).min(x1) {
+                    dirty[place(x, y)] = true;
+                }
+            }
+        }
+        if lighting {
+            let ambient = c.ambient.version_around(ci);
+            dirty[place(cx, cy)] |= slot.ambient != ambient;
+            slot.ambient = ambient;
+        }
+        slot.chunk = Some(ci);
+    }
+    // Lights: hot cells (plate and bodies), hot debris, muzzle flash. By quarter cells,
+    // box-blurred.
+    let cell = c.cell;
+    let (lw, lh) = ((x1 - x0) * Q, (y1 - y0) * Q);
+    c.light.clear();
+    c.light.resize(lw * lh, [0.0; 3]);
+    // Chunks in view that something glows in, and then those that its light falls in.
+    let mut sources = vec![false; dirty.len()];
+    let mut near = vec![false; dirty.len()];
+    if lighting {
+        let light = &mut c.light;
+        let mut add = |i: usize, j: usize, e: C3, k: f32| {
+            let (li, lj) = (i / 4, j / 4);
+            if li < x0 * Q || lj < y0 * Q || li >= x1 * Q || lj >= y1 * Q {
+                return;
+            }
+            let (li, lj) = (li - x0 * Q, lj - y0 * Q);
+            let l = &mut light[lj * lw + li];
+            *l = [l[0] + e[0] * k, l[1] + e[1] * k, l[2] + e[2] * k];
+            sources[lj / Q * (x1 - x0) + li / Q] = true;
+        };
+        for slot in c.slots.iter().filter(|s| s.glows) {
+            let (Some(ci), Some(colors)) = (slot.chunk, &slot.colors) else {
+                continue;
+            };
+            for (q, (_, e)) in colors.iter().enumerate().filter(|c| c.1.1[0] > 0.0) {
+                let i = ci % s.chunks_w * CHUNK + q % side * lod;
+                let j = ci / s.chunks_w * CHUNK + q / side * lod;
+                add(i, j, *e, (lod * lod) as f32 / 16.0);
+            }
+        }
+        let inside = |p: Vec2| {
+            let (x, y) = (p.x / cell, p.y / cell);
+            (x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32)
+                .then_some((x as usize, y as usize))
+        };
+        for b in &s.bodies {
+            for bc in b.cells.iter().filter(|c| c.alive && c.temp > GLOW_MIN_K) {
+                let p = v2(b.pos + b.body_to_world_vec(V2::new(bc.a, bc.b)));
+                if let Some((i, j)) = inside(p) {
+                    add(i, j, glow(bc.temp), 1.0 / 16.0);
+                }
+            }
+        }
+        for (d, (x, y)) in s.debris() {
+            if d.temp() > GLOW_MIN_K
+                && let Some((i, j)) = inside(Vec2::new(x, y))
+            {
+                add(i, j, glow(d.temp()), d.alpha() / 8.0);
+            }
+        }
+        if feel.flash > 0.02
+            && let Some((i, j)) = feel.muzzle.and_then(|m| inside(m.0))
+        {
+            add(i, j, WARM, 40.0 * feel.flash);
+        }
+        let (cw, ch) = (x1 - x0, y1 - y0);
+        for n in (0..sources.len()).filter(|&n| sources[n]) {
+            let (x, y) = (n % cw, n / cw);
+            for y in y.saturating_sub(1)..(y + 2).min(ch) {
+                for x in x.saturating_sub(1)..(x + 2).min(cw) {
+                    near[y * cw + x] = true;
+                }
+            }
+        }
+        // Three box-blur passes (radius 2) approximate a soft falloff.
+        if near.contains(&true) {
+            blur(&mut c.light, &mut c.blur, (cw, ch), &near);
+        }
+    }
+    // Paint the chunks whose cells changed, and those lit now or last time.
+    let mut texels: Vec<f32> = Vec::with_capacity(side * 4);
+    let mut half_texels = vec![f16::ZERO; side * 4];
+    for (cx, cy) in visible() {
+        // (Texels take light from the next quarter cell too. Less than can be seen is none.)
+        let lamps = near[place(cx, cy)]
+            .then(|| around((cx, cy), |x, y| c.glow_at(x, y)))
+            .filter(|l| l.iter().flatten().any(|l| l[0] > 2e-3));
+        let is_lit = lamps.is_some();
+        let at = slot_of(cx, cy);
+        let was_lit = std::mem::replace(&mut c.slots[at].lit, is_lit);
+        if !(dirty[place(cx, cy)] || is_lit || was_lit) {
+            continue;
+        }
+        let ambient = around((cx, cy), |x, y| c.ambient.at(x, y));
+        let plain = ambient.iter().flatten().all(|a| *a == ambient[0][0]);
+        let slot = &c.slots[at];
+        // From here on in texels. Whole display blocks that overlap the chunk:
+        let block = block / lod;
+        let (bx, by) = (cx * side / block * block, cy * side / block * block);
+        let ex = ((cx + 1) * side)
+            .next_multiple_of(block)
+            .min(w.div_ceil(lod));
+        let ey = ((cy + 1) * side)
+            .next_multiple_of(block)
+            .min(h.div_ceil(lod));
+        let mut out = [[[0.0f32; 3]; WIDE]; WIDE];
+        for j in by..ey {
+            for i in bx..ex {
+                let own = i / side == cx && j / side == cy;
+                let (b, e) = match &slot.colors {
+                    Some(colors) if own => colors[j % side * side + i % side],
+                    // (The next chunk's, or air.)
+                    _ => painter.cell(i * lod, j * lod),
+                };
+                out[j - by][i - bx] = if lighting {
+                    // In the light at the texel's middle.
+                    let x = (i * lod + lod / 2) as isize - (cx * CHUNK) as isize;
+                    let y = (j * lod + lod / 2) as isize - (cy * CHUNK) as isize;
+                    let a = if plain {
+                        ambient[0][0]
+                    } else {
+                        inside(&ambient, x, y)
+                    };
+                    let mut l = [a; 3];
+                    if let Some(lamps) = &lamps {
+                        let x = inside(lamps, x, y);
+                        l = [a + x[0], a + x[1], a + x[2]];
+                    }
+                    let v = lit(b, l);
+                    [v[0] + e[0], v[1] + e[1], v[2] + e[2]]
+                } else {
+                    b
+                };
+            }
+        }
+        // Display pixel size: average n x n of them into one block (visual only).
+        if block > 1 {
+            for j0 in (0..ey - by).step_by(block) {
+                for i0 in (0..ex - bx).step_by(block) {
+                    let (j1, i1) = ((j0 + block).min(ey - by), (i0 + block).min(ex - bx));
+                    let mut sum = [0.0; 3];
+                    for row in &out[j0..j1] {
+                        for v in &row[i0..i1] {
+                            sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
+                        }
+                    }
+                    let mean = scale(sum, 1.0 / ((j1 - j0) * (i1 - i0)) as f32);
+                    for row in &mut out[j0..j1] {
+                        row[i0..i1].fill(mean);
+                    }
+                }
+            }
+        }
+        // Rows top down, as the texture has them.
+        let (dx, dy) = (cx * side - bx, cy * side - by);
+        let mut bytes = Vec::with_capacity(side * side * 8);
+        for y in (0..side).rev() {
+            texels.clear();
+            for x in 0..side {
+                let v = out[dy + y][dx + x];
+                texels.extend([v[0], v[1], v[2], 1.0]);
+            }
+            // (A row at a time: converting single values checks the CPU's features on
+            // each call.)
+            half_texels.convert_from_f32_slice(&texels);
+            bytes.extend(half_texels.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        times.sent += bytes.len();
+        patches.0.push(Patch {
+            image: c.image.id(),
+            x: (cx % nx * side) as u32,
+            y: ((ny - 1 - cy % ny) * side) as u32,
+            w: side as u32,
+            h: side as u32,
+            bytes,
+        });
+    }
+    // Put the pieces of the texture where they belong.
+    let (tw, th) = (nx * side, ny * side);
+    let xs = pieces(x0 * side, (x1 * side).min(w.div_ceil(lod)), tw);
+    let ys = pieces(y0 * side, (y1 * side).min(h.div_ceil(lod)), th);
+    let mm = lod as f32 * s.cell_mm;
+    for (n, &entity) in c.sprites.iter().enumerate() {
+        let Ok((mut sprite, mut tf, mut shown)) = sprites.get_mut(entity) else {
+            continue;
+        };
+        let ((a, b), (lo, hi)) = (xs[n % 2], ys[n / 2]);
+        let want = if a < b && lo < hi {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        shown.set_if_neq(want);
+        if want == Visibility::Hidden {
+            continue;
+        }
+        // (The texture's first row is the top one.)
+        let left = (a % tw) as f32;
+        let top = (th - lo % th - (hi - lo)) as f32;
+        let texels = Vec2::new((b - a) as f32, (hi - lo) as f32);
+        let rect = Some(Rect::new(left, top, left + texels.x, top + texels.y));
+        let size = Some(texels * mm);
+        if (sprite.rect, sprite.custom_size) != (rect, size) || sprite.image != c.image {
+            sprite.image = c.image.clone();
+            (sprite.rect, sprite.custom_size) = (rect, size);
+        }
+        tf.set_if_neq(Transform::from_xyz(a as f32 * mm, lo as f32 * mm, 0.0));
+    }
+    times.paint_ms = start.elapsed().as_secs_f64() * 1e3;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_dim_behind_a_plate_except_behind_a_hole() {
+        let (cw, ch) = (8, 8);
+        let mut amb = Ambient::new(cw, ch);
+        let wall = |hole: bool| {
+            let mut new = Vec::new();
+            for cy in 0..ch {
+                let mut s = Box::new([0.0; Q * Q]);
+                for (q, s) in s.iter_mut().enumerate() {
+                    let j = cy * Q + q / Q;
+                    let open = hole && (25..40).contains(&j);
+                    *s = if q % Q >= 4 && !open { 1.0 } else { 0.0 };
+                }
+                new.push((cy * cw + 2, Some(s)));
+            }
+            new
+        };
+        amb.change(wall(false));
+        assert!((amb.at(50, 32) - INTERIOR).abs() < 1e-3, "behind");
+        let before = amb.version_around(4 * cw + 6);
+        // Shot through: light falls in, and what it falls on is painted again.
+        amb.change(wall(true));
+        assert_ne!(amb.version_around(4 * cw + 6), before);
+        let at = |i: isize, j: isize| amb.at(i, j);
+        assert!((at(5, 5) - AMBIENT).abs() < 1e-3, "in front");
+        assert!((at(50, 5) - INTERIOR).abs() < 1e-3, "behind");
+        assert!((at(50, 32) - AMBIENT).abs() < 0.02, "behind the hole");
+        // No hard edges.
+        for j in 0..64 {
+            for i in 1..64 {
+                assert!((at(i, j) - at(i - 1, j)).abs() < 0.08);
+            }
+        }
+    }
+
+    /// Whatever the place and scale, all of the window is covered, and every chunk in view has
+    /// a place in the texture to itself.
+    #[test]
+    fn every_chunk_in_view_has_a_place_of_its_own() {
+        let window = Vec2::new(2880.0, 1720.0);
+        let (tw, th) = texture_size(window);
+        for cell in [2.0f32, 4.0, 8.0] {
+            let world = ((12000.0 / cell) as usize, (4500.0 / cell) as usize);
+            for ppc in [0.125f32, 0.25, 0.5, 1.0, 3.0, 40.0] {
+                let side = CHUNK / (1.0 / ppc).max(1.0) as usize;
+                let (nx, ny) = (tw / side, th / side);
+                for at in [
+                    (0.0, 0.0),
+                    (6000.0, 2250.0),
+                    (11900.0, 90.0),
+                    (3333.3, 4444.4),
+                ] {
+                    let at = Vec2::new(at.0, at.1);
+                    let half = window * (0.5 * cell / ppc);
+                    let [x0, y0, x1, y1] = in_view(at, half, cell, world);
+                    assert!(x1 - x0 <= nx && y1 - y0 <= ny, "{cell} {ppc} {at}");
+                    let mm = CHUNK as f32 * cell;
+                    let size = Vec2::new(world.0 as f32, world.1 as f32) * cell;
+                    let (lo, hi) = ((at - half).max(Vec2::ZERO), (at + half).min(size));
+                    assert!(x0 as f32 * mm <= lo.x && y0 as f32 * mm <= lo.y);
+                    assert!(x1 as f32 * mm >= hi.x && y1 as f32 * mm >= hi.y);
+                    // Pieces of the texture make up the view, each in one go.
+                    let [(a, b), (c, d)] = pieces(x0 * side, x1 * side, nx * side);
+                    assert_eq!((a, b, d), (x0 * side, c, (x1 * side).max(c)));
+                    for (a, b) in [(a, b), (c, d)] {
+                        assert!(a == b || a / (nx * side) == (b - 1) / (nx * side));
+                    }
+                }
+            }
+        }
+    }
+
+    /// However the chunks are cut, light spreads evenly from its source and fades out.
+    #[test]
+    fn light_spreads_across_chunks() {
+        let (cw, ch) = (5, 5);
+        let mut light = vec![[0.0f32; 3]; cw * ch * Q * Q];
+        let lw = cw * Q;
+        let at = |light: &[C3], x: usize, y: usize| light[y * lw + x][0];
+        // At the corner of the middle chunk.
+        let (x, y) = (2 * Q, 2 * Q);
+        light[y * lw + x] = [40.0; 3];
+        let mut near = vec![false; cw * ch];
+        for (cx, cy) in (1..4).flat_map(|y| (1..4).map(move |x| (x, y))) {
+            near[cy * cw + cx] = true;
+        }
+        blur(&mut light, &mut Vec::new(), (cw, ch), &near);
+        assert!(at(&light, x, y) > 1.0);
+        for d in 1..=6 {
+            let v = at(&light, x + d, y);
+            assert!(v > 0.0 && v < at(&light, x + d - 1, y), "{d}");
+            for other in [(x - d, y), (x, y + d), (x, y - d)] {
+                assert!((at(&light, other.0, other.1) - v).abs() < 1e-5, "{d}");
+            }
+        }
+        assert_eq!(at(&light, x + 7, y), 0.0);
+        assert_eq!(at(&light, x, y - 7), 0.0);
+    }
+
+    /// Within a chunk and by itself, light is the same at the same cell.
+    #[test]
+    fn light_is_interpolated_alike_everywhere() {
+        let map = |x: isize, y: isize| ((x * 7 + y * 13) % 11) as f32;
+        let here = around((3, 2), map);
+        for (x, y) in [(0isize, 0isize), (31, 31), (-2, 5), (17, 33), (2, 1)] {
+            let (i, j) = (3 * 32 + x, 2 * 32 + y);
+            let want = between(&map, i as usize, j as usize);
+            assert!((inside(&here, x, y) - want).abs() < 1e-6, "{x} {y}");
+        }
+    }
+}

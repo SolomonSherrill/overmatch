@@ -83,7 +83,10 @@ pub fn handle_events(player: Res<Player>, mut feel: ResMut<Feel>, settings: Res<
             EventKind::Fired { .. } => {
                 feel.trail.clear();
                 feel.flash = 1.0;
-                feel.muzzle = Some(v2(e.pos));
+                let shell = player.scene.bodies.iter().find(|b| b.primary);
+                let way = shell.map_or(Vec2::X, |b| v2(b.vel).normalize_or(Vec2::X));
+                feel.muzzle = Some((v2(e.pos), way));
+                feel.fired_s = Some(0.0);
             }
             EventKind::Impact { energy_j, .. } => {
                 if settings.shake {
@@ -114,6 +117,7 @@ pub fn feel_tick(time: Res<Time>, player: Res<Player>, mut feel: ResMut<Feel>) {
     let dt = time.delta_secs();
     feel.shake *= (-dt * 9.0).exp();
     feel.flash *= (-dt * 12.0).exp();
+    feel.fired_s = feel.fired_s.map(|s| s + dt).filter(|&s| s < 2.0);
     if let Some((_, t)) = feel.toast.as_mut() {
         *t -= dt as f64;
         if *t <= 0.0 {

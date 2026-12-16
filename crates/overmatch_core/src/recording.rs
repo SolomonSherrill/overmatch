@@ -35,9 +35,44 @@ pub const SETTLING: f64 = 0.2;
 /// steel, it has 1 % of its energy left and less than a millimetre to go.)
 const SPENT_M_S: f64 = 50.0;
 
+/// A shell that has gone this far past the last thing it touched, with nothing ahead of it, is as
+/// good as out of the range, mm.
+const GONE_MM: f64 = 1500.0;
+
+/// Has this shell left everything behind? (The range is much longer than what stands in it, and
+/// nothing would be seen for a long time but a shell flying off.)
+/// `last` is where it last touched something, or came in.
+fn gone(sim: &Sim, b: &Body, last: V2) -> bool {
+    if (b.pos - last).len() < GONE_MM {
+        return false;
+    }
+    let g = &sim.grid;
+    let way = b.vel * (1.0 / b.speed().max(1e-9));
+    // (By chunks: near misses count as something ahead.)
+    let step = 0.5 * CHUNK as f64 * sim.cell_mm;
+    let mut p = b.pos;
+    while let Some((i, j)) = g.cell_at(p.x, p.y) {
+        if !g.mat.is_blank(g.tile(j / CHUNK * g.chunks_w + i / CHUNK)) {
+            return false;
+        }
+        p = p + way * step;
+    }
+    let near = |at: V2| {
+        let d = at - b.pos;
+        d.dot(way) > 0.0 && d.cross(way).abs() < 300.0
+    };
+    !(0..sim.crew.dummies.len()).any(|k| sim.crew.places(k).iter().any(|p| near(p.pos)))
+}
+
 /// Is the shell that was fired last still on its way: not stopped, out of the range or broken up?
-fn under_way(sim: &Sim) -> bool {
-    let flies = |b: &Body| b.alive && !b.exited && !b.asleep && b.speed() > SPENT_M_S;
+fn under_way(sim: &Sim, last: Option<V2>) -> bool {
+    let flies = |b: &Body| {
+        b.alive
+            && !b.exited
+            && !b.asleep
+            && b.speed() > SPENT_M_S
+            && !gone(sim, b, last.unwrap_or(b.pos))
+    };
     sim.report.outcome != Some(Outcome::Shattered)
         && sim.bodies.iter().any(|b| b.primary && flies(b))
 }
@@ -302,6 +337,11 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Memory taken by what is drawn, bytes (about).
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty() && self.hashes.is_empty()
     }
@@ -314,6 +354,8 @@ pub struct Recorder {
     motion: Motion,
     /// The fired shell is under way (or was at the last frame).
     slow: bool,
+    /// Where it last touched something, or came in.
+    last: Option<V2>,
     /// Display rate reached (sim s per display s).
     rate: f64,
     screen_s: f64,
@@ -350,11 +392,12 @@ impl Recorder {
     /// Records `sim` from now on; only events after the first `events` are kept.
     pub fn new(sim: &Sim, events: usize) -> Self {
         let n = sim.grid.chunk_version.len();
-        let slow = under_way(sim);
+        let slow = under_way(sim, None);
         Recorder {
             next: sim.time,
             frame: 0,
             motion: Motion::of(sim),
+            last: None,
             slow,
             rate: if slow { SLOW } else { SETTLING },
             screen_s: 0.0,
@@ -377,8 +420,18 @@ impl Recorder {
         }
     }
 
+    /// Display time recorded so far, s at 1x.
+    pub fn screen_s(&self) -> f64 {
+        self.screen_s
+    }
+
     /// Take a frame if one is due. Call after every step.
     pub fn observe(&mut self, sim: &Sim, out: &mut Batch) {
+        if let Some(b) = sim.bodies.iter().rfind(|b| b.primary && b.alive)
+            && (b.in_contact || self.last.is_none())
+        {
+            self.last = Some(b.pos);
+        }
         let news = sim.events.len() > self.events;
         if sim.time < self.next && !news && self.frame > 0 {
             return;
@@ -421,7 +474,11 @@ impl Recorder {
         self.motion = motion;
         // Once the shell is done the display is slow again only for the next one.
         let fired = |e: &SimEvent| matches!(e.kind, EventKind::Fired { .. });
-        self.slow = (self.slow || sim.events[self.events..].iter().any(fired)) && under_way(sim);
+        let fired = sim.events[self.events..].iter().rfind(|e| fired(e));
+        if let Some(e) = fired {
+            self.last = Some(e.pos);
+        }
+        self.slow = (self.slow || fired.is_some()) && under_way(sim, self.last);
         if self.slow {
             self.rate = SLOW;
         }
@@ -743,6 +800,23 @@ pub struct Scene {
     pub motion: Option<Motion>,
 }
 
+/// A chunk's cells, row by row from the bottom.
+#[derive(Clone, Copy)]
+pub struct ChunkLook<'a> {
+    solid: &'a Solid,
+    stress: Option<&'a Stress>,
+    heat: Option<&'a Heat>,
+}
+
+impl ChunkLook<'_> {
+    /// Look, stress code and heat code of the cell at a place in the chunk.
+    #[inline]
+    pub fn at(&self, q: usize) -> (CellLook, i8, u8) {
+        let stress = self.stress.map_or(0, |x| x[q]);
+        (self.solid[q], stress, self.heat.map_or(0, |x| x[q]))
+    }
+}
+
 impl Scene {
     /// Forget what was shown: the next `show` is of another recording. Keeps the canvas (and
     /// its version counters), so chunks that look the same are not drawn again.
@@ -908,6 +982,15 @@ impl Scene {
             c % self.chunks_w * CHUNK + q % CHUNK,
             c / self.chunks_w * CHUNK + q / CHUNK,
         )
+    }
+
+    /// What chunk `c` shows, if it is not blank.
+    pub fn chunk(&self, c: usize) -> Option<ChunkLook<'_>> {
+        Some(ChunkLook {
+            solid: self.solid[c].as_deref()?,
+            stress: self.stress[c].as_deref(),
+            heat: self.heat[c].as_deref(),
+        })
     }
 
     /// Nothing but air in chunk `c`.

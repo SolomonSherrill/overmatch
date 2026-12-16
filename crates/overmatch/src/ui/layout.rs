@@ -15,7 +15,7 @@ pub const INSPECTOR_H: f32 = 420.0;
 pub const TIME_W: f32 = 480.0;
 pub const TIME_H: f32 = 44.0;
 pub const TIMELINE_H: f32 = 46.0;
-pub const GUN_W: f32 = 384.0;
+pub const GUN_W: f32 = 544.0;
 pub const GUN_H: f32 = 112.0;
 pub const PICKER_W: f32 = 384.0;
 /// Room for one shell in the picker.

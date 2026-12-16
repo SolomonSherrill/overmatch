@@ -2,10 +2,11 @@
 //! the part. It is painted anew only when something happens to it. Everything here is for the
 //! eye: how much blood is shown never reaches the simulation.
 
+use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::palette::{CrewCols, Palettes};
 use crate::player::Player;
-use crate::render::{C3, Canvas, DOLLS_Z, Shapes, hash, mix};
+use crate::render::{C3, DOLLS_Z, Shapes, hash, mix};
 use crate::state::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -190,7 +191,13 @@ pub fn draw(
     pal: Res<Palettes>,
     canvas: Res<Canvas>,
     mut images: ResMut<Assets<Image>>,
-    mut limbs: Query<(Entity, &mut Limb, &mut Sprite, &mut Transform)>,
+    mut limbs: Query<(
+        Entity,
+        &mut Limb,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
     let figures = figures(&range, &player);
     let def = &range.data.crew;
@@ -202,7 +209,7 @@ pub fn draw(
         plain,
     };
     let mut there = 0;
-    for (e, mut limb, mut sprite, mut tf) in &mut limbs {
+    for (e, mut limb, mut sprite, mut tf, mut shown) in &mut limbs {
         let Some(f) = figures.get(limb.dummy) else {
             commands.entity(e).despawn();
             continue;
@@ -236,6 +243,14 @@ pub fn draw(
             limb.made_for = Some((style, f.look.clone()));
         }
         let place = &f.places[i];
+        let seen = canvas.sees(place.pos, 500.0);
+        shown.set_if_neq(match seen {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        });
+        if !seen {
+            continue;
+        }
         let part = BodyPart::ALL[i];
         let rank = ORDER.iter().position(|&o| o == (part.kind, part.side));
         let z = DOLLS_Z + (limb.dummy % 50) as f32 * 0.02 + rank.unwrap_or(0) as f32 * 0.001;

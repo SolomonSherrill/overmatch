@@ -237,7 +237,8 @@ impl Ctx<'_> {
         let (w, h) = (self.range.params.window_w_mm, self.range.params.window_h_mm);
         let on = at.x >= 0.0 && at.y >= 0.0 && at.x <= w && at.y <= h;
         if !on {
-            self.feel.say("that goes on the range, right of the tank");
+            self.feel
+                .say("that goes on the range, right of where the shells come in");
         }
         on
     }

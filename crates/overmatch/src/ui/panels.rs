@@ -801,6 +801,24 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
     let shell = range.shell();
     p.spawn(k.panel(pad(fill_row(10.0), 10.0)))
         .with_children(|p| {
+            let (w, h) = super::guncard::SIZE;
+            p.spawn(k.slot(
+                Node {
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                k.cols.line,
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    ImageNode::new(k.art.gun_card.clone()),
+                    Node {
+                        width: px(2.0 * w as f32),
+                        height: px(2.0 * h as f32 - 5.0),
+                        ..default()
+                    },
+                ));
+            });
             p.spawn(Node {
                 flex_grow: 1.0,
                 height: percent(100.0),

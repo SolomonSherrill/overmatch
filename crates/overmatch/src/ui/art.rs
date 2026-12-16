@@ -312,6 +312,8 @@ pub struct Art {
     shells: Vec<Handle<Image>>,
     /// Parts of the body diagram: size, then condition.
     patches: Vec<[Handle<Image>; 4]>,
+    /// The tank in the firing panel (see `guncard`).
+    pub gun_card: Handle<Image>,
     /// Palette generation and data the pictures were made for.
     made_for: Option<(u64, GameData)>,
 }
@@ -334,7 +336,7 @@ impl Art {
     }
 }
 
-fn image(w: usize, h: usize, rgba: Vec<u8>) -> Image {
+pub fn image(w: usize, h: usize, rgba: Vec<u8>) -> Image {
     let mut img = Image::new(
         Extent3d {
             width: w as u32,
@@ -462,6 +464,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         swatches: Vec::new(),
         shells: Vec::new(),
         patches: Vec::new(),
+        gun_card: images.add(image(1, 1, vec![0; 4])),
         made_for: None,
     });
 }
