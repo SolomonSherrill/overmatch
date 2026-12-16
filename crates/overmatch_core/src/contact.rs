@@ -52,6 +52,9 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
 /// A body makes room for itself again after moving this far, in cells.
 const ROOM_STEP: f64 = 0.2;
 
+/// Friction of plate material sliding along a body that bores through it.
+pub(crate) const SLIDING_FRICTION: f64 = 0.08;
+
 impl Sim {
     pub(crate) fn step_bodies(&mut self, dt: f64, probe: &mut impl Probe) {
         for si in 0..self.bodies.len() {
@@ -233,7 +236,7 @@ impl Sim {
             let vt = v_i + n_out * vn;
             let vt_len = vt.len();
             if vt_len > 1e-6 {
-                f = f - vt * (0.08 * fmag / vt_len);
+                f = f - vt * (SLIDING_FRICTION * fmag / vt_len);
             }
             force = force + f;
             let r = (p_world - com) * 1e-3;
@@ -242,7 +245,7 @@ impl Sim {
             bend += lever * f.dot(side);
             // Mechanical work drawn from the body through this contact (normal push plus
             // sliding friction): the budget every bit of contact heat is paid from.
-            let work = fmag * (vn + 0.08 * vt_len) * dt;
+            let work = fmag * (vn + SLIDING_FRICTION * vt_len) * dt;
             contact_work += work;
 
             // Stress source: drive the contact cell toward the interface pressure.
@@ -280,7 +283,7 @@ impl Sim {
                 0.0
             };
             let q_shell = (params.shell_heat_fraction as f64
-                * (shell_plastic + 0.5 * 0.08 * fmag * vt_len * dt))
+                * (shell_plastic + 0.5 * SLIDING_FRICTION * fmag * vt_len * dt))
                 .min(0.5 * work);
             if self.heat_body_cell(si, ci, q_shell, self.grid.center_mm(i, j)) {
                 shell_failed = true;

@@ -197,7 +197,6 @@ fn overmatch_reduces_angle_effects() {
 /// A spall liner behind the plate narrows the spall cone (see `spall` for how the cone is
 /// measured) by at least a tenth, pooled over 48 shots.
 #[test]
-#[ignore = "does not hold: bare, under 2% of the debris flies wider than 20 deg, so a liner slows and stops the core of the spray but has no wide fragments to catch, and scatters some outward (see examples/liner_why)"]
 fn spall_liner_narrows_the_cone() {
     use overmatch_core::spall::{Layer, catch, half_angle, series_shot};
     let data = GameData::embedded();
@@ -226,6 +225,41 @@ fn spall_liner_narrows_the_cone() {
         failures.is_empty(),
         "the liner does not narrow the cone: {failures:?}"
     );
+}
+
+/// The spray behind a plate opens into a cone, and still flies on with the shell: half of it
+/// stays near the shot line, and it keeps most of the shell's speed in that direction.
+#[test]
+fn spall_spreads_and_keeps_going_forward() {
+    use overmatch_core::spall::{catch, half_angle, series_shot};
+    let data = GameData::embedded();
+    for res in presets() {
+        let (mut all, mut exit) = (Vec::new(), 0.0);
+        let shots = 16;
+        for k in 0..shots {
+            let (spec, rear) = series_shot(&data, res, "ap", 60.0, None, k);
+            exit += run_with(&data, &SimParams::default(), &spec)
+                .0
+                .residual_velocity
+                / shots as f64;
+            all.extend(catch(&data, &spec, rear).1);
+        }
+        let (half, most) = (half_angle(&all, 0.5), half_angle(&all, 0.9));
+        let (half, most) = (half.unwrap(), most.unwrap());
+        let kg: f64 = all.iter().map(|c| c.mass_kg).sum();
+        let forward = |c: &overmatch_core::spall::Caught| {
+            c.mass_kg * c.speed * c.angle_deg.to_radians().cos()
+        };
+        let forward = all.iter().map(forward).sum::<f64>() / kg;
+        println!(
+            "{res:?}: half {half:.1}, 90% {most:.1} deg, forward {forward:.0} of {exit:.0} m/s"
+        );
+        assert!(most > 30.0 && half < 30.0, "{res:?}: {half:.1}, {most:.1}");
+        assert!(
+            forward > 0.7 * exit,
+            "{res:?}: {forward:.0} of {exit:.0} m/s"
+        );
+    }
 }
 
 /// APCR is the better shell head on, AP the better one on a steep slope and at long range.

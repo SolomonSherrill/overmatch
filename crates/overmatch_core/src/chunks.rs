@@ -136,10 +136,23 @@ impl Sim {
         if progress < 1.0 || ks.len() < 2 {
             return;
         }
-        // Cut free: the band breaks up, the plug goes as a chunk.
+        // Cut free: the band breaks up, the plug goes as a chunk. The plug drags the band
+        // along, and the nose drives it outward: material a nose pushes aside moves away from
+        // the centre of its tip, at the speed the tip comes toward it, falling off with the
+        // square of the distance (see `crater`).
+        let tip = nose - vh * r;
         for &k in &band {
+            let rel = self.grid.center_mm(k % self.grid.w, k / self.grid.w) - tip;
+            let far = rel.len().max(r);
+            let outward = side * (rel.dot(side) / far);
+            let aside = outward * (sp * (rel.dot(vh) / far).max(0.0) * (r / far).powi(2));
             if self.grid.mat[k] != AIR {
-                self.break_cell(k % self.grid.w, k / self.grid.w, vh * (sp * 0.4), sp);
+                self.break_cell(
+                    k % self.grid.w,
+                    k / self.grid.w,
+                    vh * (sp * 0.4) + aside,
+                    sp,
+                );
             }
         }
         self.bodies[si].plug_progress = 0.0;

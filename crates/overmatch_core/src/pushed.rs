@@ -7,14 +7,16 @@
 //! spot with something in front of it (the plug, a liner) squeezes its rubble out sideways
 //! along the nose, or holds it until there is room.
 //!
-//! Its velocity is what the contact gave it. The resistance the shell paid for each cell it
-//! cut includes bringing that cell up to the nose's speed, so the rubble rides at the speed
-//! of its spot on the nose. It is also squeezed against that spot at the contact pressure;
-//! when it comes free that pressure lets go and throws it off along the surface's normal at
-//! p / (rho c), the speed a release wave gives.
+//! Its velocity is what the contact gave it where it was cut. A surface can only push along
+//! its normal, and drag by friction; so rubble from the blunt front flies on at the nose's
+//! speed, and rubble from the slanting sides is wedged outward while the nose slides past
+//! under it. That is what spreads the spray. Where it comes free the surface pushes it clear
+//! of itself if it has to, and the contact pressure it was squeezed at lets go and throws it
+//! off along the normal at p / (rho c), the speed a release wave gives.
 
 use crate::AIR;
 use crate::collide::Target;
+use crate::contact::SLIDING_FRICTION;
 use crate::data::MatId;
 use crate::debris::{Debris, DebrisKind, scatter};
 use crate::geom::V2;
@@ -263,16 +265,30 @@ impl Sim {
             .collect();
         spots.sort_by(|x, y| x.0.total_cmp(&y.0));
         spots.insert(0, (0.0, home));
+        // What the contact gave it, where it was cut. A contact can only push it along the
+        // normal, and drag it along by friction: the nose slides past under the rest.
+        let face = |w: V2| {
+            let (n, v) = (b.outline_normal(fr, w), fr.point_vel(w));
+            (if v.dot(n) > 0.0 { n } else { heading }, v)
+        };
+        let given = {
+            let (n, v) = face(home);
+            let push = v.dot(n).max(0.0);
+            let along = v - n * push;
+            let drag = SLIDING_FRICTION * push / along.len().max(1e-9);
+            n * push + along * drag.min(1.0)
+        };
         for (_, w) in spots {
-            let mut n = b.outline_normal(fr, w);
-            let v = fr.point_vel(w);
-            if v.dot(n) <= 0.0 {
-                n = heading;
-            }
+            let (n, v) = face(w);
             for k in 1..=4 {
                 let q = w + n * (0.5 * cell * k as f64) + n.perp() * (p.off * cell);
                 if free(q) {
-                    return Some((q, v + n * p.release));
+                    // Where it comes free the surface pushes it clear of itself, if it has to.
+                    let clear = (v - given).dot(n).max(0.0);
+                    let vel = given + n * (clear + p.release);
+                    // It cannot be wedged into the plate it lies behind: pressed against
+                    // the rear face, it slides off along it.
+                    return Some((q, vel + into * (-vel.dot(into)).max(0.0)));
                 }
             }
         }
