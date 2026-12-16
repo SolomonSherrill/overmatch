@@ -76,6 +76,9 @@ impl Motion {
 /// The most display time between two frames while something moves, s.
 const LONGEST_WAIT_S: f64 = 0.05;
 
+/// During an impact, how far the fastest body goes between two looks at the cells, in cells.
+const LOOK_EVERY_CELLS: f64 = 0.25;
+
 /// How long the display takes to speed up by a factor e, s. (It slows down at once.)
 const SPEED_UP_S: f64 = 0.35;
 
@@ -283,6 +286,8 @@ pub struct Recorder {
     /// Display rate reached (sim s per display s).
     rate: f64,
     screen_s: f64,
+    /// How far the fastest body has gone since the last look at the cells, mm.
+    moved_mm: f64,
     time: f64,
     events: usize,
     first_event: usize,
@@ -315,6 +320,7 @@ impl Recorder {
             motion: Motion::of(sim),
             rate: Motion::of(sim).rate(),
             screen_s: 0.0,
+            moved_mm: 0.0,
             time: sim.time,
             events,
             first_event: events,
@@ -339,12 +345,17 @@ impl Recorder {
         }
         let motion = Motion::of(sim);
         // During an impact what takes most room is sampled less often than positions: the
-        // nose moves about a millimetre between looks at the cells.
+        // cells each time something has moved far enough to matter. (If the plate is drawn
+        // much older than the shell, the shell seems to lie in cells it has already cut.)
         let fast = motion == Motion::Impact && self.motion == motion && self.frame > 0 && !news;
-        let (waves, looks) = (
-            !fast || self.frame.is_multiple_of(2),
-            !fast || self.frame.is_multiple_of(4),
-        );
+        let moving = sim.bodies.iter().filter(|b| b.alive && !b.exited);
+        let top = moving.map(|b| b.top_speed()).fold(0.0, f64::max);
+        self.moved_mm += top * (sim.time - self.time) * 1e3;
+        let looks = !fast || self.moved_mm >= LOOK_EVERY_CELLS * sim.cell_mm;
+        if looks {
+            self.moved_mm = 0.0;
+        }
+        let waves = !fast || self.frame.is_multiple_of(2);
         self.take(sim, motion, waves, looks, out);
     }
 
