@@ -213,15 +213,17 @@ impl Ctx<'_> {
             Act::Part(id) => self.ui.part = Some(id),
             Act::SaveSetup => {
                 let setup = SavedSetup {
-                    name: format!("Setup {}", self.ui.saved + 1),
+                    name: self.ui.next_setup_name(),
                     range: self.range.setup.clone(),
                     shell: self.range.shell().id.clone(),
                     fire: Fire::Gun(self.range.gun.clone()),
                     seed: self.range.seed.wrapping_add(self.range.shots),
                 };
-                self.ui.saved += 1;
-                self.feel.say(format!("saved as \"{}\"", setup.name));
-                self.ui.setups.push(setup);
+                let name = setup.name.clone();
+                self.feel.say(match self.ui.save_setup(setup) {
+                    Ok(()) => format!("saved as \"{name}\""),
+                    Err(e) => format!("\"{name}\" is only saved until you quit: {e}"),
+                });
             }
             Act::LoadSetup(i) => {
                 if let Some(s) = self.ui.setups.get(i).cloned() {

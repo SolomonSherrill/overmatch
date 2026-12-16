@@ -4403,6 +4403,7 @@ dependencies = [
  "overmatch_core",
  "ron",
  "serde",
+ "web-sys",
 ]
 
 [[package]]

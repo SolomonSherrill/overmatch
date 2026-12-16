@@ -12,6 +12,7 @@ mod player;
 mod render;
 mod state;
 mod stepping;
+mod storage;
 mod ui;
 mod upload;
 mod worker;

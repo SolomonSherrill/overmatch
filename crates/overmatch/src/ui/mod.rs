@@ -14,6 +14,7 @@ use crate::palette::Palettes;
 use crate::player::Player;
 use crate::render::Canvas;
 use crate::state::*;
+use crate::storage::Store;
 use act::{Act, Ctx, Dim};
 use art::Art;
 use bevy::ecs::system::SystemParam;
@@ -79,9 +80,12 @@ pub struct UiState {
     pub search: String,
     /// Keys go to the search box.
     pub typing: bool,
+    /// The setups that come with the game, then the player's own.
     pub setups: Vec<SavedSetup>,
-    /// Setups saved by the player so far.
-    pub saved: usize,
+    /// How many of them come with the game.
+    pub stock: usize,
+    /// Where the player's own are kept.
+    pub store: Store,
     /// What the mouse is over, if it does something.
     pub hot: Option<Act>,
     /// The mouse is over a panel, or holds something from one: keep it from the range.
@@ -91,15 +95,72 @@ pub struct UiState {
 
 pub const SETUPS: &str = include_str!("../../../../assets/data/setups.ron");
 
+/// Name the player's own setups are kept under.
+const SAVED: &str = "setups";
+
+impl UiState {
+    /// Add the player's own setups from `store`, and keep new ones there. Err says what is
+    /// wrong with it, if anything; the game goes on without them.
+    pub fn keep_setups_in(&mut self, store: Store) -> Result<(), String> {
+        let Some(text) = store.load(SAVED)? else {
+            self.store = store;
+            return Ok(());
+        };
+        let own: Result<Vec<SavedSetup>, _> = ron::from_str(&text);
+        // What cannot be read is put aside, so that the next save does not destroy it.
+        let read = match own {
+            Ok(own) => {
+                self.setups.extend(own);
+                Ok(())
+            }
+            Err(e) => {
+                let aside = format!("{SAVED}-unreadable");
+                store.save(&aside, &text)?;
+                Err(format!("{e}; kept as \"{aside}\""))
+            }
+        };
+        self.store = store;
+        read
+    }
+
+    /// Add one of the player's own setups and keep it for the next run.
+    pub fn save_setup(&mut self, setup: SavedSetup) -> Result<(), String> {
+        self.setups.push(setup);
+        let own = &self.setups[self.stock..];
+        let text = ron::ser::to_string_pretty(own, ron::ser::PrettyConfig::default());
+        self.store.save(SAVED, &text.map_err(|e| e.to_string())?)
+    }
+
+    /// A name for the next setup: the number after the highest one in use.
+    pub fn next_setup_name(&self) -> String {
+        let number = |s: &SavedSetup| s.name.strip_prefix("Setup ")?.parse::<u32>().ok();
+        let last = self.setups.iter().filter_map(number).max().unwrap_or(0);
+        format!("Setup {}", last + 1)
+    }
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
+        let setups: Vec<SavedSetup> =
+            ron::from_str(SETUPS).expect("embedded setups.ron must parse");
         app.insert_resource(UiState {
-            setups: ron::from_str(SETUPS).expect("embedded setups.ron must parse"),
+            stock: setups.len(),
+            setups,
             ..default()
         })
-        .add_systems(Startup, (kit::load_fonts, art::setup, spawn_roots));
+        .add_systems(
+            Startup,
+            (kit::load_fonts, art::setup, spawn_roots, load_setups),
+        );
+    }
+}
+
+fn load_setups(mut ui: ResMut<UiState>, mut feel: ResMut<Feel>) {
+    if let Err(e) = ui.keep_setups_in(Store::of_player()) {
+        warn!("saved setups: {e}");
+        feel.say(format!("cannot read your saved setups: {e}"));
     }
 }
 
@@ -942,6 +1003,51 @@ mod tests {
         // Beside the panels the mouse is the range's.
         point(&mut w, Vec2::new(800.0, 400.0), false);
         assert!(!w.resource::<UiState>().over);
+    }
+
+    /// Setups saved in one run are there in the next, after those that come with the game, and
+    /// a file the game cannot read is put aside instead of overwritten.
+    #[cfg(feature = "native")]
+    #[test]
+    fn saved_setups_are_there_in_the_next_run() {
+        let dir = std::env::temp_dir().join(format!("overmatch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = || {
+            let mut w = world(Act::Fire, 1);
+            let mut ui = w.resource_mut::<UiState>();
+            ui.setups = ron::from_str(SETUPS).unwrap();
+            ui.stock = ui.setups.len();
+            let read = ui.keep_setups_in(Store::in_folder(&dir));
+            (w, read)
+        };
+        let (mut w, read) = start();
+        assert_eq!(read, Ok(()));
+        let stock = w.resource::<UiState>().stock;
+        act(&mut w, Act::SaveSetup);
+        w.resource_mut::<Range>().selected = Some(0);
+        act(&mut w, Act::Change(Dim::Thickness, 35.0));
+        act(&mut w, Act::SaveSetup);
+        let saved = w.resource::<UiState>().setups.clone();
+
+        let (mut w, read) = start();
+        assert_eq!(read, Ok(()));
+        assert_eq!(w.resource::<UiState>().setups, saved);
+        assert_eq!(saved[stock..].len(), 2);
+        assert_eq!(saved[stock + 1].name, "Setup 2");
+        act(&mut w, Act::LoadSetup(stock + 1));
+        assert_eq!(w.resource::<Range>().setup, saved[stock + 1].range);
+        act(&mut w, Act::SaveSetup);
+        assert_eq!(w.resource::<UiState>().setups[stock + 2].name, "Setup 3");
+
+        std::fs::write(dir.join("setups.ron"), "not a setup").unwrap();
+        let (mut w, read) = start();
+        assert!(read.is_err());
+        assert_eq!(w.resource::<UiState>().setups.len(), stock);
+        act(&mut w, Act::SaveSetup);
+        let aside = std::fs::read_to_string(dir.join("setups-unreadable.ron"));
+        assert_eq!(aside.unwrap(), "not a setup");
+        assert_eq!(start().0.resource::<UiState>().setups.len(), stock + 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
