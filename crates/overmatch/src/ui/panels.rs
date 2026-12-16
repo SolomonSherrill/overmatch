@@ -11,9 +11,9 @@ use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
 use overmatch_core::dummy::{Condition, CrewResult, Look};
-use overmatch_core::outcome::{Interaction, InteractionKind};
+use overmatch_core::outcome::{Interaction, InteractionKind, Outcome};
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
-use overmatch_core::tank::{Group, owner};
+use overmatch_core::tank::{Group, Origin, owner};
 use overmatch_core::{Facing, Resolution, TankDef, V2, ratings};
 
 pub fn scale(dim: Dim) -> Scale {
@@ -423,13 +423,26 @@ pub fn last_hit(player: &Player, i: usize) -> Option<(&'static str, f64, f64)> {
     Some((in_words(hit.kind), hit.entry_speed, hit.exit_speed))
 }
 
-/// What the shown shot did last to a part of tank `t`, and which.
+/// What the shown shot did to tank `t`, and to which part: if it got in, the last of the armor it
+/// went through (not what it glanced off in there), else what it hit last.
 pub fn tank_hit(
     range: &Range,
     player: &Player,
     t: usize,
 ) -> Option<(String, &'static str, f64, f64)> {
-    let hit = hit_on(player, |o| owner::tank(o).is_some_and(|(n, _)| n == t))?;
+    let on_tank = |o| owner::tank(o).is_some_and(|(n, _)| n == t);
+    let last = hit_on(player, on_tank)?;
+    let report = player.report()?;
+    let solids = range.section(t)?.solids(&range.data);
+    let through_armor = |h: &&Interaction| {
+        let part = owner::tank(h.owner).and_then(|(_, n)| solids.get(n));
+        on_tank(h.owner)
+            && h.kind == InteractionKind::Perforated
+            && part.is_some_and(|s| matches!(s.from, Origin::Armor(_)))
+    };
+    let mut hits = report.interactions.iter();
+    let got_in = report.outcome == Some(Outcome::Penetrated);
+    let hit = hits.rfind(through_armor).filter(|_| got_in).unwrap_or(last);
     let (_, n) = owner::tank(hit.owner)?;
     let part = super::debug::part_name(range, t, n);
     Some((part, in_words(hit.kind), hit.entry_speed, hit.exit_speed))

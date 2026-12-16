@@ -15,6 +15,7 @@ use crate::debris::{DebrisKind, scatter};
 use crate::geom::V2;
 use crate::nose::{NosePush, Outline};
 use crate::probe::{Part, Probe};
+use crate::shell::Met;
 use crate::sim::Sim;
 
 /// Interface speed of an eroding penetrator (Tate): the u in [0, v] that solves
@@ -120,7 +121,9 @@ impl Sim {
         let com = self.bodies[si].com_world();
         let mut force = V2::ZERO;
         let mut torque = 0.0f64;
+        // Plates touched: cells of each, and the first of them.
         let mut owner_votes: [(u16, u32); 4] = [(0, 0); 4];
+        let mut touched = [V2::ZERO; 4];
         // Bending moment about the centre of mass from side loads only.
         let mut bend = 0.0f64;
         let (axis, side, com_a, size_factor, nose_a) = {
@@ -222,9 +225,12 @@ impl Sim {
             let vn = -v_i.dot(n_out);
             // vote for owner
             let o = self.grid.owner[k];
-            if let Some(slot) = owner_votes.iter_mut().find(|v| v.0 == o || v.1 == 0) {
-                slot.0 = o;
-                slot.1 += 1;
+            if let Some(q) = owner_votes.iter().position(|v| v.0 == o || v.1 == 0) {
+                if owner_votes[q].1 == 0 {
+                    touched[q] = self.grid.center_of(k);
+                }
+                owner_votes[q].0 = o;
+                owner_votes[q].1 += 1;
             }
             if vn <= 0.0 {
                 // Overlapping a cell it is sliding past or moving away from (say, a hole
@@ -701,6 +707,9 @@ impl Sim {
         if !self.bodies[si].alive {
             return;
         }
+        if !chunk_of_plate {
+            self.meet_plates(si, &owner_votes, &touched);
+        }
         let s = &mut self.bodies[si];
         if in_contact {
             s.contact_time += dt_move;
@@ -805,6 +814,32 @@ impl Sim {
         }
         self.release_pushed(si, dt_move);
         probe.lap(Part::Contact);
+    }
+
+    /// Note the plates body `si` touches (`votes`: owner and how many cells; `at`: one of them).
+    fn meet_plates(&mut self, si: usize, votes: &[(u16, u32)], at: &[V2]) {
+        for (&(owner, n), &at) in votes.iter().zip(at) {
+            if n == 0 || owner == 0 {
+                continue;
+            }
+            if let Some(m) = self.bodies[si].met.iter_mut().find(|m| m.owner == owner) {
+                m.open = true;
+                continue;
+            }
+            let Some(face) = self.shape_of(owner).map(|x| x.outward_normal_near(at)) else {
+                continue;
+            };
+            let b = &mut self.bodies[si];
+            let (entry, speed) = (b.com_world(), b.speed());
+            b.met.push(Met {
+                owner,
+                face,
+                entry,
+                speed,
+                open: true,
+                through: None,
+            });
+        }
     }
 
     /// Area with which the flank of a round body bears on grid cell `k`, mm^2. The slice shows a

@@ -178,7 +178,7 @@ impl Sim {
         let moves = !boring && (!b.asleep || free.len() * inv_b > self.params.wake_dv as f64);
         let j = if moves {
             self.wake_body(o.si);
-            self.hit_body(o.si, p, -free);
+            self.hit_body(o.si, p, -free, false);
             o.frame = self.bodies[o.si].frame();
             free
         } else {
@@ -199,12 +199,16 @@ impl Sim {
         }
     }
 
-    /// Apply an impulse to a body and record the impact force it stands for.
-    fn hit_body(&mut self, si: usize, p: V2, j: V2) {
+    /// Apply an impulse to a body and record the impact force it stands for. `struck`: it is a
+    /// shell, hit by another one.
+    fn hit_body(&mut self, si: usize, p: V2, j: V2, struck: bool) {
         let f = j * (1.0 / self.transit_time(si));
         let b = &mut self.bodies[si];
         b.apply_impulse(p, j);
         b.source_speed = b.source_speed.max(b.top_speed());
+        if struck && f.len2() > b.strike.0.len2() {
+            b.strike = (f, p);
+        }
         if f.len2() > b.load_force.len2() {
             b.load_force = f;
             b.load_at = p;
@@ -332,13 +336,16 @@ impl Sim {
                     }
                 }
             }
+            let struck = [i, j]
+                .iter()
+                .all(|&q| self.bodies[q].kind == BodyKind::Shell);
             if wa > 0.0 {
                 self.wake_body(i);
-                self.hit_body(i, p, imp);
+                self.hit_body(i, p, imp, struck);
             }
             if wb > 0.0 {
                 self.wake_body(j);
-                self.hit_body(j, p, -imp);
+                self.hit_body(j, p, -imp, struck);
             }
         } else {
             if a.asleep {

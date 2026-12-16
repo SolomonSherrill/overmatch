@@ -106,6 +106,7 @@ pub struct Sim {
     pub tanks: Vec<TankSpec>,
     /// The shapes of each tank's solids (see `tank::owner`).
     pub tank_shapes: Vec<Vec<Shape>>,
+    pub(crate) interiors: Vec<Interior>,
     pub props: Vec<MatProps>,
     pub report: ShotReport,
     pub dt_fine: f64,
@@ -149,6 +150,40 @@ impl MatProps {
         let b = self.brittleness as f64;
         // Brittle materials fail in tension long before they flow.
         (1.0 - b) * self.yield_pa as f64 + b * self.uts_pa as f64
+    }
+}
+
+/// What tells the inside of a tank from the outside.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Interior {
+    /// Outlines of its armor, gaps between layers and all.
+    armor: Vec<Shape>,
+    /// The middle of everyone and everything that is in there.
+    contents: Vec<V2>,
+}
+
+impl Interior {
+    /// Is `p` a place in there? Not in the armor; with armor whichever way one looks (but for a
+    /// slit or two: between a skirt and the hull one can mostly look out); and with a crew member
+    /// or a module in sight, which there is not in the gap between a mantlet and the turret.
+    fn holds(&self, p: V2) -> bool {
+        const RAYS: usize = 32;
+        const OPEN: usize = 2;
+        let hit = |dir: V2, within: f64| {
+            let mut all = self.armor.iter().filter_map(|s| s.ray_hit(p, dir));
+            all.any(|d| d < within)
+        };
+        let mut open = 0;
+        !self.armor.iter().any(|s| s.contains(p))
+            && self
+                .contents
+                .iter()
+                .any(|&c| !hit((c - p).norm(), (c - p).len()))
+            && (0..RAYS).all(|n| {
+                let dir = V2::from_angle(n as f64 * std::f64::consts::TAU / RAYS as f64);
+                open += !hit(dir, f64::MAX) as usize;
+                open <= OPEN
+            })
     }
 }
 
@@ -199,6 +234,7 @@ impl Sim {
             shapes: Vec::new(),
             tanks: Vec::new(),
             tank_shapes: Vec::new(),
+            interiors: Vec::new(),
             props,
             report: ShotReport::default(),
             dt_fine: 1e-7,
@@ -247,6 +283,24 @@ impl Sim {
         tank::raster(&solids, spec.at, |n| owner::of_tank(t, n))
     }
 
+    fn interior(&self, spec: &TankSpec) -> Interior {
+        let Some(def) = self.data.tank(&spec.tank) else {
+            return Interior::default();
+        };
+        let section = def.section(spec.facing);
+        let outlines = section.armor.iter().map(|p| p.outline.shape());
+        let middle = |(a, b): (V2, V2)| (a + b) * 0.5;
+        let modules = section.modules.iter();
+        let modules = modules.map(|m| middle(m.shape.bbox()) + spec.at);
+        let crew = &self.data.crew;
+        let seats = section.dummies(spec.at).into_iter();
+        let seats = seats.map(|d| middle(crew.bounds(&crew.posture(&d))));
+        Interior {
+            armor: outlines.map(|s| tank::shifted(&s, spec.at)).collect(),
+            contents: seats.chain(modules).collect(),
+        }
+    }
+
     /// Put plates and tanks on an empty range.
     fn set_armor(&mut self, plates: &[PlateSpec], tanks: &[TankSpec]) {
         let (w, h, cell) = (self.grid.w, self.grid.h, self.grid.cell_mm);
@@ -261,10 +315,12 @@ impl Sim {
         }
         self.tanks = tanks.iter().take(owner::MAX_TANKS).cloned().collect();
         self.tank_shapes = Vec::new();
+        self.interiors = Vec::new();
         for (t, spec) in self.tanks.iter().enumerate() {
             let all = self.tank_raster(t, spec);
             let shapes = all.iter().map(|s| s.0.clone()).collect();
             self.tank_shapes.push(shapes);
+            self.interiors.push(self.interior(spec));
             raster.extend(all);
         }
         self.grid.rasterize(&raster);
@@ -315,12 +371,15 @@ impl Sim {
             Some(spec) => {
                 let all = self.tank_raster(index, &spec);
                 let shapes = all.iter().map(|s| s.0.clone()).collect();
+                let interior = self.interior(&spec);
                 if index < self.tanks.len() {
                     self.tanks[index] = spec;
                     self.tank_shapes[index] = shapes;
+                    self.interiors[index] = interior;
                 } else {
                     self.tanks.push(spec);
                     self.tank_shapes.push(shapes);
+                    self.interiors.push(interior);
                 }
                 self.grid.rasterize(&all);
                 self.grid.pack();
@@ -331,6 +390,7 @@ impl Sim {
                 if index < self.tanks.len() {
                     self.tanks.remove(index);
                     self.tank_shapes.remove(index);
+                    self.interiors.remove(index);
                     self.renumber(|o| owner::without_tank(o, index));
                 }
             }
@@ -343,6 +403,10 @@ impl Sim {
         self.grid.renumber(&new);
         for c in self.bodies.iter_mut().flat_map(|b| &mut b.cells) {
             c.owner = new(c.owner);
+        }
+        for b in &mut self.bodies {
+            b.contact_owner = new(b.contact_owner);
+            b.met.iter_mut().for_each(|m| m.owner = new(m.owner));
         }
     }
 
@@ -1442,6 +1506,7 @@ impl Sim {
             self.report.impact_substeps += 1;
         }
         let _ = dt;
+        self.look_inside(pi);
         let s = &self.bodies[pi];
         let decided_free = !s.in_contact
             && s.ever_contact
@@ -1486,6 +1551,9 @@ impl Sim {
         let last = self.report.interactions.last().map(|i| i.kind);
         let outcome = if !s.ever_contact {
             Outcome::Miss
+        } else if s.inside.is_some() {
+            // Whatever it glances off or sticks in once it is in there.
+            Outcome::Penetrated
         } else if s.alive
             && !s.asleep
             && (last == Some(InteractionKind::Perforated)
@@ -1501,7 +1569,11 @@ impl Sim {
             Outcome::Stopped
         };
         if outcome == Outcome::Penetrated {
-            self.report.residual_velocity = s.speed();
+            // (Of one that ends up inside a tank: as it got in.)
+            self.report.residual_velocity = match s.inside {
+                Some(v) if !(decided_free || s.exited) => v,
+                _ => s.speed(),
+            };
         }
         self.report.outcome = Some(outcome);
         self.report.decided_at_s = Some(self.time);
@@ -1527,53 +1599,102 @@ impl Sim {
             .is_some_and(|s| !s.contains(p) && s.ray_hit(p, -dir).is_some())
     }
 
-    /// Record the end of a contact episode for a body (called from contact code).
-    pub(crate) fn end_contact(&mut self, si: usize) {
+    /// See whether body `si` has got into a tank, every little way.
+    fn look_inside(&mut self, si: usize) {
+        const EVERY_MM: f64 = 20.0;
+        let b = &self.bodies[si];
+        let at = b.com_world();
+        if b.inside.is_some() || !b.ever_contact || (at - b.looked_at).len() < EVERY_MM {
+            return;
+        }
+        let inside = self.interiors.iter().any(|t| t.holds(at));
+        let b = &mut self.bodies[si];
+        b.looked_at = at;
+        if inside {
+            b.inside = Some(b.speed());
+            self.note_gone_through(si);
+        }
+    }
+
+    /// Record each plate the body that was fired has gone through since the last look. True if
+    /// the one it was last in contact with is among them.
+    fn note_gone_through(&mut self, si: usize) -> bool {
         let s = &self.bodies[si];
-        let owner = s.contact_owner;
+        let (p, exit_speed, path_mm) = (s.com_world(), s.speed(), s.path_mm);
+        let main = s.contact_owner;
+        let mut all = false;
+        for q in 0..if s.primary { s.met.len() } else { 0 } {
+            let m = self.bodies[si].met[q].clone();
+            if !m.open || !self.is_behind(m.owner, p, -m.face) {
+                continue;
+            }
+            all |= m.owner == main;
+            self.bodies[si].met[q].open = false;
+            // (It may brush the wall of its hole again on its way out: that is one hole.)
+            if let Some(i) = m.through {
+                let i = &mut self.report.interactions[i];
+                (i.exit_speed, i.path_mm) = (exit_speed, path_mm);
+                continue;
+            }
+            self.bodies[si].met[q].through = Some(self.report.interactions.len());
+            let owner = m.owner;
+            self.report.interactions.push(Interaction {
+                owner,
+                kind: InteractionKind::Perforated,
+                entry: m.entry,
+                entry_speed: m.speed,
+                exit_speed,
+                path_mm,
+            });
+            self.emit(p, EventKind::Perforation { owner, exit_speed });
+        }
+        all
+    }
+
+    /// Record the end of a contact episode for a body (called from contact code): what came of
+    /// each plate it has touched since the last one, those it has gone through first.
+    pub(crate) fn end_contact(&mut self, si: usize) {
+        let noted = self.note_gone_through(si);
+        let s = &self.bodies[si];
+        let (p, speed, owner) = (s.com_world(), s.speed(), s.contact_owner);
+        let shell = s.kind == crate::shell::BodyKind::Shell;
         let perforated = self.through_plate(si);
         // Not behind the plate: it only counts as a ricochet if it is moving away from the
         // surface it hit; otherwise it is still approaching (e.g. a hollow windscreen
         // crumpled) and the contact episode simply continues later.
         let away = owner > 0 && s.vel.dot(s.contact_normal) > 0.0;
+        let s = &mut self.bodies[si];
+        s.in_contact = false;
         if !perforated && !away {
-            self.bodies[si].in_contact = false;
             return;
         }
-        self.bodies[si].episode_open = false;
-        let s = &self.bodies[si];
-        let kind = if perforated {
-            InteractionKind::Perforated
-        } else {
-            InteractionKind::Ricochet
-        };
+        s.episode_open = false;
+        if perforated {
+            // (A shell that went through lets go of its rubble as it leaves: `release_pushed`.)
+            if shell && !s.primary {
+                let exit_speed = speed;
+                self.emit(p, EventKind::Perforation { owner, exit_speed });
+            }
+            return;
+        }
+        s.drop_rubble();
+        if noted {
+            return;
+        }
+        s.met.iter_mut().for_each(|m| m.open &= m.owner != owner);
         if s.primary {
             self.report.interactions.push(Interaction {
                 owner,
-                kind,
+                kind: InteractionKind::Ricochet,
                 entry: s.contact_entry,
                 entry_speed: s.contact_speed,
-                exit_speed: s.speed(),
+                exit_speed: speed,
                 path_mm: s.path_mm,
             });
         }
-        let (p, sp) = (s.com_world(), s.speed());
-        if s.kind == crate::shell::BodyKind::Shell {
-            let ev = if perforated {
-                EventKind::Perforation {
-                    owner,
-                    exit_speed: sp,
-                }
-            } else {
-                EventKind::Ricochet { owner, speed: sp }
-            };
-            self.emit(p, ev);
+        if shell {
+            self.emit(p, EventKind::Ricochet { owner, speed });
         }
-        // (A shell that went through lets go of its rubble as it leaves: `release_pushed`.)
-        if !perforated {
-            self.bodies[si].drop_rubble();
-        }
-        self.bodies[si].in_contact = false;
     }
 
     /// Chunk index helper for renderers.
@@ -1667,5 +1788,66 @@ impl Sim {
             );
         }
         gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every tank holds its crew. What is in front of it, under it or between two layers of its
+    /// armor is not inside.
+    #[test]
+    fn inside_a_tank_is_where_the_crew_sits() {
+        use crate::{Facing, Resolution};
+        let data = GameData::embedded();
+        let interior = |tank: &str, facing: Facing| {
+            let spec = TankSpec {
+                tank: tank.into(),
+                facing,
+                at: V2::ZERO,
+                crew: Vec::new(),
+            };
+            let resolution = Resolution { cell_mm: 8.0 };
+            let range = RangeSetup {
+                resolution,
+                plates: Vec::new(),
+                tanks: Vec::new(),
+                dummies: Vec::new(),
+            };
+            Sim::new(&data, SimParams::test_range(), &range, 1).interior(&spec)
+        };
+        for t in &data.tanks {
+            for f in [Facing::Front, Facing::Side] {
+                let s = t.section(f);
+                let inside = interior(&t.id, f);
+                let (lo, hi) = s.bounds().unwrap();
+                for d in s.dummies(V2::ZERO) {
+                    let (a, b) = data.crew.bounds(&data.crew.posture(&d));
+                    assert!(inside.holds((a + b) * 0.5), "{} {f:?} {d:?}", t.id);
+                }
+                let y = 0.5 * (lo.y + hi.y);
+                for p in [
+                    V2::new(lo.x - 50.0, y),
+                    V2::new(hi.x + 50.0, y),
+                    V2::new(0.5 * (lo.x + hi.x), lo.y - 50.0),
+                ] {
+                    assert!(!inside.holds(p), "{} {f:?} {p:?}", t.id);
+                }
+            }
+        }
+        // Between a mantlet and the turret, behind a spaced plate, behind a skirt.
+        for (tank, f, x, y) in [
+            ("hartmann", Facing::Front, 1440.0..=1540.0, 2060.0),
+            ("zorin", Facing::Front, 1350.0..=1430.0, 1900.0),
+            ("warden", Facing::Side, 80.0..=100.0, 1300.0),
+        ] {
+            let inside = interior(tank, f);
+            let mut x0 = *x.start();
+            while x0 <= *x.end() {
+                assert!(!inside.holds(V2::new(x0, y)), "{tank} {f:?}: {x0}, {y}");
+                x0 += 5.0;
+            }
+        }
     }
 }

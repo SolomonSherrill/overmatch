@@ -1,6 +1,7 @@
 //! The tank format, and the tanks that come with the game.
 
 use overmatch_core::geom::Shape;
+use overmatch_core::outcome::InteractionKind;
 use overmatch_core::sim::SimPhase;
 use overmatch_core::tank::{Fill, Outline, TankDef, owner};
 use overmatch_core::{
@@ -350,5 +351,31 @@ fn the_modern_front_holds() {
                 });
             }
         });
+    }
+}
+
+/// A shell that goes through the Panzer IV-like side and knocks out the crew has penetrated,
+/// whatever it glances off or sticks in once it is in there.
+#[test]
+fn a_shell_that_gets_in_has_penetrated() {
+    let data = GameData::embedded();
+    for cell_mm in [2.0, 4.0, 8.0] {
+        for y in [1200.0, 1300.0] {
+            let setup = on_range(&data, "hartmann", Facing::Side, cell_mm);
+            let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+            sim.fire(&shot(V2::new(0.0, y)));
+            overmatch_core::scenario::finish(&mut sim, 3e-3);
+            let what = format!("at {y} mm, {cell_mm} mm cells");
+            let mut crew = sim.crew.dummies.iter();
+            let down = crew.any(|d| d.state == overmatch_core::CrewState::Incapacitated);
+            assert!(down, "{what}");
+            assert_eq!(sim.report.outcome.unwrap().label(), "penetrated", "{what}");
+            assert!(sim.report.residual_velocity > 100.0, "{what}");
+            let mut hits = sim.report.interactions.iter();
+            assert!(
+                hits.any(|i| i.kind == InteractionKind::Perforated),
+                "{what}"
+            );
+        }
     }
 }

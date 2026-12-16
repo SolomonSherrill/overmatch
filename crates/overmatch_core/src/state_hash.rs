@@ -68,6 +68,7 @@ impl Sim {
             shapes: _,
             tanks: _,
             tank_shapes: _,
+            interiors: _,
             props: _,
             // Measurements.
             cell_updates: _,

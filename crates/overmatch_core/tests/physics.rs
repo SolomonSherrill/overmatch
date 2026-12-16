@@ -364,12 +364,12 @@ fn spall_spreads_and_keeps_going_forward() {
 
 /// APCR is the better shell head on; a slope breaks its core, and it slows down sooner.
 ///
-/// It is not the worse shell on a slope: of 12 shots at 40 mm of RHA at 60 degrees 11 or 12 go
-/// through at every cell size and none of AP. (This asked for the opposite while the plate hardly
-/// turned a shell that hit it at a slant, so AP went through 40 mm even at 70 degrees. Since it
-/// does, the long heavy shell glances off from about 54 degrees, and the short core is through
-/// before it has turned, in pieces. Mean of the cell sizes, mm of RHA gone through at 0, 45 and
-/// 60 degrees: AP 100, 62, 24; APCR 138, 91, 55.)
+/// It is not the worse shell on a slope: of 12 shots at 40 mm of RHA at 60 degrees 10 to 12 go
+/// through at every cell size and none of AP, and at 20 mm and 70 degrees 12, 3 and 4 (at 2, 4 and
+/// 8 mm) and none of AP. This asked for the opposite, at 40 mm and 60 degrees, while a plate hardly
+/// turned a shell that hit it at a slant. Since it does, the long heavy shell glances off from about
+/// 54 degrees, and the short core is through before it has turned, in pieces. Mean of the cell
+/// sizes, mm of RHA gone through at 0, 45 and 60 degrees: AP 100, 63, 24; APCR 138, 91, 55.
 #[test]
 fn apcr_wins_head_on_and_breaks_on_slopes() {
     use overmatch_core::flight::{fly, solve_elevation};

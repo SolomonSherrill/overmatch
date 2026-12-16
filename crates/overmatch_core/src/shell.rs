@@ -535,6 +535,13 @@ pub struct Body {
     /// gone through nor glanced off).
     pub episode_open: bool,
     pub contact_entry: V2,
+    /// The plates it has met, in order.
+    pub met: Vec<Met>,
+    /// It has got inside a tank (its centre of mass was in there, with armor all round): its
+    /// speed as it was first found there.
+    pub inside: Option<f64>,
+    /// Where that was last looked into.
+    pub(crate) looked_at: V2,
     pub contact_dir: V2,
     pub contact_speed: f64,
     pub free_dist_mm: f64,
@@ -568,6 +575,8 @@ pub struct Body {
     /// drives chunk fracture. Reset every step.
     pub load_force: V2,
     pub load_at: V2,
+    /// The same of the hardest hit by another shell (on shells only).
+    pub strike: (V2, V2),
     /// Force of the plate on the body in its last step, N (zero when it touches none).
     /// Only read for display.
     pub push: V2,
@@ -593,6 +602,22 @@ pub struct Body {
     pub shape_version: u32,
     /// Where it is in a dummy it is passing through.
     pub lane: crate::dummy::Lane,
+}
+
+/// A plate a body has run into.
+#[derive(Clone, Debug)]
+pub struct Met {
+    pub owner: u16,
+    /// Outward normal of the face it came to first. (Later, in its own hole, the nearest face may
+    /// be the other one.)
+    pub face: V2,
+    /// Centre of mass and speed then.
+    pub entry: V2,
+    pub speed: f64,
+    /// What came of it has yet to be judged.
+    pub open: bool,
+    /// Which of the shot's interactions records that it went through.
+    pub through: Option<usize>,
 }
 
 impl Body {
@@ -636,6 +661,9 @@ impl Body {
             contact_owner: 0,
             episode_open: false,
             contact_entry: V2::ZERO,
+            met: Vec::new(),
+            inside: None,
+            looked_at: V2::ZERO,
             contact_dir: V2::ZERO,
             contact_speed: 0.0,
             free_dist_mm: 0.0,
@@ -656,6 +684,7 @@ impl Body {
             load_force: V2::ZERO,
             push: V2::ZERO,
             load_at: V2::ZERO,
+            strike: Default::default(),
             source_speed: 0.0,
             touch_time: 0.0,
             bent: 0.0,

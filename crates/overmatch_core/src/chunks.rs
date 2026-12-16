@@ -355,6 +355,10 @@ impl Sim {
         }
     }
 
+    /// Whether a shell bends, erodes or shatters against a plate is settled where they touch
+    /// (`step_body`), for as long as it exists. What can crack it here is another shell running
+    /// into it, hard enough to break its penetrator.
+    ///
     /// Loose chunks (and broken-off shell pieces) crack when the bulk stress of the
     /// latest impact, F * rho * L / m (the force carried through the body's
     /// cross-section), exceeds the UTS of their weakest material. The crack walks
@@ -366,13 +370,18 @@ impl Sim {
         let cell = self.cell_mm;
         let (f, at) = {
             let b = &mut self.bodies[si];
-            let r = (b.load_force, b.load_at);
+            let load = (b.load_force, b.load_at);
+            let strike = std::mem::take(&mut b.strike);
             b.load_force = V2::ZERO;
-            r
+            if b.kind == BodyKind::Shell {
+                strike
+            } else {
+                load
+            }
         };
         let fl = f.len();
         let b = &self.bodies[si];
-        if fl <= 0.0 || (b.kind == BodyKind::Shell && b.primary) || !b.alive {
+        if fl <= 0.0 || !b.alive {
             return;
         }
         let dir = f * (1.0 / fl);
@@ -392,6 +401,12 @@ impl Sim {
         }
         let length_m = (hi - lo + cell) * 1e-3;
         let sigma = fl * (rho_sum / n as f64) * length_m / b.mass.max(1e-9);
+        if b.kind == BodyKind::Shell
+            && let Some(m) = b.extent.pen_mat
+        {
+            // (Its cap, its carrier or a cell worn thin give way without the core breaking.)
+            uts_min = self.prop(m).uts_pa as f64;
+        }
         if sigma <= self.params.chunk_fracture_k as f64 * uts_min {
             return;
         }

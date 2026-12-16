@@ -512,6 +512,79 @@ mod tests {
         }
     }
 
+    /// Fire `shell` at each height in turn, the next `wait_s` after the last got past the `thin`
+    /// plate (at once: it is still on its way to the thick one) or stopped; what is left of each
+    /// penetrator, kg.
+    fn volley(cell: f32, shell: &str, thin: bool, heights: &[f64], wait_s: f64) -> Vec<f64> {
+        let mut plates = vec![plate(220.0, 900.0, V2::new(1300.0, 450.0))];
+        if thin {
+            plates.push(plate(20.0, 900.0, V2::new(700.0, 450.0)));
+        }
+        let mut sim = world(cell, plates);
+        let vel = V2::new(sim.data.shell(shell).unwrap().muzzle_velocity, 0.0);
+        let mut ids = Vec::new();
+        for &y in heights {
+            sim.fire(&FireCommand {
+                shell: shell.into(),
+                pos_mm: V2::new(300.0, y),
+                vel,
+                yaw_deg: 0.0,
+            });
+            ids.push(sim.bodies.iter().find(|b| b.primary).unwrap().id);
+            run_until(&mut sim, 5e-3, |s| {
+                let b = s.bodies.iter().find(|b| b.primary).unwrap();
+                b.asleep || (thin && b.com_world().x > 900.0)
+            });
+            run_until(&mut sim, wait_s, |_| false);
+        }
+        run_until(&mut sim, 0.05, |_| false);
+        let left = |id: &u32| {
+            let b = sim.bodies.iter().find(|b| b.id == *id && b.alive);
+            b.map_or(0.0, |b| b.pen_mass)
+        };
+        ids.iter().map(left).collect()
+    }
+
+    /// A shell is as tough when others have been fired after it as it was on its own: in flight,
+    /// running into the next plate, or lodged there.
+    #[test]
+    fn older_shells_do_not_crumble() {
+        let heights = [450.0, 650.0, 250.0, 800.0];
+        for cell in CELLS {
+            // (Whether the core of APCR breaks on a second plate hangs by a hair.)
+            for (shell, thin, wait_s) in [
+                ("ap", true, 0.0),
+                ("ap", true, 0.02),
+                ("ap", false, 0.02),
+                ("apcr", false, 0.02),
+            ] {
+                if cell < 4.0 && (shell, thin) != ("ap", wait_s == 0.0) {
+                    continue; // (It takes long, and is no different.)
+                }
+                let all = volley(cell, shell, thin, &heights, wait_s);
+                for (y, kg) in heights.iter().zip(&all) {
+                    let alone = volley(cell, shell, thin, &[*y], wait_s)[0];
+                    let what = format!("{shell}, {cell} mm, thin plate {thin}, {wait_s} s, at {y}");
+                    assert!(alone > 0.0, "{what}");
+                    assert!(*kg > 0.95 * alone, "{what}: {kg:.2} kg of {alone:.2} left");
+                }
+            }
+        }
+    }
+
+    /// Struck by the next one, a lodged shell does break.
+    #[test]
+    fn a_lodged_shell_breaks_when_another_hits_it() {
+        for cell in CELLS {
+            let alone = volley(cell, "ap", false, &[450.0], 0.02)[0];
+            let hit = volley(cell, "ap", false, &[450.0, 450.0], 0.02)[0];
+            assert!(
+                hit < 0.9 * alone,
+                "{cell} mm: {hit:.2} kg of {alone:.2} left"
+            );
+        }
+    }
+
     #[test]
     fn heavy_debris_settles_over_several_cells_with_its_mass() {
         for cell in CELLS {
