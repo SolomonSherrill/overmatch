@@ -1,6 +1,6 @@
-// Mule Mk I with its crew, hit on the lower nose, AP.
+// Mark IV with its crew, hit on the lower nose, AP.
 (
-    name: "Mule Mk I, lower nose, AP",
+    name: "Mark IV, lower nose, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

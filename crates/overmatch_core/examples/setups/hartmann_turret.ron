@@ -1,6 +1,6 @@
-// Hartmann D with its crew, hit on the turret front, APCR.
+// Panzer IV with its crew, hit on the turret front, APCR.
 (
-    name: "Hartmann D, turret front, APCR",
+    name: "Panzer IV, turret front, APCR",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

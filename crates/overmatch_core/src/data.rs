@@ -19,6 +19,19 @@ pub enum MaterialCategory {
     Internal,
     /// Only used inside shells.
     Projectile,
+    /// A layer of a graded one. Made from that, never in the data.
+    Grade,
+}
+
+/// One layer of a material that is not the same all through.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Grade {
+    /// Of the thickness.
+    pub share: f32,
+    pub hardness_bhn: f32,
+    pub yield_mpa: f32,
+    pub uts_mpa: f32,
+    pub elongation: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +63,59 @@ pub struct MaterialDef {
     pub melt_k: f32,
     /// Heat of fusion, kJ/kg.
     pub fusion_kj_kg: f32,
+    /// For armor that is harder outside than inside: its layers from the face to the back. The
+    /// values above are then their mean, which is what ratings and prices go by, and polygons
+    /// (which have no outside) consist of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grades: Vec<Grade>,
+    /// For such a layer: the material it is one of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade_of: Option<String>,
+}
+
+impl MaterialDef {
+    /// The material it is known as.
+    pub fn known_as(&self) -> &str {
+        self.grade_of.as_deref().unwrap_or(&self.id)
+    }
+
+    /// Its layers as materials of their own.
+    fn layers(&self) -> impl Iterator<Item = MaterialDef> {
+        self.grades.iter().enumerate().map(|(i, g)| MaterialDef {
+            id: format!("{}/{}", self.id, i + 1),
+            category: MaterialCategory::Grade,
+            hardness_bhn: g.hardness_bhn,
+            yield_mpa: g.yield_mpa,
+            uts_mpa: g.uts_mpa,
+            elongation: g.elongation,
+            grades: Vec::new(),
+            grade_of: Some(self.id.clone()),
+            ..self.clone()
+        })
+    }
+
+    /// Do its values agree with those of its layers?
+    fn check_grades(&self) -> Result<(), String> {
+        if self.grades.is_empty() {
+            return Ok(());
+        }
+        let mean = |f: fn(&Grade) -> f32| self.grades.iter().map(|g| g.share * f(g)).sum::<f32>();
+        for (what, is, should) in [
+            ("shares", 1.0, mean(|_| 1.0)),
+            ("hardness_bhn", self.hardness_bhn, mean(|g| g.hardness_bhn)),
+            ("yield_mpa", self.yield_mpa, mean(|g| g.yield_mpa)),
+            ("uts_mpa", self.uts_mpa, mean(|g| g.uts_mpa)),
+            ("elongation", self.elongation, mean(|g| g.elongation)),
+        ] {
+            if (is - should).abs() > 0.01 * should.abs() {
+                let id = &self.id;
+                return Err(format!(
+                    "material {id}: {what} {is}, but its grades make {should}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -133,8 +199,12 @@ pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
 
 impl GameData {
     pub fn from_ron(t: Texts) -> Result<Self, String> {
-        let materials: Vec<MaterialDef> =
+        let mut materials: Vec<MaterialDef> =
             ron::from_str(t.materials).map_err(|e| format!("materials.ron: {e}"))?;
+        materials.iter().try_for_each(|m| m.check_grades())?;
+        // (Behind all others: those keep their numbers.)
+        let layers: Vec<_> = materials.iter().flat_map(|m| m.layers()).collect();
+        materials.extend(layers);
         let shells: Vec<ShellDef> =
             ron::from_str(t.shells).map_err(|e| format!("shells.ron: {e}"))?;
         let crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;
@@ -225,6 +295,18 @@ impl GameData {
             .iter()
             .position(|m| m.id == id)
             .map(|i| (i + 1) as MatId)
+    }
+
+    /// The layers of a graded material: how deep each goes, as a share of the thickness, and its
+    /// number. None for others.
+    pub fn grades(&self, id: MatId) -> Vec<(f64, MatId)> {
+        let m = self.mat(id);
+        let mut deep = 0.0;
+        let layer = |(i, g): (usize, &Grade)| {
+            deep += g.share as f64;
+            Some((deep, self.material_id(&format!("{}/{}", m.id, i + 1))?))
+        };
+        m.grades.iter().enumerate().filter_map(layer).collect()
     }
 
     /// Material for a non-air id.

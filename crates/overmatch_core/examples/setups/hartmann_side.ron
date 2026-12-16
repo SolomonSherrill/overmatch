@@ -1,6 +1,6 @@
-// Hartmann D with its crew, hit on the hull side, AP.
+// Panzer IV with its crew, hit on the hull side, AP.
 (
-    name: "Hartmann D, hull side, AP",
+    name: "Panzer IV, hull side, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

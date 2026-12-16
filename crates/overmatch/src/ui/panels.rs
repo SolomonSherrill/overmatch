@@ -466,7 +466,7 @@ pub fn tank(
             header(k, p, format!("TANK {}", t + 1));
             p.spawn(k.text(def.name.clone(), Face::Strong, 14.0, k.cols.text));
             p.spawn(row(4.0)).with_children(|p| {
-                for (f, name) in [(Facing::Front, "Front on"), (Facing::Side, "Side on")] {
+                for (f, name) in [(Facing::Front, "Shoot front"), (Facing::Side, "Shoot side")] {
                     let on = spec.facing == f;
                     let tone = if on { Tone::White } else { Tone::Normal };
                     let wide = Node {

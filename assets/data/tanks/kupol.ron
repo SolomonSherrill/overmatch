@@ -1,8 +1,8 @@
-// Approximate values, inspired by early Cold War Soviet tanks; not a model of any real vehicle.
+// Approximate values, simplified for the game; inspired by the early T-55.
 // A cast dome for a turret: thick in front, thinner toward the top and the rear.
 (
-    id: "kupol", name: "Kupol 55", short: "KUP",
-    description: "Thick sloped hull under a cast dome. Hard to hurt from the front; the ammunition is everywhere.",
+    id: "kupol", name: "T-55", short: "T55",
+    description: "Thick sloped hull under a cast dome. Hard to hurt from the front; the ammunition is everywhere. Armor values are approximate and simplified for the game.",
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

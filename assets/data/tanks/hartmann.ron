@@ -1,8 +1,8 @@
-// Approximate values, inspired by German medium tanks of the Second World War; not a model of any real vehicle.
+// Approximate values, simplified for the game; inspired by the Panzer IV of the Second World War.
 // Flat plates, with thin spaced ones added in front of them, round the turret and along the sides.
 (
-    id: "hartmann", name: "Hartmann D", short: "HART",
-    description: "Flat plates behind thin spaced ones. Thick enough in front to matter, weak at the sides.",
+    id: "hartmann", name: "Panzer IV", short: "PZ4",
+    description: "Flat plates behind thin spaced ones. Thick enough in front to matter, weak at the sides. Armor values are approximate and simplified for the game.",
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

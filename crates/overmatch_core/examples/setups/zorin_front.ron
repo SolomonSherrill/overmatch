@@ -1,6 +1,6 @@
-// Zorin 43 with its crew, hit on the glacis, AP.
+// T-34 with its crew, hit on the glacis, AP.
 (
-    name: "Zorin 43, glacis, AP",
+    name: "T-34, glacis, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

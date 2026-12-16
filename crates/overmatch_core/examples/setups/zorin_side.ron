@@ -1,6 +1,6 @@
-// Zorin 43 with its crew, hit on the upper hull side, AP.
+// T-34 with its crew, hit on the upper hull side, AP.
 (
-    name: "Zorin 43, upper hull side, AP",
+    name: "T-34, upper hull side, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

@@ -85,12 +85,19 @@
     ),
     // For tanks. Nothing burns or goes off yet: for now these only stop, slow and weigh.
     (
-        // A hard face on a softer back, for now as one even material with values in between.
+        // A hard face on a softer, tougher back. The values are the mean of its layers ("grades",
+        // from the face to the back, each a share of the thickness).
         id: "face_hardened", name: "Face-hardened steel", short: "FHA", category: Armor,
-        description: "Harder than rolled plate, and a little better against solid steel shot. It cracks sooner.",
-        density: 7850.0, hardness_bhn: 420.0, yield_mpa: 1180.0, uts_mpa: 1350.0, elongation: 0.085,
+        description: "A very hard face on a softer, tougher back. It breaks up plain solid shot.",
+        density: 7850.0, hardness_bhn: 369.0, yield_mpa: 1128.0, uts_mpa: 1310.0, elongation: 0.128,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 42.0, damping: 0.0,
         melt_k: 1765.0, fusion_kj_kg: 270.0,
+        grades: [
+            (share: 0.08, hardness_bhn: 600.0, yield_mpa: 1650.0, uts_mpa: 1950.0, elongation: 0.05),
+            (share: 0.27, hardness_bhn: 480.0, yield_mpa: 1350.0, uts_mpa: 1630.0, elongation: 0.085),
+            (share: 0.20, hardness_bhn: 370.0, yield_mpa: 1130.0, uts_mpa: 1320.0, elongation: 0.12),
+            (share: 0.45, hardness_bhn: 260.0, yield_mpa: 900.0, uts_mpa: 1000.0, elongation: 0.17),
+        ],
     ),
     (
         id: "fuel", name: "Diesel fuel", short: "FUEL", category: Internal,
@@ -110,7 +117,7 @@
         melt_k: 450.0, fusion_kj_kg: 200.0,
     ),
     (
-        id: "explosive", name: "Explosive filler", short: "HE", category: Internal,
+        id: "explosive", name: "Explosive filler", short: "EXPL", category: Internal,
         description: "Cast explosive inside shells. Brittle, and about as strong as chalk.",
         density: 1650.0, hardness_bhn: 8.0, yield_mpa: 35.0, uts_mpa: 5.0, elongation: 0.01,
         wave_speed: 2700.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.02,

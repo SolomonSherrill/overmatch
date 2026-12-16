@@ -286,6 +286,32 @@ impl Sim {
         tank::raster(&solids, spec.at, |n| owner::of_tank(t, n))
     }
 
+    /// Graded armor in plate `i` gets its layers.
+    fn grade_plate(&mut self, i: usize) {
+        let p = &self.plates[i];
+        if let Some(m) = self.data.material_id(&p.material) {
+            let layers = self.data.grades(m);
+            self.grid.grade(owner::of_plate(i), m, &p.depth(), &layers);
+        }
+    }
+
+    /// The same for tank `t`.
+    fn grade_tank(&mut self, t: usize) {
+        let spec = &self.tanks[t];
+        let Some(def) = self.data.tank(&spec.tank) else {
+            return;
+        };
+        let solids = def.section(spec.facing).solids(&self.data);
+        for (n, s) in solids.iter().take(tank::MAX_SOLIDS).enumerate() {
+            let layers = self.data.grades(s.material);
+            if let Some(d) = s.depth.filter(|_| !layers.is_empty()) {
+                let at = d.shifted(spec.at);
+                self.grid
+                    .grade(owner::of_tank(t, n), s.material, &at, &layers);
+            }
+        }
+    }
+
     fn interior(&self, spec: &TankSpec) -> Interior {
         let Some(def) = self.data.tank(&spec.tank) else {
             return Interior::default();
@@ -327,6 +353,8 @@ impl Sim {
             raster.extend(all);
         }
         self.grid.rasterize(&raster);
+        (0..self.plates.len()).for_each(|i| self.grade_plate(i));
+        (0..self.tanks.len()).for_each(|t| self.grade_tank(t));
         self.grid.pack();
         self.update_dt_fine();
     }
@@ -351,6 +379,7 @@ impl Sim {
                 }
                 if let Some(m) = self.data.material_id(&spec.material) {
                     self.grid.rasterize(&[(spec.shape(), m, owner)]);
+                    self.grade_plate(index.min(self.plates.len() - 1));
                 }
             }
             None => {
@@ -385,6 +414,7 @@ impl Sim {
                     self.interiors.push(interior);
                 }
                 self.grid.rasterize(&all);
+                self.grade_tank(index.min(self.tanks.len() - 1));
                 self.grid.pack();
                 // (It may bring the first of a material with a faster wave.)
                 self.update_dt_fine();

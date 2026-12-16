@@ -167,6 +167,31 @@ fn fillings_slow_a_shell_less_than_steel() {
     }
 }
 
+/// Uncapped AP loses more in face-hardened armor than in as much RHA, and is stopped by less.
+#[test]
+fn a_hard_face_resists_uncapped_ap_better() {
+    let data = GameData::embedded();
+    const PLATES: [f64; 8] = [50.0, 60.0, 70.0, 80.0, 85.0, 90.0, 95.0, 100.0];
+    for res in presets() {
+        let of = |mat: &str| {
+            let shots = PLATES.map(|mm| shot(&data, res, "ap", mat, mm, 0.0, 760.0));
+            let through = shots
+                .iter()
+                .filter(|r| r.outcome == Some(Outcome::Penetrated));
+            (through.count(), shots.map(|r| r.residual_velocity.max(0.0)))
+        };
+        let ((rha, rha_v), (fha, fha_v)) = (of("rha"), of("face_hardened"));
+        println!("{res:?}: through {rha} and {fha} plates, {rha_v:.0?} and {fha_v:.0?} m/s");
+        assert!(fha < rha, "{res:?}: {fha} and {rha} plates");
+        for (i, mm) in PLATES.iter().enumerate() {
+            assert!(
+                fha_v[i] <= rha_v[i],
+                "{mm} mm @ {res:?}: {fha_v:?}, {rha_v:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn steeper_angle_longer_path() {
     let data = GameData::embedded();

@@ -1,6 +1,6 @@
-// Kupol 55 with its crew, hit on the dome, APCR.
+// T-55 with its crew, hit on the dome, APCR.
 (
-    name: "Kupol 55, dome, APCR",
+    name: "T-55, dome, APCR",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

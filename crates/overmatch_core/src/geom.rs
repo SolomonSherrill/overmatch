@@ -76,6 +76,41 @@ impl Neg for V2 {
     }
 }
 
+/// How deep in a piece of armor something is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Depth {
+    /// Under a flat face through `at`, `into` it.
+    Flat { at: V2, into: V2, mm: f64 },
+    /// Under a round one.
+    Round { center: V2, radius: f64, mm: f64 },
+}
+
+impl Depth {
+    /// From 0 at the face to 1 at the back.
+    pub fn share(&self, p: V2) -> f64 {
+        let (deep, mm) = match *self {
+            Depth::Flat { at, into, mm } => ((p - at).dot(into), mm),
+            Depth::Round { center, radius, mm } => (radius - (p - center).len(), mm),
+        };
+        (deep / mm.max(1e-9)).clamp(0.0, 1.0)
+    }
+
+    pub fn shifted(self, by: V2) -> Self {
+        match self {
+            Depth::Flat { at, into, mm } => Depth::Flat {
+                at: at + by,
+                into,
+                mm,
+            },
+            Depth::Round { center, radius, mm } => Depth::Round {
+                center: center + by,
+                radius,
+                mm,
+            },
+        }
+    }
+}
+
 /// A filled 2D shape in millimetres.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {

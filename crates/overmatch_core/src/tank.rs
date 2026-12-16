@@ -8,7 +8,7 @@
 
 use crate::crew::DummySpec;
 use crate::data::{GameData, MatId};
-use crate::geom::{Shape, V2};
+use crate::geom::{Depth, Shape, V2};
 use crate::grid::Grid;
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +132,24 @@ impl Outline {
                 start_deg: *start_deg,
                 end_deg: *end_deg,
             },
+        }
+    }
+
+    /// How deep something is in the part of it from `a` to `b` mm. (A polygon has no outside.)
+    fn depth(&self, a: f64, b: f64) -> Option<Depth> {
+        let mm = b - a;
+        match self {
+            Outline::Plate { from, to, .. } => {
+                let into = into(*from, *to);
+                let at = *from + into * a;
+                Some(Depth::Flat { at, into, mm })
+            }
+            Outline::Arc { center, radius, .. } => Some(Depth::Round {
+                center: *center,
+                radius: radius - a,
+                mm,
+            }),
+            Outline::Polygon(_) => None,
         }
     }
 
@@ -365,6 +383,8 @@ pub struct Solid {
     pub shape: Shape,
     pub material: MatId,
     pub from: Origin,
+    /// How deep something is in it, where it has an outside.
+    pub depth: Option<Depth>,
 }
 
 /// What a solid is part of.
@@ -458,17 +478,21 @@ impl Section {
     pub fn solids(&self, data: &GameData) -> Vec<Solid> {
         let mut out = Vec::new();
         for (i, p) in self.armor.iter().enumerate() {
-            let mut add = |shape: Shape, material: &str| {
+            let mut add = |shape: Shape, depth: Option<Depth>, material: &str| {
                 if let Some(material) = data.material_id(material) {
                     out.push(Solid {
                         shape,
                         material,
                         from: Origin::Armor(i),
+                        depth,
                     });
                 }
             };
             match &p.fill {
-                Fill::Solid(m) => add(p.outline.shape(), m),
+                Fill::Solid(m) => {
+                    let mm = p.outline.mm().unwrap_or(0.0);
+                    add(p.outline.shape(), p.outline.depth(0.0, mm), m)
+                }
                 Fill::Recipe(r) => {
                     let (Some(r), Some(mm)) = (data.recipe(r), p.outline.mm()) else {
                         continue;
@@ -478,7 +502,7 @@ impl Section {
                     for l in &r.layers {
                         let b = a + l.mm * scale;
                         if let Some(m) = &l.material {
-                            add(p.outline.between(a, b), m);
+                            add(p.outline.between(a, b), p.outline.depth(a, b), m);
                         }
                         a = b;
                     }
@@ -491,6 +515,7 @@ impl Section {
                     shape: m.shape.clone(),
                     material,
                     from: Origin::Module(i),
+                    depth: None,
                 });
             }
         }

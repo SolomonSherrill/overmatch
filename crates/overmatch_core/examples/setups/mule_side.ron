@@ -1,6 +1,6 @@
-// Mule Mk I with its crew, hit on the side, AP.
+// Mark IV with its crew, hit on the side, AP.
 (
-    name: "Mule Mk I, side, AP",
+    name: "Mark IV, side, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

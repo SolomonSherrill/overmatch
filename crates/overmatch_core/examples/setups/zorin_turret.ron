@@ -1,6 +1,6 @@
-// Zorin 43 with its crew, hit on the turret front, APCR.
+// T-34 with its crew, hit on the turret front, APCR.
 (
-    name: "Zorin 43, turret front, APCR",
+    name: "T-34, turret front, APCR",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

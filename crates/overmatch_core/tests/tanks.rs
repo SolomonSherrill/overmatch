@@ -50,13 +50,69 @@ fn tanks_survive_a_round_trip() {
     }
 }
 
-/// Every file says what its numbers are worth before anything else.
+/// Every file says what its numbers are worth before anything else, and so does the game.
 #[test]
 fn tank_files_say_they_are_approximate() {
     for (file, text) in overmatch_core::data::EMBEDDED_TANKS {
         let first = text.lines().next().unwrap().to_lowercase();
         let says = first.starts_with("//") && first.contains("approximate");
         assert!(says && first.contains("inspired by"), "{file}: {first}");
+    }
+    for t in &GameData::embedded().tanks {
+        let says = "Armor values are approximate and simplified for the game.";
+        assert!(t.description.ends_with(says), "{}", t.description);
+    }
+}
+
+/// Face-hardened armor is hard on the outside, whichever way it faces, and soft at the back.
+#[test]
+fn graded_armor_has_its_hard_face_outside() {
+    let mut data = GameData::embedded();
+    let fha = data.material_id("face_hardened").unwrap();
+    let layers = data.grades(fha);
+    assert!(layers.len() > 2 && layers.last().unwrap().0 > 0.999);
+    for c in [2.0, 4.0, 8.0] {
+        let solid = || Fill::Solid("face_hardened".into());
+        let t = data.tanks.iter_mut().find(|t| t.id == "kupol").unwrap();
+        t.front.armor.iter_mut().for_each(|p| p.fill = solid());
+        let mut setup = on_range(&data, "kupol", Facing::Front, c);
+        setup.plates.push(overmatch_core::PlateSpec {
+            material: "face_hardened".into(),
+            thickness_mm: 80.0,
+            height_mm: 400.0,
+            angle_deg: 40.0,
+            center: V2::new(800.0, 1200.0),
+        });
+        let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let hard = |p: V2| {
+            let (i, j) = sim.grid.cell_at(p.x, p.y).unwrap();
+            let m = sim.grid.mat[sim.grid.idx(i, j)];
+            (m != AIR).then(|| data.mat(m).hardness_bhn)
+        };
+        // In from the outside at the middle of every piece (where nothing else lies over it).
+        let plate = &setup.plates[0];
+        let half = 0.5 * plate.thickness_mm;
+        let normal = plate.front_normal();
+        let mut ways = vec![(plate.center + normal * half, -normal, plate.thickness_mm)];
+        for p in &data.tank("kupol").unwrap().front.armor {
+            if let (Some(n), Some(mm)) = (p.normal(), p.outline.mm())
+                && mm > 6.0 * c as f64
+                && ["Glacis", "Nose, lower", "Dome, front"].contains(&&*p.name)
+            {
+                let mid = p.middle() + setup.tanks[0].at;
+                ways.push((mid + n * (0.5 * mm), -n, mm));
+            }
+        }
+        assert!(ways.len() >= 3, "{}", ways.len());
+        for (at, into, mm) in ways {
+            let c = c as f64;
+            let n = ((mm - 2.0 * c) / c) as usize;
+            let depths = (0..=n).map(|k| at + into * (c + k as f64 * c));
+            let met: Vec<f32> = depths.filter_map(hard).collect();
+            assert!(met.windows(2).all(|w| w[0] >= w[1]), "{c} mm: {met:?}");
+            let (face, back) = (met[0], met[met.len() - 1]);
+            assert!(face > 400.0 && back < 300.0, "{c} mm: {met:?}");
+        }
     }
 }
 

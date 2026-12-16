@@ -1,6 +1,6 @@
-// Hartmann D with its crew, hit on the nose, AP.
+// Panzer IV with its crew, hit on the nose, AP.
 (
-    name: "Hartmann D, nose, AP",
+    name: "Panzer IV, nose, AP",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

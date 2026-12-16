@@ -1,7 +1,7 @@
 //! Test-range setup: bare plates described as vector shapes.
 
 use crate::crew::DummySpec;
-use crate::geom::{Shape, V2};
+use crate::geom::{Depth, Shape, V2};
 use crate::params::Resolution;
 use crate::tank::TankSpec;
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,14 @@ impl PlateSpec {
     /// Line-of-sight thickness for a shot in direction `dir` (unit vector), mm.
     pub fn effective_mm(&self, dir: V2) -> f64 {
         self.thickness_mm / self.front_normal().dot(dir).abs().max(0.03)
+    }
+    /// How deep something is under its front.
+    pub fn depth(&self) -> Depth {
+        Depth::Flat {
+            at: self.center + self.front_normal() * (self.thickness_mm * 0.5),
+            into: -self.front_normal(),
+            mm: self.thickness_mm,
+        }
     }
     pub fn shape(&self) -> Shape {
         let f = self.face_dir() * (self.height_mm * 0.5);

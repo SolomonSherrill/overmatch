@@ -194,8 +194,9 @@ impl Palettes {
         let p = self.cur();
         let mut out = vec![neutral(); data.materials.len() + 1];
         for (i, m) in data.materials.iter().enumerate() {
-            if let Some(c) = p.materials.iter().find(|c| c.material == m.id) {
-                let texture = self.file.textures.iter().find(|t| t.material == m.id);
+            if let Some(c) = p.materials.iter().find(|c| c.material == m.known_as()) {
+                let mut textures = self.file.textures.iter();
+                let texture = textures.find(|t| t.material == m.known_as());
                 out[i + 1] = cols(c, texture);
             }
         }
@@ -290,7 +291,7 @@ mod tests {
         for pal in &p.file.palettes {
             for m in &data.materials {
                 assert!(
-                    pal.materials.iter().any(|c| c.material == m.id),
+                    pal.materials.iter().any(|c| c.material == m.known_as()),
                     "palette {} has no colour for {}",
                     pal.id,
                     m.id
@@ -299,7 +300,11 @@ mod tests {
         }
         for m in &data.materials {
             let textures = &p.file.textures;
-            assert!(textures.iter().any(|t| t.material == m.id), "{}", m.id);
+            assert!(
+                textures.iter().any(|t| t.material == m.known_as()),
+                "{}",
+                m.id
+            );
         }
     }
 

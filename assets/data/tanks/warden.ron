@@ -1,8 +1,8 @@
-// Approximate values, inspired by Western main battle tanks of the 1980s and later; not a model of any real vehicle.
+// Approximate values, simplified for the game; inspired by Western main battle tanks of the 1980s and later, not one of them.
 // The composite recipes are placeholders. Its front is meant to stop everything in the game so far.
 (
     id: "warden", name: "Warden A1", short: "WARD",
-    description: "Composite blocks in front, plain steel behind. From the front nothing gets in, so go round it.",
+    description: "Composite blocks in front, plain steel behind. From the front nothing gets in, so go round it. Armor values are approximate and simplified for the game.",
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

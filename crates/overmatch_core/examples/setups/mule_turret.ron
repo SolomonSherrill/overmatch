@@ -1,6 +1,6 @@
-// Mule Mk I with its crew, hit on the cab (it has no turret), APCR.
+// Mark IV with its crew, hit on the cab (it has no turret), APCR.
 (
-    name: "Mule Mk I, cab (it has no turret), APCR",
+    name: "Mark IV, cab (it has no turret), APCR",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],

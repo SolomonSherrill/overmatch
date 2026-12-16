@@ -7,7 +7,7 @@
 //! A cell index goes up by 1 to the right and by `stride` upward, in every plane.
 
 use crate::data::{AIR, MatId};
-use crate::geom::{Shape, V2};
+use crate::geom::{Depth, Shape, V2};
 use crate::plane::{Flags, PAGE, Plane};
 
 pub const CHUNK: usize = 32;
@@ -227,6 +227,18 @@ impl Grid {
         self.reshaped = true;
         for v in self.chunk_version.iter_mut() {
             *v = v.wrapping_add(1);
+        }
+    }
+
+    /// Give the cells of `owner` that are of `mat` the layers of it, going by how deep they are.
+    pub fn grade(&mut self, owner: u16, mat: MatId, depth: &Depth, layers: &[(f64, MatId)]) {
+        let Some(last) = layers.last() else { return };
+        let mine = |g: &Grid, k: &usize| g.owner[*k] == owner && g.mat[*k] == mat;
+        let cells: Vec<usize> = self.solid_cells().filter(|k| mine(self, k)).collect();
+        for k in cells {
+            let deep = depth.share(self.center_of(k));
+            let layer = layers.iter().find(|l| deep < l.0).unwrap_or(last);
+            self.set_mat(k, layer.1);
         }
     }
 
