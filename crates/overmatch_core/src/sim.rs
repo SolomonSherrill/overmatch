@@ -14,6 +14,7 @@
 
 use crate::data::{AIR, GameData, MatId};
 use crate::debris::{Debris, DebrisKind, Shed, scatter};
+use crate::dummy::Crew;
 use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
@@ -131,6 +132,7 @@ pub struct Sim {
     pub(crate) shed: Vec<Shed>,
     /// Id for the next body that comes into the world.
     pub(crate) next_body: u32,
+    pub crew: Crew,
 }
 
 impl MatProps {
@@ -205,8 +207,12 @@ impl Sim {
             spall_this_step: (0, V2::ZERO),
             shed: Vec::new(),
             next_body: 1,
+            crew: Crew::new(&data.crew, seed),
         };
         sim.set_plates(&setup.plates);
+        for (k, d) in setup.dummies.iter().enumerate() {
+            sim.set_dummy(k, Some(d.clone()));
+        }
         sim
     }
 
@@ -223,6 +229,7 @@ impl Sim {
             }
         }
         self.grid.rasterize(&raster);
+        self.crew.dolls.set_plates(&self.shapes);
         self.update_dt_fine();
     }
 
@@ -292,6 +299,7 @@ impl Sim {
         for v in self.grid.chunk_version.iter_mut() {
             *v = v.wrapping_add(1);
         }
+        self.crew.dolls.set_plates(&self.shapes);
         // Rubble that clung to the plate comes loose with it.
         self.removed_since_islands += cleared.len();
         self.wake_unsupported();
@@ -398,6 +406,7 @@ impl Sim {
         } else if self.debris.iter().any(|d| d.alive && !d.resting)
             || self.any_heat()
             || self.removed_since_islands > 0
+            || self.crew.moving()
         {
             SimPhase::Settling
         } else {
@@ -447,7 +456,7 @@ impl Sim {
         if self.any_mech_active() {
             return fine;
         }
-        let mut dt: f64 = 10e-3;
+        let mut dt = self.crew_dt().min(10e-3);
         if self.any_heat() {
             dt = dt.min(5e-3);
         }
@@ -489,6 +498,7 @@ impl Sim {
         let dt = self.choose_dt();
         probe.lap(Part::ChooseDt);
         self.step_bodies(dt, probe);
+        self.bodies_meet_crew(dt);
         self.collide_bodies(dt);
         self.maintain_bodies(dt);
         probe.lap(Part::Bodies);
@@ -530,6 +540,7 @@ impl Sim {
         }
         self.throw_shed(!fine_mode);
         self.eject_debris_from_material();
+        self.step_crew(dt);
         probe.lap(Part::Debris);
         self.time += dt;
         self.steps += 1;
@@ -622,6 +633,7 @@ impl Sim {
             fade: 1.0,
             age: 0.0,
             source_speed: source as f32,
+            lane: Default::default(),
         };
         match slot {
             Some(i) => self.debris[i] = new,
@@ -679,6 +691,7 @@ impl Sim {
         let dtf = dt as f32;
         let g = 9.81f32;
         let mut left = 0usize;
+        let crew = self.crew.stances();
         let n = self.debris.len();
         let (w, h) = (self.grid.w as i64, self.grid.h as i64);
         // Cells particles broke this step: rubble does not refill a fresh hole.
@@ -930,6 +943,13 @@ impl Sim {
                 d.x = x0 + dx;
                 d.y = y0 + dy;
             }
+            if !crew.is_empty() && !d.out_of_slice && !d.resting {
+                self.fragment_meets_crew(&mut d, V2::new(x0 as f64, y0 as f64), &crew);
+                if !d.alive {
+                    self.debris[di] = d;
+                    continue;
+                }
+            }
             // Bodies are solid too: a particle that runs into a shell or chunk bounces off
             // it and pushes it (see `debris_hits_body`); it cannot pass through.
             // (A particle that has left the slice still meets plates, which extend through
@@ -991,7 +1011,10 @@ impl Sim {
             // Leaving the slice (3D cone thinning): chance grows with distance from spawn.
             let ddx = d.x - d.ox;
             let ddy = d.y - d.oy;
-            if !d.out_of_slice && !d.resting && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
+            if !d.out_of_slice
+                && !d.resting
+                && !d.lane.inside()
+                && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
             {
                 d.out_of_slice = true;
                 left += 1;

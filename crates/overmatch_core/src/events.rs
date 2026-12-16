@@ -2,7 +2,9 @@
 //! them for game feel (screen shake), the shot report and (later) sound. Events
 //! never feed back into the simulation.
 
+use crate::crew::BodyPart;
 use crate::data::MatId;
+use crate::dummy::CrewState;
 use crate::geom::V2;
 use crate::outcome::Outcome;
 
@@ -65,6 +67,26 @@ pub enum EventKind {
     },
     Outcome {
         outcome: Outcome,
+    },
+    /// Something went into a part of a dummy (1-based), and out again or stayed there.
+    CrewHit {
+        dummy: u16,
+        part: BodyPart,
+        /// How fast it came in, m/s.
+        speed: f64,
+        /// What it left there, J.
+        energy_j: f64,
+        /// Which way it went.
+        dir: V2,
+    },
+    /// A limb (or a head) came off.
+    CrewSevered {
+        dummy: u16,
+        part: BodyPart,
+    },
+    CrewState {
+        dummy: u16,
+        state: CrewState,
     },
 }
 

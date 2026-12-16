@@ -7,8 +7,10 @@
 //!
 //! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
 
+use crate::crew::{PARTS, Place};
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
+use crate::dummy::Look;
 use crate::events::SimEvent;
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
@@ -17,6 +19,7 @@ use crate::session::Session;
 use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
 use std::collections::BTreeMap;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 /// What is going on, as far as the pace of the display is concerned.
@@ -45,7 +48,10 @@ impl Motion {
                 let any = bodies.peek().is_some();
                 if bodies.any(|b| b.kind == BodyKind::Shell && b.speed() > 50.0) {
                     Motion::Flight
-                } else if any || sim.debris.iter().any(|d| d.alive && !d.resting) {
+                } else if any
+                    || sim.crew.moving()
+                    || sim.debris.iter().any(|d| d.alive && !d.resting)
+                {
                     Motion::Settling
                 } else {
                     Motion::Cooling
@@ -239,6 +245,13 @@ struct Pose {
     skin: Arc<Skin>,
 }
 
+/// A dummy in one frame.
+#[derive(Clone, Debug)]
+pub struct Figure {
+    pub places: [Place; PARTS],
+    pub look: Arc<Look>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Frame {
     /// Sim time, s.
@@ -251,6 +264,7 @@ pub struct Frame {
     pub events: usize,
     pub report: Arc<ShotReport>,
     poses: Box<[Pose]>,
+    crew: Box<[Figure]>,
     debris: Arc<[Speck]>,
     /// When the particles were looked at.
     debris_time: f64,
@@ -298,6 +312,8 @@ pub struct Recorder {
     stress: Vec<Option<Arc<Stress>>>,
     heat: Vec<Option<Arc<Heat>>>,
     bodies: BTreeMap<u32, Parts>,
+    /// Each dummy's look, and the version it is of.
+    looks: Vec<(u32, Arc<Look>)>,
     debris: Arc<[Speck]>,
     debris_time: f64,
     report: Arc<ShotReport>,
@@ -331,6 +347,7 @@ impl Recorder {
             stress: vec![None; n],
             heat: vec![None; n],
             bodies: BTreeMap::new(),
+            looks: Vec::new(),
             debris: Arc::new([]),
             debris_time: sim.time,
             report: Arc::new(sim.report.clone()),
@@ -451,7 +468,25 @@ impl Recorder {
         }
         let bodies = sim.bodies.iter().filter(|b| b.alive && !b.exited);
         let poses: Vec<Pose> = bodies.map(|b| self.pose(b, looks, out)).collect();
+        let crew = &sim.crew;
+        self.looks.truncate(crew.dummies.len());
+        let figure = |(k, d): (usize, &crate::dummy::Dummy)| {
+            if self.looks.get(k).is_none_or(|l| l.0 != d.version) {
+                let new = (d.version, Arc::new(d.look(&crew.def)));
+                out.bytes += size_of::<Look>();
+                match self.looks.get_mut(k) {
+                    Some(l) => *l = new,
+                    None => self.looks.push(new),
+                }
+            }
+            Figure {
+                places: crew.places(k),
+                look: self.looks[k].1.clone(),
+            }
+        };
+        let figures: Vec<Figure> = crew.dummies.iter().enumerate().map(figure).collect();
         out.bytes += poses.len() * size_of::<Pose>() + size_of::<Frame>();
+        out.bytes += figures.len() * size_of::<Figure>();
         if *self.report != sim.report {
             out.bytes += size_of::<ShotReport>();
             self.report = Arc::new(sim.report.clone());
@@ -467,6 +502,7 @@ impl Recorder {
             events: self.events - self.first_event,
             report: self.report.clone(),
             poses: poses.into(),
+            crew: figures.into(),
             debris: self.debris.clone(),
             debris_time: self.debris_time,
         });
@@ -632,6 +668,7 @@ pub struct Scene {
     /// Version shown of each chunk's solid, stress and heat tracks (0: none, blank).
     shown: Vec<[usize; 3]>,
     pub bodies: Vec<Body>,
+    pub crew: Vec<Figure>,
     parts: Vec<Parts>,
     debris: Option<Arc<[Speck]>>,
     /// Time since the particles were looked at, s.
@@ -699,6 +736,8 @@ impl Scene {
             }
         }
         self.show_bodies(f);
+        self.crew.clear();
+        self.crew.extend_from_slice(&f.crew);
         let next = rec.frames.get(frame + 1).filter(|_| part > 0.0);
         self.time = f.time;
         if let Some(n) = next {
@@ -707,6 +746,14 @@ impl Scene {
                 if let Some(q) = n.poses.iter().find(|q| q.id == b.id) {
                     b.pos = b.pos + (q.pos - b.pos) * part;
                     b.angle += (q.angle - b.angle) * part;
+                }
+            }
+            for (a, b) in self.crew.iter_mut().zip(&n.crew) {
+                for (p, q) in a.places.iter_mut().zip(&b.places) {
+                    // (The angle is kept within half a turn: go the short way round.)
+                    let turn = (q.angle - p.angle + PI).rem_euclid(TAU) - PI;
+                    p.pos = p.pos + (q.pos - p.pos) * part;
+                    p.angle += turn * part;
                 }
             }
         }
@@ -903,10 +950,18 @@ impl Run {
 mod tests {
     use super::*;
     use crate::sim::FireCommand;
-    use crate::{GameData, RangeSetup, Resolution, SimParams};
+    use crate::{DummySpec, GameData, RangeSetup, Resolution, SimParams};
 
     fn shot(cell_mm: f32) -> Session {
-        let setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 60.0, 20.0);
+        let mut setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 60.0, 20.0);
+        // (The default window is low: the shell passes at knee height.)
+        for x in [1000.0, 1200.0] {
+            setup.dummies.push(DummySpec {
+                role: "loader".into(),
+                pose: "standing".into(),
+                at: V2::new(x, 0.0),
+            });
+        }
         let mut s = Session::new(&GameData::embedded(), SimParams::default(), &setup, 7);
         s.fire(&FireCommand {
             shell: "ap".into(),
@@ -982,6 +1037,11 @@ mod tests {
             }
             let n = sim.debris.iter().filter(|d| d.alive).count();
             assert_eq!(scene.debris().count(), n);
+            assert_eq!(scene.crew.len(), sim.crew.dummies.len());
+            for (k, f) in scene.crew.iter().enumerate() {
+                assert_eq!(f.places, sim.crew.places(k));
+                assert_eq!(*f.look, sim.crew.dummies[k].look(&sim.crew.def));
+            }
         };
         let mut scene = Scene::default();
         scene.switch(&rec);

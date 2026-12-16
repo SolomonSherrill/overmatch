@@ -598,6 +598,7 @@ mod tests {
     fn drop_block(material: &str, cell: f32, speed: f64) -> (usize, usize, u64) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            dummies: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![PlateSpec {
                 material: material.into(),
@@ -628,6 +629,7 @@ mod tests {
     fn throw_block(cell: f32, speed: f64) -> (usize, usize) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            dummies: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![
                 PlateSpec {
@@ -725,6 +727,7 @@ mod tests {
     fn settle_one(cell: f32, body: crate::Body) -> (Sim, crate::Body) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            dummies: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: Vec::new(),
         };
@@ -760,6 +763,7 @@ mod tests {
     fn chunk_at(cell: f32, deg: f64) -> crate::Body {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            dummies: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![PlateSpec {
                 material: "rha".into(),

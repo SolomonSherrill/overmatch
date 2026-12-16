@@ -1,8 +1,9 @@
-//! Material and shell data, loaded from RON.
+//! Material, shell and crew data, loaded from RON.
 //!
 //! The game loads the same RON text through Bevy's asset system; core tests and headless
 //! runs use the copies embedded at compile time by [`GameData::embedded`].
 
+use crate::crew::CrewDef;
 use serde::{Deserialize, Serialize};
 
 /// Index into [`GameData::materials`] plus one. `0` is air (empty cell).
@@ -82,25 +83,34 @@ impl ShellDef {
 pub struct GameData {
     pub materials: Vec<MaterialDef>,
     pub shells: Vec<ShellDef>,
+    pub crew: CrewDef,
 }
 
 pub const EMBEDDED_MATERIALS: &str = include_str!("../../../assets/data/materials.ron");
 pub const EMBEDDED_SHELLS: &str = include_str!("../../../assets/data/shells.ron");
+pub const EMBEDDED_CREW: &str = include_str!("../../../assets/data/crew.ron");
 
 impl GameData {
-    pub fn from_ron(materials: &str, shells: &str) -> Result<Self, String> {
+    pub fn from_ron(materials: &str, shells: &str, crew: &str) -> Result<Self, String> {
         let materials: Vec<MaterialDef> =
             ron::from_str(materials).map_err(|e| format!("materials.ron: {e}"))?;
         let shells: Vec<ShellDef> =
             ron::from_str(shells).map_err(|e| format!("shells.ron: {e}"))?;
-        let data = GameData { materials, shells };
+        let crew: CrewDef = ron::from_str(crew).map_err(|e| format!("crew.ron: {e}"))?;
+        crew.validate()?;
+        let data = GameData {
+            materials,
+            shells,
+            crew,
+        };
         data.validate()?;
         Ok(data)
     }
 
     /// The data files compiled into the binary.
     pub fn embedded() -> Self {
-        Self::from_ron(EMBEDDED_MATERIALS, EMBEDDED_SHELLS).expect("embedded data must parse")
+        Self::from_ron(EMBEDDED_MATERIALS, EMBEDDED_SHELLS, EMBEDDED_CREW)
+            .expect("embedded data must parse")
     }
 
     fn validate(&self) -> Result<(), String> {

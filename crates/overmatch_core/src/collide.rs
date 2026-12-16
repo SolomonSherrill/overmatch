@@ -53,7 +53,7 @@ fn contact_impulse(vrel: V2, n: V2, inv: f64, bounce: f64) -> V2 {
 impl Body {
     /// Out-of-plane extent of the body (3D), mm: a shell's own diameter, or the standard
     /// debris depth for plate material.
-    fn depth_mm(&self) -> f64 {
+    pub(crate) fn depth_mm(&self) -> f64 {
         if self.shell_id.is_empty() && !self.plug {
             Sim::DEBRIS_DEPTH_MM as f64
         } else {

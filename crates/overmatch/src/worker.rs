@@ -14,7 +14,7 @@ pub enum Origin {
     /// An untouched range.
     Fresh {
         data: Arc<GameData>,
-        params: SimParams,
+        params: Box<SimParams>,
         setup: RangeSetup,
         seed: u64,
     },
@@ -102,7 +102,7 @@ impl Engine {
                         params,
                         setup,
                         seed,
-                    } => (Session::new(&data, params, &setup, seed), 0),
+                    } => (Session::new(&data, *params, &setup, seed), 0),
                     Origin::At { base, step } => ((*base).clone(), step),
                 };
                 self.task = Some(Task::Rewind {

@@ -239,6 +239,7 @@ mod tests {
 
     fn world(cell: f32, plates: Vec<PlateSpec>) -> Sim {
         let setup = RangeSetup {
+            dummies: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates,
         };

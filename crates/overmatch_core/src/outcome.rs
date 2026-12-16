@@ -1,5 +1,6 @@
 //! Shot outcome classification and reporting.
 
+use crate::dummy::CrewResult;
 use crate::geom::V2;
 use serde::{Deserialize, Serialize};
 
@@ -72,4 +73,7 @@ pub struct ShotReport {
     /// Heat deposited by contact and fragment work (shell, plate and debris), J. Never
     /// more than the kinetic energy lost (see `Sim::kinetic_energy_j`).
     pub heat_j: f64,
+    /// The dummies this shot hit.
+    #[serde(default)]
+    pub crew: Vec<CrewResult>,
 }

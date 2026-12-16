@@ -212,7 +212,7 @@ impl Player {
     pub fn fresh(&mut self, setup: &RangeSetup, params: &SimParams, seed: u64, inputs: Vec<Input>) {
         let origin = Origin::Fresh {
             data: self.data.clone(),
-            params: params.clone(),
+            params: Box::new(params.clone()),
             setup: setup.clone(),
             seed,
         };

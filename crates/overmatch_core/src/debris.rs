@@ -44,6 +44,8 @@ pub struct Debris {
     pub age: f32,
     /// Speed of the fastest thing that had a part in throwing it, m/s (see `throw`).
     pub source_speed: f32,
+    /// Where it is in a dummy it is passing through.
+    pub lane: crate::dummy::Lane,
 }
 
 impl Debris {

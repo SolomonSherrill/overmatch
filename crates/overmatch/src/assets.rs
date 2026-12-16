@@ -1,4 +1,4 @@
-//! Material and shell data as Bevy assets. On native builds the files are watched and a
+//! Material, shell and crew data as Bevy assets. On native builds the files are watched and a
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
@@ -38,6 +38,7 @@ impl AssetLoader for RonTextLoader {
 pub struct DataHandles {
     materials: Handle<RonText>,
     shells: Handle<RonText>,
+    crew: Handle<RonText>,
     palettes: Handle<RonText>,
 }
 
@@ -56,6 +57,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(DataHandles {
         materials: server.load("data/materials.ron"),
         shells: server.load("data/shells.ron"),
+        crew: server.load("data/crew.ron"),
         palettes: server.load("data/palettes.ron"),
     });
 }
@@ -68,7 +70,8 @@ fn reload(
     mut player: ResMut<Player>,
     mut feel: ResMut<Feel>,
 ) {
-    let ids = [handles.materials.id(), handles.shells.id()];
+    let files = [&handles.materials, &handles.shells, &handles.crew];
+    let ids = files.map(|h| h.id());
     let changed = events.read().any(|e| match e {
         AssetEvent::Added { id } | AssetEvent::Modified { id } => ids.contains(id),
         _ => false,
@@ -76,10 +79,10 @@ fn reload(
     if !changed {
         return;
     }
-    let (Some(m), Some(s)) = (texts.get(&handles.materials), texts.get(&handles.shells)) else {
+    let [Some(m), Some(s), Some(c)] = files.map(|h| texts.get(h)) else {
         return;
     };
-    match GameData::from_ron(&m.0, &s.0) {
+    match GameData::from_ron(&m.0, &s.0, &c.0) {
         Ok(data) => {
             if data != range.data {
                 range.set_data(data, &mut player);

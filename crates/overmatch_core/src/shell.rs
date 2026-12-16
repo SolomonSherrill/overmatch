@@ -523,6 +523,8 @@ pub struct Body {
     /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
     /// anything caching the body's shape knows to redraw it.
     pub shape_version: u32,
+    /// Where it is in a dummy it is passing through.
+    pub lane: crate::dummy::Lane,
 }
 
 impl Body {
@@ -593,6 +595,7 @@ impl Body {
             plug_progress: 0.0,
             room_made: (V2::ZERO, V2::ZERO),
             shape_version: 0,
+            lane: Default::default(),
         }
     }
 

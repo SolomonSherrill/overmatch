@@ -4,6 +4,7 @@
 //! done to it at which step. A session keeps that log next to the live sim. Running the log
 //! again must give the same state, bit for bit; that is the replay check.
 
+use crate::crew::DummySpec;
 use crate::data::GameData;
 use crate::params::SimParams;
 use crate::range::{PlateSpec, RangeSetup};
@@ -19,13 +20,18 @@ pub enum Input {
         index: usize,
         spec: Option<PlateSpec>,
     },
+    /// `Sim::set_dummy`.
+    SetDummy {
+        index: usize,
+        spec: Option<DummySpec>,
+    },
 }
 
 /// Seed and inputs: all a replay needs besides the data files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InputLog {
     pub params: SimParams,
-    /// Plates and sim resolution at the start.
+    /// Plates, dummies and sim resolution at the start.
     pub setup: RangeSetup,
     pub seed: u64,
     /// Each input with the number of steps the sim had taken when it was applied.
@@ -50,6 +56,7 @@ fn apply(sim: &mut Sim, input: &Input) {
             sim.fire(cmd);
         }
         Input::SetPlate { index, spec } => sim.set_plate(*index, spec.clone()),
+        Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
     }
 }
 

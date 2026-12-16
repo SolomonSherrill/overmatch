@@ -44,6 +44,7 @@ impl Sim {
             spall_this_step,
             shed,
             next_body,
+            crew,
             // Derived from `data` and `params`.
             props: _,
             // Scratch space, rebuilt by whoever uses it.
@@ -62,7 +63,7 @@ impl Sim {
         text(&(removed_since_islands, steps_since_islands, fired));
         text(&(post_decision_steps, cell_updates, diag, stress_source));
         text(&(events, spall_this_step, shed, next_body));
-        text(&(bodies, debris));
+        text(&(bodies, debris, crew));
         h.finish()
     }
 }

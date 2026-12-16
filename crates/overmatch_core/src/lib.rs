@@ -20,8 +20,10 @@ mod chunks;
 mod collide;
 pub mod cost;
 mod crater;
+pub mod crew;
 pub mod data;
 pub mod debris;
+pub mod dummy;
 pub mod events;
 pub mod field;
 pub mod flight;
@@ -34,6 +36,7 @@ pub mod overlap;
 pub mod params;
 pub mod probe;
 pub mod pushed;
+pub mod ragdoll;
 pub mod range;
 pub mod raster;
 pub mod ratings;
@@ -54,7 +57,9 @@ mod fields;
 #[cfg(test)]
 mod fields_test;
 
+pub use crew::{BodyPart, DummySpec};
 pub use data::{AIR, GameData, MatId, MaterialDef, ShellDef};
+pub use dummy::{Condition, CrewState};
 pub use events::{EventKind, SimEvent};
 pub use geom::{Shape, V2};
 pub use grid::Grid;

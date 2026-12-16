@@ -111,6 +111,18 @@ pub struct SimParams {
     pub crater_flow_k: f32,
 }
 
+impl SimParams {
+    /// The test range in the game: room for life-size dummies, standing, four behind a plate.
+    /// (The default is a smaller window, enough for a plate and quicker to run.)
+    pub fn test_range() -> Self {
+        SimParams {
+            window_w_mm: 2400.0,
+            window_h_mm: 2000.0,
+            ..Default::default()
+        }
+    }
+}
+
 impl Default for SimParams {
     fn default() -> Self {
         SimParams {

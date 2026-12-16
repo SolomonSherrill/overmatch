@@ -7,7 +7,7 @@ use overmatch_core::{GameData, Resolution, SavedSetup, SimParams};
 use std::time::Instant;
 
 /// The benchmark suite. Keep these files as they are, so timings stay comparable.
-const SUITE: [(&str, &str); 7] = [
+const SUITE: [(&str, &str); 8] = [
     ("medium.ron", include_str!("setups/medium.ron")),
     ("thick.ron", include_str!("setups/thick.ron")),
     ("thick_apcr.ron", include_str!("setups/thick_apcr.ron")),
@@ -15,6 +15,7 @@ const SUITE: [(&str, &str); 7] = [
     ("steep_thin.ron", include_str!("setups/steep_thin.ron")),
     ("ceramic.ron", include_str!("setups/ceramic.ron")),
     ("spaced.ron", include_str!("setups/spaced.ron")),
+    ("crew.ron", include_str!("setups/crew.ron")),
 ];
 
 const FRAME_S: f64 = 1e-3 / 120.0;
@@ -39,7 +40,11 @@ type Frame = (f64, [f64; Part::ALL.len()]);
 
 /// Mean frame time (ms) and the printed lines of one run.
 fn run(data: &GameData, setup: &SavedSetup) -> Result<(f64, String), String> {
-    let mut sim = setup.start(data, SimParams::default())?;
+    let params = match setup.range.dummies.is_empty() {
+        true => SimParams::default(),
+        false => SimParams::test_range(),
+    };
+    let mut sim = setup.start(data, params)?;
     while sim.report.first_contact_s.is_none() {
         if sim.report.outcome.is_some() {
             return Err("the shot hits nothing".into());

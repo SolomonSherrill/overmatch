@@ -1,0 +1,19 @@
+// Four dummies behind a plate that a shot gets through, on the game's full-size range.
+(
+    name: "60 mm RHA and a crew of four, AP",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 60.0, height_mm: 900.0, angle_deg: 0.0, center: (x: 700.0, y: 1250.0)),
+        ],
+        dummies: [
+            (role: "gunner", pose: "standing", at: (x: 1150.0, y: 0.0)),
+            (role: "loader", pose: "seated", at: (x: 1600.0, y: 0.0)),
+            (role: "commander", pose: "standing", at: (x: 2000.0, y: 0.0)),
+            (role: "driver", pose: "seated", at: (x: 1250.0, y: 500.0)),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 800.0, aim: (x: 700.0, y: 1250.0))),
+    seed: 1,
+)

@@ -1,5 +1,6 @@
 //! Test-range setup: bare plates described as vector shapes.
 
+use crate::crew::DummySpec;
 use crate::geom::{Shape, V2};
 use crate::params::Resolution;
 use serde::{Deserialize, Serialize};
@@ -87,11 +88,13 @@ impl PlateSpec {
     }
 }
 
-/// Everything needed to rebuild the test range: resolution plus plates.
+/// Everything needed to rebuild the test range: resolution, plates and crew dummies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RangeSetup {
     pub resolution: Resolution,
     pub plates: Vec<PlateSpec>,
+    #[serde(default)]
+    pub dummies: Vec<DummySpec>,
 }
 
 impl RangeSetup {
@@ -110,6 +113,7 @@ impl RangeSetup {
                 angle_deg,
                 center: V2::new(800.0, 450.0),
             }],
+            dummies: Vec::new(),
         }
     }
 }

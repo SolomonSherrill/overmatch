@@ -86,6 +86,14 @@ impl SavedSetup {
                 return Err(format!("unknown material {}", p.material));
             }
         }
+        for d in &self.range.dummies {
+            if data.crew.role(&d.role).is_none() {
+                return Err(format!("unknown role {}", d.role));
+            }
+            if data.crew.pose(&d.pose).is_none() {
+                return Err(format!("unknown pose {}", d.pose));
+            }
+        }
         let shell = data
             .shell(&self.shell)
             .ok_or_else(|| format!("unknown shell {}", self.shell))?;
