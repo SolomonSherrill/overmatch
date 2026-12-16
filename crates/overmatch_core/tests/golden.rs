@@ -41,12 +41,12 @@ const PLATES: (f32, f32) = (1600.0, 900.0);
 const CREW: (f32, f32) = (2400.0, 2000.0);
 const TANKS: (f32, f32) = (12000.0, 4500.0);
 
-/// A tank with its crew. (At 8 mm thin plates are a cell or two: nothing to go by.)
+/// A tank with its crew, for long enough that what comes through reaches them. (At 8 mm thin plates are a cell or two: nothing to go by.)
 macro_rules! tank {
     ($file:literal) => {
         Run {
             cells: &[2.0, 4.0],
-            ..run!($file, 5e-4, TANKS)
+            ..run!($file, 6e-3, TANKS)
         }
     };
 }
