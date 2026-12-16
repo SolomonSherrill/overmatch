@@ -1332,7 +1332,8 @@ impl Sim {
         let up = g.stride();
         let disturbed = std::mem::take(&mut g.disturbed);
         let mut starts: Vec<usize> = if std::mem::take(&mut g.reshaped) {
-            g.solid_cells().collect()
+            // (A piece with a longer row than that is big enough.)
+            g.short_rows(min_cells)
         } else {
             let (w, h) = (g.w, g.h);
             let around = |&k: &usize| {

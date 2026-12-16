@@ -550,6 +550,45 @@ impl Grid {
         })
     }
 
+    /// The first cell of every row of cells with material side by side that is shorter than
+    /// `max`, in order.
+    pub(crate) fn short_rows(&self, max: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        for j in 0..self.h {
+            let end = self.idx(0, j) + self.w;
+            // Cells with material just before `k`.
+            let mut n = 0;
+            let mut done = |k: usize, n: &mut usize| {
+                if (1..max).contains(n) {
+                    out.push(k - *n);
+                }
+                *n = 0;
+            };
+            let mut k = self.idx(0, j);
+            while k < end {
+                let row = self.mat.run(k);
+                let row = &row[..row.len().min(end - k)];
+                if self
+                    .mat
+                    .is_blank(self.tile(self.chunk_of(k - self.idx(0, j), j)))
+                {
+                    done(k, &mut n);
+                } else {
+                    for (x, &m) in row.iter().enumerate() {
+                        if m == AIR {
+                            done(k + x, &mut n);
+                        } else {
+                            n += 1;
+                        }
+                    }
+                }
+                k += row.len();
+            }
+            done(end, &mut n);
+        }
+        out
+    }
+
     /// Take shape `owner` out of the numbering: those after it move up.
     pub(crate) fn renumber(&mut self, new: impl Fn(u16) -> u16) {
         self.owner.map(new);

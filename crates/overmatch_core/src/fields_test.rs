@@ -37,7 +37,8 @@ fn all_cells(sim: &Sim) -> impl Iterator<Item = usize> {
     (0..g.h).flat_map(move |j| (0..g.w).map(move |i| g.idx(i, j)))
 }
 
-/// Looking for loose pieces only round what has changed finds the same as looking at every cell,
+/// Looking for loose pieces only round what has changed, or from the start of each short row of
+/// cells, finds the same as looking at every cell,
 /// and packing at any time changes nothing, in a range that is shot at, edited and shot at again.
 #[test]
 fn looking_locally_and_packing_change_nothing() {
@@ -70,10 +71,14 @@ fn looking_locally_and_packing_change_nothing() {
             if n % 50 == 0 && a.removed_since_islands > 0 {
                 let mut near = a.clone();
                 let mut far = a.clone();
-                far.grid.reshaped = true;
+                far.grid.disturbed = a.grid.solid_cells().collect();
+                far.grid.reshaped = false;
+                let mut rows = a.clone();
+                rows.grid.reshaped = true;
                 let min = 38;
                 let loose = near.loose_islands(min);
                 assert_eq!(loose, far.loose_islands(min), "round {round}, step {n}");
+                assert_eq!(loose, rows.loose_islands(min), "round {round}, step {n}");
                 found += loose.len();
                 assert!(loose.iter().flatten().all(|&k| a.grid.mat[k] != AIR));
             }

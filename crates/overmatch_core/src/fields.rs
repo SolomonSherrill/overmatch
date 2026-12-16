@@ -15,7 +15,8 @@
 //! bands of chunk rows could run on threads with bit-identical results. Measured on an M4 at 2 mm (about 45 us per substep): rayon over
 //! bands took 25% off this solver with 3 threads and was slower with 4 or more; 2 to 4
 //! equal groups of bands gained nothing. That is not worth competing with the game's own
-//! threads. Threads are meant for running whole sims side by side (prediction).
+//! threads. (Where waves run through a whole tank there is more to share out, 200 to 360 us at
+//! 2 mm: there, 3 threads made this solver 2.1 times as fast and 4 made it 2.5 times.) Threads are meant for running whole sims side by side (prediction).
 
 use crate::data::AIR;
 use crate::geom::V2;
