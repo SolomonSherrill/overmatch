@@ -5,7 +5,7 @@ use crate::player::Player;
 use crate::render::Canvas;
 use crate::state::*;
 use overmatch_core::outcome::InteractionKind;
-use overmatch_core::recording::{Motion, heat_kelvin, stress_mpa};
+use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
 
 fn plate_name(range: &Range, owner: u16) -> String {
     match range.setup.plates.get((owner as usize).wrapping_sub(1)) {
@@ -137,7 +137,6 @@ pub fn status(
     frames: &FrameTimes,
     canvas: &Canvas,
 ) -> String {
-    let motion = player.scene.motion.unwrap_or(Motion::Idle);
     let s = range.shell();
     let f = range.flight();
     let mut st = format!(
@@ -182,20 +181,19 @@ pub fn status(
         PixelSize::Auto => format!("auto ({}x)", canvas.block),
         PixelSize::Fixed(n) => format!("{n}x"),
     };
-    // What the speed setting means: sim time per display second in each phase.
+    // What the speed setting means: sim time per display second.
     let k = clock.speed.factor();
     st += &format!(
-        "view {}   speed {}{} = {} of sim per s in impacts, {} settling, {} idle   now {}/s   display pixels {pixels}\nsim {}",
+        "view {}   speed {}{} = {} of sim per s while the shell flies, {} after it   now {}/s   display pixels {pixels}\nsim {}",
         settings.view.label(),
         clock.speed.label(),
         if clock.paused { " PAUSED" } else { "" },
-        sim_time(Motion::Impact.rate() * k),
-        sim_time(Motion::Settling.rate() * k),
-        sim_time(Motion::Idle.rate() * k),
+        sim_time(SLOW * k),
+        sim_time(SETTLING * k),
         if clock.paused {
             "0 s".to_string()
         } else {
-            sim_time(motion.rate() * k)
+            sim_time(player.frame().map_or(SETTLING, |f| f.rate) * k)
         },
         frames.note(range.setup.resolution)
     );

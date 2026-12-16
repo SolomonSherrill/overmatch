@@ -67,7 +67,7 @@ pub fn advance(
 pub fn start_replay(player: &mut Player, feel: &mut Feel) {
     if player.start_replay() {
         feel.trail.clear();
-        feel.say("replay (0.25x slow motion): [ ] scrub, Esc skip, T replay again");
+        feel.say("replay: [ ] scrub, Esc skip, T replay again");
     } else if player.has_shot() {
         feel.say("replay is ready once the shot is decided");
     } else {

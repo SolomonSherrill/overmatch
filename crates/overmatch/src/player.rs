@@ -12,9 +12,8 @@ use std::sync::Arc;
 
 /// Wall-clock time the sim may take from a frame where it has no thread of its own, s.
 const SIM_BUDGET_S: f64 = 0.0065;
-/// A replay starts this long before contact and ends this long after the outcome, s.
+/// A replay starts this long before contact, s.
 const BEFORE_CONTACT_S: f64 = 120e-6;
-const AFTER_OUTCOME_S: f64 = 0.4e-3;
 
 /// A run of the sim: its recording, and what it takes to run it again.
 pub struct Take {
@@ -109,9 +108,8 @@ pub struct Replay {
     pub past: bool,
     pub at: f64,
     pub to: f64,
-    /// Playback speed relative to the chosen one.
-    pub slow: f64,
-    /// Where the impact camera looks; none when scrubbing the timeline.
+    /// Where the impact camera looks while the shell is under way; none when scrubbing the
+    /// timeline.
     pub focus: Option<Vec2>,
     /// Held by the mouse.
     pub held: bool,
@@ -312,6 +310,12 @@ impl Player {
         t.rec.frames.get(t.rec.frame_at(self.at()).0)
     }
 
+    /// Where the impact camera looks now.
+    pub fn focus(&self) -> Option<Vec2> {
+        let place = self.replay.as_ref()?.focus?;
+        self.frame()?.slow.then_some(place)
+    }
+
     pub fn report(&self) -> Option<&ShotReport> {
         self.frame().map(|f| &*f.report)
     }
@@ -343,26 +347,20 @@ impl Player {
         self.past.is_some() || self.take.as_ref().is_some_and(|t| t.is_shot())
     }
 
-    /// Play the last shot again in slow motion, and have it simulated again from seed and
-    /// inputs to see that it comes out the same. False if no outcome has been shown yet.
+    /// Play the last shot again, at the pace it had, as far as it has been shown; and have it
+    /// simulated again from seed and inputs to see that it comes out the same. False if no
+    /// outcome has been shown yet.
     pub fn start_replay(&mut self) -> bool {
         let Some(past) = self.replayable() else {
             return false;
         };
         let t = if past { &self.past } else { &self.take };
         let t = t.as_ref().expect("replayable");
-        let (from, _) = t.span();
-        let decided = t
-            .rec
-            .events
-            .iter()
-            .find(|e| matches!(e.kind, EventKind::Outcome { .. }))
-            .map_or(0.0, |e| e.time);
+        let (from, end) = t.span();
         self.replay = Some(Replay {
             past,
             at: from,
-            to: t.screen_at(decided + AFTER_OUTCOME_S),
-            slow: 0.25,
+            to: if past { end } else { end.min(self.live) },
             focus: t
                 .contact()
                 .map(|e| Vec2::new(e.pos.x as f32, e.pos.y as f32)),
@@ -390,15 +388,11 @@ impl Player {
             past: false,
             at,
             to: end,
-            slow: 1.0,
             focus: None,
             held,
             seen,
         });
-        // Past the end of the slow part: on to the end of the timeline.
-        if at > r.to {
-            r.to = end;
-        }
+        r.to = r.to.max(end);
         (r.at, r.held, r.seen) = (at, held, seen);
     }
 
@@ -512,7 +506,7 @@ impl Player {
             if tick.step {
                 r.at = next_frame(&t.rec, r.at);
             } else if !r.held {
-                r.at += tick.dt * tick.speed * r.slow;
+                r.at += tick.dt * tick.speed;
             }
             let frame = t.rec.frame_at(r.at).0;
             let events = t.rec.frames[frame].events;
@@ -698,6 +692,54 @@ mod tests {
         let at = p.end.as_ref().unwrap().log.inputs.iter().map(|i| i.0);
         assert_eq!(at.collect::<Vec<_>>(), [0, shown]);
         assert_eq!(end_hash(&p).1, rerun_hash(&p, &r.data));
+    }
+
+    /// A replay runs at the pace of the shot itself, and goes on until it is back where the live
+    /// picture stands.
+    #[test]
+    fn a_replay_keeps_the_pace_of_the_shot() {
+        let (mut r, mut p) = range(8.0);
+        r.fire(&mut p).unwrap();
+        finish(&mut p);
+        // (Display time and sim time in each tick, from contact on.)
+        let pace = |p: &mut Player, to: f64| {
+            let mut seen = Vec::new();
+            while p.at() < to && seen.len() < 20_000 {
+                p.advance(TICK);
+                seen.push((p.at(), p.scene.time, p.focus().is_some()));
+            }
+            seen
+        };
+        let (from, end) = p.take.as_ref().unwrap().span();
+        play(&mut p, |p| p.live >= from);
+        let live = pace(&mut p, end);
+        assert!(p.start_replay());
+        let again = pace(&mut p, end);
+        let time_at = |seen: &[(f64, f64, bool)], at: f64| {
+            let n = seen.partition_point(|s| s.0 < at).min(seen.len() - 1);
+            seen[n].1
+        };
+        let ticks = (end - from) / (TICK.dt * TICK.speed);
+        assert!(
+            (again.len() as f64 - ticks).abs() < 5.0,
+            "{} ticks",
+            again.len()
+        );
+        assert_eq!(live.last().unwrap().1, again.last().unwrap().1);
+        for part in [0.1, 0.4, 0.8] {
+            let at = from + part * (end - from);
+            let (a, b) = (time_at(&live, at), time_at(&again, at));
+            assert!(
+                (a - b).abs() <= 0.2 * TICK.dt * TICK.speed * 2.0,
+                "{a} and {b}"
+            );
+        }
+        // The camera is close to the impact while the shell is under way, and then no more.
+        let close = again.iter().filter(|s| s.2).count();
+        assert!(close > 0 && again[..close].iter().all(|s| s.2));
+        assert!(close < again.len());
+        p.advance(TICK);
+        assert!(p.replay.is_none());
     }
 
     /// Scrubbing moves only the picture.

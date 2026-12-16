@@ -1192,7 +1192,7 @@ pub fn camera(
     // Some ground below the range, as far as there is room.
     let spare = (ph * cell / fit as f32 - wh).max(0.0) * 0.5;
     cam.home = Vec2::new((ww - 340.0) * 0.5, wh * 0.5 - spare.min(30.0));
-    let focus = player.replay.as_ref().and_then(|r| r.focus);
+    let focus = player.focus();
     let mut shell = player.scene.bodies.iter().filter(|b| b.primary);
     let shell = shell.next().map(|b| v2(b.com_world()));
     cam.look(cell, focus, shell.filter(|_| settings.follow));

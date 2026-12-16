@@ -11,10 +11,10 @@ use crate::crew::{PARTS, Place};
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
 use crate::dummy::Look;
-use crate::events::SimEvent;
+use crate::events::{EventKind, SimEvent};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
-use crate::outcome::ShotReport;
+use crate::outcome::{Outcome, ShotReport};
 use crate::session::Session;
 use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
@@ -22,7 +22,26 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-/// What is going on, as far as the pace of the display is concerned.
+/// Sim time per display second at 1x: while the shell that was fired is under way, and from then
+/// on. Impacts last microseconds, so they run far slower than what comes after them.
+///
+/// The change between them is one smooth ramp, and there is only one a shot: chunks that hit
+/// something, spall on the crew or falling dummies never slow the display down again.
+pub const SLOW: f64 = 1e-3;
+pub const SETTLING: f64 = 0.2;
+
+/// A shell slower than this has stopped, as far as there is anything to see of it, m/s. (Into
+/// steel, it has 1 % of its energy left and less than a millimetre to go.)
+const SPENT_M_S: f64 = 50.0;
+
+/// Is the shell that was fired last still on its way: not stopped, out of the range or broken up?
+fn under_way(sim: &Sim) -> bool {
+    let flies = |b: &Body| b.alive && !b.exited && !b.asleep && b.speed() > SPENT_M_S;
+    sim.report.outcome != Some(Outcome::Shattered)
+        && sim.bodies.iter().any(|b| b.primary && flies(b))
+}
+
+/// What is going on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Motion {
     /// Nothing moves and nothing cools.
@@ -48,7 +67,7 @@ impl Motion {
             _ => {
                 let mut bodies = sim.bodies.iter().filter(moving).peekable();
                 let any = bodies.peek().is_some();
-                if bodies.any(|b| b.kind == BodyKind::Shell && b.speed() > 50.0) {
+                if bodies.any(|b| b.kind == BodyKind::Shell && b.speed() > SPENT_M_S) {
                     Motion::Flight
                 } else if any || sim.debris.iter().any(|d| d.alive && !d.resting) {
                     Motion::Settling
@@ -58,17 +77,6 @@ impl Motion {
                     Motion::Cooling
                 }
             }
-        }
-    }
-
-    /// Sim time per display second at 1x. Impacts last microseconds, so they run far
-    /// slower than settling debris.
-    pub fn rate(self) -> f64 {
-        match self {
-            Motion::Impact | Motion::Flight => 1e-3,
-            Motion::Settling | Motion::Cooling => 0.2,
-            Motion::Falling => 0.5,
-            Motion::Idle => 1.0,
         }
     }
 
@@ -262,6 +270,10 @@ pub struct Frame {
     pub motion: Motion,
     /// Display time at 1x since the start of the recording, s.
     pub screen_s: f64,
+    /// The fired shell is still under way, so the display is slow.
+    pub slow: bool,
+    /// Sim time per display second reached by now.
+    pub rate: f64,
     /// How many of the recording's events have happened.
     pub events: usize,
     pub report: Arc<ShotReport>,
@@ -299,6 +311,8 @@ pub struct Recorder {
     next: f64,
     frame: u32,
     motion: Motion,
+    /// The fired shell is under way (or was at the last frame).
+    slow: bool,
     /// Display rate reached (sim s per display s).
     rate: f64,
     screen_s: f64,
@@ -333,11 +347,13 @@ impl Recorder {
     /// Records `sim` from now on; only events after the first `events` are kept.
     pub fn new(sim: &Sim, events: usize) -> Self {
         let n = sim.grid.chunk_version.len();
+        let slow = under_way(sim);
         Recorder {
             next: sim.time,
             frame: 0,
             motion: Motion::of(sim),
-            rate: Motion::of(sim).rate(),
+            slow,
+            rate: if slow { SLOW } else { SETTLING },
             screen_s: 0.0,
             moved_mm: 0.0,
             time: sim.time,
@@ -389,14 +405,24 @@ impl Recorder {
         let g = &sim.grid;
         let f = self.frame;
         self.frame += 1;
-        // Where the sim itself takes long steps, nothing fast is going on, whatever the
-        // motion is called (a plug slowly sliding out of its hole counts as an impact).
         let dt = sim.time - self.time;
-        let target = self.motion.rate().max(dt / LONGEST_WAIT_S);
-        self.screen_s += screen_time(&mut self.rate, target, dt).min(LONGEST_WAIT_S);
+        let target = if self.slow { SLOW } else { SETTLING };
+        let screen = screen_time(&mut self.rate, target, dt);
+        if screen > LONGEST_WAIT_S {
+            // Where the sim itself takes long steps, nothing fast is going on. Speed up as if
+            // that had been known (and stay there: the ramp goes one way).
+            self.rate = self.rate.max((dt / LONGEST_WAIT_S).min(target));
+        }
+        self.screen_s += screen.min(LONGEST_WAIT_S);
         self.time = sim.time;
         self.motion = motion;
-        self.next = sim.time + self.rate.min(motion.rate()) / motion.density() * 0.999;
+        // Once the shell is done the display is slow again only for the next one.
+        let fired = |e: &SimEvent| matches!(e.kind, EventKind::Fired { .. });
+        self.slow = (self.slow || sim.events[self.events..].iter().any(fired)) && under_way(sim);
+        if self.slow {
+            self.rate = SLOW;
+        }
+        self.next = sim.time + self.rate / motion.density() * 0.999;
         if f == 0 {
             // Room for a complete picture: everything below counts as changed.
             self.version = g.chunk_version.iter().map(|v| v.wrapping_sub(1)).collect();
@@ -509,6 +535,8 @@ impl Recorder {
             step: sim.steps,
             motion,
             screen_s: self.screen_s,
+            slow: self.slow,
+            rate: self.rate,
             events: self.events - self.first_event,
             report: self.report.clone(),
             poses: poses.into(),
@@ -1080,7 +1108,7 @@ mod tests {
     /// small steps, and the sum is the integral it should be.
     #[test]
     fn speeding_up_is_smooth() {
-        let (from, to) = (1e-3, 0.2);
+        let (from, to) = (SLOW, SETTLING);
         let (mut a, mut b) = (from, from);
         let whole = screen_time(&mut a, to, 0.1);
         let parts: f64 = (0..1000).map(|_| screen_time(&mut b, to, 1e-4)).sum();
@@ -1088,6 +1116,69 @@ mod tests {
         let ramp = SPEED_UP_S * (to / from).ln();
         assert!((whole - (ramp + (0.1 - SPEED_UP_S * (to - from)) / to)).abs() < 1e-9);
         assert_eq!(screen_time(&mut a, from, 1e-3), 1.0, "slows down at once");
+    }
+
+    /// The display is slow from firing until the shell has gone through, stopped or glanced off
+    /// and is out of the range; then it speeds up once and stays fast, whatever still hits or
+    /// falls. The next shot slows it down again.
+    #[test]
+    fn the_display_speeds_up_once_a_shot() {
+        for (mm, angle) in [(40.0, 0.0), (200.0, 0.0), (40.0, 75.0)] {
+            let mut s = shot(8.0);
+            let mut plate = s.sim.plates[0].clone();
+            (plate.thickness_mm, plate.angle_deg) = (mm, angle);
+            s.sim.set_plate(0, Some(plate));
+            let mut rec = Recording::new(&s.sim);
+            let mut recorder = Recorder::new(&s.sim, 0);
+            let cmd = FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(400.0, 450.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            };
+            for shot in 0..2 {
+                let from = rec.frames.len();
+                let mut gone = None;
+                let mut late = 0.0f64;
+                while late < 0.4 {
+                    let mut b = Batch::default();
+                    recorder.observe(&s.sim, &mut b);
+                    rec.extend(b);
+                    s.sim.step();
+                    let shell = s.sim.bodies.iter().find(|b| b.primary);
+                    let live = |b: &Body| b.alive && !b.exited && !b.asleep && b.speed() > 50.0;
+                    if gone.is_none() && !shell.is_some_and(live) {
+                        gone = Some(s.sim.time);
+                    }
+                    late = gone.map_or(0.0, |t| s.sim.time - t);
+                }
+                let gone = gone.unwrap();
+                let at = format!("{mm} mm at {angle}, shot {shot}");
+                let frames = &rec.frames[from..];
+                let crew_hit = |e: &SimEvent| matches!(e.kind, EventKind::CrewHit { .. });
+                let hits = rec.events.iter().filter(|e| crew_hit(e) && e.time > gone);
+                println!("{at}: {} hits on the crew after the shell", hits.count());
+                for w in frames.windows(2) {
+                    let (a, b) = (&w[0], &w[1]);
+                    if b.time < gone {
+                        assert!(b.slow && b.rate == SLOW, "{at}: fast at {}", b.time);
+                    } else {
+                        assert!(b.rate >= a.rate, "{at}: slower again at {}", b.time);
+                        assert!(b.rate < 1.5 * a.rate.max(0.05), "{at}: a jump");
+                    }
+                    // The clock goes by the rate.
+                    let took = b.screen_s - a.screen_s;
+                    let (lo, hi) = (took * a.rate, took * b.rate);
+                    let dt = b.time - a.time;
+                    assert!(dt > 0.99 * lo, "{at}: {dt} s in {took} s at {}", a.time);
+                    if took < LONGEST_WAIT_S * 0.99 {
+                        assert!(dt < 1.01 * hi + 1e-12, "{at}: {dt} s in {took} s");
+                    }
+                }
+                assert_eq!(frames.last().unwrap().rate, SETTLING, "{at}");
+                s.fire(&cmd);
+            }
+        }
     }
 
     /// Frames come at a steady pace on the display's own clock.
