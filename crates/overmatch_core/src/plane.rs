@@ -122,6 +122,24 @@ impl<T: Value> Plane<T> {
         self.values[a..a + PAGE].first_chunk_mut().unwrap()
     }
 
+    /// The pages of these chunks (no chunk twice) to write to, all at once.
+    pub fn pages_mut(
+        &mut self,
+        tiles: impl Iterator<Item = Option<usize>> + Clone,
+    ) -> Vec<Option<&mut [T; PAGE]>> {
+        for t in tiles.clone().flatten() {
+            if self.table[t] & OWN == 0 {
+                self.unpack(t);
+            }
+        }
+        let (all, _) = self.values[self.start..].as_chunks_mut::<PAGE>();
+        let mut all: Vec<_> = all.iter_mut().map(Some).collect();
+        let table = &self.table;
+        tiles
+            .map(|t| t.and_then(|t| all[(table[t] & !OWN) as usize].take()))
+            .collect()
+    }
+
     /// Write `v` to cell `k`, unless it is there already.
     #[inline(always)]
     pub fn put(&mut self, k: usize, v: T) {

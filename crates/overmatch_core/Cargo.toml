@@ -6,8 +6,8 @@ license.workspace = true
 
 [features]
 default = []
-# Native-only code paths (threads, if any ever pay off). Nothing uses it yet.
-native = []
+# Native-only code paths: threads for the stress solver.
+native = ["dep:rayon"]
 
 [dependencies]
 serde.workspace = true
@@ -16,3 +16,4 @@ rand_chacha.workspace = true
 rand_core.workspace = true
 wide.workspace = true
 rapier2d.workspace = true
+rayon = { workspace = true, optional = true }

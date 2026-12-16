@@ -129,6 +129,8 @@ pub struct Sim {
     pub(crate) post_decision_steps: u64,
     /// Total cell updates done by the stress solver (benchmarking).
     pub cell_updates: u64,
+    /// Of these, in the last step of the stress solver.
+    pub(crate) stepped: u64,
     /// Diagnostics from the last shell step: (contacts, |force| N, max contact pressure Pa).
     pub diag: (usize, f64, f64),
     /// Where stress is being injected (most recent contact point, mm) and the source
@@ -250,6 +252,7 @@ impl Sim {
             fired: false,
             post_decision_steps: 0,
             cell_updates: 0,
+            stepped: 0,
             diag: (0, 0.0, 0.0),
             stress_source: None,
             events: Vec::new(),

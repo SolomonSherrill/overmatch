@@ -72,6 +72,7 @@ impl Sim {
             props: _,
             // Measurements.
             cell_updates: _,
+            stepped: _,
             diag: _,
             // Scratch space, rebuilt by whoever uses it.
             fresh_holes: _,

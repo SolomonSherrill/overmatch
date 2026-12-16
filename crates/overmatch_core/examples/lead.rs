@@ -1,5 +1,6 @@
 //! How far recording runs ahead of steady playback, and what it costs.
-//! cargo run --release -p overmatch_core --example lead
+//! cargo run --release -p overmatch_core --features native --example lead [setup]...
+//! (THREADS=1: without threads in the stress solver.)
 //!
 //! Plays each saved setup at 1x on paper: every frame has the wall time at which it was
 //! recorded and the display time at which it is due. The margin is the gap between the two.
@@ -15,6 +16,15 @@ fn main() {
         .map(|e| e.unwrap().path())
         .collect();
     files.sort();
+    let only: Vec<String> = std::env::args().skip(1).collect();
+    files.retain(|f| {
+        let name = f.file_stem().unwrap().to_string_lossy();
+        only.is_empty() || only.iter().any(|o| name.contains(o.as_str()))
+    });
+    #[cfg(feature = "native")]
+    if let Ok(n) = std::env::var("THREADS") {
+        overmatch_core::share::limit::set(n.parse().unwrap());
+    }
     println!(
         "{:34} {:>4} {:>7} {:>8} {:>6} {:>6} {:>8} {:>9} {:>6} {:>8} {:>7}",
         "setup",
@@ -34,7 +44,7 @@ fn main() {
         for cell in [2.0f32, 4.0, 8.0] {
             let mut setup = setup.clone();
             setup.range.resolution.cell_mm = cell;
-            let s = setup.session(&data, SimParams::default()).unwrap();
+            let s = setup.session(&data, SimParams::test_range()).unwrap();
             // Without recording.
             let mut bare = s.clone();
             let mut run = Run::new(s, 0);

@@ -16,6 +16,7 @@ ron = "0.12"
 rand_chacha = "0.10"
 rand_core = "0.10"
 wide = "1.8"
+rayon = "1"
 # Pinned: another version may step ragdolls differently. `enhanced-determinism` gives the
 # same results on every platform (it rules out SIMD and threads).
 rapier2d = { version = "=0.36.1", default-features = false, features = ["dim2", "f32", "std", "enhanced-determinism"] }

@@ -59,6 +59,7 @@ mod contact;
 mod fields;
 #[cfg(test)]
 mod fields_test;
+pub mod share;
 
 pub use crew::{BodyPart, DummySpec};
 pub use data::{AIR, GameData, MatId, MaterialDef, ShellDef};
