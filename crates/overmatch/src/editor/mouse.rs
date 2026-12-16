@@ -25,7 +25,6 @@ impl Editor {
 pub struct Press {
     pub down: bool,
     pub held: bool,
-    pub up: bool,
     /// No snapping, more than one part.
     pub shift: bool,
 }
@@ -47,6 +46,7 @@ pub fn mouse(ctx: &mut Ctx, hover: &Hover, press: Press, mm: f32) {
     let n = ctx.editor.doc.section().crew.len();
     let under = Editor::under(hover).filter(|p| !matches!(p, Part::Seat(i) if *i >= n));
     if press.down {
+        ctx.editor.let_go();
         let tool = ctx.editor.tool.clone();
         let spot = corner(ctx).unwrap_or_else(|| snap.point(at));
         match tool {
@@ -98,7 +98,10 @@ pub fn mouse(ctx: &mut Ctx, hover: &Hover, press: Press, mm: f32) {
                 moved,
             } => {
                 if moved || (at - from).len() > 0.5 * reach {
-                    let first = ctx.editor.doc.picked[0];
+                    let Some(&first) = ctx.editor.doc.picked.first() else {
+                        ctx.editor.let_go();
+                        return;
+                    };
                     if !moved {
                         ctx.editor.hold = Some(Hold::Move {
                             from,
@@ -121,7 +124,7 @@ pub fn mouse(ctx: &mut Ctx, hover: &Hover, press: Press, mm: f32) {
             Hold::New(_) | Hold::Slider => {}
         }
     }
-    if press.up {
+    if !press.held {
         if let Hold::New(from) = hold {
             let to = new_end(&ctx.editor.tool, from, at, corner(ctx), &snap);
             ctx.editor.hold = None;

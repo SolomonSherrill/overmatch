@@ -174,17 +174,6 @@ impl Range {
         Ok(())
     }
 
-    /// New data from the files, with the player's own tanks added again. (One that does not fit
-    /// the data any more is left out.)
-    pub fn with_own_tanks(&self, mut data: GameData) -> GameData {
-        for t in self.data.tanks.iter().skip(self.stock_tanks) {
-            if data.tank(&t.id).is_none() && t.validate(&data).is_ok() {
-                data.tanks.push(t.clone());
-            }
-        }
-        data
-    }
-
     pub fn set_data(&mut self, data: GameData, player: &mut Player) {
         self.data = data;
         if self.shell_idx >= self.data.shells.len() {
@@ -382,13 +371,18 @@ impl Range {
         V2::new(at.x.min(w - 20.0 - hi.x).max(20.0 - lo.x), y)
     }
 
-    /// A tank with its middle at a point, front to the gun, and a dummy on every seat.
-    pub fn add_tank(&mut self, id: &str, at: V2, player: &mut Player) -> Result<(), String> {
+    /// A tank with its middle at a point and a dummy on every seat.
+    pub fn add_tank(
+        &mut self,
+        id: &str,
+        facing: Facing,
+        at: V2,
+        player: &mut Player,
+    ) -> Result<(), String> {
         let tank = self.data.tank(id).ok_or("there is no such tank")?;
         if self.setup.tanks.len() >= owner::MAX_TANKS {
             return Err("the range is full".into());
         }
-        let facing = Facing::Front;
         let at = self.parking(tank.section(facing), at, 300.0);
         let t = self.setup.tanks.len();
         self.setup.tanks.push(TankSpec {
@@ -450,9 +444,15 @@ impl Range {
         !on_board && own.into_iter().any(|t| t.id == id)
     }
 
-    /// New data in which the tanks `changed` are not what they were (or gone): the range is set
-    /// up anew, with the crews where they sit now.
+    /// New data in which the tanks `changed` are not what they were (or gone). If one of them
+    /// stands on the range, that is set up anew, with the crews where they sit now.
     pub fn renew_tanks(&mut self, data: GameData, changed: &[String], player: &mut Player) {
+        let standing = |t: &TankSpec| changed.contains(&t.tank);
+        if !self.setup.tanks.iter().any(standing) {
+            player.set_spare_tanks(&data);
+            self.data = data;
+            return;
+        }
         for t in (0..self.setup.tanks.len()).rev() {
             if !changed.contains(&self.setup.tanks[t].tank) {
                 continue;

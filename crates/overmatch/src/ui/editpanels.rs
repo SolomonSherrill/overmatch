@@ -55,7 +55,7 @@ pub fn key(r: Root, e: &Editor, range: &Range, hover: &Hover, ui: &UiState) -> O
             let recipe = card_recipe(e, ui);
             let tanks = range.data.tanks.iter().map(|t| &t.name);
             let tanks: Vec<_> = tanks.collect();
-            let tank = (&doc.tank.name, &doc.tank.id, doc.unsaved(), tanks);
+            let tank = (&doc.tank.name, &doc.tank.id, doc.unsaved(), tanks, e.page);
             let shown = (&ui.search, ui.typing, card, recipe);
             format!("{:?}", (e.tab, &e.tool, &e.fill, shown, tank))
         }
@@ -261,12 +261,22 @@ fn tanks(k: Kit, p: &mut Spawner, e: &Editor, range: &Range, ui: &UiState) {
     p.spawn(k.text("Open", Face::Strong, 13.0, k.cols.text));
     let all = range.data.tanks.iter();
     let all = all.filter(|t| t.id != crate::editor::ON_BOARD);
-    // (The newest, if they do not all fit.)
+    // (A page at a time if they do not all fit, the newest first.)
     let n = all.clone().count();
-    for t in all.skip(n.saturating_sub(11)) {
+    let (per_page, pages) = match n {
+        ..=11 => (n, 1),
+        _ => (10, n.div_ceil(10)),
+    };
+    let end = n - e.page % pages * per_page;
+    let from = end.saturating_sub(per_page);
+    for t in all.take(end).skip(from) {
         let on = t.id == e.doc.tank.id;
         let tone = if on { Tone::Brass } else { Tone::Normal };
         k.text_button(p, Act::OpenTank(t.id.clone()), tone, &t.name, wide());
+    }
+    if pages > 1 {
+        let text = format!("More ({} of {pages})", e.page % pages + 1);
+        k.text_button(p, Act::MoreTanks, Tone::Normal, &text, wide());
     }
 }
 

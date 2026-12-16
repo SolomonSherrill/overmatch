@@ -10,6 +10,7 @@
             (name: "Nose block", group: Hull, outline: Plate(from: (x: 60.0, y: 560.0), to: (x: 0.0, y: 1000.0), mm: 550.0), fill: Recipe("composite_heavy")),
             (name: "Glacis", group: Hull, outline: Plate(from: (x: 0.0, y: 1000.0), to: (x: 1900.0, y: 1550.0), mm: 80.0), fill: Solid("hhs")),
             (name: "Roof, front", group: Hull, outline: Plate(from: (x: 1900.0, y: 1550.0), to: (x: 2350.0, y: 1550.0), mm: 40.0), fill: Solid("rha")),
+            (name: "Turret chin", group: Turret, outline: Polygon([(x: 1480.0, y: 1431.0), (x: 1900.0, y: 1552.0), (x: 2320.0, y: 1552.0), (x: 2320.0, y: 1598.0), (x: 1480.0, y: 1598.0)]), fill: Solid("rha")),
             (name: "Engine deck", group: Hull, outline: Plate(from: (x: 4350.0, y: 1550.0), to: (x: 7350.0, y: 1550.0), mm: 30.0), fill: Solid("rha")),
             (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 7350.0, y: 1550.0), to: (x: 7450.0, y: 600.0), mm: 40.0), fill: Solid("rha")),
             (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 7450.0, y: 600.0), to: (x: 7200.0, y: 440.0), mm: 40.0), fill: Solid("rha")),

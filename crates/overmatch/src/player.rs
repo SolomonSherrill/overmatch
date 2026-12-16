@@ -137,6 +137,8 @@ struct Waiting {
 pub struct Player {
     worker: Worker,
     data: Arc<GameData>,
+    /// The tanks in `data` are not those the current run was started with.
+    new_tanks: bool,
     next_id: u64,
     /// An ordered run whose first frame is not here yet.
     waiting: Option<Waiting>,
@@ -181,6 +183,7 @@ impl Player {
         Player {
             worker: Worker::default(),
             data: Arc::new(data.clone()),
+            new_tanks: false,
             next_id: 0,
             waiting: None,
             run_id: 0,
@@ -210,6 +213,13 @@ impl Player {
         }
     }
 
+    /// The same data but for tanks that do not stand on the range: the world goes on as it is,
+    /// and the last shot can still be replayed.
+    pub fn set_spare_tanks(&mut self, data: &GameData) {
+        self.data = Arc::new(data.clone());
+        self.new_tanks = true;
+    }
+
     /// Start over with an untouched range.
     pub fn fresh(&mut self, setup: &RangeSetup, params: &SimParams, seed: u64, inputs: Vec<Input>) {
         let origin = Origin::Fresh {
@@ -218,12 +228,17 @@ impl Player {
             setup: setup.clone(),
             seed,
         };
+        self.new_tanks = false;
         self.order(origin, inputs);
     }
 
     /// Do something to the world as it is on screen (or was, before the replay that is
     /// running).
     pub fn input(&mut self, input: Input) {
+        if self.new_tanks && matches!(input, Input::SetTank { spec: Some(_), .. }) {
+            self.new_tanks = false;
+            self.input(Input::SetTankData(self.data.tanks.clone()));
+        }
         if let Some(w) = self.waiting.take() {
             // Not begun yet: one more thing to do at its start. Edits of the same thing
             // replace each other, so dragging a slider does not pile them up.

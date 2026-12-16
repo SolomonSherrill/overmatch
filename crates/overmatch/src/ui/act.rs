@@ -173,6 +173,8 @@ pub enum Act {
     ModuleKind(ModuleKind),
     SaveTank,
     NewTank,
+    /// Turn the page of the list of tanks.
+    MoreTanks,
     OpenTank(String),
     DeleteTank,
 }
@@ -299,7 +301,9 @@ impl Ctx<'_> {
 
     pub fn place_tank(&mut self, id: &str, at: Vec2) {
         if self.on_range(at)
-            && let Err(e) = self.range.add_tank(id, from_v2(at), &mut self.player)
+            && let Err(e) = self
+                .range
+                .add_tank(id, Facing::Front, from_v2(at), &mut self.player)
         {
             self.feel.say(e);
         }
@@ -318,9 +322,9 @@ impl Ctx<'_> {
             self.feel.say("there is no room for another one behind it");
             return;
         }
-        let added = self.range.add_tank(&spec.tank, middle, &mut self.player);
-        if added.is_ok() {
-            self.run(Act::Face(spec.facing));
+        let (range, player) = (&mut *self.range, &mut self.player);
+        if let Err(e) = range.add_tank(&spec.tank, spec.facing, middle, player) {
+            self.feel.say(e);
         }
     }
 
@@ -442,6 +446,7 @@ impl Ctx<'_> {
             | Act::ModuleKind(_)
             | Act::SaveTank
             | Act::NewTank
+            | Act::MoreTanks
             | Act::OpenTank(_)
             | Act::DeleteTank => {}
             Act::Change(dim, by) => {

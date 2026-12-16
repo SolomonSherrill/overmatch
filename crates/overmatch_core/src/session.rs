@@ -9,7 +9,7 @@ use crate::data::GameData;
 use crate::params::SimParams;
 use crate::range::{PlateSpec, RangeSetup};
 use crate::sim::{FireCommand, Sim};
-use crate::tank::TankSpec;
+use crate::tank::{TankDef, TankSpec};
 use serde::{Deserialize, Serialize};
 
 /// Something done to the sim from outside.
@@ -21,6 +21,8 @@ pub enum Input {
         index: usize,
         spec: Option<PlateSpec>,
     },
+    /// The tanks there are from now on. (Those that stand stay as they are.)
+    SetTankData(Vec<TankDef>),
     /// `Sim::set_tank`.
     SetTank {
         index: usize,
@@ -68,6 +70,7 @@ fn apply(sim: &mut Sim, input: &Input) {
             sim.fire(cmd);
         }
         Input::SetPlate { index, spec } => sim.set_plate(*index, spec.clone()),
+        Input::SetTankData(tanks) => sim.data.tanks = tanks.clone(),
         Input::SetTank { index, spec } => sim.set_tank(*index, spec.clone()),
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
         Input::ChangeDummy { index, role, pose } => {

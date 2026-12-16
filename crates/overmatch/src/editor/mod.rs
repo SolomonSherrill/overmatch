@@ -94,6 +94,10 @@ pub struct Editor {
     unfit: Vec<TankDef>,
     /// Tanks of the player's that have changed since the editor was opened.
     changed: Vec<String>,
+    /// The highest number a tank of the player's has ever had.
+    last_number: u32,
+    /// The page of the list of tanks: the newest are on the first.
+    pub page: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,8 +107,9 @@ enum Leaving {
     Delete(String),
 }
 
-/// Name the player's own tanks are kept under.
+/// Names the player's own tanks and the last number given to one are kept under.
 const SAVED: &str = "tanks";
+const LAST_NUMBER: &str = "last-tank";
 
 impl Default for Editor {
     fn default() -> Self {
@@ -124,6 +129,8 @@ impl Default for Editor {
             store: Store::default(),
             unfit: Vec::new(),
             changed: Vec::new(),
+            last_number: 0,
+            page: 0,
         }
     }
 }
@@ -131,12 +138,6 @@ impl Default for Editor {
 impl Editor {
     pub fn is_open(&self) -> bool {
         self.away.is_some()
-    }
-
-    /// The test range's own state, while the editor is open.
-    pub fn away(&mut self) -> Option<(&mut Range, &mut Player)> {
-        let (range, player) = &mut **self.away.as_mut()?;
-        Some((range, player))
     }
 
     /// Put the test range aside and the board in its place.
@@ -182,6 +183,45 @@ impl Editor {
         }
     }
 
+    /// The mouse lets go of what it holds, where that is now. (Sliders end with the mouse button
+    /// in `ui`.) A name that was being typed is done too.
+    pub fn let_go(&mut self) {
+        if !matches!(self.hold, Some(Hold::Slider)) {
+            self.hold = None;
+            self.doc.settle();
+        }
+    }
+
+    /// New data from the files, for the range as well as for the board. The player's own tanks
+    /// are added again; those that do not fit it are kept aside. False if it is all the same.
+    pub fn new_data(
+        &mut self,
+        mut data: overmatch_core::GameData,
+        range: &mut Range,
+        player: &mut Player,
+    ) -> bool {
+        let own = range.data.tanks[range.stock_tanks..].iter();
+        let own = own.filter(|t| t.id != ON_BOARD).cloned();
+        let own: Vec<TankDef> = own.chain(std::mem::take(&mut self.unfit)).collect();
+        for t in own {
+            if data.tank(&t.id).is_none() && t.validate(&data).is_ok() {
+                data.tanks.push(t);
+            } else {
+                self.unfit.push(t);
+            }
+        }
+        if data == without_board(range.data.clone()) {
+            return false;
+        }
+        if let Some(away) = &mut self.away {
+            away.0.set_data(data.clone(), &mut away.1);
+            // (The board is gone from this range until it is shown again.)
+            self.shown = None;
+        }
+        range.set_data(data, player);
+        true
+    }
+
     /// Put down whatever is half done.
     pub fn drop_tool(&mut self) {
         self.tool = Tool::Select;
@@ -210,6 +250,8 @@ impl Editor {
         player: &mut Player,
     ) -> Result<(), String> {
         let read = store.load_list::<TankDef>(SAVED);
+        let last = store.load(LAST_NUMBER)?;
+        self.last_number = last.and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         self.store = store;
         let mut data = range.data.clone();
         let mut read_all = Ok(());
@@ -267,18 +309,20 @@ impl Editor {
     }
 
     fn write(&self, range: &Range) -> Result<(), String> {
+        self.store
+            .save(LAST_NUMBER, &self.last_number.to_string())?;
         let own = range.data.tanks[range.stock_tanks..].iter();
         let own = own.filter(|t| t.id != ON_BOARD).chain(&self.unfit);
         self.store.save_list(SAVED, &own.collect::<Vec<_>>())
     }
 
-    /// An id no tank has or had, as far as is known.
-    fn free_id(&self, range: &Range) -> String {
+    /// An id no tank has or ever had: saved setups may still ask for one that was deleted.
+    fn free_id(&mut self, range: &Range) -> String {
         let all = range.data.tanks.iter().chain(&self.unfit);
-        let number = |id: &str| id.strip_prefix("own-")?.parse::<u32>().ok();
-        let deleted = self.changed.iter().filter_map(|id| number(id));
-        let last = all.filter_map(|t| number(&t.id)).chain(deleted).max();
-        format!("own-{}", last.unwrap_or(0) + 1)
+        let number = |t: &TankDef| t.id.strip_prefix("own-")?.parse::<u32>().ok();
+        let last = all.filter_map(number).max().unwrap_or(0);
+        self.last_number = self.last_number.max(last) + 1;
+        format!("own-{}", self.last_number)
     }
 
     /// A name for a new tank: the number after the highest one in use.

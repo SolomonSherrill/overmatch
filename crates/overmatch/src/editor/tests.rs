@@ -353,7 +353,6 @@ fn point(w: &mut World, at: (f64, f64), down: bool, was_down: bool) {
         let press = Press {
             down: down && !was_down,
             held: down,
-            up: !down && was_down,
             shift: false,
         };
         mouse(&mut ctx, &hover, press, 1.0);
@@ -454,6 +453,119 @@ fn the_range_waits_while_the_editor_is_open() {
     assert_eq!(w.resource::<Range>().data, GameData::embedded());
 }
 
+/// Keys and the edge of the window end a drag; what is done next finds nothing half done.
+#[test]
+fn a_drag_can_end_in_any_way() {
+    let mut w = world_for_tests();
+    act(&mut w, Act::Editor(true));
+    w.run_system_once(sync).unwrap();
+    for key in [Act::Delete, Act::Duplicate, Act::Mirror, Act::Undo] {
+        act(&mut w, Act::Tool(Tool::Plate));
+        drag(&mut w, (1000.0, 1600.0), (2000.0, 1600.0));
+        act(&mut w, Act::Tool(Tool::Select));
+        let n = w.resource::<Editor>().doc.section().armor.len();
+        point(&mut w, (1500.0, 1585.0), true, false);
+        point(&mut w, (1500.0, 1700.0), true, true);
+        act(&mut w, key.clone());
+        let now = w.resource::<Editor>().doc.section().clone();
+        let want = match key {
+            Act::Delete => n - 1,
+            Act::Undo => n,
+            _ => n + 1,
+        };
+        assert_eq!(now.armor.len(), want, "{key:?}");
+        // The mouse goes on moving: nothing goes with it any more.
+        point(&mut w, (1500.0, 1900.0), true, true);
+        point(&mut w, (1500.0, 1900.0), false, true);
+        assert_eq!(w.resource::<Editor>().doc.section(), &now, "{key:?}");
+        while w.resource::<Editor>().doc.can_undo() {
+            act(&mut w, Act::Undo);
+        }
+    }
+    // Let go where the editor does not see it, and then a click on nothing.
+    act(&mut w, Act::Tool(Tool::Plate));
+    drag(&mut w, (1000.0, 1600.0), (2000.0, 1600.0));
+    act(&mut w, Act::Tool(Tool::Select));
+    point(&mut w, (1500.0, 1585.0), true, false);
+    point(&mut w, (1500.0, 1700.0), true, true);
+    point(&mut w, (-500.0, 3000.0), true, false);
+    point(&mut w, (-500.0, 3100.0), true, true);
+    assert!(w.resource::<Editor>().doc.picked.is_empty());
+}
+
+/// Also when they stand side on.
+#[test]
+fn another_tank_is_put_clear_of_the_first_one() {
+    let mut w = world_for_tests();
+    act(&mut w, Act::Delete);
+    w.run_system_once(|mut ctx: Ctx| ctx.place_tank("warden", Vec2::new(0.0, 1000.0)))
+        .unwrap();
+    act(&mut w, Act::Face(Facing::Side));
+    act(&mut w, Act::Duplicate);
+    let r = w.resource::<Range>();
+    let ends = |t: usize| {
+        let (lo, hi) = r.section(t).unwrap().bounds().unwrap();
+        let x = r.setup.tanks[t].at.x;
+        (x + lo.x, x + hi.x)
+    };
+    assert_eq!(r.setup.tanks.len(), 2);
+    assert_eq!(r.setup.tanks[1].facing, Facing::Side);
+    assert!(ends(0).1 < ends(1).0, "{:?} {:?}", ends(0), ends(1));
+}
+
+/// A name is one change, however many letters it has.
+#[test]
+fn a_name_is_taken_back_as_a_whole() {
+    let mut w = world_for_tests();
+    act(&mut w, Act::Editor(true));
+    let name = |w: &World| w.resource::<Editor>().doc.tank.name.clone();
+    let was = name(&w);
+    for c in ["x", "y", "z"] {
+        w.run_system_once(move |mut ctx: Ctx| ctx.rename(|n| n.push_str(c)))
+            .unwrap();
+    }
+    assert_eq!(name(&w), format!("{was}xyz"));
+    act(&mut w, Act::Undo);
+    assert_eq!(name(&w), was);
+}
+
+/// New data files while the editor is open: the board's tank stays on the board, and a tank that
+/// does not fit any more is kept until it does.
+#[test]
+fn new_data_keeps_the_players_tanks() {
+    let mut w = world_for_tests();
+    act(&mut w, Act::Editor(true));
+    w.run_system_once(sync).unwrap();
+    w.resource_mut::<Editor>().doc.picked = vec![Part::Armor(0)];
+    act(&mut w, Act::Recipe("steel_rubber_steel".into()));
+    w.run_system_once(|mut ctx: Ctx| ctx.paint(Part::Armor(0)))
+        .unwrap();
+    act(&mut w, Act::SaveTank);
+    let load = |w: &mut World, data: GameData| {
+        w.run_system_once(
+            move |mut e: ResMut<Editor>, mut r: ResMut<Range>, mut p: ResMut<Player>| {
+                e.new_data(data.clone(), &mut r, &mut p)
+            },
+        )
+        .unwrap()
+    };
+    let ids = |w: &World| {
+        let r = w.resource::<Range>();
+        let own = r.data.tanks[r.stock_tanks..].iter();
+        own.map(|t| t.id.clone()).collect::<Vec<_>>()
+    };
+    assert!(!load(&mut w, GameData::embedded()));
+    let mut broken = GameData::embedded();
+    broken.recipes.retain(|r| r.id != "steel_rubber_steel");
+    assert!(load(&mut w, broken));
+    assert!(!ids(&w).contains(&"own-1".to_string()));
+    w.run_system_once(sync).unwrap();
+    assert_eq!(ids(&w), [ON_BOARD]);
+    assert!(load(&mut w, GameData::embedded()));
+    act(&mut w, Act::Editor(false));
+    assert_eq!(ids(&w), ["own-1"]);
+}
+
 #[cfg(feature = "native")]
 #[test]
 fn own_tanks_are_saved_and_stand_on_the_range() {
@@ -478,6 +590,13 @@ fn own_tanks_are_saved_and_stand_on_the_range() {
     let mut w = start();
     let stock = w.resource::<Range>().stock_tanks;
     assert!(own(&w).is_empty());
+    act(&mut w, Act::Fire);
+    let settled = |w: &mut World| {
+        w.run_system_once(|mut p: ResMut<Player>| settle(&mut p))
+            .unwrap();
+        format!("{:?}", w.resource::<Player>().report())
+    };
+    let report = settled(&mut w);
     // A copy of one that comes with the game; that one stays as it is.
     act(&mut w, Act::Editor(true));
     act(&mut w, Act::OpenTank("kupol".into()));
@@ -497,6 +616,21 @@ fn own_tanks_are_saved_and_stand_on_the_range() {
     act(&mut w, Act::Editor(false));
     let saved = own(&w);
     assert_eq!(saved.len(), 2);
+    // Neither stands on the range: that has waited, damage and all.
+    assert_eq!(settled(&mut w), report);
+    assert!(w.resource::<Player>().has_shot());
+    // But they can be placed there.
+    let new = saved[0].id.clone();
+    w.run_system_once(move |mut ctx: Ctx| ctx.place_tank(&new, Vec2::new(6000.0, 1000.0)))
+        .unwrap();
+    settled(&mut w);
+    let scene = &w.resource::<Player>().scene;
+    let full = |x: usize, y: usize| {
+        let k = scene.cell_at(5000.0 + x as f32 * 20.0, y as f32 * 20.0);
+        k.is_some_and(|k| !scene.is_air(k))
+    };
+    let met = (0..100).flat_map(|x| (0..100).map(move |y| (x, y)));
+    assert!(met.filter(|p| full(p.0, p.1)).count() > 100);
     assert_eq!(saved[0].front.armor[0].group, Group::Mantlet);
     let r = w.resource::<Range>();
     assert_eq!(r.data.tanks[..stock], GameData::embedded().tanks[..]);
@@ -533,5 +667,18 @@ fn own_tanks_are_saved_and_stand_on_the_range() {
     let r = w.resource::<Range>();
     assert!(r.setup.tanks.is_empty() && r.setup.dummies.is_empty());
     assert_eq!(own(&start()), saved[1..]);
+    // Deleted the last one as well, its number is not given to another, also in the next run.
+    let last = saved[1].id.clone();
+    act(&mut w, Act::Editor(true));
+    act(&mut w, Act::OpenTank(last.clone()));
+    act(&mut w, Act::DeleteTank);
+    act(&mut w, Act::DeleteTank);
+    let mut w = start();
+    assert!(own(&w).is_empty());
+    act(&mut w, Act::Editor(true));
+    act(&mut w, Act::SaveTank);
+    act(&mut w, Act::Editor(false));
+    let new = &own(&w)[0].id;
+    assert!(*new != id && *new != last, "{new}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

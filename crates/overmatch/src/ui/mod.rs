@@ -360,6 +360,12 @@ pub fn mouse(
                     && let Some(w) = hover.world
                 {
                     match what {
+                        // On the board it paints what it is let go on.
+                        _ if ctx.editor.is_open() => {
+                            if let (Held::Material(_), Some(p)) = (what, Editor::under(&hover)) {
+                                ctx.paint(p);
+                            }
+                        }
                         Held::Material(id) => ctx.place(Some(id.clone()), w),
                         Held::Dummy => ctx.place_dummy(w),
                         Held::Tank(id) => ctx.place_tank(id, w),

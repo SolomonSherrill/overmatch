@@ -116,14 +116,9 @@ fn reload(
         recipes: &r.0,
         tanks: &tanks,
     });
-    match read.map(|d| range.with_own_tanks(d)) {
+    match read {
         Ok(data) => {
-            if data != range.data {
-                range.set_data(data.clone(), &mut player);
-                if let Some((range, player)) = editor.away() {
-                    let own = range.with_own_tanks(data);
-                    range.set_data(own, player);
-                }
+            if editor.new_data(data, &mut range, &mut player) {
                 feel.say("data files changed: range reset with the new data");
             }
         }

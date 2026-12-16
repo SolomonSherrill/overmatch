@@ -301,24 +301,23 @@ fn a_shot_at_a_tank_runs_again_the_same() {
     assert_eq!(again.sim.state_hash(), s.sim.state_hash());
 }
 
-/// Nothing in the game so far gets through the modern tank's front, or hurts anyone behind it.
+/// Nothing in the game so far gets through the modern tank's front or hurts anyone behind it: every
+/// 80 mm from belly to roof at 8 mm cells, and at the finer ones where it is most likely (the
+/// slot under the turret, the edges of the blocks).
 #[test]
 fn the_modern_front_holds() {
     let data = GameData::embedded();
+    let every_80: Vec<f64> = (0..27).map(|n| 440.0 + n as f64 * 80.0).collect();
     for (cell_mm, heights) in [
-        (
-            8.0,
-            &[
-                700.0, 850.0, 1150.0, 1300.0, 1750.0, 1950.0, 2150.0, 2280.0, 2400.0,
-            ][..],
-        ),
+        (8.0, &every_80[..]),
         (
             4.0,
             &[
-                700.0, 850.0, 1150.0, 1300.0, 1750.0, 1950.0, 2150.0, 2280.0, 2400.0,
+                700.0, 850.0, 1150.0, 1300.0, 1440.0, 1560.0, 1580.0, 1750.0, 1950.0, 2150.0,
+                2280.0, 2400.0,
             ],
         ),
-        (2.0, &[850.0, 1200.0, 1950.0, 2200.0]),
+        (2.0, &[850.0, 1200.0, 1560.0, 1950.0, 2200.0]),
     ] {
         let shots = heights.iter().flat_map(|&y| [(y, "ap"), (y, "apcr")]);
         std::thread::scope(|threads| {

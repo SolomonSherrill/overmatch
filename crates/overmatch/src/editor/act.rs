@@ -13,6 +13,11 @@ impl Ctx<'_> {
     /// Change the tank on the board. What would not be a tank any more is not done.
     pub fn edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<(), String>) {
         let held = self.editor.hold.is_some();
+        self.edit_on(held, f);
+    }
+
+    /// The same; with `held` the change goes on until `Doc::settle`.
+    fn edit_on(&mut self, held: bool, f: impl FnOnce(&mut Doc) -> Result<(), String>) {
         let doc = &mut self.editor.doc;
         let done = doc
             .change(f)
@@ -89,6 +94,7 @@ impl Ctx<'_> {
         if !leaving {
             self.editor.warned = None;
         }
+        self.editor.let_go();
         match act {
             // The same everywhere.
             Act::HideUi
@@ -205,6 +211,7 @@ impl Ctx<'_> {
                     Err(e) => format!("cannot save \"{name}\": {e}"),
                 });
             }
+            Act::MoreTanks => self.editor.page += 1,
             Act::NewTank => {
                 if self.may_leave(Leaving::New) {
                     let name = Editor::free_name(&self.range);
@@ -260,9 +267,9 @@ impl Ctx<'_> {
         self.edit(|d| d.paint(part, &fill));
     }
 
-    /// The name of the tank on the board, as it is typed.
+    /// The name of the tank on the board, as it is typed: one change until the typing ends.
     pub fn rename(&mut self, f: impl FnOnce(&mut String)) {
-        self.edit(|d| {
+        self.edit_on(true, |d| {
             f(&mut d.tank.name);
             d.tank.short = short(&d.tank.name);
             Ok(())

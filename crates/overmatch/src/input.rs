@@ -94,10 +94,26 @@ pub fn mouse(
         (pan, turns) = (pan + p, turns + t);
     }
     let pinched: f32 = pinch.read().map(|p| 1.0 + p.0).product();
+    let left = buttons.pressed(MouseButton::Left);
+    if !left
+        && let Some((held, _)) = drag.held.take()
+        && drag.moved
+    {
+        // Only what was dragged is set up anew; the others keep their damage.
+        let ctx = &mut ctx;
+        match held {
+            Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
+            Pick::Dummy(k) => ctx.range.edit_dummy(k, &mut ctx.player),
+            Pick::Tank(t) => ctx.range.edit_tank(t, &mut ctx.player),
+        }
+    }
     let (Some(world), Some(screen)) = (hover.world, hover.screen) else {
-        // (The button may be let go out there.)
+        // (The buttons may be let go out there.)
         if !buttons.pressed(MouseButton::Middle) {
             drag.pan = None;
+        }
+        if !left && ctx.editor.hold.is_some() {
+            ctx.editor.let_go();
         }
         return;
     };
@@ -134,11 +150,9 @@ pub fn mouse(
     }
 
     if ctx.editor.is_open() {
-        let left = MouseButton::Left;
         let press = Press {
-            down: buttons.just_pressed(left) && !over,
-            held: buttons.pressed(left),
-            up: buttons.just_released(left),
+            down: buttons.just_pressed(MouseButton::Left) && !over,
+            held: left,
             shift: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
         };
         let px = cell / ctx.cam.ppc * ctx.cam.scale_factor;
@@ -202,19 +216,6 @@ pub fn mouse(
             }
         }
     }
-    if buttons.just_released(MouseButton::Left)
-        && let Some((held, _)) = drag.held.take()
-        && drag.moved
-    {
-        // Only what was dragged is set up anew; the others keep their damage.
-        let ctx = &mut ctx;
-        match held {
-            Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
-            Pick::Dummy(k) => ctx.range.edit_dummy(k, &mut ctx.player),
-            Pick::Tank(t) => ctx.range.edit_tank(t, &mut ctx.player),
-        }
-    }
-
     // Right: aim through the cursor.
     if buttons.just_pressed(MouseButton::Right) && !over {
         ctx.aim_at(world);
@@ -239,7 +240,10 @@ fn typing(ctx: &mut Ctx, input: &mut MessageReader<KeyboardInput>) -> bool {
                 Key::Backspace => ctx.rename(|n| {
                     n.pop();
                 }),
-                Key::Enter | Key::Tab | Key::Escape => ctx.ui.typing = None,
+                Key::Enter | Key::Tab | Key::Escape => {
+                    ctx.ui.typing = None;
+                    ctx.editor.let_go();
+                }
                 _ => {}
             }
         }
@@ -263,11 +267,15 @@ fn typing(ctx: &mut Ctx, input: &mut MessageReader<KeyboardInput>) -> bool {
     true
 }
 
+fn command(keys: &ButtonInput<KeyCode>) -> bool {
+    use KeyCode as K;
+    keys.any_pressed([K::SuperLeft, K::SuperRight, K::ControlLeft, K::ControlRight])
+}
+
 /// Keys in the editor. (Those for the picture are the same as on the range.)
 fn editor_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, shift: bool) {
     use KeyCode as K;
-    let command = [K::SuperLeft, K::SuperRight, K::ControlLeft, K::ControlRight];
-    if keys.any_pressed(command) {
+    if command(keys) {
         for (key, act) in [
             (K::KeyZ, if shift { Act::Redo } else { Act::Undo }),
             (K::KeyY, Act::Redo),
@@ -333,10 +341,15 @@ pub fn keyboard(
     hover: Res<Hover>,
     mut ctx: Ctx,
 ) {
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // (Cmd+S and the like also work while a name is typed.)
+    if ctx.editor.is_open() && command(&keys) {
+        text.clear();
+        return editor_keys(&mut ctx, &keys, shift);
+    }
     if typing(&mut ctx, &mut text) {
         return;
     }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if ctx.editor.is_open() {
         return editor_keys(&mut ctx, &keys, shift);
     }
