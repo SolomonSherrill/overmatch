@@ -402,8 +402,9 @@ impl Crew {
         d.stir();
         d.limp = false;
         d.loose = on.contains(&false);
-        self.dolls.remove(k);
-        if d.loose {
+        if !d.loose {
+            self.dolls.remove(k);
+        } else {
             let held = std::array::from_fn(|i| d.parts[i].motion.place);
             let attached = std::array::from_fn(|i| d.parts[i].attached);
             self.dolls.add(k, &def, &held, &attached);

@@ -142,6 +142,11 @@ fn steeper_angle_longer_path() {
 /// front face counts, and the plate is as long as plates get: on a short one, a shell that
 /// plows along inside it leaves past its end, which is no ricochet. 40 mm at 70 degrees is
 /// 117 mm in the line of fire, more than AP goes through head on.
+///
+/// Not covered, because it does not hold there: between about 48 and 58 degrees the nose comes
+/// back out, the tail slaps into the plate and the shell tumbles through the slot or stays in it,
+/// with next to no speed left. Of 12 shots at 2 mm 5 go through at 50 degrees but 12 at 55; at
+/// 8 mm they glance off from 52 degrees on. (`steep` prints this.)
 #[test]
 fn steeper_angle_more_ricochets() {
     const SHOTS: u64 = 6;
@@ -165,14 +170,14 @@ fn steeper_angle_more_ricochets() {
             }
             (off, through)
         };
-        let seen = [20.0, 60.0, 70.0, 80.0].map(count);
-        println!("{res:?}: (off, through) {seen:?} at 20, 60, 70, 80 degrees");
+        let seen = [20.0, 45.0, 60.0, 70.0, 80.0].map(count);
+        println!("{res:?}: (off, through) {seen:?} at 20, 45, 60, 70, 80 degrees");
         assert!(
             seen.is_sorted_by(|a, b| a.0 <= b.0 && a.1 >= b.1),
             "{res:?}: {seen:?}"
         );
         assert_eq!(seen[0], (0, SHOTS), "{res:?} at 20 degrees");
-        assert_eq!(seen[2], (SHOTS, 0), "{res:?} at 70 degrees");
+        assert_eq!(seen[3], (SHOTS, 0), "{res:?} at 70 degrees");
     }
 }
 
@@ -328,7 +333,8 @@ fn apcr_wins_head_on_and_loses_on_slopes() {
                 r.outcome
             );
         }
-        // Near the limit of both on a steep slope, so some shots go through and some do not.
+        // Near the limit of both on a steep slope, so some shots go through and some do not. (It
+        // takes a steep one: 40 mm at 50 degrees is still easier for APCR.)
         let through = |shell: &str| {
             let v = data.shell(shell).unwrap().muzzle_velocity;
             let one = |k: u64| {

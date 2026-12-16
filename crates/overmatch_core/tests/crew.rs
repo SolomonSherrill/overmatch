@@ -342,7 +342,12 @@ fn a_new_role_or_pose_heals_nothing() {
     assert!(hurt(&s.sim) == before);
     assert!(s.sim.crew.dummies[0].limp, "a role does not lift it up");
     assert_eq!(s.sim.crew.dummies[0].state, CrewState::Incapacitated);
+    let until = s.sim.time + 0.05;
+    settle(&mut s.sim, until);
+    let before = hurt(&s.sim);
     let fell = s.sim.crew.places(0)[arm];
+    let falling = s.sim.crew.dummies[0].parts[arm].motion.vel;
+    assert!(falling.len() > 0.3, "the arm is not falling: {falling:?}");
     change(&mut s, "commander", "seated");
     assert!(hurt(&s.sim) == before);
     let d = &s.sim.crew.dummies[0];
@@ -351,6 +356,10 @@ fn a_new_role_or_pose_heals_nothing() {
     let now = s.sim.crew.places(0);
     assert_eq!(now[0], posture[0], "it sits");
     assert_eq!(now[arm], fell, "the arm is not back on");
+    let until = s.sim.time + 2e-3;
+    settle(&mut s.sim, until);
+    let on = s.sim.crew.dummies[0].parts[arm].motion.vel;
+    assert!((on - falling).len() < 0.1, "{falling:?}, then {on:?}");
     let until = s.sim.time + 6.0;
     settle(&mut s.sim, until);
     let after = s.sim.crew.places(0);

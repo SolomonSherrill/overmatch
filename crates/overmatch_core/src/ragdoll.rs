@@ -252,6 +252,12 @@ impl Ragdolls {
         places: &[Place; PARTS],
         attached: &[bool; PARTS],
     ) {
+        // (What was falling already falls on.)
+        let speeds: [_; PARTS] = std::array::from_fn(|i| {
+            let doll = self.dolls.get(k)?.as_ref()?;
+            let b = self.bodies.get(doll.parts[i])?;
+            Some((b.linvel(), b.angvel()))
+        });
         self.remove(k);
         if self.dolls.len() <= k {
             self.dolls.resize(k + 1, None);
@@ -265,9 +271,12 @@ impl Ragdolls {
                 .translation(metres(places[i].pos))
                 .rotation(places[i].angle as f32)
                 .angular_damping(SWING_DAMPING)
-                .can_sleep(false)
-                .build();
-            let h = self.bodies.insert(body);
+                .can_sleep(false);
+            let body = match speeds[i] {
+                Some((v, w)) => body.linvel(v).angvel(w),
+                None => body,
+            };
+            let h = self.bodies.insert(body.build());
             let bulk = |r: &crate::crew::Rod| {
                 let (a, b) = r.ends();
                 let wide = r.2 + r.3;

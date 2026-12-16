@@ -90,6 +90,10 @@ pub fn mouse(
     }
     let pinched: f32 = pinch.read().map(|p| 1.0 + p.0).product();
     let (Some(world), Some(screen)) = (hover.world, hover.screen) else {
+        // (The button may be let go out there.)
+        if !buttons.pressed(MouseButton::Middle) {
+            drag.pan = None;
+        }
         return;
     };
     let over = ctx.ui.over;

@@ -248,10 +248,7 @@ impl Player {
                         index: b,
                         spec: Some(_),
                     },
-                )
-                | (Input::ChangeDummy { index: a, .. }, Input::ChangeDummy { index: b, .. }) => {
-                    a == b
-                }
+                ) => a == b,
                 _ => false,
             };
             match inputs.last_mut() {
