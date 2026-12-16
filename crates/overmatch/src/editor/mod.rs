@@ -250,7 +250,7 @@ impl Editor {
         player: &mut Player,
     ) -> Result<(), String> {
         let read = store.load_list::<TankDef>(SAVED);
-        let last = store.load(LAST_NUMBER)?;
+        let last = store.load(LAST_NUMBER).ok().flatten();
         self.last_number = last.and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         self.store = store;
         let mut data = range.data.clone();

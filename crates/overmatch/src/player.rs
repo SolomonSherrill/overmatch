@@ -421,12 +421,18 @@ impl Player {
                         continue;
                     }
                     let from = self.waiting.take().map(|w| w.origin);
+                    // The data its log starts with: that of the run it goes on from.
+                    let data = match (&from, &self.take) {
+                        (Some(Origin::Fresh { data, .. }), _) => data.clone(),
+                        (_, Some(t)) => t.data.clone(),
+                        _ => self.data.clone(),
+                    };
                     self.run_id = id;
                     let take = Take {
                         id,
                         fresh: matches!(from, Some(Origin::Fresh { .. })),
                         rec: *rec,
-                        data: self.data.clone(),
+                        data,
                         log: base.log.clone(),
                         complete: false,
                         verified: None,
@@ -582,7 +588,7 @@ mod tests {
     use super::*;
     use crate::state::Range;
     use overmatch_core::setup::Fire;
-    use overmatch_core::{Resolution, SavedSetup};
+    use overmatch_core::{Facing, Resolution, SavedSetup, V2};
 
     const TICK: Tick = Tick {
         dt: 1.0 / 120.0,
@@ -704,6 +710,37 @@ mod tests {
         let at = p.end.as_ref().unwrap().log.inputs.iter().map(|i| i.0);
         assert_eq!(at.collect::<Vec<_>>(), [0, shown]);
         assert_eq!(end_hash(&p).1, rerun_hash(&p, &r.data));
+    }
+
+    /// Also when a tank that stood on the range at its start has been changed since.
+    #[test]
+    fn a_replay_knows_the_tanks_there_were() {
+        let (mut r, mut p) = range(8.0);
+        r.persist_damage = true;
+        let mut data = r.data.clone();
+        let mut mine = data.tank("mule").unwrap().clone();
+        mine.id = "mine".into();
+        data.tanks.push(mine);
+        r.set_data(data.clone(), &mut p);
+        play(&mut p, |p| !p.computing());
+        let at = V2::new(6000.0, 1000.0);
+        r.add_tank("mine", Facing::Front, at, &mut p).unwrap();
+        play(&mut p, |p| !p.computing());
+        r.remove_tank(0, &mut p);
+        play(&mut p, |p| !p.computing());
+        data.tanks.last_mut().unwrap().front.armor.remove(0);
+        r.renew_tanks(data, &["mine".into()], &mut p);
+        r.fire(&mut p).unwrap();
+        play(&mut p, |p| !p.computing() && p.frame().is_some());
+        while !p.start_replay() {
+            p.advance(Tick {
+                dt: 0.05,
+                speed: 1.0,
+                step: false,
+            });
+        }
+        play(&mut p, |p| p.checked.is_some());
+        assert_eq!(p.checked, Some(true));
     }
 
     /// A replay runs at the pace of the shot itself, and goes on until it is back where the live

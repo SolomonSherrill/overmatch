@@ -555,6 +555,12 @@ fn new_data_keeps_the_players_tanks() {
         own.map(|t| t.id.clone()).collect::<Vec<_>>()
     };
     assert!(!load(&mut w, GameData::embedded()));
+    // One of them stands on the range.
+    act(&mut w, Act::Editor(false));
+    w.run_system_once(|mut ctx: Ctx| ctx.place_tank("own-1", Vec2::new(6000.0, 1000.0)))
+        .unwrap();
+    act(&mut w, Act::Editor(true));
+    w.run_system_once(sync).unwrap();
     let mut broken = GameData::embedded();
     broken.recipes.retain(|r| r.id != "steel_rubber_steel");
     assert!(load(&mut w, broken));
@@ -564,6 +570,9 @@ fn new_data_keeps_the_players_tanks() {
     assert!(load(&mut w, GameData::embedded()));
     act(&mut w, Act::Editor(false));
     assert_eq!(ids(&w), ["own-1"]);
+    // It went with its crew.
+    let setup = &w.resource::<Range>().setup;
+    assert!(setup.tanks.is_empty() && setup.dummies.is_empty());
 }
 
 #[cfg(feature = "native")]

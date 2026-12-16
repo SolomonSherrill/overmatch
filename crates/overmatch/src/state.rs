@@ -189,8 +189,14 @@ impl Range {
                     .unwrap_or_default();
             }
         }
-        let data = &self.data;
-        self.setup.tanks.retain(|t| data.tank(&t.tank).is_some());
+        for t in (0..self.setup.tanks.len()).rev() {
+            if self.data.tank(&self.setup.tanks[t].tank).is_none() {
+                for k in self.crew_of(t) {
+                    self.drop_dummy(k);
+                }
+                self.setup.tanks.remove(t);
+            }
+        }
         let crew = &self.data.crew;
         for d in &mut self.setup.dummies {
             if crew.pose(&d.pose).is_none() {

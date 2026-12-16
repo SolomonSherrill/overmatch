@@ -338,6 +338,7 @@ fn editor_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, shift: bool) {
 pub fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut text: MessageReader<KeyboardInput>,
+    buttons: Res<ButtonInput<MouseButton>>,
     hover: Res<Hover>,
     mut ctx: Ctx,
 ) {
@@ -395,8 +396,10 @@ pub fn keyboard(
         (K::Home, Act::Home),
         (K::KeyH, Act::HideUi),
     ];
+    let dragging = buttons.pressed(MouseButton::Left);
     for (key, act) in table {
-        if keys.just_pressed(key) {
+        // (What the mouse holds cannot be removed: it would go on with the next one.)
+        if keys.just_pressed(key) && !(dragging && act == Act::Delete) {
             ctx.run(act);
         }
     }
