@@ -368,13 +368,16 @@ impl Ragdolls {
 
     /// Stop a dummy dead.
     pub fn halt(&mut self, k: usize) {
-        if let Some(Some(doll)) = self.dolls.get(k) {
-            for &h in &doll.parts {
-                if let Some(b) = self.bodies.get_mut(h) {
-                    b.set_linvel(Vector::ZERO, true);
-                    b.set_angvel(0.0, true);
-                }
-            }
+        (0..PARTS).for_each(|i| self.stop(k, i));
+    }
+
+    /// Stop part `i` of dummy `k`.
+    pub fn stop(&mut self, k: usize, i: usize) {
+        if let Some(Some(doll)) = self.dolls.get(k)
+            && let Some(b) = self.bodies.get_mut(doll.parts[i])
+        {
+            b.set_linvel(Vector::ZERO, true);
+            b.set_angvel(0.0, true);
         }
     }
 

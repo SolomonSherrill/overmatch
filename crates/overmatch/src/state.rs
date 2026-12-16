@@ -195,6 +195,8 @@ impl Range {
                     self.drop_dummy(k);
                 }
                 self.setup.tanks.remove(t);
+                // (Others go by its number now.)
+                self.selected = None;
             }
         }
         let crew = &self.data.crew;
@@ -312,6 +314,14 @@ impl Range {
                 index: k,
                 spec: Some(spec),
             });
+        }
+    }
+
+    /// Dummy `k` has been dragged to where it is in the setup. It keeps its wounds.
+    pub fn move_dummy(&self, k: usize, player: &mut Player) {
+        if let Some(spec) = self.setup.dummies.get(k) {
+            let to = spec.at;
+            player.input(Input::MoveDummy { index: k, to });
         }
     }
 
@@ -451,13 +461,13 @@ impl Range {
     }
 
     /// New data in which the tanks `changed` are not what they were (or gone). If one of them
-    /// stands on the range, that is set up anew, with the crews where they sit now.
-    pub fn renew_tanks(&mut self, data: GameData, changed: &[String], player: &mut Player) {
+    /// stands on the range, that is set up anew, with the crews where they sit now. False if not.
+    pub fn renew_tanks(&mut self, data: GameData, changed: &[String], player: &mut Player) -> bool {
         let standing = |t: &TankSpec| changed.contains(&t.tank);
         if !self.setup.tanks.iter().any(standing) {
             player.set_spare_tanks(&data);
             self.data = data;
-            return;
+            return false;
         }
         for t in (0..self.setup.tanks.len()).rev() {
             if !changed.contains(&self.setup.tanks[t].tank) {
@@ -478,6 +488,7 @@ impl Range {
             }
         }
         self.set_data(data, player);
+        true
     }
 
     /// Remove tank `t` and the crew that came with it.

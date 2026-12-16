@@ -271,7 +271,8 @@ impl Player {
                         index: b,
                         spec: Some(_),
                     },
-                ) => a == b,
+                )
+                | (Input::MoveDummy { index: a, .. }, Input::MoveDummy { index: b, .. }) => a == b,
                 _ => false,
             };
             match inputs.last_mut() {

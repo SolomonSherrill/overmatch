@@ -351,6 +351,61 @@ impl CrewDef {
         (lo, hi)
     }
 
+    /// Which parts are still connected to the torso, going by which are still on their joints.
+    pub fn connected(&self, attached: &[bool; PARTS]) -> [bool; PARTS] {
+        fn on(def: &CrewDef, attached: &[bool; PARTS], i: usize) -> bool {
+            attached[i] && def.parent(i).is_none_or(|p| on(def, attached, p))
+        }
+        std::array::from_fn(|i| on(self, attached, i))
+    }
+
+    /// The point a dummy is picked up by: where it was placed, if it still holds its pose there,
+    /// or else the lowest level of it, below its middle. Only the parts that are `on` count.
+    pub fn foot(&self, spec: &DummySpec, places: &[Place; PARTS], on: &[bool; PARTS]) -> V2 {
+        let posture = self.posture(spec);
+        if (0..PARTS).all(|i| !on[i] || places[i] == posture[i]) {
+            return spec.at;
+        }
+        // (What is off counts as being where the torso is.)
+        let torso = BodyPart {
+            kind: PartKind::Torso,
+            side: Side::Middle,
+        };
+        let torso = places[torso.index()];
+        let body = std::array::from_fn(|i| if on[i] { places[i] } else { torso });
+        let (lo, hi) = self.bounds(&body);
+        V2::new(0.5 * (lo.x + hi.x), lo.y)
+    }
+
+    /// The parts of a dummy once it is moved with its `foot` to `to`. What has come off stays
+    /// where it is.
+    pub fn moved(
+        &self,
+        spec: &DummySpec,
+        places: &[Place; PARTS],
+        on: &[bool; PARTS],
+        to: V2,
+    ) -> [Place; PARTS] {
+        let by = to - self.foot(spec, places, on);
+        let posture = self.posture(spec);
+        let new = self.posture(&DummySpec {
+            at: to,
+            ..spec.clone()
+        });
+        std::array::from_fn(|i| {
+            if !on[i] {
+                places[i]
+            } else if places[i] == posture[i] {
+                new[i]
+            } else {
+                Place {
+                    pos: places[i].pos + by,
+                    ..places[i]
+                }
+            }
+        })
+    }
+
     /// The part at a point, if any (the one it is deepest in).
     pub fn part_at(&self, places: &[Place; PARTS], w: V2) -> Option<usize> {
         let depth = |i: usize| self.part(BodyPart::ALL[i]).depth(places[i].local(w));

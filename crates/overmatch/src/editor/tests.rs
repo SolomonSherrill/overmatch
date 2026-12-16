@@ -575,6 +575,34 @@ fn new_data_keeps_the_players_tanks() {
     assert!(setup.tanks.is_empty() && setup.dummies.is_empty());
 }
 
+/// Back from the board the range has the cell size chosen there, also if a tank was saved that does
+/// not stand on it.
+#[test]
+fn a_cell_size_chosen_at_the_board_counts_on_the_range() {
+    for save in [false, true] {
+        let mut w = world_for_tests();
+        let other = |w: &World| {
+            let now = w.resource::<Range>().setup.resolution.cell_mm;
+            overmatch_core::Resolution::PRESETS
+                .iter()
+                .position(|p| p.1 != now)
+        };
+        let i = other(&w).unwrap();
+        act(&mut w, Act::Editor(true));
+        act(&mut w, Act::OpenTank("kupol".into()));
+        if save {
+            act(&mut w, Act::SaveTank);
+        }
+        act(&mut w, Act::Resolution(i));
+        act(&mut w, Act::Editor(false));
+        w.run_system_once(|mut p: ResMut<Player>| settle(&mut p))
+            .unwrap();
+        let want = overmatch_core::Resolution::PRESETS[i].1;
+        assert_eq!(w.resource::<Range>().setup.resolution.cell_mm, want);
+        assert_eq!(w.resource::<Player>().scene.cell_mm, want, "saved: {save}");
+    }
+}
+
 #[cfg(feature = "native")]
 #[test]
 fn own_tanks_are_saved_and_stand_on_the_range() {

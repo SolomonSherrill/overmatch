@@ -6,6 +6,7 @@
 
 use crate::crew::DummySpec;
 use crate::data::GameData;
+use crate::geom::V2;
 use crate::params::SimParams;
 use crate::range::{PlateSpec, RangeSetup};
 use crate::sim::{FireCommand, Sim};
@@ -32,6 +33,11 @@ pub enum Input {
     SetDummy {
         index: usize,
         spec: Option<DummySpec>,
+    },
+    /// `Sim::move_dummy`.
+    MoveDummy {
+        index: usize,
+        to: V2,
     },
     /// `Sim::change_dummy`.
     ChangeDummy {
@@ -73,6 +79,7 @@ fn apply(sim: &mut Sim, input: &Input) {
         Input::SetTankData(tanks) => sim.data.tanks = tanks.clone(),
         Input::SetTank { index, spec } => sim.set_tank(*index, spec.clone()),
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
+        Input::MoveDummy { index, to } => sim.move_dummy(*index, *to),
         Input::ChangeDummy { index, role, pose } => {
             sim.change_dummy(*index, role.clone(), pose.clone())
         }
@@ -143,7 +150,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Resolution, V2};
+    use crate::Resolution;
 
     /// Two shots with lasting damage and an edit between them, run again from the log alone
     /// (through text, as a file would be), give the same state.

@@ -389,28 +389,53 @@ impl Crew {
         if !posed {
             return;
         }
+        let posture = def.posture(&d.spec);
+        self.put(k, &posture, false);
+    }
+
+    /// Move dummy `k` with its `foot` to `to`, wounds and all, less the limbs it has lost. One that
+    /// was knocked out stays limp, and falls from there.
+    fn carry(&mut self, k: usize, to: V2) {
+        let def = self.def.clone();
+        let Some(d) = self.dummies.get_mut(k) else {
+            return;
+        };
+        let places: [Place; PARTS] = std::array::from_fn(|i| d.parts[i].motion.place);
+        let on = std::array::from_fn(|i| d.connected(&def, i));
+        let new = def.moved(&d.spec, &places, &on, to);
+        d.spec.at = to;
+        d.version += 1;
+        let limp = d.limp;
+        self.put(k, &new, limp);
+    }
+
+    /// Put what is left of dummy `k` at `places`, at rest: limp, or holding that.
+    fn put(&mut self, k: usize, places: &[Place; PARTS], limp: bool) {
+        let def = self.def.clone();
+        let d = &mut self.dummies[k];
         self.pushes.retain(|p| p.0 != k);
         let on: [bool; PARTS] = std::array::from_fn(|i| d.connected(&def, i));
-        for (i, place) in def.posture(&d.spec).into_iter().enumerate() {
-            if on[i] {
-                d.parts[i].motion = Motion {
-                    place,
-                    ..Default::default()
-                };
-            }
+        for i in (0..PARTS).filter(|&i| on[i]) {
+            d.parts[i].motion = Motion {
+                place: places[i],
+                ..Default::default()
+            };
         }
         d.stir();
-        d.limp = false;
-        d.loose = on.contains(&false);
-        if !d.loose {
+        d.limp = limp;
+        d.loose = !limp && on.contains(&false);
+        if !d.limp && !d.loose {
             self.dolls.remove(k);
-        } else {
-            let held = std::array::from_fn(|i| d.parts[i].motion.place);
-            let attached = std::array::from_fn(|i| d.parts[i].attached);
-            self.dolls.add(k, &def, &held, &attached);
-            (0..PARTS)
-                .filter(|&i| on[i])
-                .for_each(|i| self.dolls.hold(k, i));
+            return;
+        }
+        let now = std::array::from_fn(|i| d.parts[i].motion.place);
+        let attached = std::array::from_fn(|i| d.parts[i].attached);
+        self.dolls.add(k, &def, &now, &attached);
+        for i in (0..PARTS).filter(|&i| on[i]) {
+            match limp {
+                true => self.dolls.stop(k, i),
+                false => self.dolls.hold(k, i),
+            }
         }
     }
 
@@ -561,15 +586,25 @@ impl Sim {
             r.state = state;
         }
         if posed {
-            // Nothing is inside it any more.
-            let out = |lane: &mut Lane| {
-                if lane.dummy == dummy {
-                    *lane = Lane::default();
-                }
-            };
-            self.debris.iter_mut().for_each(|d| out(&mut d.lane));
-            self.bodies.iter_mut().for_each(|b| out(&mut b.lane));
+            self.clear_lanes(dummy);
         }
+    }
+
+    /// Move dummy `k` to `to` (where its setup would have it), wounds and all.
+    pub fn move_dummy(&mut self, k: usize, to: V2) {
+        self.crew.carry(k, to);
+        self.clear_lanes(k as u16 + 1);
+    }
+
+    /// Nothing is inside `dummy` any more.
+    fn clear_lanes(&mut self, dummy: u16) {
+        let out = |lane: &mut Lane| {
+            if lane.dummy == dummy {
+                *lane = Lane::default();
+            }
+        };
+        self.debris.iter_mut().for_each(|d| out(&mut d.lane));
+        self.bodies.iter_mut().for_each(|b| out(&mut b.lane));
     }
 
     /// The damage of one blow.

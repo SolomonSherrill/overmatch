@@ -380,6 +380,65 @@ fn a_new_role_or_pose_heals_nothing() {
     assert_eq!(s.sim.crew.dummies[0].state, CrewState::Fine);
 }
 
+/// A dummy that is moved keeps its wounds, and one that was knocked out stays down.
+#[test]
+fn moving_a_dummy_heals_nothing() {
+    let data = GameData::embedded();
+    let (mut setup, cmd) = crewed(Resolution { cell_mm: 8.0 });
+    setup.dummies.truncate(1);
+    // (Out of the line of fire.)
+    setup
+        .dummies
+        .push(dummy("loader", "seated", 2500.0, 2500.0));
+    let mut s = Session::new(&data, SimParams::test_range(), &setup, 5);
+    s.fire(&cmd);
+    settle(&mut s.sim, 0.2);
+    let arm = part(PartKind::LowerArm, Side::Left);
+    for d in &mut s.sim.crew.dummies {
+        (d.parts[arm].attached, d.parts[arm].joint_left) = (false, 0.0);
+    }
+    assert!(s.sim.crew.dummies[0].limp, "nobody was hit");
+    let until = s.sim.time + 4.0;
+    settle(&mut s.sim, until);
+    let hurt = |s: &Sim, k: usize| -> Vec<_> {
+        let parts = s.crew.dummies[k].parts.iter();
+        parts
+            .map(|p| (p.left, p.joint_left, p.attached, p.wounds.clone()))
+            .collect()
+    };
+    let before = [hurt(&s.sim, 0), hurt(&s.sim, 1)];
+    let (state, was) = (s.sim.crew.dummies[0].state, s.sim.crew.places(0));
+    assert_eq!(state, CrewState::Incapacitated);
+    // It lies on the floor, and comes to lie on it elsewhere.
+    s.input(Input::MoveDummy {
+        index: 0,
+        to: V2::new(1800.0, 0.0),
+    });
+    let now = s.sim.crew.places(0);
+    let by = now[0].pos - was[0].pos;
+    assert!(by.x.abs() > 100.0 && by.y.abs() < 30.0, "{by:?}");
+    assert_eq!(now[0].angle, was[0].angle);
+    assert_eq!(now[arm], was[arm], "the arm came along");
+    let until = s.sim.time + 3.0;
+    settle(&mut s.sim, until);
+    let d = &s.sim.crew.dummies[0];
+    assert!(d.limp && d.state == state && d.spec.at.x == 1800.0);
+    assert!((s.sim.crew.places(0)[0].pos - now[0].pos).len() < 200.0);
+    // One that holds its pose goes on holding it.
+    s.input(Input::MoveDummy {
+        index: 1,
+        to: V2::new(3000.0, 0.0),
+    });
+    let d = &s.sim.crew.dummies[1];
+    assert_eq!(s.sim.crew.places(1)[0], data.crew.posture(&d.spec)[0]);
+    assert!(!d.limp && d.spec.at.x == 3000.0);
+    assert!(before == [hurt(&s.sim, 0), hurt(&s.sim, 1)]);
+    let steps = s.sim.steps;
+    let mut again = s.log.rerun(&data, steps);
+    assert_eq!(again.sim.crew.dummies.len(), 2);
+    while !again.advance(1000) {}
+}
+
 /// Roles: the same wounds put one crewman out of action and not another.
 #[test]
 fn what_a_role_needs_decides_who_is_out() {

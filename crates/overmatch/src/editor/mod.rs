@@ -175,9 +175,8 @@ impl Editor {
         let same = range.setup.resolution == resolution;
         range.setup.resolution = resolution;
         let changed = std::mem::take(&mut self.changed);
-        if !changed.is_empty() {
-            range.renew_tanks(data, &changed, player);
-        } else if !same {
+        let renewed = !changed.is_empty() && range.renew_tanks(data, &changed, player);
+        if !same && !renewed {
             range.rebuild(player);
             range.solve_aim();
         }
@@ -250,8 +249,11 @@ impl Editor {
         player: &mut Player,
     ) -> Result<(), String> {
         let read = store.load_list::<TankDef>(SAVED);
-        let last = store.load(LAST_NUMBER).ok().flatten();
-        self.last_number = last.and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+        let last = store.load(LAST_NUMBER).and_then(|t| match t {
+            Some(t) => t.trim().parse().map_err(|_| format!("it says {t:?}")),
+            None => Ok(0),
+        });
+        self.last_number = *last.as_ref().unwrap_or(&0);
         self.store = store;
         let mut data = range.data.clone();
         let mut read_all = Ok(());
@@ -267,6 +269,7 @@ impl Editor {
         if data.tanks.len() > range.data.tanks.len() {
             range.set_data(data, player);
         }
+        last.map_err(|e| format!("the number of the last tank cannot be read: {e}"))?;
         read_all
     }
 

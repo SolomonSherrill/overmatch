@@ -28,6 +28,15 @@ pub fn figures(range: &Range, player: &Player) -> Vec<Figure> {
     }
     let figure = |(k, spec): (usize, &overmatch_core::DummySpec)| match scene.get(k) {
         Some(f) if f.look.spec == *spec => f.clone(),
+        // (Being dragged: as it is, wounds and all.)
+        Some(f) if (&f.look.spec.role, &f.look.spec.pose) == (&spec.role, &spec.pose) => {
+            let (crew, look) = (&range.data.crew, &f.look);
+            let on = crew.connected(&look.attached);
+            Figure {
+                places: crew.moved(&look.spec, &f.places, &on, spec.at),
+                look: look.clone(),
+            }
+        }
         _ => Figure {
             places: range.data.crew.posture(spec),
             look: Arc::new(Look::untouched(spec.clone())),

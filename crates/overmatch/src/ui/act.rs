@@ -200,18 +200,17 @@ impl Ctx<'_> {
         self.range.plate()
     }
 
-    /// The place (as in its setup) by which dummy `k` is held when it is picked up at a point:
-    /// where it was put, or, if it has fallen since, as if it stood there.
-    pub fn grip(&self, k: usize, at: V2) -> V2 {
+    /// The place (as in its setup) by which dummy `k` is held when it is picked up: where it was
+    /// put, or, if it has fallen since, the floor under it.
+    pub fn grip(&self, k: usize) -> V2 {
         let spec = &self.range.setup.dummies[k];
-        let crew = &self.range.data.crew;
-        let posture = crew.posture(spec);
-        let shown = self.player.scene.crew.get(k);
-        if shown.is_none_or(|f| f.places == posture) {
-            return spec.at;
+        match self.player.scene.crew.get(k) {
+            Some(f) if f.look.spec == *spec => {
+                let crew = &self.range.data.crew;
+                crew.foot(spec, &f.places, &crew.connected(&f.look.attached))
+            }
+            _ => spec.at,
         }
-        let (lo, hi) = crew.bounds(&posture);
-        at - V2::new(0.0, 0.5 * (hi.y - lo.y))
     }
 
     /// Give the selected dummy another role or pose. It keeps its wounds.

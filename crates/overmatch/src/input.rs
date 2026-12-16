@@ -99,11 +99,11 @@ pub fn mouse(
         && let Some((held, _)) = drag.held.take()
         && drag.moved
     {
-        // Only what was dragged is set up anew; the others keep their damage.
+        // Only what was dragged is set up anew; the others keep their damage. (And a dummy.)
         let ctx = &mut ctx;
         match held {
             Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
-            Pick::Dummy(k) => ctx.range.edit_dummy(k, &mut ctx.player),
+            Pick::Dummy(k) => ctx.range.move_dummy(k, &mut ctx.player),
             Pick::Tank(t) => ctx.range.edit_tank(t, &mut ctx.player),
         }
     }
@@ -171,7 +171,7 @@ pub fn mouse(
         drag.held = ctx.range.selected.map(|p| {
             let at = match p {
                 Pick::Plate(i) => v2(ctx.range.setup.plates[i].center),
-                Pick::Dummy(k) => v2(ctx.grip(k, from_v2(world))),
+                Pick::Dummy(k) => v2(ctx.grip(k)),
                 Pick::Tank(t) => v2(ctx.range.middle(t)),
             };
             (p, world - at)
@@ -396,7 +396,8 @@ pub fn keyboard(
         (K::Home, Act::Home),
         (K::KeyH, Act::HideUi),
     ];
-    let dragging = buttons.pressed(MouseButton::Left);
+    let left = MouseButton::Left;
+    let dragging = buttons.pressed(left) || buttons.just_released(left);
     for (key, act) in table {
         // (What the mouse holds cannot be removed: it would go on with the next one.)
         if keys.just_pressed(key) && !(dragging && act == Act::Delete) {

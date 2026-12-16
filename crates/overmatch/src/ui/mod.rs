@@ -1397,18 +1397,18 @@ mod tests {
         assert_eq!(w.resource::<Range>().setup, saved);
     }
 
-    /// Role and pose leave a wounded dummy wounded; only a reset heals it.
+    /// Role, pose and dragging leave a wounded dummy wounded; only a reset heals it.
     #[test]
-    fn role_and_pose_heal_nobody() {
+    fn only_a_reset_heals() {
         let mut w = world(Act::DummyPart, 1);
         // Behind a plate that does not hold.
         w.resource_mut::<Range>().selected = Some(Pick::Plate(0));
         act(&mut w, Act::Change(Dim::Thickness, -200.0));
         w.run_system_once(|mut ctx: Ctx| ctx.place_dummy(Vec2::new(1300.0, 600.0)))
             .unwrap();
-        let mut shown = |acts: &[Act]| {
+        let shown = |w: &mut World, acts: &[Act]| {
             for a in acts {
-                act(&mut w, a.clone());
+                act(w, a.clone());
             }
             w.run_system_once(|mut p: ResMut<Player>| {
                 let tick = crate::player::Tick {
@@ -1425,12 +1425,26 @@ mod tests {
             })
             .unwrap()
         };
-        let (wounds, state, _) = shown(&[Act::Fire]);
+        let (wounds, state, _) = shown(&mut w, &[Act::Fire]);
         assert_ne!(state, overmatch_core::CrewState::Fine, "the shot missed");
-        let (same, _, spec) = shown(&[Act::Role("commander".into()), Act::Pose("seated".into())]);
+        let (same, _, spec) = shown(
+            &mut w,
+            &[Act::Role("commander".into()), Act::Pose("seated".into())],
+        );
         assert_eq!((&*spec.role, &*spec.pose), ("commander", "seated"));
         assert_eq!(same, wounds);
-        let (none, state, spec) = shown(&[Act::Repair]);
+        // Nor does dragging it.
+        w.run_system_once(|mut ctx: Ctx| {
+            let ctx = &mut ctx;
+            ctx.range.setup.dummies[0].at.x += 300.0;
+            let drawn = crate::dolls::figures(&ctx.range, &ctx.player);
+            assert_eq!(drawn[0].look.wounds, ctx.player.scene.crew[0].look.wounds);
+            ctx.range.move_dummy(0, &mut ctx.player);
+        })
+        .unwrap();
+        let (same, _, moved) = shown(&mut w, &[]);
+        assert_eq!((same, moved.at.x), (wounds, spec.at.x + 300.0));
+        let (none, state, spec) = shown(&mut w, &[Act::Repair]);
         assert!(none.iter().all(|w| w.is_empty()));
         assert_eq!(state, overmatch_core::CrewState::Fine);
         assert_eq!(&*spec.pose, "seated");
