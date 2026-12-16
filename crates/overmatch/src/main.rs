@@ -18,7 +18,7 @@ mod upload;
 mod worker;
 
 use bevy::prelude::*;
-use bevy::window::{PresentMode, WindowResizeConstraints};
+use bevy::window::{PresentMode, WindowLevel, WindowResizeConstraints};
 use bevy::winit::{UpdateMode, WinitSettings};
 use overmatch_core::GameData;
 use state::*;
@@ -80,6 +80,13 @@ fn main() {
                         ..default()
                     },
                     present_mode: PresentMode::AutoVsync,
+                    // (Measuring must not pull the player out of what they are doing.)
+                    focused: !autorun::wanted(),
+                    window_level: if autorun::wanted() {
+                        WindowLevel::AlwaysOnBottom
+                    } else {
+                        WindowLevel::Normal
+                    },
                     ..default()
                 }),
                 ..default()

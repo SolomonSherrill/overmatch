@@ -36,6 +36,11 @@ struct Second {
     sent: usize,
 }
 
+/// Is this an unattended run? Its window opens below the others and without the focus.
+pub fn wanted() -> bool {
+    std::env::var_os("OM_AUTORUN").is_some()
+}
+
 /// Size of the window in points.
 pub fn window_size() -> (u32, u32) {
     let wanted = std::env::var("OM_SIZE").ok();
