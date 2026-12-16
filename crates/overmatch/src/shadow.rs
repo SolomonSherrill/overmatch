@@ -92,10 +92,14 @@ impl Shadow {
         s.map(|s| s.sim.steps)
     }
 
-    /// Hand over the copy of the world that began as `base`, unless it is past `step`.
+    /// Hand over the copy of the world that began as `base`, unless it is past `step`. (There is
+    /// nothing more to follow then: the run it went along with is over.)
     pub fn give(&mut self, base: &Arc<Session>, step: u64) -> Option<Box<Session>> {
         self.base.as_ref().filter(|b| Arc::ptr_eq(b, base))?;
-        self.session.take_if(|s| s.sim.steps <= step)
+        let given = self.session.take_if(|s| s.sim.steps <= step)?;
+        self.base = None;
+        self.ahead.clear();
+        Some(given)
     }
 }
 
@@ -128,6 +132,7 @@ mod tests {
             let s = shadow.give(&base, to).unwrap();
             assert_eq!(s.sim.steps, to);
             assert_eq!(s.sim.state_hash(), run.sim.state_hash(), "step {to}");
+            shadow.base = Some(base.clone());
             if to.is_multiple_of(80) {
                 continue; // (It starts over.)
             }

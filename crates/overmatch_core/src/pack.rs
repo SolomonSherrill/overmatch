@@ -52,10 +52,11 @@ fn write(plain: &[u8], from: From, key: &[u8], out: &mut Vec<u8>) {
                 d[..block.len()].copy_from_slice(block);
             }
             From::Last => {
-                for (d, &x) in d.iter_mut().zip(block) {
-                    *d = x.wrapping_sub(last);
-                    last = x;
+                d[0] = block[0].wrapping_sub(last);
+                for ((d, &x), &before) in d[1..].iter_mut().zip(&block[1..]).zip(block) {
+                    *d = x.wrapping_sub(before);
                 }
+                last = block[block.len() - 1];
             }
             From::Key => {
                 let key = &key[n * BLOCK..];
@@ -99,7 +100,8 @@ fn write(plain: &[u8], from: From, key: &[u8], out: &mut Vec<u8>) {
     flush(&mut zeros, out);
 }
 
-/// Pack `plain`, as the difference from `key` if there is one (of the same length) and it helps.
+/// Pack `plain`, as the difference from `key` if there is one (of the same length) and it helps, or
+/// else each byte as the difference from the one before.
 pub fn pack(plain: &[u8], key: Option<&[u8]>) -> Box<[u8]> {
     let mut best = Vec::new();
     if let Some(key) = key {
@@ -110,12 +112,9 @@ pub fn pack(plain: &[u8], key: Option<&[u8]>) -> Box<[u8]> {
         }
     }
     let mut other = Vec::new();
-    for from in [From::Nothing, From::Last] {
-        other.clear();
-        write(plain, from, &[], &mut other);
-        if best.is_empty() || other.len() < best.len() {
-            std::mem::swap(&mut best, &mut other);
-        }
+    write(plain, From::Last, &[], &mut other);
+    if best.is_empty() || other.len() < best.len() {
+        best = other;
     }
     best.into()
 }

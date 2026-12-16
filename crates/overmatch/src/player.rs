@@ -870,6 +870,35 @@ mod tests {
         assert_eq!(end_hash(&p).1, rerun_hash(&p, &r.data));
     }
 
+    /// Edits and shots that follow each other faster than the display hears that the first has
+    /// begun do not start over either.
+    #[test]
+    fn two_things_at_once_start_at_once() {
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+        let (mut r, mut p) = at_a_tank("hartmann", 8.0);
+        for _ in 0..3 {
+            play(&mut p, |p| p.waiting.is_none() && p.live > 0.5);
+            while p.worker.shown().lag() > 0 {
+                p.advance(Tick { speed: 0.0, ..TICK });
+            }
+            let step = p.frame().unwrap().step;
+            for drag in 0..5 {
+                r.setup.dummies[0].at.x += 5.0;
+                r.move_dummy(0, &mut p);
+                if drag % 2 == 0 {
+                    pause(); // (It begins, but nobody looks.)
+                }
+            }
+            r.fire(&mut p).unwrap();
+            while p.waiting.is_some() {
+                p.advance(TICK);
+            }
+            assert_eq!((p.again, p.base.as_ref().unwrap().sim.steps), (0, step));
+        }
+        finish(&mut p);
+        assert_eq!(end_hash(&p).1, rerun_hash(&p, &r.data));
+    }
+
     /// How long that takes, at the finest cells, played at 120 fps.
     /// cargo test --release -p overmatch how_long -- --ignored --nocapture
     #[test]

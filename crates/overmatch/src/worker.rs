@@ -82,6 +82,12 @@ enum Task {
     },
 }
 
+/// A world at the moment in which something was done to it, and the start of the run it is from.
+struct Before {
+    base: Arc<Session>,
+    world: Box<Session>,
+}
+
 struct Check {
     id: u64,
     rerun: Box<Rerun>,
@@ -141,6 +147,8 @@ impl Shown {
 pub struct Engine {
     task: Option<Task>,
     old: Option<Task>,
+    /// What the last run started from, before anything was done to it.
+    before: Option<Before>,
     check: Option<Check>,
     shown: Arc<Shown>,
 }
@@ -150,8 +158,8 @@ impl Engine {
         match order {
             Order::Run { id, origin, inputs } => {
                 self.check = None;
-                // (Edits of the same thing follow each other faster than they can begin: what the
-                // last order was to start from will do.)
+                // (Edits follow each other faster than they can begin, or than the display hears
+                // that they have: what the last order was to start from will do.)
                 let last = match self.task.take() {
                     Some(Task::Rewind { base, session, .. }) => base.zip(Some(session)),
                     // (Large: let go of once the new run has begun.)
@@ -171,12 +179,12 @@ impl Engine {
                         (Box::new(new), 0, None)
                     }
                     Origin::At { base, step } => {
-                        let near = self.shown.shadow().give(&base, step);
-                        let fits = |l: &(Arc<Session>, Box<Session>)| {
-                            Arc::ptr_eq(&l.0, &base) && l.1.sim.steps <= step
-                        };
-                        let last = last.filter(fits);
-                        let near = near.or(last.map(|l| l.1));
+                        let given = self.shown.shadow().give(&base, step);
+                        let before = self.before.take().map(|b| (b.base, b.world));
+                        let own = [last, before].into_iter().flatten();
+                        let own = own.filter(|l| Arc::ptr_eq(&l.0, &base)).map(|l| l.1);
+                        let all = own.chain(given).filter(|s| s.sim.steps <= step);
+                        let near = all.max_by_key(|s| s.sim.steps);
                         let near = near.unwrap_or_else(|| Box::new((*base).clone()));
                         (near, step, Some(base))
                     }
@@ -227,6 +235,15 @@ impl Engine {
                     if session.sim.steps >= step {
                         let session_steps = session.sim.steps;
                         let old_events = session.sim.events.len();
+                        // (After a shot nothing follows that fast.)
+                        let fired = |i: &Input| matches!(i, Input::Fire(_));
+                        self.before =
+                            start
+                                .filter(|_| !inputs.iter().any(fired))
+                                .map(|base| Before {
+                                    base,
+                                    world: session.clone(),
+                                });
                         for i in &inputs {
                             session.input(i.clone());
                         }
@@ -265,12 +282,13 @@ impl Engine {
                 if !batch.is_empty() {
                     news.push(News::More { id, batch });
                 }
-                let mut shadow = self.shown.shadow();
+                // (If the copy is being stepped just now, the next time will do.)
                 let close = self.shown.close.load(Relaxed);
-                if shadow.wants(id, run.session.sim.steps, close) {
+                if let Ok(mut shadow) = self.shown.shadow.try_lock()
+                    && shadow.wants(id, run.session.sim.steps, close)
+                {
                     shadow.offer(&run.session);
                 }
-                drop(shadow);
                 self.continue_run(id, run, news);
             }
             None => self.work_on_check(news),

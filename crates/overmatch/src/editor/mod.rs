@@ -257,7 +257,12 @@ impl Editor {
         self.store = store;
         let mut data = range.data.clone();
         let mut read_all = Ok(());
-        for t in read? {
+        let last = last.map_err(|e| format!("the number of the last tank cannot be read: {e}"));
+        let read = match (read, &last) {
+            (Err(e), Err(l)) => return Err(format!("{e}; {l}")),
+            (read, _) => read?,
+        };
+        for t in read {
             match t.validate(&data) {
                 Ok(()) if data.tank(&t.id).is_none() => data.tanks.push(t),
                 other => {
@@ -269,7 +274,7 @@ impl Editor {
         if data.tanks.len() > range.data.tanks.len() {
             range.set_data(data, player);
         }
-        last.map_err(|e| format!("the number of the last tank cannot be read: {e}"))?;
+        last?;
         read_all
     }
 

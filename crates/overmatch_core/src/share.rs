@@ -17,7 +17,8 @@ const AT_A_TIME: usize = 4;
 #[cfg(feature = "native")]
 const THREADS: usize = 4;
 
-/// Do `work` on all of `jobs`, in parts of several. `cells`: about how many there are to step.
+/// Do `work` on all of `jobs`, in parts of several. `cells`: about how many there are to step (or to
+/// record, which takes about as long).
 #[cfg(feature = "native")]
 pub(crate) fn share<T: Send>(jobs: &mut [T], cells: u64, work: &(impl Fn(&mut [T]) + Sync)) {
     let threads = limit::get();
@@ -69,7 +70,7 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
         let helpers = (THREADS.max(limit::get()) - 1).min(cores - 1);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(helpers)
-            .thread_name(|n| format!("stress {n}"));
+            .thread_name(|n| format!("sim helper {n}"));
         (helpers > 0).then(|| pool.build().ok()).flatten()
     };
     POOL.get_or_init(build).as_ref()

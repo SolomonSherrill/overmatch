@@ -19,6 +19,7 @@ use crate::outcome::{Outcome, ShotReport};
 use crate::pack::{KEY_EVERY, pack, pack_sparse, unpack};
 use crate::plane::{Flags, PAGE};
 use crate::session::Session;
+use crate::share::share;
 use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
 use std::collections::BTreeMap;
@@ -866,66 +867,55 @@ impl Recorder {
         }
         self.next = sim.time + self.rate / motion.density() * 0.999;
         // (The first is a complete picture: everything counts as changed.)
-        if waves {
-            let same = f > 0;
-            let mut due = g.chunk_active.clone();
-            self.was_active.iter().for_each(|c| due.set(c, true));
-            let all = (0..if same { 0 } else { self.version.len() }).filter(|&c| !due.get(c));
-            for c in due.iter().chain(all) {
-                let mut x: Stress = [0; PAGE];
-                // (Most cells of most chunks carry next to nothing.)
-                if !g.p.is_blank(g.tile(c)) {
-                    for (q, k) in chunk_cells(g, c) {
-                        if g.p[k].abs() >= 1.0 && g.mat[k] != AIR {
-                            x[q] = stress_code(g.p[k]);
-                        }
-                    }
-                }
-                if let Some(p) = self.stress[c].take(&x) {
-                    out.bytes += p.data.len() + size_of::<Version>();
-                    out.stress.push((c, f, p));
-                }
-            }
-            self.was_active = g.chunk_active.clone();
-        }
-        for c in 0..if looks { self.version.len() } else { 0 } {
-            let changed = g.chunk_version[c] != self.version[c] || f == 0;
-            if !changed && !g.chunk_hot.get(c) && !self.was_hot.get(c) {
-                continue;
-            }
-            let air = g.mat.is_blank(g.tile(c));
+        let mut jobs = Vec::new();
+        for c in 0..self.version.len() {
+            let tile = g.tile(c);
+            let on = || f == 0 || g.chunk_active.get(c) || self.was_active.get(c);
+            let stress = waves && on() && !(g.p.is_blank(tile) && self.stress[c].now.is_empty());
+            let changed = looks && (f == 0 || g.chunk_version[c] != self.version[c]);
+            let looked = changed || looks && (g.chunk_hot.get(c) || self.was_hot.get(c));
+            let air = looked && g.mat.is_blank(tile);
+            let solid = changed && !(air && self.solid[c].now.is_empty());
+            let heat = looked && !(air && self.heat[c].now.is_empty());
             if changed {
                 self.version[c] = g.chunk_version[c];
-                if !air || !self.solid[c].now.is_empty() {
-                    let mut x: Solid = [CellLook::default(); PAGE];
-                    let cells = chunk_cells(g, c);
-                    let first = g.idx(c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
-                    match CellLook::of_all(g, g.tile(c), first) {
-                        Some(one) => cells.for_each(|(q, _)| x[q] = one),
-                        None => cells.for_each(|(q, k)| x[q] = CellLook::of(g, k)),
-                    }
-                    if let Some(p) = self.solid[c].take(&x) {
-                        out.bytes += p.data.len() + size_of::<Version>();
-                        out.solid.push((c, f, p));
-                    }
+            }
+            if looked {
+                self.was_hot.set(c, g.chunk_hot.get(c));
+            }
+            let mut job = |yes: bool, what: What| {
+                if yes {
+                    let last = std::mem::take(&mut what.of(self)[c]);
+                    jobs.push((c, what, last, None));
                 }
+            };
+            job(stress, What::Stress);
+            job(solid, What::Solid);
+            job(heat, What::Heat);
+        }
+        if waves {
+            self.was_active = g.chunk_active.clone();
+        }
+        let cells = (jobs.len() * PAGE) as u64;
+        share(&mut jobs, cells, &|jobs: &mut [Job]| {
+            for (c, what, last, new) in jobs {
+                *new = match what {
+                    What::Stress => last.take(&stress_of(g, *c)),
+                    What::Solid => last.take(&solid_of(g, *c)),
+                    What::Heat => last.take(&heat_of(g, *c)),
+                };
             }
-            self.was_hot.set(c, g.chunk_hot.get(c));
-            if air && self.heat[c].now.is_empty() {
-                continue;
-            }
-            let mut x: Heat = [0; PAGE];
-            // (Most chunks are as cool as the air.)
-            if g.temp.uniform(g.tile(c)) != Some(AMBIENT_K) {
-                for (q, k) in chunk_cells(g, c) {
-                    if g.mat[k] != AIR {
-                        x[q] = heat_code(g.temp[k]);
-                    }
-                }
-            }
-            if let Some(p) = self.heat[c].take(&x) {
+        });
+        for (c, what, last, new) in jobs {
+            what.of(self)[c] = last;
+            if let Some(p) = new {
                 out.bytes += p.data.len() + size_of::<Version>();
-                out.heat.push((c, f, p));
+                let to = match what {
+                    What::Stress => &mut out.stress,
+                    What::Solid => &mut out.solid,
+                    What::Heat => &mut out.heat,
+                };
+                to.push((c, f, p));
             }
         }
         if looks {
@@ -1085,6 +1075,64 @@ impl Recorder {
             skin,
         }
     }
+}
+
+/// What can be seen of a chunk.
+#[derive(Clone, Copy)]
+enum What {
+    Stress,
+    Solid,
+    Heat,
+}
+
+impl What {
+    fn of(self, r: &mut Recorder) -> &mut Vec<Last> {
+        match self {
+            What::Stress => &mut r.stress,
+            What::Solid => &mut r.solid,
+            What::Heat => &mut r.heat,
+        }
+    }
+}
+
+/// A chunk to look at, what it looked like, and what is new.
+type Job = (usize, What, Last, Option<Packed>);
+
+fn stress_of(g: &Grid, c: usize) -> Stress {
+    let mut x = [0; PAGE];
+    // (Most cells of most chunks carry next to nothing.)
+    if !g.p.is_blank(g.tile(c)) {
+        for (q, k) in chunk_cells(g, c) {
+            if g.p[k].abs() >= 1.0 && g.mat[k] != AIR {
+                x[q] = stress_code(g.p[k]);
+            }
+        }
+    }
+    x
+}
+
+fn solid_of(g: &Grid, c: usize) -> Solid {
+    let mut x = [CellLook::default(); PAGE];
+    let cells = chunk_cells(g, c);
+    let first = g.idx(c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+    match CellLook::of_all(g, g.tile(c), first) {
+        Some(one) => cells.for_each(|(q, _)| x[q] = one),
+        None => cells.for_each(|(q, k)| x[q] = CellLook::of(g, k)),
+    }
+    x
+}
+
+fn heat_of(g: &Grid, c: usize) -> Heat {
+    let mut x = [0; PAGE];
+    // (Most chunks are as cool as the air.)
+    if g.temp.uniform(g.tile(c)) != Some(AMBIENT_K) {
+        for (q, k) in chunk_cells(g, c) {
+            if g.mat[k] != AIR {
+                x[q] = heat_code(g.temp[k]);
+            }
+        }
+    }
+    x
 }
 
 /// Everything recorded so far.
