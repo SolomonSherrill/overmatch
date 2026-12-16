@@ -113,7 +113,7 @@ impl Default for SimParams {
         SimParams {
             window_w_mm: 1600.0,
             window_h_mm: 900.0,
-            resist_k: 3.75,
+            resist_k: 3.8,
             dyn_coeff: 1.0,
             erosion_rate: 0.6,
             spall_factor: 2.5,
@@ -135,7 +135,7 @@ impl Default for SimParams {
             push_ahead_fraction: 0.6,
             bending_k: 1.0,
             size_ref_mm: 76.2,
-            size_exponent: 0.55,
+            size_exponent: 0.7,
             carrier_bond_factor: 0.15,
             plug_shear_k: 2.9,
             max_chunks: 48,

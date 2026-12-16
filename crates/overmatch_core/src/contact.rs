@@ -124,6 +124,8 @@ impl Sim {
         let mut first_mat: crate::data::MatId = 0;
         // Grid cell, body cell that cut it, and the pressure it was cut at, Pa.
         let mut consumed: Vec<(usize, usize, usize, f64)> = Vec::new();
+        // Grid cells being cut in this step, in order.
+        let mut cutting: Vec<usize> = Vec::new();
         let mut shell_failed = false;
         let mut contact_work = 0.0f64;
         let mut contacts_maxp = 0.0f64;
@@ -178,6 +180,7 @@ impl Sim {
                     force = force + f;
                     torque += ((p_world - com) * 1e-3).cross(f);
                     self.grid.eat[k] += (sp * dt * 1000.0 / cell) as f32;
+                    cutting.push(k);
                     self.grid.touch(i, j);
                     if self.grid.eat[k] >= 1.0 {
                         consumed.push((i, j, ci, 0.5 * rt));
@@ -287,18 +290,21 @@ impl Sim {
             // face it advances at u along the normal, but crosses the cell along the way the
             // body moves, which takes it less time (the force above is charged the same way:
             // pressure times frontal area, over the distance the body goes).
-            let swept = u / (vn / sp).max(0.3);
+            let slant = (vn / sp).max(0.3);
+            let swept = u / slant;
             self.grid.eat[k] += (swept * dt * 1000.0 / cell) as f32;
+            cutting.push(k);
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
                 consumed.push((i, j, ci, p_iface));
             }
 
-            // Erode the shell cell at the rate the interface lags the shell.
+            // Erode the shell cell at the rate the interface lags the shell (its face goes back
+            // along the way it moves, like the face it cuts).
             let s = &mut self.bodies[si];
             let c = &mut s.cells[ci];
             if eroding {
-                c.integ -= ((vn - u) * dt * 1000.0 / cell) as f32;
+                c.integ -= ((vn - u) / slant * dt * 1000.0 / cell) as f32;
                 if c.integ <= 0.0 {
                     shell_failed = true;
                 }
@@ -590,7 +596,7 @@ impl Sim {
         let _ = removed_any;
         let _ = cellf;
 
-        self.make_room(si, &contacts);
+        self.make_room(si, &cutting);
 
         // ---- failed shell cells (including cracks spread last step) ----
         shell_failed |= std::mem::take(&mut self.bodies[si].cracked);
@@ -732,8 +738,8 @@ impl Sim {
     /// with the grid, so it covers part of a row of cells that nothing cuts. They keep what
     /// fits beside the body. The rest is squeezed into the wall; the shell has paid for it, as
     /// its frontal area is that of the round body, not of whole rows of cells.
-    /// `contacts`: the cells being cut right now, in order; those are left alone.
-    fn make_room(&mut self, si: usize, contacts: &[(u32, u32)]) {
+    /// `cutting`: the cells being cut right now, in order; those are left alone.
+    fn make_room(&mut self, si: usize, cutting: &[usize]) {
         let cell = self.cell_mm;
         let b = &self.bodies[si];
         let tip = b.com_world() + b.dir() * b.radius();
@@ -767,7 +773,7 @@ impl Sim {
             let (i, j) = (k % self.grid.w, k / self.grid.w);
             let room = 1.0 - self.bodies[si].share_of_cell(&fr, self.grid.center_mm(i, j)) as f32;
             let (cover, eat) = (self.grid.cover[k], self.grid.eat[k]);
-            let being_cut = contacts.binary_search_by_key(&(k as u32), |c| c.0).is_ok();
+            let being_cut = cutting.binary_search(&k).is_ok();
             if being_cut || cover * (1.0 - eat) <= room {
                 continue;
             }

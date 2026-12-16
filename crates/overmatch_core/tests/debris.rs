@@ -79,10 +79,11 @@ fn debris_carries_no_more_energy_than_its_event_supplies() {
                         d.kind
                     );
                     // A light piece knocked by a heavy one leaves up to 1.2x as fast, and can
-                    // knock a lighter one in the same step; waves in the plate move material
-                    // at up to about 150 m/s.
+                    // knock a lighter one in the same step. A long piece pushed off-centre
+                    // turns its speed into spin, with its end up to twice as fast. Waves in
+                    // the plate move material at up to about 150 m/s.
                     assert!(
-                        d.source_speed as f64 <= 1.44 * fastest + 150.0,
+                        d.source_speed as f64 <= 2.0 * fastest + 150.0,
                         "{what}: {:?} source {:.0} m/s (moves {:.0}, {:.4} kg, t {:.1} us, from {:.0},{:.0}), but nothing moved faster than {fastest:.0}",
                         d.kind,
                         d.source_speed,

@@ -228,6 +228,34 @@ fn spall_liner_narrows_the_cone() {
     );
 }
 
+/// APCR is the better shell head on, AP the better one on a steep slope and at long range.
+#[test]
+fn apcr_wins_head_on_and_loses_on_slopes() {
+    use overmatch_core::flight::{fly, solve_elevation};
+    let data = GameData::embedded();
+    for res in presets() {
+        for (mm, deg, better) in [(112.0, 0.0, "apcr"), (40.0, 60.0, "ap")] {
+            for shell in ["ap", "apcr"] {
+                let v = data.shell(shell).unwrap().muzzle_velocity;
+                let r = shot(&data, res, shell, "rha", mm, deg, v);
+                assert_eq!(
+                    r.outcome == Some(Outcome::Penetrated),
+                    shell == better,
+                    "{res:?}: {shell} into {mm} mm at {deg} deg: {:?}",
+                    r.outcome
+                );
+            }
+        }
+    }
+    let kept = |shell: &str| {
+        let s = data.shell(shell).unwrap();
+        let (v, m, d, cd) = (s.muzzle_velocity, s.mass_kg, s.caliber_mm, s.drag_cd);
+        let up = solve_elevation(1500.0, 2.0, 2.0, v, m, d, cd);
+        fly(1500.0, 2.0, up, v, m, d, cd).velocity.len() / v
+    };
+    assert!(kept("apcr") < kept("ap") - 0.05);
+}
+
 #[test]
 fn harder_shells_shatter_less() {
     let base = GameData::embedded();
