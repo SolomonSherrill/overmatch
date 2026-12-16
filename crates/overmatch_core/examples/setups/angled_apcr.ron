@@ -1,0 +1,13 @@
+// A hard, brittle core on a slope.
+(
+    name: "40 mm RHA at 40, APCR",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 40.0, height_mm: 700.0, angle_deg: 40.0, center: (x: 800.0, y: 450.0)),
+        ],
+    ),
+    shell: "apcr",
+    fire: Direct((velocity: 1000.0, aim: (x: 800.0, y: 450.0))),
+    seed: 1,
+)

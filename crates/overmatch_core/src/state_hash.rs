@@ -5,6 +5,7 @@
 //! hashed through its `Debug` text, which prints floats exactly and includes every field of
 //! bodies, particles, events and the report.
 
+use crate::dummy::Crew;
 use crate::grid::Grid;
 use crate::hash::Fnv;
 use crate::sim::Sim;
@@ -13,20 +14,32 @@ use std::fmt::Write;
 impl Sim {
     /// Hash of the full sim state. Two sims with the same hash go on identically.
     pub fn state_hash(&self) -> u64 {
+        let mut h = Fnv::default();
+        h.u64(self.result_hash());
+        for &v in &self.grid.chunk_version {
+            h.u64(v as u64);
+        }
+        // (With the data goes the crew's definition.)
+        let given = (&self.data, &self.params, self.resolution, self.seed);
+        let placed = (&self.plates, &self.shapes);
+        let measured = (self.cell_updates, self.diag);
+        write!(h, "{given:?};{placed:?};{measured:?}").expect("hashing cannot fail");
+        h.finish()
+    }
+
+    /// Hash of everything that has happened in the sim: the state without what it was given
+    /// (data files, parameters, plates) and without bookkeeping for the renderer and for
+    /// measurements. Golden runs store it, so it must only change when results do: adding a
+    /// material to the data files does not change it.
+    pub fn result_hash(&self) -> u64 {
         let Sim {
-            data,
-            params,
-            resolution,
             cell_mm,
             grid,
             bodies,
             debris,
             rng,
-            seed,
             time,
             steps,
-            plates,
-            shapes,
             report,
             dt_fine,
             last_dt,
@@ -38,16 +51,23 @@ impl Sim {
             steps_since_islands,
             fired,
             post_decision_steps,
-            cell_updates,
-            diag,
             stress_source,
             events,
             spall_this_step,
             shed,
             next_body,
             crew,
-            // Derived from `data` and `params`.
+            // What it was given (see `state_hash`), and what is derived from that.
+            data: _,
+            params: _,
+            resolution: _,
+            seed: _,
+            plates: _,
+            shapes: _,
             props: _,
+            // Measurements.
+            cell_updates: _,
+            diag: _,
             // Scratch space, rebuilt by whoever uses it.
             fresh_holes: _,
             scratch_f: _,
@@ -58,8 +78,7 @@ impl Sim {
         let mut h = Fnv::default();
         hash_grid(&mut h, grid);
         let mut text = |x: &dyn std::fmt::Debug| write!(h, "{x:?};").expect("hashing cannot fail");
-        text(&(data, params, resolution, cell_mm, seed));
-        text(&(time, steps, rng, plates, shapes, report));
+        text(&(cell_mm, time, steps, rng, report));
         text(&(
             dt_fine,
             last_dt,
@@ -69,9 +88,20 @@ impl Sim {
             thermal_acc,
         ));
         text(&(removed_since_islands, steps_since_islands, fired));
-        text(&(post_decision_steps, cell_updates, diag, stress_source));
+        text(&(post_decision_steps, stress_source));
         text(&(events, spall_this_step, shed, next_body));
-        text(&(bodies, debris, crew));
+        text(&(bodies, debris));
+        let Crew {
+            // Comes from the data files.
+            def: _,
+            dummies,
+            dolls,
+            rng,
+            acc,
+            pushes,
+            touched,
+        } = crew;
+        text(&(dummies, dolls, rng, acc, pushes, touched));
         h.finish()
     }
 }
@@ -100,7 +130,8 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         chunks_h,
         chunk_active,
         chunk_hot,
-        chunk_version,
+        // For the renderer (see `state_hash`).
+        chunk_version: _,
     } = g;
     for n in [*w, *rows, *chunks_w, *chunks_h] {
         h.u64(n as u64);
@@ -116,9 +147,6 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
     }
     for &c in chunk_active.iter().chain(chunk_hot) {
         h.bytes(&[c as u8]);
-    }
-    for &v in chunk_version {
-        h.u64(v as u64);
     }
 }
 

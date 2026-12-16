@@ -196,7 +196,7 @@ pub struct Crew {
     /// Pushes to be given at the next step: dummy, part, where, how much.
     pub(crate) pushes: Vec<(usize, usize, V2, V2)>,
     /// Parts hurt since the last `after_hits`, a bit each.
-    touched: u16,
+    pub(crate) touched: u16,
 }
 
 /// The parts of one dummy at one moment.

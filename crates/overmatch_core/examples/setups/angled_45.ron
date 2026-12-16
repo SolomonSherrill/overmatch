@@ -1,0 +1,13 @@
+// Gets through a slope, turning on the way.
+(
+    name: "50 mm RHA at 45, AP",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 50.0, height_mm: 700.0, angle_deg: 45.0, center: (x: 800.0, y: 450.0)),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 780.0, aim: (x: 800.0, y: 450.0))),
+    seed: 1,
+)
