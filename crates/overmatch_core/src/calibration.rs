@@ -107,3 +107,81 @@ pub fn ballistic_limit(
     }
     0.5 * (lo + hi)
 }
+
+/// Plates and shots `angled_limit` tries.
+#[derive(Clone, Debug)]
+pub struct LimitSweep {
+    /// Thickness of the thinnest plate and the step to the next, mm.
+    pub from_mm: f64,
+    pub step_mm: f64,
+    pub plates: usize,
+    /// Shots at each plate.
+    pub shots: u64,
+}
+
+impl LimitSweep {
+    /// Plates from thin to thicker than any stock shell goes through at `deg`.
+    pub fn for_angle(deg: f64, shots: u64) -> Self {
+        let step_mm = if deg < 40.0 {
+            8.0
+        } else if deg < 55.0 {
+            6.0
+        } else {
+            4.0
+        };
+        LimitSweep {
+            from_mm: step_mm,
+            step_mm,
+            plates: 22,
+            shots,
+        }
+    }
+}
+
+/// How thick a plate a shell goes through, over many slightly different shots.
+#[derive(Clone, Debug)]
+pub struct AngledLimit {
+    pub mm: f64,
+    /// Plate thickness, mm, and how many of the shots went through.
+    pub through: Vec<(f64, u64)>,
+}
+
+/// Penetration at `deg` from the plate's normal, at muzzle velocity: every plate of the
+/// sweep gets shots that differ by a little yaw and aim, and counts for the share of them
+/// that goes through. Unlike a bisection this does not hang on one lucky shot where the
+/// shell is near its breaking point and outcomes are mixed over a range of plates.
+pub fn angled_limit(
+    data: &GameData,
+    params: &SimParams,
+    res: Resolution,
+    shell: &str,
+    deg: f64,
+    sweep: &LimitSweep,
+) -> AngledLimit {
+    let v = data.shell(shell).expect("shell").muzzle_velocity;
+    let mut through = Vec::new();
+    let mut mm = sweep.from_mm - 0.5 * sweep.step_mm;
+    let mut misses = 0;
+    for n in 0..sweep.plates {
+        let t = sweep.from_mm + n as f64 * sweep.step_mm;
+        let mut yes = 0;
+        for k in 0..sweep.shots {
+            let mut spec = ScenarioSpec::single_plate(res, "rha", t, deg, shell, v);
+            let x = (k as f64 + 0.5) / sweep.shots as f64 - 0.5;
+            spec.seed = 1 + k;
+            spec.yaw_deg = x;
+            spec.aim.y += 8.0 * ((k * 5 % sweep.shots) as f64 / sweep.shots as f64 - 0.5);
+            if run_with(data, params, &spec).0.outcome == Some(Outcome::Penetrated) {
+                yes += 1;
+            }
+        }
+        through.push((t, yes));
+        mm += sweep.step_mm * yes as f64 / sweep.shots as f64;
+        // Two plates in a row that nothing goes through: so it is for thicker ones.
+        misses = if yes == 0 { misses + 1 } else { 0 };
+        if misses == 2 {
+            break;
+        }
+    }
+    AngledLimit { mm, through }
+}

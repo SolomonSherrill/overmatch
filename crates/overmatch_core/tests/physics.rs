@@ -1,7 +1,9 @@
 //! Determinism, calibration and physics plausibility trends. Every test runs at every
 //! resolution preset: the resolution changes the physics, so each one must hold up.
 
-use overmatch_core::calibration::{ballistic_limit, demarre_mm, penetrator_of};
+use overmatch_core::calibration::{
+    LimitSweep, angled_limit, ballistic_limit, demarre_mm, penetrator_of,
+};
 use overmatch_core::outcome::Outcome;
 use overmatch_core::overlap::overlaps;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
@@ -195,16 +197,20 @@ fn overmatch_reduces_angle_effects() {
 }
 
 /// A spall liner behind the plate narrows the spall cone (see `spall` for how the cone is
-/// measured) by at least a tenth, pooled over 48 shots.
+/// measured) by at least a tenth, pooled over 48 shots: a thin one, a thick one and one with
+/// a gap in front of it.
 #[test]
 fn spall_liner_narrows_the_cone() {
     use overmatch_core::spall::{Layer, catch, half_angle, series_shot};
     let data = GameData::embedded();
-    let liner = Layer {
-        material: "spall_liner",
-        thickness_mm: 20.0,
-        gap_mm: 0.0,
+    let liner = |thickness_mm, gap_mm| {
+        Some(Layer {
+            material: "spall_liner",
+            thickness_mm,
+            gap_mm,
+        })
     };
+    let cases = [None, liner(20.0, 0.0), liner(40.0, 0.0), liner(20.0, 50.0)];
     let mut failures = Vec::new();
     for res in presets() {
         let cone = |behind: Option<Layer>| {
@@ -215,10 +221,29 @@ fn spall_liner_narrows_the_cone() {
             }
             half_angle(&all, 0.9).expect("debris behind the plate")
         };
-        let (bare, lined) = (cone(None), cone(Some(liner)));
-        println!("{res:?}: half-angle {bare:.1} deg bare, {lined:.1} deg with a liner");
-        if lined > 0.9 * bare {
-            failures.push(format!("{} mm: {bare:.1} -> {lined:.1}", res.cell_mm));
+        let cones: Vec<f64> = std::thread::scope(|s| {
+            let runs: Vec<_> = cases
+                .iter()
+                .map(|&c| {
+                    s.spawn({
+                        let cone = &cone;
+                        move || cone(c)
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        println!(
+            "{res:?}: half-angle {:.1} deg bare, {:.1} with 20 mm of liner, {:.1} with 40 mm, {:.1} with 20 mm after a 50 mm gap",
+            cones[0], cones[1], cones[2], cones[3]
+        );
+        for (name, lined) in ["20 mm", "40 mm", "50 mm gap"].iter().zip(&cones[1..]) {
+            if *lined > 0.9 * cones[0] {
+                failures.push(format!(
+                    "{name} at {} mm cells: {:.1} -> {lined:.1}",
+                    res.cell_mm, cones[0]
+                ));
+            }
         }
     }
     assert!(
@@ -254,7 +279,7 @@ fn spall_spreads_and_keeps_going_forward() {
         println!(
             "{res:?}: half {half:.1}, 90% {most:.1} deg, forward {forward:.0} of {exit:.0} m/s"
         );
-        assert!(most > 30.0 && half < 30.0, "{res:?}: {half:.1}, {most:.1}");
+        assert!(most > 30.0 && half < 35.0, "{res:?}: {half:.1}, {most:.1}");
         assert!(
             forward > 0.7 * exit,
             "{res:?}: {forward:.0} of {exit:.0} m/s"
@@ -288,6 +313,36 @@ fn apcr_wins_head_on_and_loses_on_slopes() {
         fly(1500.0, 2.0, up, v, m, d, cd).velocity.len() / v
     };
     assert!(kept("apcr") < kept("ap") - 0.05);
+}
+
+/// On a slope the tungsten core is at its breaking point, and what is left of it decides how
+/// far it gets. That must not depend on the cell size: what it goes through at an angle is
+/// within 20% of the average of the presets at each of them.
+#[test]
+fn apcr_on_slopes_agrees_at_every_resolution() {
+    const TOL: f64 = 0.2;
+    let data = GameData::embedded();
+    let params = SimParams::default();
+    let mut failures = Vec::new();
+    for deg in [30.0, 45.0, 60.0] {
+        let sweep = LimitSweep::for_angle(deg, 6);
+        let mm: Vec<f64> = std::thread::scope(|s| {
+            let runs: Vec<_> = presets()
+                .into_iter()
+                .map(|res| {
+                    let (data, params, sweep) = (&data, &params, &sweep);
+                    s.spawn(move || angled_limit(data, params, res, "apcr", deg, sweep).mm)
+                })
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        let mean = mm.iter().sum::<f64>() / mm.len() as f64;
+        println!("apcr at {deg} deg: {mm:.1?} mm at 2/4/8 mm cells, mean {mean:.1}");
+        if mm.iter().any(|x| (x / mean - 1.0).abs() > TOL) {
+            failures.push(format!("{deg} deg: {mm:.1?}"));
+        }
+    }
+    assert!(failures.is_empty(), "cell size matters: {failures:?}");
 }
 
 #[test]

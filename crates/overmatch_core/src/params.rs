@@ -95,6 +95,9 @@ pub struct SimParams {
     /// Loose chunks break when their bulk impact stress exceeds this times the UTS
     /// of their weakest material.
     pub chunk_fracture_k: f32,
+    /// A snapping core shatters over this many of its diameters, times its brittleness and
+    /// the overstress (stress / strength - 1).
+    pub snap_crush: f32,
     /// Plastic nose wear below the erosion threshold: millimetres of nose worn per
     /// millimetre of travel, per unit of overpressure (contact pressure / shell yield - 1).
     pub wear_k: f32,
@@ -140,6 +143,7 @@ impl Default for SimParams {
             plug_shear_k: 2.9,
             max_chunks: 48,
             chunk_fracture_k: 1.0,
+            snap_crush: 0.25,
             wear_k: 0.2,
             plastic_bend_rate: 300.0,
             max_plastic_bend: 0.6,

@@ -5,6 +5,9 @@
 //! is the one between the shot line and the straight line from the exit point to it. The
 //! cone's half-angle is the angle that contains 90% of the caught mass.
 //!
+//! Only what has got past the last plate counts: debris that a liner stops and that flies off
+//! sideways through the gap in front of it is no danger to anyone behind it.
+//!
 //! Shots must be fired along +x at upright plates. Particles that left the slice count
 //! too: leaving depends on the distance flown, not on the angle. Shells and chunks are
 //! bodies, not debris, and are not counted.
@@ -88,6 +91,8 @@ pub fn catch(
     let mut sim = Sim::new(data, SimParams::default(), &spec.setup, spec.seed);
     sim.fire(&spec.fire_command());
     let exit = V2::new(rear_x_mm, spec.aim.y);
+    let rear = |p: &PlateSpec| p.center.x + 0.5 * p.thickness_mm;
+    let last = spec.setup.plates.iter().map(rear).fold(rear_x_mm, f64::max);
     let mut seen = BTreeSet::new();
     let mut caught = Vec::new();
     while sim
@@ -98,7 +103,7 @@ pub fn catch(
         sim.step();
         for d in sim.debris.iter().filter(|d| d.alive) {
             let r = V2::new(d.x as f64, d.y as f64) - exit;
-            if r.x > 0.0 && r.len() >= WITNESS_MM && seen.insert(d.id) {
+            if d.x as f64 > last && r.len() >= WITNESS_MM && seen.insert(d.id) {
                 caught.push(Caught {
                     angle_deg: r.angle().abs().to_degrees(),
                     mass_kg: d.mass as f64,

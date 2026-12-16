@@ -319,6 +319,12 @@ impl BodyShape {
         let ci = self.occ[ib as usize * self.na + ia as usize];
         (ci != NO_CELL).then_some(ci as usize)
     }
+    /// Centre of the place in the occupancy grid that body-frame point (a, b) falls into. (In
+    /// a bent shell the cells no longer sit exactly on it.)
+    pub(crate) fn place(&self, a: f64, b: f64, cell: f64) -> V2 {
+        let snap = |x: f64, min: f64| min + ((x - min) / cell).round() * cell;
+        V2::new(snap(a, self.amin), snap(b, self.bmin))
+    }
     /// Cells across the body, perpendicular to its axis.
     pub fn width_cells(&self) -> usize {
         self.nb
@@ -381,9 +387,15 @@ pub struct Extent {
     /// Rearmost and foremost cell centre along the axis, mm.
     pub tail_a: f64,
     pub nose_a: f64,
-    /// Largest distance of a penetrator cell's edge from the axis through the centre of
-    /// mass, mm.
+    /// Radius of the penetrator, mm: that of a disc with the frontal area of its live
+    /// columns, so it does not depend on how the cells happen to line up with its sides.
+    /// (For a piece of plate, its half width.)
     pub pen_r: f64,
+    /// Largest distance of a penetrator cell's edge from the axis through the centre of
+    /// mass, mm: how far out its cells reach.
+    pub half_width: f64,
+    /// Frontal area of the penetrator in each lateral column, from `kb_min` up, mm^2.
+    pen_area: Vec<f64>,
     /// Foremost cell of each lateral column, from column `kb_min` up.
     pub front: Vec<f64>,
     pub kb_min: i32,
@@ -479,6 +491,10 @@ pub struct Body {
     /// Low-pass filtered side-load bending moment, N m (a shell responds on the
     /// time a stress wave needs to cross it, not to per-substep contact noise).
     pub bend_filt: f64,
+    /// How far a crack across the body has run (0..1); it snaps in two there at 1.
+    pub snap: f64,
+    /// Bending stress over strength, less 1, when the crack last grew.
+    pub snap_over: f64,
     /// Cells within two lattice steps of the body's surface: the only ones that can
     /// touch anything. Rebuilt whenever cells are lost.
     pub surface: Vec<u32>,
@@ -563,6 +579,8 @@ impl Body {
             molten_kg: 0.0,
             ever_contact: false,
             bend_filt: 0.0,
+            snap: 0.0,
+            snap_over: 0.0,
             surface: Vec::new(),
             load_force: V2::ZERO,
             push: V2::ZERO,
@@ -702,7 +720,7 @@ impl Body {
         let e = &mut self.extent;
         e.tail_a = f64::MAX;
         e.nose_a = f64::MIN;
-        e.pen_r = 0.0;
+        e.half_width = 0.0;
         e.pen_mat = None;
         e.carrier = false;
         e.mat = self.cells.iter().find(|c| c.alive).map_or(0, |c| c.mat);
@@ -714,6 +732,8 @@ impl Body {
         e.kb_min = kb0;
         e.front.clear();
         e.front.resize((kb1 - kb0 + 1) as usize, f64::MIN);
+        e.pen_area.clear();
+        e.pen_area.resize((kb1 - kb0 + 1) as usize, 0.0);
         for c in self.cells.iter().filter(|c| c.alive) {
             let d = V2::new(c.a - com.x, c.b - com.y);
             let d2 = d.len2();
@@ -724,12 +744,19 @@ impl Body {
             let f = &mut e.front[(c.kb - kb0) as usize];
             *f = f.max(c.a);
             if c.penetrator {
-                e.pen_r = e.pen_r.max((c.b - com.y).abs() + self.cell_mm * 0.5);
+                e.half_width = e.half_width.max((c.b - com.y).abs() + self.cell_mm * 0.5);
                 e.pen_mat = e.pen_mat.or(Some(c.mat));
+                let area = &mut e.pen_area[(c.kb - kb0) as usize];
+                *area = area.max(c.area_mm2);
             } else {
                 e.carrier = true;
             }
         }
+        e.pen_r = if self.shell_id.is_empty() {
+            e.half_width
+        } else {
+            (e.pen_area.iter().sum::<f64>() / std::f64::consts::PI).sqrt()
+        };
         self.shape.radius = radius2.sqrt();
         self.shape_stale = true;
         // Add the out-of-plane spread of each strip (a disc slice has r^2/4 about a diameter).
@@ -1047,9 +1074,14 @@ impl Body {
     pub fn top_speed(&self) -> f64 {
         self.speed() + self.omega.abs() * self.radius() * 1e-3
     }
-    /// Penetrator radius (largest |b| of penetrator cells plus half a cell), mm.
+    /// Penetrator radius, mm (see `Extent::pen_r`).
     pub fn penetrator_radius(&self) -> f64 {
         let r = self.extent.pen_r;
+        if r == 0.0 { self.caliber_mm * 0.5 } else { r }
+    }
+    /// How far out from the axis the penetrator's cells reach, mm.
+    pub fn half_width(&self) -> f64 {
+        let r = self.extent.half_width;
         if r == 0.0 { self.caliber_mm * 0.5 } else { r }
     }
 }

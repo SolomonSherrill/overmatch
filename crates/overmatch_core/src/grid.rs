@@ -237,6 +237,45 @@ impl Grid {
             || self.mat[k + w] == AIR
     }
 
+    /// Outward normal of the material's surface near a cell, as far as there is air within
+    /// `reach` cells of it; zero deep inside. The stored normal sees as far as the next cell.
+    pub fn normal_around(&self, i: usize, j: usize, reach: i32) -> V2 {
+        let k = self.idx(i, j);
+        if reach <= 1 {
+            return V2::new(self.nx[k] as f64, self.ny[k] as f64);
+        }
+        let (mut gx, mut gy, mut any_air) = (0.0f32, 0.0f32, false);
+        for dj in -reach..=reach {
+            let y = j as i32 + dj;
+            if y < 0 || y >= self.h as i32 {
+                continue;
+            }
+            // A row of the disc: cells without material have no cover.
+            let wide = ((reach * reach - dj * dj) as f32).sqrt() as i32;
+            let lo = (i as i32 - wide).max(0);
+            let hi = (i as i32 + wide).min(self.w as i32 - 1);
+            let row = y as usize * self.w;
+            let cells = row + lo as usize..row + hi as usize + 1;
+            let mut sum = 0.0f32;
+            for (n, (c, m)) in self.cover[cells.clone()]
+                .iter()
+                .zip(&self.mat[cells])
+                .enumerate()
+            {
+                gx += (lo + n as i32 - i as i32) as f32 * c;
+                sum += c;
+                any_air |= *m == AIR;
+            }
+            gy += dj as f32 * sum;
+        }
+        let l = (gx * gx + gy * gy).sqrt();
+        if any_air && l > 1e-3 {
+            V2::new((-gx / l) as f64, (-gy / l) as f64)
+        } else {
+            V2::ZERO
+        }
+    }
+
     /// Recompute surface normals from neighbouring coverage around a damaged spot.
     pub fn recompute_normals(&mut self, ci: usize, cj: usize, radius: usize) {
         let i0 = ci.saturating_sub(radius).max(1);

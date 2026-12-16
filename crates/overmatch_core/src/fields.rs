@@ -125,7 +125,7 @@ impl Sim {
             .iter()
             .filter(|b| b.in_contact && b.kind == crate::shell::BodyKind::Shell && b.alive)
             .map(|b| {
-                let r = b.penetrator_radius() + self.cell_mm;
+                let r = b.half_width() + self.cell_mm;
                 let c = b.nose_world();
                 (c.x as f32, c.y as f32, (r * r) as f32)
             })

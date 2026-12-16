@@ -29,7 +29,7 @@ impl Sim {
             return;
         }
         let cell = self.cell_mm;
-        let (nose, vh, v, a, n_e, face_pt, entry_seed) = {
+        let (nose, vh, v, a, half_width, n_e, face_pt, entry_seed) = {
             let s = &self.bodies[si];
             let sp = s.speed();
             if sp < 1.0 {
@@ -41,6 +41,7 @@ impl Sim {
                 vh,
                 s.vel.dot(vh).max(0.0),
                 s.penetrator_radius().max(0.5 * cell),
+                s.half_width(),
                 s.contact_normal,
                 s.contact_point,
                 (s.contact_point.x * 7.31 + s.contact_point.y * 3.17).to_bits(),
@@ -172,7 +173,7 @@ impl Sim {
                 // the shell).
                 let lat_v = rel - vh * rel.dot(vh);
                 let lat = lat_v.len();
-                let in_path = lat < a + 0.5 * cell && cos_t > 0.0;
+                let in_path = lat < half_width + 0.5 * cell && cos_t > 0.0;
                 let integ = &mut self.grid.integ[k];
                 *integ -= (dd * b) as f32;
                 // Crushed brittle material stays where it is as rubble that still resists:

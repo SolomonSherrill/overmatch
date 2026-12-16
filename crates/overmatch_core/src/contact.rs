@@ -52,6 +52,14 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
 /// A body makes room for itself again after moving this far, in cells.
 const ROOM_STEP: f64 = 0.2;
 
+/// How near a free surface has to be to steer the contact toward it, mm (but no further than
+/// the body's own radius). A distance and not a number of cells: otherwise a slanting plate
+/// pushes a shell aside for longer the coarser the grid is.
+const SURFACE_REACH_MM: f64 = 16.0;
+
+/// A body this many times longer than wide, or more, can snap by bending.
+const SLENDER: f64 = 2.0;
+
 /// Friction of plate material sliding along a body that bores through it.
 pub(crate) const SLIDING_FRICTION: f64 = 0.08;
 
@@ -133,6 +141,8 @@ impl Sim {
         let mut contact_work = 0.0f64;
         let mut contacts_maxp = 0.0f64;
         let w = self.grid.w;
+        let reach = SURFACE_REACH_MM.min(self.bodies[si].penetrator_radius());
+        let reach = (reach / cell).round().max(1.0) as i32;
 
         for &(k, ci) in &contacts {
             let k = k as usize;
@@ -149,7 +159,12 @@ impl Sim {
                 nose_contact = true;
             }
             let sp = v_i.len();
-            let mut n_out = V2::new(self.grid.nx[k] as f64, self.grid.ny[k] as f64);
+            // (A surface behind what the body is pushing on, like the rear face, steers nothing
+            // until the body is right at it.)
+            let mut n_out = self.grid.normal_around(i, j, reach);
+            if reach > 1 && n_out.dot(v_i) >= 0.0 {
+                n_out = self.grid.normal_around(i, j, 1);
+            }
             if n_out.len2() < 0.25 {
                 n_out = if sp > 1e-9 {
                     -(v_i * (1.0 / sp))
@@ -241,8 +256,12 @@ impl Sim {
             force = force + f;
             let r = (p_world - com) * 1e-3;
             torque += r.cross(f);
-            let lever = (p_world - com).dot(axis) * 1e-3;
-            bend += lever * f.dot(side);
+            // (A carrier only holds its core by a press fit, and crushes or lets go long
+            // before it could pass on a load that bends the core.)
+            if self.bodies[si].cells[ci].penetrator {
+                let lever = (p_world - com).dot(axis) * 1e-3;
+                bend += lever * f.dot(side);
+            }
             // Mechanical work drawn from the body through this contact (normal push plus
             // sliding friction): the budget every bit of contact heat is paid from.
             let work = fmag * (vn + SLIDING_FRICTION * vt_len) * dt;
@@ -382,7 +401,12 @@ impl Sim {
             let sigma = params.bending_k as f64 * 0.35 * s.bend_filt.abs() / section;
             // strength of the penetrator material
             let pen_mat = s.extent.pen_mat;
-            if let Some(pm) = pen_mat {
+            // (Only a slender body bends like a beam; a stub is crushed, which is the contact's
+            // business.)
+            let len = s.extent.nose_a - s.extent.tail_a + cell;
+            if let Some(pm) = pen_mat
+                && len * 1e-3 > SLENDER * 2.0 * r_pen
+            {
                 // Ductile shells have plastic reserve (they bend before they snap).
                 let pp = self.props[pm as usize];
                 let uts = pp.uts_pa as f64 * (1.0 + 3.0 * (1.0 - pp.brittleness as f64));
@@ -417,16 +441,11 @@ impl Sim {
                             bend
                         );
                     }
-                    let dmg = ((sigma / uts - 1.0).min(3.0) * dt / 4e-6) as f32;
-                    let s = &mut self.bodies[si];
-                    for c in s.cells.iter_mut().filter(|c| c.alive && c.penetrator) {
-                        if (c.a - com_a).abs() < cell * 0.75 {
-                            c.integ -= dmg;
-                            if c.integ <= 0.0 {
-                                shell_failed = true;
-                            }
-                        }
-                    }
+                    // The crack runs across where the moment is largest, and takes a while
+                    // to: the same at every cell size, as is what is left of the body.
+                    let over = (sigma / uts - 1.0).min(3.0);
+                    self.bodies[si].snap += over * dt / 4e-6;
+                    self.bodies[si].snap_over = over;
                 }
             }
         }
@@ -601,10 +620,13 @@ impl Sim {
 
         self.make_room(si, &cutting);
 
-        // ---- failed shell cells (including cracks spread last step) ----
+        // ---- failed shell cells (including those broken by a knock) ----
         shell_failed |= std::mem::take(&mut self.bodies[si].cracked);
         if shell_failed {
             self.fail_shell_cells(si);
+        }
+        if self.bodies[si].snap >= 1.0 {
+            self.snap_in_two(si);
         }
 
         // ---- contact bookkeeping ----
@@ -719,7 +741,7 @@ impl Sim {
                 self.end_contact(si);
             }
         }
-        self.release_pushed(si);
+        self.release_pushed(si, dt_move);
         probe.lap(Part::Contact);
     }
 
@@ -759,7 +781,9 @@ impl Sim {
         // Grid cells the outline runs through.
         let mut near: Vec<usize> = Vec::new();
         for &ci in &b.shape.rim {
-            let p = fr.world(&b.cells[ci as usize]);
+            let c = &b.cells[ci as usize];
+            let at = b.shape.place(c.a, c.b, cell);
+            let p = fr.pos + fr.d * at.x + fr.p * at.y;
             for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
                 let q = p + (fr.d * x + fr.p * y) * cell;
                 if let Some((i, j)) = self.grid.cell_at(q.x, q.y) {
@@ -797,10 +821,9 @@ impl Sim {
         }
     }
 
-    /// Remove failed shell cells (as fragments), spread cracks in brittle material and
+    /// Remove failed shell cells (as fragments), and
     /// split the shell into separate bodies if it broke apart.
     pub(crate) fn fail_shell_cells(&mut self, si: usize) {
-        let cell = self.cell_mm;
         let mut failed: Vec<usize> = Vec::new();
         for (ci, c) in self.bodies[si].cells.iter().enumerate() {
             if c.alive && c.integ <= 0.0 {
@@ -811,10 +834,9 @@ impl Sim {
             return;
         }
         let mut in_one_piece = self.bodies[si].joined;
-        let mut cracked = false;
         for &ci in &failed {
             let source = self.bodies[si].source_speed;
-            let (pos, vel, mass, mat, temp, ka, kb, brit) = {
+            let (pos, vel, mass, mat, temp, brit) = {
                 let s = &self.bodies[si];
                 let c = &s.cells[ci];
                 let p = s.cell_world(c);
@@ -824,8 +846,6 @@ impl Sim {
                     c.mass,
                     c.mat,
                     c.temp,
-                    c.ka,
-                    c.kb,
                     self.props[c.mat as usize].brittleness,
                 )
             };
@@ -841,20 +861,7 @@ impl Sim {
             };
             let v = scatter(vel * 0.9, jitter, vel.len());
             self.shed(pos, v, source, mass as f32, mat, temp, kind);
-            // Brittle materials crack into their neighbours.
-            if brit > 0.0 {
-                for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    if let Some(n) = self.bodies[si].lattice.get(ka + da, kb + db) {
-                        let c = &mut self.bodies[si].cells[n];
-                        if c.alive {
-                            c.integ -= 0.35 * brit;
-                            cracked |= c.integ <= 0.0;
-                        }
-                    }
-                }
-            }
         }
-        self.bodies[si].cracked = cracked;
         if in_one_piece {
             self.bodies[si].recompute_after_loss(&failed);
             return;
@@ -892,8 +899,47 @@ impl Sim {
             }
             comps.push((pm, m, list));
         }
-        // (One piece, or about to be: the others are split off below.)
+        // (One piece, or about to be: the others are split off.)
         self.bodies[si].joined = true;
+        self.split_body(si, comps);
+    }
+
+    /// Snap body `si` across its centre of mass. A tough shell parts in a clean crack; a
+    /// brittle one shatters there, over a length that goes with its width and with how far
+    /// the load was past what it can bear. Either way the bending is relieved: each piece starts again without the load that broke the whole.
+    fn snap_in_two(&mut self, si: usize) {
+        let (mat, cell) = (self.bodies[si].extent.pen_mat, self.cell_mm);
+        let brit = mat.map_or(0.0, |m| self.props[m as usize].brittleness as f64);
+        let b = &mut self.bodies[si];
+        (b.snap, b.bend_filt) = (0.0, 0.0);
+        let at = b.com.x;
+        let half = self.params.snap_crush as f64 * brit * b.snap_over * b.penetrator_radius();
+        for c in b.cells.iter_mut().filter(|c| c.alive && c.penetrator) {
+            let (lo, hi) = (c.a - 0.5 * cell, c.a + 0.5 * cell);
+            let within = (hi.min(at + half) - lo.max(at - half)).max(0.0) / cell;
+            c.integ -= within as f32;
+        }
+        self.fail_shell_cells(si);
+        let b = &mut self.bodies[si];
+        if !b.alive {
+            return;
+        }
+        let mut halves = vec![(0.0, 0.0, Vec::new()), (0.0, 0.0, Vec::new())];
+        for (ci, c) in b.cells.iter().enumerate().filter(|(_, c)| c.alive) {
+            let (pen, mass, cells) = &mut halves[(c.a > at) as usize];
+            *pen += if c.penetrator { c.mass } else { 0.0 };
+            *mass += c.mass;
+            cells.push(ci);
+        }
+        halves.retain(|h| !h.2.is_empty());
+        // (Either half may be in several pieces by now: look when it next loses a cell.)
+        b.joined = false;
+        self.split_body(si, halves);
+    }
+
+    /// Make the pieces `comps` of body `si` (penetrator mass, mass, cells) bodies of their
+    /// own, or debris if they are small. The most forward large one carries on as `si`.
+    fn split_body(&mut self, si: usize, comps: Vec<(f64, f64, Vec<usize>)>) {
         if comps.len() > 1 {
             // Keep the component with the most penetrator (then mass) in this body.
             let keep = (0..comps.len())
@@ -969,7 +1015,6 @@ impl Sim {
                 }
             }
         }
-        let _ = cell;
         self.bodies[si].recompute_mass();
     }
 }

@@ -37,6 +37,43 @@ pub struct Pushed {
     off: f64,
     /// Speed it gains as its pressure lets go, m/s.
     release: f64,
+    /// How far the nose has slid past under it while another plate gripped it, mm.
+    slid: f64,
+    /// Its size, mm: that of a cube of its mass.
+    size: f64,
+}
+
+/// A body's leading surface and what is around it, for a step.
+struct Nose {
+    /// The body, and where it is.
+    si: usize,
+    fr: Frame,
+    lead: Vec<Lead>,
+    /// Bodies close enough to be in the way.
+    near: Vec<usize>,
+    /// Into the plate, from its front.
+    into: V2,
+}
+
+/// What becomes of a piece of rubble in a step.
+enum Fate {
+    /// It still rides on the nose.
+    Held,
+    /// It is free, here and with this velocity.
+    Out(V2, V2),
+    /// The body has slid past it: it stays in the wall of the hole.
+    Left,
+}
+
+/// A cell on the leading surface of a body.
+struct Lead {
+    cell: u32,
+    /// Frontal area, mm^2.
+    area: f64,
+    /// Where it is now.
+    at: V2,
+    /// Outward normal of the strip of surface it stands for.
+    normal: V2,
 }
 
 /// Most particles one pool breaks into.
@@ -76,24 +113,49 @@ impl Body {
         self.pushed.clear();
     }
 
-    /// Outline cells with nothing of the body ahead of them along `dir`, with the frontal
-    /// area of each, mm^2.
-    fn leading_cells(&self, fr: &Frame, dir: V2) -> Vec<(u32, f64)> {
+    /// The leading surface along `dir`: outline cells with nothing of the body ahead of
+    /// them, from one side to the other.
+    fn leading_cells(&self, fr: &Frame, dir: V2) -> Vec<Lead> {
         let ahead = dir * self.cell_mm;
         let lead = |ci: &u32| {
             let w = fr.world(&self.cells[*ci as usize]);
             !self.covers(fr, w + ahead)
         };
         let rim = self.shape.rim.iter().copied();
-        rim.filter(lead)
-            .map(|ci| (ci, self.cells[ci as usize].area_mm2))
-            .collect()
+        let mut all: Vec<Lead> = rim
+            .filter(lead)
+            .map(|ci| {
+                let c = &self.cells[ci as usize];
+                Lead {
+                    cell: ci,
+                    area: c.area_mm2,
+                    at: fr.world(c),
+                    normal: dir,
+                }
+            })
+            .collect();
+        let side = dir.perp();
+        let lat = |l: &Lead| (l.at - fr.com).dot(side);
+        all.sort_by(|x, y| lat(x).total_cmp(&lat(y)).then(x.cell.cmp(&y.cell)));
+        // Each cell stands for a strip of the surface, so its normal is that of the strip: how
+        // far the surface falls back from one neighbour to the other. (The outline around the
+        // cell would say that the last strip faces sideways, all the more the wider it is.)
+        for q in 0..all.len() {
+            let (lo, hi) = (q.saturating_sub(1), (q + 1).min(all.len() - 1));
+            let step = all[hi].at - all[lo].at;
+            let (across, along) = (step.dot(side), step.dot(dir));
+            if across > 0.25 * self.cell_mm {
+                all[q].normal = (dir * across - side * along).norm();
+            }
+        }
+        all
     }
 }
 
 impl Sim {
     /// Let go of the rubble ahead of body `si` that is past the rear face of its plate.
-    pub(crate) fn release_pushed(&mut self, si: usize) {
+    /// `dt`: length of the step, s.
+    pub(crate) fn release_pushed(&mut self, si: usize, dt: f64) {
         let b = &self.bodies[si];
         if (b.pool_mass <= 0.0 && b.pushed.is_empty()) || b.speed() < 1.0 {
             return;
@@ -132,13 +194,37 @@ impl Sim {
         for &o in &near {
             self.bodies[o].fresh_shape();
         }
+        let nose = Nose {
+            si,
+            fr,
+            lead,
+            near,
+            into,
+        };
+        // Which strips of the surface have an opening, for rubble of each plate.
+        let largest = held.iter().map(|p| p.size).fold(0.0, f64::max);
+        let mut owners: Vec<u16> = held.iter().map(|p| p.owner).collect();
+        owners.dedup();
+        owners.sort_unstable();
+        owners.dedup();
+        let open: Vec<Vec<bool>> = owners
+            .iter()
+            .map(|&o| {
+                let open = |l: &Lead| self.opening(&nose, o, l.at, l.normal, 0.0, largest);
+                nose.lead.iter().map(|l| open(l).is_some()).collect()
+            })
+            .collect();
         let mut out = Vec::new();
-        held.retain(|p| match self.way_out(si, &fr, &lead, &near, p, into) {
-            Some((at, vel)) => {
-                out.push((at, vel, p.clone()));
-                false
+        held.retain_mut(|p| {
+            let open = &open[owners.binary_search(&p.owner).expect("listed")];
+            match self.way_out(&nose, open, p, dt) {
+                Fate::Out(at, vel) => {
+                    out.push((at, vel, p.clone()));
+                    false
+                }
+                Fate::Held => true,
+                Fate::Left => false,
             }
-            None => true,
         });
         self.bodies[si].pushed = held;
         for (at, vel, p) in out {
@@ -193,7 +279,7 @@ impl Sim {
         self.bodies[si].fresh_shape();
         let b = &self.bodies[si];
         let lead = b.leading_cells(&b.frame(), heading);
-        let area: f64 = lead.iter().map(|l| l.1).sum();
+        let area: f64 = lead.iter().map(|l| l.area).sum();
         if area <= 0.0 {
             return;
         }
@@ -203,21 +289,23 @@ impl Sim {
         let n = (mass / self.params.debris_mass_kg as f64).ceil() as usize;
         let n = n.clamp(1, MAX_PIECES);
         let mut pieces = Vec::with_capacity(n);
-        let (mut next, mut sum) = (0, lead[0].1);
+        let (mut next, mut sum) = (0, lead[0].area);
         for q in 0..n {
             let x = (q as f64 + self.rng.f64()) / n as f64 * area;
             while sum < x && next + 1 < lead.len() {
                 next += 1;
-                sum += lead[next].1;
+                sum += lead[next].area;
             }
             pieces.push(Pushed {
-                cell: lead[next].0,
+                cell: lead[next].cell,
                 mass: mass / n as f64,
                 temp,
                 mat,
                 owner,
                 off: self.rng.f64() - 0.5,
                 release,
+                slid: 0.0,
+                size: (mass / n as f64 / self.prop(mat).rho as f64).cbrt() * 1e3,
             });
         }
         let b = &mut self.bodies[si];
@@ -227,71 +315,110 @@ impl Sim {
         b.pool_owner = 0;
     }
 
-    /// Where and how fast piece `p` leaves the nose, if it can: next to its own spot on the
-    /// surface, else the nearest free place further out along the nose.
-    fn way_out(
-        &self,
-        si: usize,
-        fr: &Frame,
-        lead: &[(u32, f64)],
-        near: &[usize],
-        p: &Pushed,
-        into: V2,
-    ) -> Option<(V2, V2)> {
-        let b = &self.bodies[si];
-        let cell = self.cell_mm;
+    /// The first place off spot `w` of the nose, along its normal `n`, with room for a piece
+    /// `size` mm long that came out of plate `owner`. `off`: how far to the side, mm.
+    fn opening(&self, at: &Nose, owner: u16, w: V2, n: V2, off: f64, size: f64) -> Option<V2> {
+        let half = 0.5 * self.cell_mm;
         let free = |q: V2| {
             self.grid
                 .cell_at(q.x, q.y)
                 .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] == AIR)
-                && self.is_behind(p.owner, q, into)
-                && !near.iter().any(|&o| {
+                && self.is_behind(owner, q, at.into)
+                && !at.near.iter().any(|&o| {
                     let t = &self.bodies[o];
-                    t.covers(&if o == si { *fr } else { t.frame() }, q)
+                    t.covers(&if o == at.si { at.fr } else { t.frame() }, q)
                 })
         };
+        let steps = (size / half).ceil() as i32;
+        (1..=4)
+            .map(|k| w + n * (half * k as f64) + n.perp() * off)
+            .find(|&q| (0..=steps).all(|m| free(q + n * (half * m as f64))))
+    }
+
+    /// Where and how fast piece `p` leaves the nose, if it can: next to its own spot on the
+    /// surface, else the nearest free place further out along the nose. It needs an opening of
+    /// its own size: the slit the nose cuts ahead of itself in a liner is no way out.
+    /// `open`: which of the leading cells have one.
+    fn way_out(&self, at: &Nose, open: &[bool], p: &mut Pushed, dt: f64) -> Fate {
+        let (b, fr, lead, into) = (&self.bodies[at.si], &at.fr, &at.lead, at.into);
+        let cell = self.cell_mm;
         let heading = fr.vel.norm();
         let side = heading.perp();
         let lat = |w: V2| (w - fr.com).dot(side);
         let home = fr.world(&b.cells[p.cell as usize]);
         let from = lat(home);
         let out = if from < 0.0 { -1.0 } else { 1.0 };
-        // Its own spot first, then the ones further out on the same flank, nearest first.
-        let mut spots: Vec<(f64, V2)> = lead
-            .iter()
-            .map(|&(ci, _)| fr.world(&b.cells[ci as usize]))
-            .map(|w| ((lat(w) - from) * out, w))
-            .filter(|s| s.0 > 0.25 * cell)
-            .collect();
-        spots.sort_by(|x, y| x.0.total_cmp(&y.0));
-        spots.insert(0, (0.0, home));
+        // (Its place across the strip decides how far its normal is toward the next one's.)
+        let strip = lead.iter().position(|l| l.cell == p.cell);
+        let own = match strip {
+            Some(q) => {
+                let next = if p.off < 0.0 {
+                    q.checked_sub(1)
+                } else {
+                    Some(q + 1)
+                };
+                let next = next.and_then(|x| lead.get(x)).unwrap_or(&lead[q]);
+                let x = p.off.abs();
+                (lead[q].normal * (1.0 - x) + next.normal * x).norm()
+            }
+            None => b.outline_normal(fr, home),
+        };
         // What the contact gave it, where it was cut. A contact can only push it along the
         // normal, and drag it along by friction: the nose slides past under the rest.
-        let face = |w: V2| {
-            let (n, v) = (b.outline_normal(fr, w), fr.point_vel(w));
+        let face = |w: V2, n: V2| {
+            let v = fr.point_vel(w);
             (if v.dot(n) > 0.0 { n } else { heading }, v)
         };
         let given = {
-            let (n, v) = face(home);
+            let (n, v) = face(home, own);
             let push = v.dot(n).max(0.0);
             let along = v - n * push;
             let drag = SLIDING_FRICTION * push / along.len().max(1e-9);
             n * push + along * drag.min(1.0)
         };
-        for (_, w) in spots {
-            let (n, v) = face(w);
-            for k in 1..=4 {
-                let q = w + n * (0.5 * cell * k as f64) + n.perp() * (p.off * cell);
-                if free(q) {
-                    // Where it comes free the surface pushes it clear of itself, if it has to.
-                    let clear = (v - given).dot(n).max(0.0);
-                    let vel = given + n * (clear + p.release);
-                    // It cannot be wedged into the plate it lies behind: pressed against
-                    // the rear face, it slides off along it.
-                    return Some((q, vel + into * (-vel.dot(into)).max(0.0)));
-                }
-            }
+        // Its own spot first, then the nearest one further out on the same flank.
+        let try_at = |w: V2, n: V2| {
+            let (n, v) = face(w, n);
+            let q = self.opening(at, p.owner, w, n, p.off * cell, p.size)?;
+            // Where it comes free the surface pushes it clear of itself, if it has to.
+            let clear = (v - given).dot(n).max(0.0);
+            let vel = given + n * (clear + p.release);
+            // It cannot be wedged into the plate it lies behind: pressed against the rear
+            // face, it slides off along it.
+            Some(Fate::Out(q, vel + into * (-vel.dot(into)).max(0.0)))
+        };
+        if strip.is_none_or(|q| open[q])
+            && let Some(way) = try_at(home, own)
+        {
+            return way;
         }
-        None
+        let mut further: Vec<(f64, &Lead)> = lead
+            .iter()
+            .zip(open)
+            .filter(|(_, open)| **open)
+            .map(|(l, _)| ((lat(l.at) - from) * out, l))
+            .filter(|s| s.0 > 0.25 * cell)
+            .collect();
+        further.sort_by(|x, y| x.0.total_cmp(&y.0));
+        if let Some(way) = further.iter().find_map(|(_, l)| try_at(l.at, l.normal)) {
+            return way;
+        }
+        // No way out. Next to another plate (a liner) it is squeezed between the nose and the
+        // wall, and the wall grips it. Rubble ahead of the blunt front is pushed on all the
+        // same; off the slanting sides the nose slides past under it. Once the nose has done
+        // that for half its length, more of the piece is in the wall than on the nose.
+        let beside = home + own * (0.5 * (cell + p.size));
+        let gripped = self.grid.cell_at(beside.x, beside.y).is_some_and(|(i, j)| {
+            let k = self.grid.idx(i, j);
+            self.grid.mat[k] != AIR && self.grid.owner[k] != p.owner
+        });
+        if gripped && self.is_behind(p.owner, home, into) {
+            p.slid += (fr.vel - given).len() * dt * 1e3;
+        }
+        if p.slid > 0.5 * p.size {
+            Fate::Left
+        } else {
+            Fate::Held
+        }
     }
 }
