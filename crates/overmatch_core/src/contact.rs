@@ -129,12 +129,13 @@ impl Sim {
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
+        let chunk_of_plate = self.bodies[si].shell_id.is_empty();
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
         let mut first_mat: crate::data::MatId = 0;
-        // Grid cell, body cell that cut it, and the pressure it was cut at, Pa.
-        let mut consumed: Vec<(usize, usize, usize, f64)> = Vec::new();
+        // Grid cell, area of the body that cut it, mm^2, and the pressure it was cut at, Pa.
+        let mut consumed: Vec<(usize, usize, f64, f64)> = Vec::new();
         // Grid cells being cut in this step, in order.
         let mut cutting: Vec<usize> = Vec::new();
         let mut shell_failed = false;
@@ -172,11 +173,33 @@ impl Sim {
                     V2::ZERO
                 };
             }
-            let vn = -v_i.dot(n_out);
             if first_n.is_none() {
                 first_n = Some(n_out);
                 first_mat = m;
             }
+            // (Only at the front of each lateral column.)
+            let frontmost = {
+                let s = &self.bodies[si];
+                let c = &s.cells[ci];
+                c.a >= s.extent.front[(c.kb - s.extent.kb_min) as usize] - 0.5 * cell
+            };
+            // The flank of a round body can only be pushed sideways, whatever the hole looks
+            // like, and over its own width.
+            let across = v_i.dot(side);
+            let flank = !chunk_of_plate && !frontmost && v_i.dot(axis) > 0.0 && across != 0.0 && {
+                let b = &self.bodies[si];
+                let (c, out) = (&b.cells[ci], across.signum());
+                let next = b.lattice.get(c.ka, c.kb + out as i32);
+                let beside = (self.grid.center_mm(i, j) - p_world).dot(side) * out;
+                next.is_none_or(|q| !b.cells[q].alive) && beside > 0.25 * cell
+            };
+            let carea = if flank {
+                n_out = side * -across.signum();
+                self.flank_area(si, ci, k, n_out)
+            } else {
+                carea
+            };
+            let vn = -v_i.dot(n_out);
             // vote for owner
             let o = self.grid.owner[k];
             if let Some(slot) = owner_votes.iter_mut().find(|v| v.0 == o || v.1 == 0) {
@@ -201,7 +224,7 @@ impl Sim {
                     cutting.push(k);
                     self.grid.touch(i, j);
                     if self.grid.eat[k] >= 1.0 {
-                        consumed.push((i, j, ci, 0.5 * rt));
+                        consumed.push((i, j, carea, 0.5 * rt));
                     }
                 }
                 continue;
@@ -234,13 +257,7 @@ impl Sim {
             }
             // The strip area is the projected frontal area; on an inclined surface the real
             // contact patch is larger by 1/cos, so the push along the axis stays P * A.
-            // (Only at the front of each lateral column.)
-            let frontmost = {
-                let s = &self.bodies[si];
-                let c = &s.cells[ci];
-                c.a >= s.extent.front[(c.kb - s.extent.kb_min) as usize] - 0.5 * cell
-            };
-            let incl = if frontmost {
+            let incl = if frontmost && !flank {
                 n_out.dot(axis).abs().max(0.3)
             } else {
                 1.0
@@ -312,13 +329,14 @@ impl Sim {
             // face it advances at u along the normal, but crosses the cell along the way the
             // body moves, which takes it less time (the force above is charged the same way:
             // pressure times frontal area, over the distance the body goes).
-            let slant = (vn / sp).max(0.3);
+            // A flank sinks in at u however fast it slides along.
+            let slant = if flank { 1.0 } else { (vn / sp).max(0.3) };
             let swept = u / slant;
             self.grid.eat[k] += (swept * dt * 1000.0 / cell) as f32;
             cutting.push(k);
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
-                consumed.push((i, j, ci, p_iface));
+                consumed.push((i, j, carea, p_iface));
             }
 
             // Erode the shell cell at the rate the interface lags the shell (its face goes back
@@ -569,17 +587,14 @@ impl Sim {
         // ---- consumed target cells ----
         let push = params.push_ahead_fraction as f64;
         let mut removed_any = false;
-        for (i, j, ci, p_cut) in consumed {
+        for (i, j, carea, p_cut) in consumed {
             let k = self.grid.idx(i, j);
             let m = self.grid.mat[k];
             if m == AIR {
                 continue;
             }
             let tp = self.props[m as usize];
-            let (carea, vel, dir) = {
-                let s = &self.bodies[si];
-                (s.cells[ci].area_mm2, s.vel, s.dir())
-            };
+            let (vel, dir) = (self.bodies[si].vel, self.bodies[si].dir());
             let mass = tp.rho as f64 * self.grid.cover[k] as f64 * carea * cell * 1e-9;
             let temp = self.grid.temp[k];
             let owner = self.grid.owner[k];
@@ -743,6 +758,28 @@ impl Sim {
         }
         self.release_pushed(si, dt_move);
         probe.lap(Part::Contact);
+    }
+
+    /// Area with which the flank of a round body bears on grid cell `k`, mm^2. The slice shows a
+    /// line of contact, but the deeper a cylinder lies in its groove, the wider it bears on it:
+    /// over the chord at that depth, up to its full width. (A cell's own frontal area is that
+    /// of its strip of the nose, and the outermost strip of a disc is a sliver.)
+    /// `out`: from the cell toward the body's axis.
+    fn flank_area(&self, si: usize, ci: usize, k: usize, out: V2) -> f64 {
+        let b = &self.bodies[si];
+        let c = &b.cells[ci];
+        // (On the taper of the nose the body is narrower than further back.)
+        let r = b.extent.half_at[(c.ka - b.extent.ka_min) as usize].min(if c.penetrator {
+            b.penetrator_radius()
+        } else {
+            0.5 * b.caliber_mm
+        });
+        let at = self.grid.center_mm(k % self.grid.w, k / self.grid.w);
+        let owner = self.grid.owner[k] as usize;
+        let plate = owner.checked_sub(1).and_then(|o| self.shapes.get(o));
+        let depth = plate.and_then(|p| p.ray_hit(at, out)).unwrap_or(0.0);
+        let s = (depth + 0.5 * self.cell_mm).min(r);
+        2.0 * (s * (2.0 * r - s)).sqrt() * self.cell_mm
     }
 
     /// Is there no room in grid cell `k` for another cell's material (`cover` of it), because a

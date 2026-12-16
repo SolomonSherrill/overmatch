@@ -399,6 +399,9 @@ pub struct Extent {
     /// Foremost cell of each lateral column, from column `kb_min` up.
     pub front: Vec<f64>,
     pub kb_min: i32,
+    /// Half the width of the body at each lattice place along the axis, from `ka_min` up, mm.
+    pub half_at: Vec<f64>,
+    pub ka_min: i32,
     /// Material of the first live cell, and of the first live penetrator cell.
     pub mat: MatId,
     pub pen_mat: Option<MatId>,
@@ -727,12 +730,15 @@ impl Body {
         e.pen_mat = None;
         e.carrier = false;
         e.mat = self.cells.iter().find(|c| c.alive).map_or(0, |c| c.mat);
-        let (mut kb0, mut kb1) = (i32::MAX, i32::MIN);
+        let (mut kb0, mut kb1, mut ka0, mut ka1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
         for c in &self.cells {
-            kb0 = kb0.min(c.kb);
-            kb1 = kb1.max(c.kb);
+            (kb0, kb1) = (kb0.min(c.kb), kb1.max(c.kb));
+            (ka0, ka1) = (ka0.min(c.ka), ka1.max(c.ka));
         }
         e.kb_min = kb0;
+        e.ka_min = ka0;
+        // (Lowest and highest row first, half of what is between them at the end.)
+        let mut rows = vec![(i32::MAX, i32::MIN); (ka1 - ka0 + 1) as usize];
         e.front.clear();
         e.front.resize((kb1 - kb0 + 1) as usize, f64::MIN);
         e.pen_area.clear();
@@ -746,6 +752,8 @@ impl Body {
             e.nose_a = e.nose_a.max(c.a);
             let f = &mut e.front[(c.kb - kb0) as usize];
             *f = f.max(c.a);
+            let row = &mut rows[(c.ka - ka0) as usize];
+            *row = (row.0.min(c.kb), row.1.max(c.kb));
             if c.penetrator {
                 e.half_width = e.half_width.max((c.b - com.y).abs() + self.cell_mm * 0.5);
                 e.pen_mat = e.pen_mat.or(Some(c.mat));
@@ -755,6 +763,10 @@ impl Body {
                 e.carrier = true;
             }
         }
+        e.half_at.clear();
+        let wide = |(lo, hi): &(i32, i32)| 0.5 * (hi.saturating_sub(*lo) as f64 + 1.0).max(0.0);
+        e.half_at
+            .extend(rows.iter().map(|r| wide(r) * self.cell_mm));
         e.pen_r = if self.shell_id.is_empty() {
             e.half_width
         } else {

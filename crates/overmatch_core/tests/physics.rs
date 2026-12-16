@@ -138,24 +138,41 @@ fn steeper_angle_longer_path() {
     }
 }
 
+/// The steeper the plate, the more shots glance off it. Only a shell that comes back out of the
+/// front face counts, and the plate is as long as plates get: on a short one, a shell that
+/// plows along inside it leaves past its end, which is no ricochet. 40 mm at 70 degrees is
+/// 117 mm in the line of fire, more than AP goes through head on.
 #[test]
 fn steeper_angle_more_ricochets() {
+    const SHOTS: u64 = 6;
     let data = GameData::embedded();
     for res in presets() {
-        let count = |angle: f64| -> usize {
-            (0..4)
-                .filter(|&k| {
-                    let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, angle, "ap", 760.0);
-                    spec.yaw_deg = k as f64 * 0.7 - 1.0;
-                    spec.aim.y += k as f64 * 3.0;
-                    spec.seed = k;
-                    run_with(&data, &SimParams::default(), &spec).0.outcome
-                        == Some(Outcome::Ricochet)
-                })
-                .count()
+        // Shots that glance off, and that go through.
+        let count = |angle: f64| {
+            let (mut off, mut through) = (0, 0);
+            for k in 0..SHOTS {
+                let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, angle, "ap", 760.0);
+                spec.setup.plates[0].height_mm = overmatch_core::range::LENGTH_MM.1;
+                spec.yaw_deg = k as f64 * 0.4 - 1.0;
+                spec.aim.y += k as f64 * 2.0;
+                spec.seed = k;
+                let out = spec.setup.plates[0].front_normal();
+                let (r, sim) = run_with(&data, &SimParams::default(), &spec);
+                let mut shell = sim.bodies.iter().filter(|b| b.primary);
+                let back = shell.any(|b| b.vel.dot(out) > 0.0);
+                off += (r.outcome == Some(Outcome::Ricochet) && back) as u64;
+                through += (r.outcome == Some(Outcome::Penetrated)) as u64;
+            }
+            (off, through)
         };
-        let (a, b, c) = (count(20.0), count(60.0), count(80.0));
-        assert!(a <= b && b <= c && c > a, "{res:?}: ricochets {a} {b} {c}");
+        let seen = [20.0, 60.0, 70.0, 80.0].map(count);
+        println!("{res:?}: (off, through) {seen:?} at 20, 60, 70, 80 degrees");
+        assert!(
+            seen.is_sorted_by(|a, b| a.0 <= b.0 && a.1 >= b.1),
+            "{res:?}: {seen:?}"
+        );
+        assert_eq!(seen[0], (0, SHOTS), "{res:?} at 20 degrees");
+        assert_eq!(seen[2], (SHOTS, 0), "{res:?} at 70 degrees");
     }
 }
 
@@ -292,19 +309,34 @@ fn spall_spreads_and_keeps_going_forward() {
 fn apcr_wins_head_on_and_loses_on_slopes() {
     use overmatch_core::flight::{fly, solve_elevation};
     let data = GameData::embedded();
+    const SHOTS: u64 = 12;
     for res in presets() {
-        for (mm, deg, better) in [(112.0, 0.0, "apcr"), (40.0, 60.0, "ap")] {
-            for shell in ["ap", "apcr"] {
-                let v = data.shell(shell).unwrap().muzzle_velocity;
-                let r = shot(&data, res, shell, "rha", mm, deg, v);
-                assert_eq!(
-                    r.outcome == Some(Outcome::Penetrated),
-                    shell == better,
-                    "{res:?}: {shell} into {mm} mm at {deg} deg: {:?}",
-                    r.outcome
-                );
-            }
+        for shell in ["ap", "apcr"] {
+            let v = data.shell(shell).unwrap().muzzle_velocity;
+            let r = shot(&data, res, shell, "rha", 112.0, 0.0, v);
+            assert_eq!(
+                r.outcome == Some(Outcome::Penetrated),
+                shell == "apcr",
+                "{res:?}: {shell} into 112 mm head on: {:?}",
+                r.outcome
+            );
         }
+        // Near the limit of both on a steep slope, so some shots go through and some do not.
+        let through = |shell: &str| {
+            let v = data.shell(shell).unwrap().muzzle_velocity;
+            let one = |k: u64| {
+                let mut spec = ScenarioSpec::single_plate(res, "rha", 20.0, 70.0, shell, v);
+                spec.setup.plates[0].height_mm = overmatch_core::range::LENGTH_MM.1;
+                spec.seed = 1 + k;
+                spec.yaw_deg = (k as f64 + 0.5) / SHOTS as f64 - 0.5;
+                spec.aim.y += 8.0 * ((k * 5 % SHOTS) as f64 / SHOTS as f64 - 0.5);
+                run_with(&data, &SimParams::default(), &spec).0.outcome == Some(Outcome::Penetrated)
+            };
+            (0..SHOTS).filter(|&k| one(k)).count()
+        };
+        let (ap, apcr) = (through("ap"), through("apcr"));
+        println!("{res:?}: 20 mm at 70 degrees: AP {ap}, APCR {apcr} of {SHOTS} through");
+        assert!(ap > apcr, "{res:?}: AP {ap}, APCR {apcr} of {SHOTS}");
     }
     let kept = |shell: &str| {
         let s = data.shell(shell).unwrap();
