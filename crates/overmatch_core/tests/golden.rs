@@ -6,7 +6,8 @@
 //! and says in its commit message why they moved.
 
 use overmatch_core::scenario::finish;
-use overmatch_core::{GameData, Resolution, SavedSetup, SimParams};
+use overmatch_core::setup::Fire;
+use overmatch_core::{GameData, Outcome, Resolution, SavedSetup, SimParams};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,6 +19,8 @@ struct Run {
     settle_s: f64,
     /// Size of the world, mm. Fixed here: it is part of the inputs.
     window_mm: (f32, f32),
+    /// How often the shot is fired, a little higher each time, at what the one before left.
+    shots: usize,
 }
 
 macro_rules! run {
@@ -27,6 +30,7 @@ macro_rules! run {
             text: include_str!(concat!("../examples/setups/", $file)),
             settle_s: $settle,
             window_mm: $window,
+            shots: 1,
         }
     };
 }
@@ -34,7 +38,7 @@ macro_rules! run {
 const PLATES: (f32, f32) = (1600.0, 900.0);
 const CREW: (f32, f32) = (2400.0, 2000.0);
 
-const RUNS: [Run; 13] = [
+const RUNS: [Run; 14] = [
     // The benchmark suite (examples/profile.rs).
     run!("medium.ron", 5e-4, PLATES),
     run!("thick.ron", 5e-4, PLATES),
@@ -51,18 +55,30 @@ const RUNS: [Run; 13] = [
     run!("glancing.ron", 5e-4, PLATES),
     run!("angled_apcr.ron", 5e-4, PLATES),
     run!("liner.ron", 5e-4, PLATES),
+    // Until most of it lies still, then again.
+    Run {
+        shots: 2,
+        ..run!("layers.ron", 0.3, PLATES)
+    },
 ];
 
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];
 
-/// What came of a run. Speeds and lengths are stored exactly.
+/// What came of a run. Speeds and lengths are stored exactly. The state hash catches everything,
+/// but says nothing about what moved, and has to be recorded again when a field is added to a
+/// body or a particle: the numbers are there to show that nothing else changed then.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Fingerprint {
     setup: String,
     cell_mm: f32,
     outcome: String,
+    /// Of the shell as it left the armor, through it or off it, m/s.
     exit_speed: f64,
     path_mm: f64,
+    cells_destroyed: usize,
+    debris: usize,
+    /// Dummies hit, and what they are now.
+    crew: String,
     /// `Sim::result_hash`, hexadecimal.
     state: String,
 }
@@ -81,13 +97,35 @@ fn fingerprint(data: &GameData, run: &Run, cell_mm: f32) -> Fingerprint {
         .start(data, params)
         .unwrap_or_else(|e| panic!("{}: {e}", run.file));
     finish(&mut sim, run.settle_s);
+    for n in 1..run.shots {
+        let Fire::Direct(shot) = &setup.fire else {
+            panic!("{}: only a direct shot can be fired again", run.file);
+        };
+        // (Beside the hole, not through it.)
+        let mut cmd = shot.fire_command(&setup.shell);
+        cmd.pos_mm.y += 40.0 * n as f64;
+        sim.fire(&cmd);
+        finish(&mut sim, run.settle_s);
+    }
     let r = &sim.report;
+    let exit_speed = match r.outcome {
+        Some(Outcome::Penetrated) => r.residual_velocity,
+        _ => r.interactions.last().map_or(0.0, |i| i.exit_speed),
+    };
     Fingerprint {
         setup: run.file.trim_end_matches(".ron").into(),
         cell_mm,
         outcome: r.outcome.map_or("undecided", |o| o.label()).into(),
-        exit_speed: r.residual_velocity,
+        exit_speed,
         path_mm: r.path_mm,
+        cells_destroyed: r.cells_destroyed,
+        debris: r.debris_spawned,
+        crew: r
+            .crew
+            .iter()
+            .map(|c| format!("{}:{:?}:{}", c.dummy, c.state, c.hits))
+            .collect::<Vec<_>>()
+            .join(" "),
         state: format!("{:016x}", sim.result_hash()),
     }
 }

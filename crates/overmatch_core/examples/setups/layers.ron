@@ -1,0 +1,16 @@
+// Steel, rubber, steel: the soft materials of the parts list. Fired at twice, with the damage of
+// the first shot still there (tests/golden.rs).
+(
+    name: "15 mild steel + 25 rubber + 30 cast at 20, AP",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "mild_steel", thickness_mm: 15.0, height_mm: 600.0, angle_deg: 20.0, center: (x: 770.0, y: 450.0)),
+            (material: "rubber", thickness_mm: 25.0, height_mm: 600.0, angle_deg: 20.0, center: (x: 791.3, y: 450.0)),
+            (material: "cast_steel", thickness_mm: 30.0, height_mm: 600.0, angle_deg: 20.0, center: (x: 820.6, y: 450.0)),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 620.0, aim: (x: 800.0, y: 450.0))),
+    seed: 1,
+)

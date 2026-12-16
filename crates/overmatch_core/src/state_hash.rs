@@ -29,8 +29,8 @@ impl Sim {
 
     /// Hash of everything that has happened in the sim: the state without what it was given
     /// (data files, parameters, plates) and without bookkeeping for the renderer and for
-    /// measurements. Golden runs store it, so it must only change when results do: adding a
-    /// material to the data files does not change it.
+    /// measurements. Golden runs store it: adding a material at the end of the data file does not
+    /// change it (cells hold a material's number, so inserting one before others would).
     pub fn result_hash(&self) -> u64 {
         let Sim {
             cell_mm,
@@ -133,7 +133,7 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         chunks_h,
         chunk_active,
         chunk_hot,
-        // For the renderer (see `state_hash`).
+        // Counts changes, for whoever wants to know of them (see `state_hash`).
         chunk_version: _,
     } = g;
     let (w, rows) = (*w, *rows);
