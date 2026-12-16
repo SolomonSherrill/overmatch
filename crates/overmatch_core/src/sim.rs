@@ -12,6 +12,7 @@
 //! fine substep. Frames only decide how many whole steps to run, never how big they
 //! are, so the step sequence is independent of the frame rate.
 
+use crate::contact::{Punch, punch};
 use crate::data::{AIR, GameData, MatId};
 use crate::debris::{Debris, DebrisKind, Shed, scatter};
 use crate::dummy::Crew;
@@ -1036,35 +1037,19 @@ impl Sim {
                 let tp = self.props[m as usize];
                 let fp = self.props[d.mat as usize];
                 let v2 = d.vx * d.vx + d.vy * d.vy;
-                let a_f = (d.mass / fp.rho).powf(2.0 / 3.0);
                 let cover = self.grid.cover[k];
                 let integ = self.grid.integ[k].max(0.0);
-                // A fragment is a small penetrator: by Tate, one softer or slower than the
-                // target can resist erodes itself instead of the target (an aluminium
-                // sabot piece splashes on steel). Only the share u/v of its energy goes
-                // into the target.
-                let rt = tp.resist_pa * cover * integ.max(0.05);
-                let ct = self.params.dyn_coeff * tp.rho * cover;
+                // A fragment is a small penetrator.
                 let sp_hit = v2.sqrt();
-                let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
-                let u = crate::contact::tate_u(
-                    fp.rho as f64,
-                    yp as f64,
-                    rt as f64,
-                    ct as f64,
-                    sp_hit as f64,
-                ) as f32;
-                let eff = if sp_hit > 1e-3 {
-                    (u / sp_hit).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
+                let dyn_coeff = self.params.dyn_coeff;
+                let Punch { eff, press, area } =
+                    punch(dyn_coeff, &fp, &tp, d.mass, sp_hit, cover, integ);
                 let ke = 0.5 * d.mass * v2 * eff;
                 // Poncelet-style energy to punch the fragment's own hole through the
                 // cell's 3D slab, and the share of the cell that hole removes.
-                let e_pass = (rt + 0.5 * ct * u * u) * a_f * cell * 1e-3;
+                let e_pass = press * area * cell * 1e-3;
                 let slab = cell * 1e-3 * 0.05;
-                let dmg_full = (a_f / slab).clamp(1e-3, 1.0);
+                let dmg_full = (area / slab).clamp(1e-3, 1.0);
                 // Destroying the whole cell takes integ / dmg_full such holes.
                 let e_destroy = e_pass * integ / dmg_full;
                 let cell_mass = (tp.rho * cover * (cell * 1e-3).powi(2) * 0.02) as f64;

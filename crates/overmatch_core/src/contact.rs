@@ -16,7 +16,7 @@ use crate::geom::V2;
 use crate::nose::{NosePush, Outline};
 use crate::probe::{Part, Probe};
 use crate::shell::Met;
-use crate::sim::Sim;
+use crate::sim::{MatProps, Sim};
 
 /// Interface speed of an eroding penetrator (Tate): the u in [0, v] that solves
 ///     1/2 rho_p (v - u)^2 + Y_p = C/2 rho_t u^2 + R_t      (ct = C rho_t).
@@ -49,6 +49,47 @@ pub(crate) fn tate_u(rho_p: f64, yp: f64, rt: f64, ct: f64, vn: f64) -> f64 {
     } else {
         tate_eroding_u(rho_p, yp, rt, ct, vn)
     }
+}
+
+/// What a small penetrator does to a cell it runs into.
+pub(crate) struct Punch {
+    /// Share of its energy that goes into the target. By Tate, one softer or slower than the
+    /// target can resist erodes itself instead (an aluminium sabot piece splashes on steel).
+    pub eff: f32,
+    /// Pressure where they meet, Pa.
+    pub press: f32,
+    /// Its frontal area, m^2.
+    pub area: f32,
+}
+
+/// A fragment of `fp` hits a cell of `tp` that is filled and whole by `cover` and `integ`.
+pub(crate) fn punch(
+    dyn_coeff: f32,
+    fp: &MatProps,
+    tp: &MatProps,
+    mass: f32,
+    speed: f32,
+    cover: f32,
+    integ: f32,
+) -> Punch {
+    let area = (mass / fp.rho).powf(2.0 / 3.0);
+    let rt = tp.resist_pa * cover * integ.max(0.05);
+    let ct = dyn_coeff * tp.rho * cover;
+    let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
+    let u = tate_u(
+        fp.rho as f64,
+        yp as f64,
+        rt as f64,
+        ct as f64,
+        speed as f64,
+    ) as f32;
+    let eff = if speed > 1e-3 {
+        (u / speed).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let press = rt + 0.5 * ct * u * u;
+    Punch { eff, press, area }
 }
 
 /// A body makes room for itself again after moving this far, in cells.
