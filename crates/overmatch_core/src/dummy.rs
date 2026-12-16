@@ -168,6 +168,19 @@ pub struct Look {
     pub wounds: [Vec<Wound>; PARTS],
 }
 
+impl Look {
+    /// Of a dummy nothing has happened to.
+    pub fn untouched(spec: DummySpec) -> Self {
+        Look {
+            spec,
+            state: CrewState::Fine,
+            conditions: [Condition::Fine; PARTS],
+            attached: [true; PARTS],
+            wounds: Default::default(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Crew {
     pub def: Arc<CrewDef>,

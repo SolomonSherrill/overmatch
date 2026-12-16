@@ -63,6 +63,16 @@ impl BodyPart {
         at.expect("every part is listed")
     }
 
+    /// Such as "left upper arm".
+    pub fn name(self, def: &CrewDef) -> String {
+        let name = def.part(self).name.to_lowercase();
+        match self.side {
+            Side::Middle => name,
+            Side::Left => format!("left {name}"),
+            Side::Right => format!("right {name}"),
+        }
+    }
+
     /// The part this one hangs from, given the kind.
     fn on(self, parent: PartKind) -> usize {
         let side = match parent {

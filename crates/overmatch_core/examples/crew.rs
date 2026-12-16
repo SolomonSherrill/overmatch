@@ -39,15 +39,25 @@ fn main() {
                 }
                 let mut sim = Sim::new(&data, SimParams::test_range(), &s.setup, s.seed);
                 sim.fire(&s.fire_command());
-                let mut fell = 0.0;
+                let (mut fell, mut wall, mut falling) = (0.0, 0.0, 0.0);
                 while sim.time < 8.0
                     && (sim.report.outcome.is_none() || sim.phase() != SimPhase::Idle)
                 {
+                    let (t, s) = (Instant::now(), sim.time);
                     sim.step();
                     if sim.crew.moving() {
                         fell = sim.time;
+                        if s > 0.1 {
+                            wall += t.elapsed().as_secs_f64();
+                            falling += sim.time - s;
+                        }
                     }
                 }
+                // (At 1x, a frame at 120 fps shows 4.2 ms of a fall.)
+                println!(
+                    "    falling: {:.3} ms per frame",
+                    wall / falling.max(1e-9) * 0.0042 * 1e3
+                );
                 for r in &sim.report.crew {
                     joules += r.energy_j;
                     hits += r.hits;

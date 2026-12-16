@@ -29,6 +29,8 @@ pub enum Motion {
     Idle,
     /// Only heat is left.
     Cooling,
+    /// Only dummies are still falling.
+    Falling,
     /// Pieces are flying or falling.
     Settling,
     /// A shell is in the air.
@@ -48,11 +50,10 @@ impl Motion {
                 let any = bodies.peek().is_some();
                 if bodies.any(|b| b.kind == BodyKind::Shell && b.speed() > 50.0) {
                     Motion::Flight
-                } else if any
-                    || sim.crew.moving()
-                    || sim.debris.iter().any(|d| d.alive && !d.resting)
-                {
+                } else if any || sim.debris.iter().any(|d| d.alive && !d.resting) {
                     Motion::Settling
+                } else if sim.crew.moving() {
+                    Motion::Falling
                 } else {
                     Motion::Cooling
                 }
@@ -66,6 +67,7 @@ impl Motion {
         match self {
             Motion::Impact | Motion::Flight => 1e-3,
             Motion::Settling | Motion::Cooling => 0.2,
+            Motion::Falling => 0.5,
             Motion::Idle => 1.0,
         }
     }
@@ -264,7 +266,7 @@ pub struct Frame {
     pub events: usize,
     pub report: Arc<ShotReport>,
     poses: Box<[Pose]>,
-    crew: Box<[Figure]>,
+    crew: Arc<[Figure]>,
     debris: Arc<[Speck]>,
     /// When the particles were looked at.
     debris_time: f64,
@@ -314,6 +316,7 @@ pub struct Recorder {
     bodies: BTreeMap<u32, Parts>,
     /// Each dummy's look, and the version it is of.
     looks: Vec<(u32, Arc<Look>)>,
+    crew: Arc<[Figure]>,
     debris: Arc<[Speck]>,
     debris_time: f64,
     report: Arc<ShotReport>,
@@ -348,6 +351,7 @@ impl Recorder {
             heat: vec![None; n],
             bodies: BTreeMap::new(),
             looks: Vec::new(),
+            crew: Arc::new([]),
             debris: Arc::new([]),
             debris_time: sim.time,
             report: Arc::new(sim.report.clone()),
@@ -486,7 +490,13 @@ impl Recorder {
         };
         let figures: Vec<Figure> = crew.dummies.iter().enumerate().map(figure).collect();
         out.bytes += poses.len() * size_of::<Pose>() + size_of::<Frame>();
-        out.bytes += figures.len() * size_of::<Figure>();
+        // (They stand still most of the time.)
+        let same =
+            |(a, b): (&Figure, &Figure)| a.places == b.places && Arc::ptr_eq(&a.look, &b.look);
+        if figures.len() != self.crew.len() || !figures.iter().zip(&*self.crew).all(same) {
+            out.bytes += figures.len() * size_of::<Figure>();
+            self.crew = figures.into();
+        }
         if *self.report != sim.report {
             out.bytes += size_of::<ShotReport>();
             self.report = Arc::new(sim.report.clone());
@@ -502,7 +512,7 @@ impl Recorder {
             events: self.events - self.first_event,
             report: self.report.clone(),
             poses: poses.into(),
-            crew: figures.into(),
+            crew: self.crew.clone(),
             debris: self.debris.clone(),
             debris_time: self.debris_time,
         });
@@ -748,7 +758,7 @@ impl Scene {
                     b.angle += (q.angle - b.angle) * part;
                 }
             }
-            for (a, b) in self.crew.iter_mut().zip(&n.crew) {
+            for (a, b) in self.crew.iter_mut().zip(&*n.crew) {
                 for (p, q) in a.places.iter_mut().zip(&b.places) {
                     // (The angle is kept within half a turn: go the short way round.)
                     let turn = (q.angle - p.angle + PI).rem_euclid(TAU) - PI;
