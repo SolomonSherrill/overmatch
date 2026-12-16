@@ -30,6 +30,8 @@ pub fn hover(
     // (A dummy is in front of the plates.)
     let free = at.filter(|_| hover.dummy.is_none());
     hover.plate = free.and_then(|p| range.plate_at(p));
+    let free = free.filter(|_| hover.plate.is_none());
+    hover.tank = free.and_then(|p| range.tank_at(p));
 }
 
 /// What the mouse holds on the range.
@@ -129,17 +131,19 @@ pub fn mouse(
         drag.pan = buttons.pressed(MouseButton::Middle).then_some(screen);
     }
 
-    // Left: select and drag plates and dummies.
+    // Left: select and drag plates, dummies and tanks.
     if buttons.just_pressed(MouseButton::Left) && !over {
         let plate = hover.plate.map(Pick::Plate);
         // (A replay of an earlier shot can show dummies that are gone.)
         let n = ctx.range.setup.dummies.len();
         let dummy = hover.dummy.filter(|d| d.0 < n).map(|d| Pick::Dummy(d.0));
-        ctx.range.selected = dummy.or(plate);
+        let tank = hover.tank.map(|t| Pick::Tank(t.0));
+        ctx.range.selected = dummy.or(plate).or(tank);
         drag.held = ctx.range.selected.map(|p| {
             let at = match p {
                 Pick::Plate(i) => v2(ctx.range.setup.plates[i].center),
                 Pick::Dummy(k) => v2(ctx.grip(k, from_v2(world))),
+                Pick::Tank(t) => v2(ctx.range.middle(t)),
             };
             (p, world - at)
         });
@@ -169,6 +173,20 @@ pub fn mouse(
             ctx.range.setup.plates[i].center = c;
         }
     }
+    if buttons.pressed(MouseButton::Left)
+        && let Some((Pick::Tank(t), off)) = drag.held
+        && t < ctx.range.setup.tanks.len()
+    {
+        drag.moved |= (world - drag.from).length() > 10.0;
+        if drag.moved
+            && let Some(section) = ctx.range.section(t)
+        {
+            let to = ctx.range.parking(section, from_v2(world - off), 60.0);
+            if to != ctx.range.setup.tanks[t].at {
+                ctx.range.shift_tank(t, to);
+            }
+        }
+    }
     if buttons.just_released(MouseButton::Left)
         && let Some((held, _)) = drag.held.take()
         && drag.moved
@@ -178,6 +196,7 @@ pub fn mouse(
         match held {
             Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
             Pick::Dummy(k) => ctx.range.edit_dummy(k, &mut ctx.player),
+            Pick::Tank(t) => ctx.range.edit_tank(t, &mut ctx.player),
         }
     }
 

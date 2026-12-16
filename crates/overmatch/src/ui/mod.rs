@@ -22,7 +22,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use kit::{Block, Face, Fonts, Hit, Kit};
 use layout::*;
-use overmatch_core::{RangeSetup, SavedSetup};
+use overmatch_core::{RangeSetup, SavedSetup, V2};
 use panels::{Moving, scale};
 
 pub use layout::MIN_WINDOW;
@@ -44,7 +44,27 @@ pub enum Tab {
     #[default]
     Armor,
     Crew,
+    Tanks,
     Setups,
+}
+
+/// Something pulled out of the parts panel.
+#[derive(Clone, Debug, PartialEq)]
+enum Held {
+    Material(String),
+    Dummy,
+    Tank(String),
+}
+
+impl Held {
+    fn from(act: &Act) -> Option<Held> {
+        match act {
+            Act::Part(id) => Some(Held::Material(id.clone())),
+            Act::DummyPart => Some(Held::Dummy),
+            Act::TankPart(id) => Some(Held::Tank(id.clone())),
+            _ => None,
+        }
+    }
 }
 
 /// Something held by the mouse. Places and sizes are physical pixels.
@@ -66,9 +86,9 @@ enum Drag {
         x: f32,
         moved: bool,
     },
-    /// A material from its slot, or (none) a dummy.
+    /// Something from its slot.
     Part {
-        id: Option<String>,
+        what: Held,
         at: Vec2,
         moved: bool,
     },
@@ -81,6 +101,8 @@ pub struct UiState {
     pub tab: Tab,
     /// Material picked in the parts panel.
     pub part: Option<String>,
+    /// Tank picked there, by its id.
+    pub tank: Option<String>,
     pub search: String,
     /// Keys go to the search box.
     pub typing: bool,
@@ -284,14 +306,9 @@ pub fn mouse(
                     });
                 }
                 act => {
-                    let part = match act {
-                        Act::Part(id) => Some(Some(id.clone())),
-                        Act::DummyPart => Some(None),
-                        _ => None,
-                    };
-                    if let Some(id) = part {
+                    if let Some(what) = Held::from(act) {
                         ctx.ui.drag = Some(Drag::Part {
-                            id,
+                            what,
                             at,
                             moved: false,
                         });
@@ -336,7 +353,7 @@ pub fn mouse(
                 }
             }
             Drag::Part {
-                id,
+                what,
                 at: from,
                 moved,
             } => {
@@ -346,9 +363,10 @@ pub fn mouse(
                     && top.is_none()
                     && let Some(w) = hover.world
                 {
-                    match id.take() {
-                        Some(id) => ctx.place(Some(id), w),
-                        None => ctx.place_dummy(w),
+                    match what {
+                        Held::Material(id) => ctx.place(Some(id.clone()), w),
+                        Held::Dummy => ctx.place_dummy(w),
+                        Held::Tank(id) => ctx.place_tank(id, w),
                     }
                 }
             }
@@ -441,10 +459,22 @@ pub fn refresh(
     }
     let ui = &*ui;
     let selected = s.range.plate();
-    let figures = match s.range.dummy() {
-        Some(_) => crate::dolls::figures(&s.range, &s.player),
-        None => Vec::new(),
+    let tank = s.range.tank();
+    let figures = if s.range.dummy().is_some() || tank.is_some() {
+        crate::dolls::figures(&s.range, &s.player)
+    } else {
+        Vec::new()
     };
+    // The crew that came with the selected tank: who, and how they are.
+    let crew: Vec<(String, &'static str)> = tank.map_or(Vec::new(), |t| {
+        let seats = s.range.setup.tanks[t].crew.iter();
+        let one = |&k: &usize| {
+            let look = &figures.get(k)?.look;
+            let role = s.range.data.crew.role(&look.spec.role);
+            Some((role.map(|r| r.name.clone())?, look.state.label()))
+        };
+        seats.filter_map(one).collect()
+    });
     let dummy = s.range.dummy().and_then(|k| Some((k, figures.get(k)?)));
     let picking = ui.popup == Some(Popup::Shells);
     let shells = if picking {
@@ -482,6 +512,7 @@ pub fn refresh(
                     (
                         ui.tab,
                         &ui.part,
+                        panels::card_tank(&s.range, ui),
                         &ui.search,
                         ui.typing,
                         ui.setups.len(),
@@ -502,6 +533,16 @@ pub fn refresh(
                     ),
                 )
             }
+            Root::Inspector if !picking && tank.is_some() => {
+                let t = tank?;
+                let spec = &s.range.setup.tanks[t];
+                let hit = panels::tank_hit(&s.range, &s.player, t);
+                let aim = s.range.entry().map(|e| (e.0, s.range.shot_dir()));
+                show(
+                    grow(place("inspector")),
+                    format!("{:?}", (t, spec, aim, hit, &crew)),
+                )
+            }
             Root::Inspector => {
                 let i = selected.filter(|_| !picking)?;
                 let menu = ui.popup == Some(Popup::Material);
@@ -518,6 +559,12 @@ pub fn refresh(
                     let at = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
                     let key = format!("{:?}", (&f.look.spec.role, &f.look.spec.pose));
                     (at, panels::DUMMY_ACTIONS, key)
+                } else if let Some(t) = tank {
+                    let spec = &s.range.setup.tanks[t];
+                    let (lo, hi) = s.range.section(t)?.bounds()?;
+                    let at = spec.at + V2::new(0.5 * (lo.x + hi.x), hi.y);
+                    let key = format!("{:?}", (&spec.tank, spec.facing));
+                    (v2(at), panels::TANK_ACTIONS, key)
                 } else {
                     let p = &s.range.setup.plates[selected?];
                     let top = p.shape().bbox().1.y as f32;
@@ -617,8 +664,8 @@ pub fn refresh(
             }
             Root::Ghost => match &ui.drag {
                 Some(Drag::Part {
-                    id, moved: true, ..
-                }) => show(free(cursor - 18.0), id.clone().unwrap_or_default()),
+                    what, moved: true, ..
+                }) => show(free(cursor - 18.0), format!("{what:?}")),
                 _ => None,
             },
         }
@@ -688,6 +735,10 @@ pub fn refresh(
                 let (i, f) = dummy.expect("just checked");
                 panels::dummy(k, p, &s.range, &s.player, (i, &f.look), menu);
             }
+            Root::Inspector if tank.is_some() => {
+                let t = tank.expect("just checked");
+                panels::tank(k, p, &s.range, &s.player, t, &crew);
+            }
             Root::Inspector => {
                 let menu = ui.popup == Some(Popup::Material);
                 let i = selected.expect("shown only with a selection");
@@ -715,16 +766,32 @@ pub fn refresh(
             },
             Root::Toast => panels::note(k, p, text, Face::Text),
             Root::Perf | Root::Debug | Root::UnderMouse => panels::note(k, p, text, Face::Mono),
-            Root::Ghost if text.is_empty() => {
-                p.spawn(k.icon(Icon::Crew, 36.0, k.cols.fine));
-            }
             Root::Ghost => {
-                let m = s.range.data.material_id(&text).unwrap_or_default();
+                let Some(Drag::Part { what, .. }) = &ui.drag else {
+                    return;
+                };
+                let data = &s.range.data;
+                let (image, size) = match what {
+                    Held::Dummy => {
+                        p.spawn(k.icon(Icon::Crew, 36.0, k.cols.fine));
+                        return;
+                    }
+                    Held::Material(id) => {
+                        let m = data.material_id(id).unwrap_or_default();
+                        (k.art.swatch(m), Vec2::splat(36.0))
+                    }
+                    Held::Tank(id) => {
+                        let i = data.tanks.iter().position(|t| t.id == *id);
+                        let (w, h) = art::TANK_PICTURE;
+                        let size = 2.0 * Vec2::new(w as f32, h as f32);
+                        (k.art.tank(i.unwrap_or_default()), size)
+                    }
+                };
                 p.spawn((
-                    ImageNode::new(k.art.swatch(m)),
+                    ImageNode::new(image),
                     Node {
-                        width: px(36.0),
-                        height: px(36.0),
+                        width: px(size.x),
+                        height: px(size.y),
                         ..default()
                     },
                 ));
@@ -797,7 +864,7 @@ pub fn check_layout(
     parents: Query<&ChildOf>,
 ) {
     let Some(mut check) = check else { return };
-    const STATES: usize = 14;
+    const STATES: usize = 16;
     if check.state > STATES {
         return;
     }
@@ -906,7 +973,17 @@ pub fn check_layout(
         }
         12 => ctx.ui.popup = Some(Popup::Role),
         13 => ctx.range.selected = Some(Pick::Dummy(0)),
-        14 => ctx.range.selected = Some(Pick::Plate(0)),
+        14 => {
+            ctx.ui.tab = Tab::Tanks;
+            ctx.place_tank("zorin", Vec2::new(6000.0, 1000.0));
+        }
+        15 => {
+            let t = ctx.range.setup.tanks.len() - 1;
+            let ctx = &mut ctx;
+            ctx.range.remove_tank(t, &mut ctx.player);
+            ctx.ui.tab = Tab::Armor;
+        }
+        16 => ctx.range.selected = Some(Pick::Plate(0)),
         _ => info!("ui check done: {} problems", check.found),
     }
 }
@@ -1168,6 +1245,89 @@ mod tests {
         let r = w.resource::<Range>();
         assert_eq!((r.setup.dummies.len(), r.selected), (1, None));
         assert_eq!(r.setup.plates.len(), before.plates.len());
+    }
+
+    /// A tank dropped on the range stands on the floor with its crew in their seats, and they
+    /// come and go with it.
+    #[test]
+    fn a_tank_comes_with_its_crew() {
+        let mut w = world(Act::TankPart("zorin".into()), 1);
+        act(&mut w, Act::RepairAll);
+        w.run_system_once(|mut ctx: Ctx| ctx.place_dummy(Vec2::new(900.0, 700.0)))
+            .unwrap();
+        w.resource_mut::<Hover>().world = Some(Vec2::new(6000.0, 1100.0));
+        point(&mut w, Vec2::new(200.0, 100.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), true);
+        point(&mut w, Vec2::new(800.0, 400.0), false);
+        let seats = |r: &Range, t: usize| {
+            let spec = &r.setup.tanks[t];
+            let want = r.section(t).unwrap().dummies(spec.at);
+            let have: Vec<_> = spec
+                .crew
+                .iter()
+                .map(|&k| r.setup.dummies[k].clone())
+                .collect();
+            (want, have)
+        };
+        let r = w.resource::<Range>();
+        assert_eq!(r.selected, Some(Pick::Tank(0)));
+        assert_eq!(r.setup.tanks[0].at.y, 0.0);
+        assert_eq!(r.setup.tanks[0].crew, [1, 2, 3]);
+        let (want, have) = seats(r, 0);
+        assert_eq!(want, have);
+        // A part of it can be picked; the space inside is not a part.
+        let middle = r.section(0).unwrap().armor[0].middle() + r.setup.tanks[0].at;
+        assert_eq!(r.tank_at(middle).map(|t| t.0), Some(0));
+        assert_eq!(r.tank_at(V2::new(20.0, 2000.0)), None);
+
+        // Someone else leaves: the crew is still the crew.
+        w.resource_mut::<Range>().selected = Some(Pick::Dummy(0));
+        act(&mut w, Act::Delete);
+        let mut r = w.resource_mut::<Range>();
+        assert_eq!(r.setup.tanks[0].crew, [0, 1, 2]);
+        r.selected = Some(Pick::Tank(0));
+        // Side on it is another cut, with other seats.
+        act(&mut w, Act::Face(overmatch_core::Facing::Side));
+        let r = w.resource::<Range>();
+        let (want, have) = seats(r, 0);
+        assert_eq!((want.len(), &want), (have.len(), &have));
+        assert_eq!(r.setup.dummies.len(), have.len());
+        let long = r.setup.clone();
+        // Moved, with its crew.
+        w.run_system_once(|mut ctx: Ctx| {
+            let ctx = &mut *ctx.range;
+            let to = ctx.setup.tanks[0].at - V2::new(500.0, 0.0);
+            ctx.shift_tank(0, to);
+        })
+        .unwrap();
+        let r = w.resource::<Range>();
+        let (want, have) = seats(r, 0);
+        assert_eq!(want, have);
+        assert_ne!(r.setup, long);
+        // The sim agrees, and saved setups can hold it.
+        act(&mut w, Act::Repair);
+        act(&mut w, Act::SaveSetup);
+        let saved = w.resource::<Range>().setup.clone();
+        w.run_system_once(|mut p: ResMut<Player>| {
+            while p.computing() {
+                p.advance(crate::player::Tick {
+                    dt: 0.0,
+                    speed: 0.0,
+                    step: false,
+                });
+            }
+            assert_eq!(p.scene.crew.len(), 2);
+            let tank = |k: usize| overmatch_core::tank::owner::tank(p.scene.look(k).owner);
+            let cells = (0..600).flat_map(|i| (0..150).map(move |j| (i, j)));
+            let at = |(i, j): (usize, usize)| p.scene.cell_at(i as f32 * 20.0, j as f32 * 20.0);
+            assert!(cells.filter_map(at).any(|k| tank(k).is_some()));
+        })
+        .unwrap();
+        act(&mut w, Act::Delete);
+        let r = w.resource::<Range>();
+        assert!(r.setup.tanks.is_empty() && r.setup.dummies.is_empty());
+        act(&mut w, Act::LoadSetup(0));
+        assert_eq!(w.resource::<Range>().setup, saved);
     }
 
     /// Role and pose leave a wounded dummy wounded; only a reset heals it.

@@ -16,7 +16,8 @@ use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
 use overmatch_core::recording::{CellLook, heat_kelvin, stress_mpa};
 use overmatch_core::shell::ShellCell;
-use overmatch_core::{Body, GameData, PlateSpec};
+use overmatch_core::tank::{Origin, Solid, owner};
+use overmatch_core::{Body, GameData};
 
 pub type C3 = [f32; 3];
 
@@ -328,6 +329,10 @@ fn home_view(range: &Range) -> Vec2 {
     if let Some((p, _)) = range.entry() {
         far.y = far.y.max(p.y as f32);
     }
+    for (t, spec) in range.setup.tanks.iter().enumerate() {
+        let top = range.section(t).and_then(|s| s.bounds());
+        far = far.max(top.map_or(Vec2::ZERO, |(_, hi)| v2(spec.at + hi)));
+    }
     for d in &range.setup.dummies {
         // (Room for one standing, wherever its feet are.)
         far = far.max(v2(d.at) + Vec2::new(0.0, 1900.0)).max(VIEWS[1]);
@@ -490,7 +495,7 @@ pub fn air(look: &Look, cell: f32, i: usize, j: usize) -> C3 {
 pub fn cell_colors(
     look: &Look,
     view: View,
-    plates: &[C3],
+    armor: &Owners<C3>,
     (c, stress, heat): (CellLook, i8, u8),
     cell: f32,
     i: usize,
@@ -534,17 +539,64 @@ pub fn cell_colors(
             (mix(look.bg, rgb, cov), NONE)
         }
         View::Armor => {
-            let o = (c.owner as usize).wrapping_sub(1);
-            let rgb = plates.get(o).copied().unwrap_or(look.other);
+            let rgb = armor.get(c.owner).copied().unwrap_or(look.other);
             let n = 1.0 + hash(i, j) * 0.06;
             (mix(look.bg, scale(rgb, n), cov), NONE)
         }
     }
 }
 
-/// Effective thickness of each plate along direction `dir`, mm.
-pub fn plate_eff(plates: &[PlateSpec], dir: overmatch_core::V2) -> Vec<f32> {
-    plates.iter().map(|p| p.effective_mm(dir) as f32).collect()
+/// Something for every plate and every piece of a tank's armor, by the owner numbers of cells.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Owners<T> {
+    pub plates: Vec<T>,
+    /// For each tank, by its solids. (None: not armor.)
+    pub tanks: Vec<Vec<Option<T>>>,
+}
+
+impl<T> Owners<T> {
+    pub fn get(&self, number: u16) -> Option<&T> {
+        if let Some((t, n)) = owner::tank(number) {
+            return self.tanks.get(t)?.get(n)?.as_ref();
+        }
+        self.plates.get(owner::plate(number)?)
+    }
+
+    pub fn map<U>(&self, f: impl Fn(&T) -> U) -> Owners<U> {
+        let tank = |t: &Vec<Option<T>>| t.iter().map(|v| v.as_ref().map(&f)).collect();
+        Owners {
+            plates: self.plates.iter().map(&f).collect(),
+            tanks: self.tanks.iter().map(tank).collect(),
+        }
+    }
+}
+
+/// Effective thickness of every plate and piece of armor for the shot as it is aimed, mm.
+pub fn effective(range: &Range) -> Owners<f32> {
+    let dir = range.shot_dir();
+    let tank = |t: usize| {
+        let Some(section) = range.section(t) else {
+            return Vec::new();
+        };
+        let pieces = section.armor.iter();
+        let mm: Vec<f32> = pieces
+            .map(|p| p.effective_mm(&range.data, dir) as f32)
+            .collect();
+        let of = |s: &Solid| match s.from {
+            Origin::Armor(i) => Some(mm[i]),
+            Origin::Module(_) => None,
+        };
+        section.solids(&range.data).iter().map(of).collect()
+    };
+    Owners {
+        plates: range
+            .setup
+            .plates
+            .iter()
+            .map(|p| p.effective_mm(dir) as f32)
+            .collect(),
+        tanks: (0..range.setup.tanks.len()).map(tank).collect(),
+    }
 }
 
 /// Stress in a body's cells, MPa. The sim keeps no stress field in bodies; this is what

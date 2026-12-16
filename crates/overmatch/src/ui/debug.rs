@@ -6,9 +6,57 @@ use crate::player::Player;
 use crate::state::*;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
+use overmatch_core::tank::{Fill, Origin, owner};
 
-fn plate_name(range: &Range, owner: u16) -> String {
-    match range.setup.plates.get((owner as usize).wrapping_sub(1)) {
+/// Solid `n` of tank `t`: the piece of armor or module it belongs to.
+pub fn part_name(range: &Range, t: usize, n: usize) -> String {
+    let from = range
+        .section(t)
+        .and_then(|s| Some(s.solids(&range.data).get(n)?.from));
+    from.map_or("a part that is gone".into(), |f| origin_name(range, t, f))
+}
+
+fn origin_name(range: &Range, t: usize, part: Origin) -> String {
+    let name = range.section(t).and_then(|s| match part {
+        Origin::Armor(i) => Some(s.armor.get(i)?.name.clone()),
+        Origin::Module(i) => Some(s.modules.get(i)?.kind.label().to_string()),
+    });
+    name.unwrap_or_default()
+}
+
+/// What to say in the Armor view about the part of tank `t` under the mouse.
+fn part_text(range: &Range, t: usize, part: Origin) -> String {
+    let name = origin_name(range, t, part);
+    let Origin::Armor(i) = part else {
+        return name;
+    };
+    let Some(p) = range.section(t).and_then(|s| s.armor.get(i)) else {
+        return name;
+    };
+    let dir = range.shot_dir();
+    let mut s = format!("{name}\n{}", fill_name(range, &p.fill));
+    if let (Some(mm), Some(n)) = (p.outline.mm(), p.normal()) {
+        let deg = n.dot(dir).abs().clamp(0.0, 1.0).acos().to_degrees();
+        s += &format!("\nnominal {mm:.0} mm\nangle vs shot {deg:.1} deg");
+    }
+    s + &format!("\neffective {:.0} mm", p.effective_mm(&range.data, dir))
+}
+
+pub fn fill_name(range: &Range, fill: &Fill) -> String {
+    match fill {
+        Fill::Solid(id) => super::panels::material_name(range, id),
+        Fill::Recipe(id) => {
+            let r = range.data.recipe(id);
+            r.map_or_else(|| id.clone(), |r| r.name.clone())
+        }
+    }
+}
+
+fn plate_name(range: &Range, number: u16) -> String {
+    if let Some((t, n)) = owner::tank(number) {
+        return part_name(range, t, n);
+    }
+    match owner::plate(number).and_then(|i| range.setup.plates.get(i)) {
         Some(p) => {
             let m = range
                 .data
@@ -16,11 +64,11 @@ fn plate_name(range: &Range, owner: u16) -> String {
                 .map(|m| range.data.mat(m).name.clone())
                 .unwrap_or_default();
             format!(
-                "plate {owner} ({m} {:.0} mm @ {:.0} deg)",
+                "plate {number} ({m} {:.0} mm @ {:.0} deg)",
                 p.thickness_mm, p.angle_deg
             )
         }
-        None => format!("plate {owner}"),
+        None => format!("plate {number}"),
     }
 }
 
@@ -232,8 +280,10 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
         let c = scene.look(k);
         if settings.view == View::Armor {
             let plates = &range.setup.plates;
-            if let Some(p) = plates
-                .get((c.owner as usize).wrapping_sub(1))
+            if let Some((t, part)) = hover.tank {
+                ht = part_text(range, t, part);
+            } else if let Some(p) = owner::plate(c.owner)
+                .and_then(|i| plates.get(i))
                 .or(hover.plate.and_then(|i| plates.get(i)))
             {
                 let dir = range.shot_dir();

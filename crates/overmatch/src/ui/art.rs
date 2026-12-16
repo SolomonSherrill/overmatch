@@ -8,7 +8,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use overmatch_core::{Condition, GameData, MatId, ShellDef};
+use overmatch_core::tank::{Origin, raster};
+use overmatch_core::{Condition, GameData, Grid, MatId, ShellDef, TankDef, V2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -32,10 +33,22 @@ pub enum Icon {
     Play,
     Step,
     Replay,
+    Tank,
+    Pointer,
+    Plate,
+    Polygon,
+    Arc,
+    Mirror,
+    Array,
+    Undo,
+    Redo,
+    Save,
+    Plus,
+    Grid,
 }
 
 /// In the order of `Icon`.
-const ICONS: [[&str; 12]; 19] = [
+const ICONS: [[&str; 12]; 31] = [
     [
         "............",
         "............",
@@ -302,6 +315,174 @@ const ICONS: [[&str; 12]; 19] = [
         "....####....",
         "............",
     ],
+    [
+        "............",
+        "............",
+        "...#####....",
+        "..######....",
+        "..##########",
+        "..######....",
+        "............",
+        ".##########.",
+        "############",
+        ".##########.",
+        "..########..",
+        "............",
+    ],
+    [
+        "............",
+        "..#.........",
+        "..##........",
+        "..###.......",
+        "..####......",
+        "..#####.....",
+        "..######....",
+        "..#######...",
+        "..####......",
+        "..#.##......",
+        ".....##.....",
+        "............",
+    ],
+    [
+        "............",
+        "........##..",
+        ".......####.",
+        "......####..",
+        ".....####...",
+        "....####....",
+        "...####.....",
+        "..####......",
+        ".####.......",
+        "..##........",
+        "............",
+        "............",
+    ],
+    [
+        "............",
+        "....#####...",
+        "...#.....#..",
+        "...#......#.",
+        "..#.......#.",
+        "..#........#",
+        ".#.........#",
+        ".#........#.",
+        "..##.....#..",
+        "....##..#...",
+        "......##....",
+        "............",
+    ],
+    [
+        "............",
+        "...######...",
+        "..########..",
+        ".####..####.",
+        ".##......##.",
+        "###......###",
+        "###......###",
+        "............",
+        "............",
+        "............",
+        "............",
+        "............",
+    ],
+    [
+        "............",
+        ".....##.....",
+        "..#..##..#..",
+        ".##......##.",
+        ".##..##..##.",
+        "###..##..###",
+        "###......###",
+        "###..##..###",
+        ".##..##..##.",
+        "..#......#..",
+        ".....##.....",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        ".##..##..##.",
+        "............",
+        "............",
+    ],
+    [
+        "............",
+        "....#.......",
+        "...##.......",
+        "..########..",
+        ".#########..",
+        "..####...##.",
+        "...##.....#.",
+        "....#.....#.",
+        ".........##.",
+        "....######..",
+        "....#####...",
+        "............",
+    ],
+    [
+        "............",
+        ".......#....",
+        ".......##...",
+        "..########..",
+        "..#########.",
+        ".##...####..",
+        ".#.....##...",
+        ".#.....#....",
+        ".##.........",
+        "..######....",
+        "...#####....",
+        "............",
+    ],
+    [
+        "............",
+        ".....##.....",
+        ".....##.....",
+        ".....##.....",
+        "..########..",
+        "...######...",
+        "....####....",
+        ".....##.....",
+        ".##......##.",
+        ".##......##.",
+        ".##########.",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        ".....##.....",
+        ".....##.....",
+        ".....##.....",
+        "..########..",
+        "..########..",
+        ".....##.....",
+        ".....##.....",
+        ".....##.....",
+        "............",
+        "............",
+    ],
+    [
+        "............",
+        ".#..#..#..#.",
+        "............",
+        "............",
+        ".#..#..#..#.",
+        "............",
+        "............",
+        ".#..#..#..#.",
+        "............",
+        "............",
+        ".#..#..#..#.",
+        "............",
+    ],
 ];
 
 #[derive(Resource)]
@@ -310,6 +491,8 @@ pub struct Art {
     /// By material id (0 = air, unused).
     swatches: Vec<Handle<Image>>,
     shells: Vec<Handle<Image>>,
+    /// Small pictures of the tanks, in their order.
+    tanks: Vec<Handle<Image>>,
     /// Parts of the body diagram: size, then condition.
     patches: Vec<[Handle<Image>; 4]>,
     /// The tank in the firing panel (see `guncard`).
@@ -327,6 +510,9 @@ impl Art {
     }
     pub fn shell(&self, i: usize) -> Handle<Image> {
         self.shells.get(i).cloned().unwrap_or_default()
+    }
+    pub fn tank(&self, i: usize) -> Handle<Image> {
+        self.tanks.get(i).cloned().unwrap_or_default()
     }
     /// A part of the body diagram, of one of the sizes in `PATCHES`.
     pub fn patch(&self, size: (usize, usize), c: Condition) -> Handle<Image> {
@@ -390,6 +576,49 @@ fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
         }
     }
     image(cols, rows, px)
+}
+
+/// Size of a tank's picture in its slot, pixels.
+pub const TANK_PICTURE: (usize, usize) = (58, 34);
+
+/// The tank cut lengthwise, small: armor in its material's colour, modules darker.
+fn tank(t: &TankDef, data: &GameData, mats: &[MatCols]) -> Image {
+    let (w, h) = TANK_PICTURE;
+    let (lo, hi) = t.front.bounds().unwrap_or_default();
+    let size = hi - lo;
+    let mm = (size.x / (w - 2) as f64)
+        .max(size.y / (h - 2) as f64)
+        .max(1.0);
+    let room = V2::new(w as f64 * mm, h as f64 * mm) - size;
+    // (In the middle, standing at the bottom.)
+    let by = V2::new(0.5 * room.x, mm) - lo;
+    let solids = t.front.solids(data);
+    let mut g = Grid::new(w, h, mm as f32);
+    g.rasterize(&raster(&solids, by, |i| i as u16 + 1));
+    let mut px = Vec::new();
+    for j in (0..h).rev() {
+        for i in 0..w {
+            let k = g.idx(i, j);
+            let Some(m) = Some(g.mat[k] as usize).filter(|&m| m > 0) else {
+                px.extend([0; 4]);
+                continue;
+            };
+            let armor = matches!(
+                solids.get((g.owner[k] as usize).wrapping_sub(1)),
+                Some(s) if matches!(s.from, Origin::Armor(_))
+            );
+            let c = if armor { mats[m].light } else { mats[m].dark };
+            let [r, g_, b, _] = srgb8(c);
+            // (Thin plates do not fill a pixel, but they are what the tank looks like.)
+            let alpha = if armor {
+                g.cover[k].sqrt().max(0.5)
+            } else {
+                0.8
+            };
+            px.extend([r, g_, b, (alpha * 255.0) as u8]);
+        }
+    }
+    image(w, h, px)
 }
 
 const CONDITIONS: [Condition; 4] = [
@@ -463,6 +692,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         icons,
         swatches: Vec::new(),
         shells: Vec::new(),
+        tanks: Vec::new(),
         patches: Vec::new(),
         gun_card: images.add(image(1, 1, vec![0; 4])),
         made_for: None,
@@ -482,6 +712,8 @@ pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: 
         .iter()
         .map(|s| images.add(shell(s, data, &mats)))
         .collect();
+    let tanks = data.tanks.iter();
+    art.tanks = tanks.map(|t| images.add(tank(t, data, &mats))).collect();
     let cols = &pal.file.ui;
     art.patches = PATCHES
         .iter()
@@ -556,7 +788,7 @@ mod tests {
 
     #[test]
     fn icons_are_twelve_by_twelve() {
-        assert_eq!(Icon::Replay as usize + 1, ICONS.len());
+        assert_eq!(Icon::Grid as usize + 1, ICONS.len());
         for (i, rows) in ICONS.iter().enumerate() {
             assert!(rows.iter().all(|r| r.len() == 12), "icon {i}");
             assert!(rows.iter().any(|r| r.contains('#')), "icon {i}");

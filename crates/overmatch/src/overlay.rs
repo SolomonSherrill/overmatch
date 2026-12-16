@@ -8,10 +8,11 @@
 use crate::canvas::Canvas;
 use crate::palette::Rgb;
 use crate::player::Player;
-use crate::render::{CamState, LineMesh, Shapes, plate_eff};
+use crate::render::{CamState, LineMesh, Shapes, effective};
 use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::plane::PAGE;
+use overmatch_core::tank::{Origin, shifted};
 use overmatch_core::{BodyKind, Shape};
 
 fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
@@ -87,6 +88,8 @@ pub struct Hover {
     pub plate: Option<usize>,
     /// Dummy, and which of its parts.
     pub dummy: Option<(usize, usize)>,
+    /// Tank, and which of its parts.
+    pub tank: Option<(usize, Origin)>,
 }
 
 pub fn draw(
@@ -179,6 +182,31 @@ pub fn draw(
         }
     }
 
+    // Tanks: what is inside, always; the armor when selected or under the mouse.
+    for (t, spec) in range.setup.tanks.iter().enumerate() {
+        let Some(section) = range.section(t) else {
+            continue;
+        };
+        let chosen = Some(Pick::Tank(t)) == range.selected;
+        let under = hover.tank.filter(|h| h.0 == t).map(|h| h.1);
+        for (i, m) in section.modules.iter().enumerate() {
+            let lit = under == Some(Origin::Module(i));
+            let color = faded(cols.label, if lit { 0.9 } else { 0.5 });
+            outline(&mut lines, &shifted(&m.shape, spec.at), color, width);
+        }
+        for (i, p) in section.armor.iter().enumerate() {
+            let color = if chosen {
+                pal.file.ui.brass.color()
+            } else if under == Some(Origin::Armor(i)) {
+                faded(cols.hover, 0.45)
+            } else {
+                continue;
+            };
+            let shape = shifted(&p.outline.shape(), spec.at);
+            outline(&mut lines, &shape, color, width);
+        }
+    }
+
     crate::dolls::outlines(&mut lines, &range, &player, &hover, &pal, width);
 
     // Tracer trail (HDR head so it blooms slightly).
@@ -197,7 +225,7 @@ pub fn draw(
 
     // Effective-armor labels.
     if settings.view == View::Armor && settings.label_all {
-        let eff = plate_eff(&range.setup.plates, range.shot_dir());
+        let eff = effective(&range).plates;
         for (i, p) in range.setup.plates.iter().enumerate() {
             let name = range
                 .data
@@ -222,6 +250,17 @@ pub fn draw(
                 12.0,
                 cols.label.color(),
             );
+        }
+    }
+
+    if settings.view == View::Armor && settings.label_all {
+        let dir = range.shot_dir();
+        for (t, spec) in range.setup.tanks.iter().enumerate() {
+            for p in range.section(t).iter().flat_map(|s| &s.armor) {
+                let s = format!("{:.0}", p.effective_mm(&range.data, dir));
+                let at = v2(p.middle() + spec.at);
+                text(&mut gizmos, at, &s, 12.0, cols.label.color());
+            }
         }
     }
 

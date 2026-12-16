@@ -2,7 +2,7 @@
 //! parent module decides when.
 
 use super::act::{Act, Dim, Flag};
-use super::art::Icon;
+use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
 use super::{Popup, Tab, UiState};
@@ -11,9 +11,10 @@ use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
 use overmatch_core::dummy::{Condition, CrewResult, Look};
-use overmatch_core::outcome::InteractionKind;
+use overmatch_core::outcome::{Interaction, InteractionKind};
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
-use overmatch_core::{Resolution, ratings};
+use overmatch_core::tank::{Group, owner};
+use overmatch_core::{Facing, Resolution, TankDef, V2, ratings};
 
 pub fn scale(dim: Dim) -> Scale {
     let ((min, max), step) = match dim {
@@ -124,6 +125,7 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                 for (tab, icon) in [
                     (Tab::Armor, Icon::Armor),
                     (Tab::Crew, Icon::Crew),
+                    (Tab::Tanks, Icon::Tank),
                     (Tab::Setups, Icon::Setups),
                 ] {
                     let tone = if tab == ui.tab {
@@ -161,6 +163,7 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                     );
                     p.spawn(k.para(text, 12.0, k.cols.text_dim));
                 }
+                Tab::Tanks => tanks_tab(k, p, range, ui),
                 Tab::Setups => {
                     let wide = || Node {
                         width: percent(100.0),
@@ -261,6 +264,76 @@ fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         .with_children(|p| k.ratings(p, &ratings::material(m)));
 }
 
+/// The tank the card in the Tanks tab is about: under the mouse, else picked.
+pub fn card_tank<'a>(range: &'a Range, ui: &UiState) -> Option<&'a TankDef> {
+    let hovered = match &ui.hot {
+        Some(Act::TankPart(id)) => range.data.tank(id),
+        _ => None,
+    };
+    let picked = || range.data.tank(ui.tank.as_deref()?);
+    let selected = || range.data.tank(&range.setup.tanks[range.tank()?].tank);
+    hovered
+        .or_else(picked)
+        .or_else(selected)
+        .or(range.data.tanks.first())
+}
+
+fn tanks_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
+    p.spawn(Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: px(6.0),
+        row_gap: px(6.0),
+        ..default()
+    })
+    .with_children(|p| {
+        // (The newest of the player's own, if they do not all fit.)
+        let skip = range.data.tanks.len().saturating_sub(12);
+        let stock = range.stock_tanks;
+        let shown = range.data.tanks.iter().enumerate();
+        for (i, t) in shown.filter(|(i, _)| *i < stock || *i >= stock.max(skip + stock)) {
+            let picked = ui.tank.as_deref() == Some(&*t.id);
+            let ring = if picked { k.cols.white } else { k.cols.line };
+            slot(k, p, ring)
+                .insert(k.hit(Act::TankPart(t.id.clone()), Some(k.cols.slot)))
+                .with_children(|p| {
+                    let (w, h) = TANK_PICTURE;
+                    p.spawn((
+                        ImageNode::new(k.art.tank(i)),
+                        Node {
+                            width: px(w as f32),
+                            height: px(h as f32),
+                            ..default()
+                        },
+                    ));
+                    p.spawn(k.text(t.short.clone(), Face::Mono, 10.0, k.cols.text));
+                });
+        }
+    });
+    let Some(t) = card_tank(range, ui) else {
+        return;
+    };
+    p.spawn(k.rule());
+    p.spawn(k.text(t.name.clone(), Face::Strong, 14.0, k.cols.text));
+    p.spawn(k.para(t.description.clone(), 12.0, k.cols.text_dim));
+    p.spawn(column(3.0)).with_children(|p| {
+        let (lo, hi) = t.front.bounds().unwrap_or_default();
+        let size = hi - lo;
+        let size = format!("{:.1} x {:.1} m", size.x * 1e-3, size.y * 1e-3);
+        pair(k, p, "Long x high, no tracks", size);
+        for group in Group::ALL {
+            let pieces = t.front.armor.iter().filter(|a| a.group == group);
+            // What a level shot from the front meets: the pieces that face it.
+            let facing = pieces.filter(|a| a.normal().is_some_and(|n| n.x < -0.3));
+            let thick = facing.filter_map(|a| a.outline.mm());
+            let most = thick.fold(0.0, f64::max);
+            if most > 0.0 {
+                let name = format!("{}, thickest front", group.label());
+                pair(k, p, &name, format!("{most:.0} mm"));
+            }
+        }
+    });
+}
+
 pub fn material_name(range: &Range, id: &str) -> String {
     let m = range.data.material_id(id);
     m.map_or_else(|| id.to_string(), |m| range.data.mat(m).name.clone())
@@ -304,18 +377,107 @@ fn slider(k: Kit, p: &mut Spawner, dim: Dim, name: &str, value: f64, unit: &str)
     });
 }
 
-/// What the shown shot did to plate `i`: in words, and speeds on both sides.
-pub fn last_hit(player: &Player, i: usize) -> Option<(&'static str, f64, f64)> {
-    let take = player.shown().filter(|t| t.is_shot())?;
-    let _ = take;
+/// What the shown shot did last to something whose cells have an owner number that `is` it.
+fn hit_on(player: &Player, is: impl Fn(u16) -> bool) -> Option<&Interaction> {
+    player.shown().filter(|t| t.is_shot())?;
     let hits = &player.report()?.interactions;
-    let hit = hits.iter().rfind(|h| h.owner as usize == i + 1)?;
-    let what = match hit.kind {
+    hits.iter().rfind(|h| is(h.owner))
+}
+
+fn in_words(kind: InteractionKind) -> &'static str {
+    match kind {
         InteractionKind::Perforated => "Perforated",
         InteractionKind::Ricochet => "Ricochet",
         InteractionKind::Embedded => "Stopped",
+    }
+}
+
+/// What the shown shot did to plate `i`: in words, and speeds on both sides.
+pub fn last_hit(player: &Player, i: usize) -> Option<(&'static str, f64, f64)> {
+    let hit = hit_on(player, |o| owner::plate(o) == Some(i))?;
+    Some((in_words(hit.kind), hit.entry_speed, hit.exit_speed))
+}
+
+/// What the shown shot did last to a part of tank `t`, and which.
+pub fn tank_hit(
+    range: &Range,
+    player: &Player,
+    t: usize,
+) -> Option<(String, &'static str, f64, f64)> {
+    let hit = hit_on(player, |o| owner::tank(o).is_some_and(|(n, _)| n == t))?;
+    let (_, n) = owner::tank(hit.owner)?;
+    let part = super::debug::part_name(range, t, n);
+    Some((part, in_words(hit.kind), hit.entry_speed, hit.exit_speed))
+}
+
+/// The inspector for tank `t`, with its crew: who, and how they are.
+pub fn tank(
+    k: Kit,
+    p: &mut Spawner,
+    range: &Range,
+    player: &Player,
+    t: usize,
+    crew: &[(String, &'static str)],
+) {
+    let spec = &range.setup.tanks[t];
+    let (Some(def), Some(section)) = (range.data.tank(&spec.tank), range.section(t)) else {
+        return;
     };
-    Some((what, hit.entry_speed, hit.exit_speed))
+    p.spawn(k.panel(pad(column_of(9.0), 10.0)))
+        .with_children(|p| {
+            header(k, p, format!("TANK {}", t + 1));
+            p.spawn(k.text(def.name.clone(), Face::Strong, 14.0, k.cols.text));
+            p.spawn(row(4.0)).with_children(|p| {
+                for (f, name) in [(Facing::Front, "Front on"), (Facing::Side, "Side on")] {
+                    let on = spec.facing == f;
+                    let tone = if on { Tone::White } else { Tone::Normal };
+                    let wide = Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0.0),
+                        ..default()
+                    };
+                    k.text_button(p, Act::Face(f), tone, name, wide);
+                }
+            });
+            p.spawn(k.rule());
+            let dir = range.shot_dir();
+            let from = range.entry().map_or(V2::ZERO, |e| e.0) - spec.at;
+            let mut met = section.line_of_sight(&range.data, from, dir);
+            let reach = |i: usize| {
+                let shape = section.armor[i].outline.shape();
+                shape.ray_hit(from, dir).unwrap_or(f64::MAX)
+            };
+            met.sort_by(|a, b| reach(a.0).total_cmp(&reach(b.0)));
+            p.spawn(column(3.0)).with_children(|p| {
+                let label = "Armor on the aim line, front to back";
+                p.spawn(k.text(label, Face::Text, 12.0, k.cols.text_dim));
+                let all: f64 = met.iter().map(|m| m.1).sum();
+                p.spawn(k.text(format!("{all:.0} mm"), Face::Mono, 32.0, k.cols.text));
+                for &(i, mm) in met.iter().take(5) {
+                    pair(k, p, &section.armor[i].name, format!("{mm:.0} mm"));
+                }
+                if met.len() > 5 {
+                    pair(k, p, "and more", format!("{}", met.len() - 5));
+                }
+            });
+            p.spawn(k.rule());
+            p.spawn(column(3.0))
+                .with_children(|p| match tank_hit(range, player, t) {
+                    None => pair(k, p, "Last hit", "none".into()),
+                    Some((part, what, entry, exit)) => {
+                        pair(k, p, "Last hit", part);
+                        pair(k, p, what, format!("{entry:.0} > {exit:.0} m/s"));
+                    }
+                });
+            if !crew.is_empty() {
+                p.spawn(k.rule());
+                p.spawn(column(3.0)).with_children(|p| {
+                    for (role, state) in crew {
+                        pair(k, p, role, state.to_string());
+                    }
+                });
+            }
+        });
 }
 
 pub fn inspector(k: Kit, p: &mut Spawner, range: &Range, player: &Player, i: usize, menu: bool) {
@@ -615,6 +777,7 @@ pub fn dummy(
 /// Size of the action bar over a plate and over a dummy.
 pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
 pub const DUMMY_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
+pub const TANK_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
 
 pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
     let label = match pick {
@@ -633,6 +796,15 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
             let role = crew.role(&d.role).map_or("?", |r| &r.name);
             let pose = crew.pose(&d.pose).map_or("?", |p| &p.name);
             format!("{role} · {}", pose.to_lowercase())
+        }
+        Pick::Tank(t) => {
+            let spec = &range.setup.tanks[t];
+            let name = range.data.tank(&spec.tank).map_or("?", |d| &d.name);
+            let side = match spec.facing {
+                Facing::Front => "front on",
+                Facing::Side => "side on",
+            };
+            format!("{name} · {side}")
         }
     };
     let turn = [
@@ -1081,7 +1253,7 @@ pub fn settings(
     });
 }
 
-const HELP: [(&str, &str); 8] = [
+const HELP: [(&str, &str); 9] = [
     (
         "Fire",
         "F fire   Tab shell   Up/Down aim   Left/Right range   PgUp/PgDn gun height   right-click: aim through the cursor",
@@ -1089,6 +1261,10 @@ const HELP: [(&str, &str); 8] = [
     (
         "Plates",
         "drag a material onto the range   click selects, drag moves   Q/E angle   W/S thickness   A/D length   M material   N new at the cursor   Del delete   R repair all   G damage stays",
+    ),
+    (
+        "Tanks",
+        "drag a tank onto the range: its crew comes with it   front or side on in its panel   Del delete   R repair all",
     ),
     (
         "Crew",

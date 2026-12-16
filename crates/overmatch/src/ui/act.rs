@@ -11,7 +11,7 @@ use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
-use overmatch_core::{Input, Resolution, SavedSetup, V2};
+use overmatch_core::{Facing, Input, Resolution, SavedSetup, V2};
 
 /// What a slider or a drag changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +95,10 @@ pub enum Act {
     Part(String),
     /// The dummy's slot, likewise.
     DummyPart,
+    /// A tank's slot, by its id, likewise.
+    TankPart(String),
+    /// Turn the selected tank.
+    Face(Facing),
     Role(String),
     Pose(String),
     SaveSetup,
@@ -233,6 +237,33 @@ impl Ctx<'_> {
         }
     }
 
+    pub fn place_tank(&mut self, id: &str, at: Vec2) {
+        if self.on_range(at)
+            && let Err(e) = self.range.add_tank(id, from_v2(at), &mut self.player)
+        {
+            self.feel.say(e);
+        }
+    }
+
+    /// Another one behind tank `t`, if there is room.
+    fn duplicate_tank(&mut self, t: usize) {
+        let spec = self.range.setup.tanks[t].clone();
+        let Some(section) = self.range.section(t) else {
+            return;
+        };
+        let (lo, hi) = section.bounds().unwrap_or_default();
+        let long = hi.x - lo.x + 200.0;
+        let middle = self.range.middle(t) + V2::new(long, 0.0);
+        if middle.x + 0.5 * long > self.range.params.window_w_mm as f64 {
+            self.feel.say("there is no room for another one behind it");
+            return;
+        }
+        let added = self.range.add_tank(&spec.tank, middle, &mut self.player);
+        if added.is_ok() {
+            self.run(Act::Face(spec.facing));
+        }
+    }
+
     fn on_range(&mut self, at: Vec2) -> bool {
         let (w, h) = (self.range.params.window_w_mm, self.range.params.window_h_mm);
         let on = at.x >= 0.0 && at.y >= 0.0 && at.x <= w && at.y <= h;
@@ -258,6 +289,14 @@ impl Ctx<'_> {
             Act::Search => self.ui.typing = true,
             Act::Part(id) => self.ui.part = Some(id),
             Act::DummyPart => {}
+            Act::TankPart(id) => self.ui.tank = Some(id),
+            Act::Face(f) => {
+                if let Some(t) = self.range.tank()
+                    && self.range.setup.tanks[t].facing != f
+                {
+                    self.range.face_tank(t, f, &mut self.player);
+                }
+            }
             Act::Role(id) => {
                 self.ui.popup = None;
                 self.change_dummy(|d| d.role = id);
@@ -319,6 +358,9 @@ impl Ctx<'_> {
                 } else if let Some(k) = self.range.dummy() {
                     self.range.edit_dummy(k, &mut self.player);
                     self.feel.say("dummy reset");
+                } else if let Some(t) = self.range.tank() {
+                    self.range.edit_tank(t, &mut self.player);
+                    self.feel.say("tank repaired, its crew reset");
                 }
             }
             Act::Duplicate => {
@@ -340,6 +382,8 @@ impl Ctx<'_> {
                     let new = self.range.setup.dummies.len() - 1;
                     self.range.selected = Some(Pick::Dummy(new));
                     self.range.edit_dummy(new, &mut self.player);
+                } else if let Some(t) = self.range.tank() {
+                    self.duplicate_tank(t);
                 }
             }
             Act::Delete => {
@@ -349,14 +393,17 @@ impl Ctx<'_> {
                 } else if let Some(k) = self.range.dummy() {
                     self.range.remove_dummy(k, &mut self.player);
                     self.range.selected = None;
+                } else if let Some(t) = self.range.tank() {
+                    self.range.remove_tank(t, &mut self.player);
+                    self.range.selected = None;
                 }
             }
             Act::RepairAll => {
                 self.range.rebuild(&mut self.player);
                 self.feel.say(if self.range.setup.dummies.is_empty() {
-                    "plates repaired"
+                    "everything repaired"
                 } else {
-                    "plates repaired, dummies reset"
+                    "everything repaired, dummies reset"
                 });
             }
             Act::NewPlate(at) => self.place(None, at),

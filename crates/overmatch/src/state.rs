@@ -6,8 +6,10 @@ use crate::player::Player;
 use bevy::prelude::*;
 use overmatch_core::flight::FlightResult;
 use overmatch_core::setup::Fire;
+use overmatch_core::tank::{Origin, owner};
 use overmatch_core::{
-    DummySpec, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup, SimParams, V2,
+    DummySpec, Facing, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup,
+    Section, SimParams, TankSpec, V2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +64,7 @@ impl Speed {
 pub enum Pick {
     Plate(usize),
     Dummy(usize),
+    Tank(usize),
 }
 
 #[derive(Resource)]
@@ -125,6 +128,20 @@ impl Range {
         }
     }
 
+    /// The selected tank, if it is a tank.
+    pub fn tank(&self) -> Option<usize> {
+        match self.selected? {
+            Pick::Tank(t) if t < self.setup.tanks.len() => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The cross-section tank `t` shows.
+    pub fn section(&self, t: usize) -> Option<&Section> {
+        let spec = self.setup.tanks.get(t)?;
+        Some(self.data.tank(&spec.tank)?.section(spec.facing))
+    }
+
     pub fn cell_mm(&self) -> f64 {
         self.setup.resolution.cell_mm as f64
     }
@@ -183,6 +200,8 @@ impl Range {
                     .unwrap_or_default();
             }
         }
+        let data = &self.data;
+        self.setup.tanks.retain(|t| data.tank(&t.tank).is_some());
         let crew = &self.data.crew;
         for d in &mut self.setup.dummies {
             if crew.pose(&d.pose).is_none() {
@@ -304,6 +323,10 @@ impl Range {
     pub fn remove_dummy(&mut self, k: usize, player: &mut Player) {
         if k < self.setup.dummies.len() {
             self.setup.dummies.remove(k);
+            for t in &mut self.setup.tanks {
+                t.crew.retain(|&c| c != k);
+                t.crew.iter_mut().filter(|c| **c > k).for_each(|c| *c -= 1);
+            }
             player.input(Input::SetDummy {
                 index: k,
                 spec: None,
@@ -325,6 +348,130 @@ impl Range {
         let k = self.setup.dummies.len() - 1;
         self.selected = Some(Pick::Dummy(k));
         self.edit_dummy(k, player);
+    }
+
+    /// The tank under a world point (mm), and which of its parts.
+    pub fn tank_at(&self, p: V2) -> Option<(usize, Origin)> {
+        (0..self.setup.tanks.len()).rev().find_map(|t| {
+            let at = p - self.setup.tanks[t].at;
+            let solids = self.section(t)?.solids(&self.data);
+            let hit = solids.into_iter().find(|s| s.shape.contains(at))?;
+            Some((t, hit.from))
+        })
+    }
+
+    /// Where the origin of a cross-section goes when its middle is let go at `at`: inside the
+    /// range as far as it fits, and on the floor if it is no more than `near` mm above it.
+    pub fn parking(&self, section: &Section, at: V2, near: f64) -> V2 {
+        let (lo, hi) = section.bounds().unwrap_or_default();
+        let (w, h) = (
+            self.params.window_w_mm as f64,
+            self.params.window_h_mm as f64,
+        );
+        let at = at - (lo + hi) * 0.5;
+        let y = if at.y < near {
+            0.0
+        } else {
+            at.y.min((h - hi.y).max(0.0))
+        };
+        V2::new(at.x.min(w - 20.0 - hi.x).max(20.0 - lo.x), y)
+    }
+
+    /// A tank with its middle at a point, front to the gun, and a dummy on every seat.
+    pub fn add_tank(&mut self, id: &str, at: V2, player: &mut Player) -> Result<(), String> {
+        let tank = self.data.tank(id).ok_or("there is no such tank")?;
+        if self.setup.tanks.len() >= owner::MAX_TANKS {
+            return Err("the range is full".into());
+        }
+        let facing = Facing::Front;
+        let at = self.parking(tank.section(facing), at, 300.0);
+        let t = self.setup.tanks.len();
+        self.setup.tanks.push(TankSpec {
+            tank: id.into(),
+            facing,
+            at,
+            crew: Vec::new(),
+        });
+        self.selected = Some(Pick::Tank(t));
+        self.man(t);
+        self.edit_tank(t, player);
+        Ok(())
+    }
+
+    /// Add a dummy for every seat of tank `t`.
+    fn man(&mut self, t: usize) {
+        let Some(section) = self.section(t) else {
+            return;
+        };
+        let crew = section.dummies(self.setup.tanks[t].at);
+        let first = self.setup.dummies.len();
+        self.setup.tanks[t].crew = (first..first + crew.len()).collect();
+        self.setup.dummies.extend(crew);
+    }
+
+    /// Put tank `t`, as it is in the setup, on the range: whole, its crew unhurt.
+    pub fn edit_tank(&self, t: usize, player: &mut Player) {
+        let Some(spec) = self.setup.tanks.get(t).cloned() else {
+            return;
+        };
+        let crew = spec.crew.clone();
+        player.input(Input::SetTank {
+            index: t,
+            spec: Some(spec),
+        });
+        for k in crew {
+            self.edit_dummy(k, player);
+        }
+    }
+
+    fn dismiss(&mut self, t: usize, player: &mut Player) {
+        let mut crew = std::mem::take(&mut self.setup.tanks[t].crew);
+        crew.sort_unstable();
+        for k in crew.into_iter().rev() {
+            self.remove_dummy(k, player);
+        }
+    }
+
+    /// Remove tank `t` and the crew that came with it.
+    pub fn remove_tank(&mut self, t: usize, player: &mut Player) {
+        if t < self.setup.tanks.len() {
+            self.dismiss(t, player);
+            self.setup.tanks.remove(t);
+            player.input(Input::SetTank {
+                index: t,
+                spec: None,
+            });
+        }
+    }
+
+    /// The middle of tank `t`.
+    pub fn middle(&self, t: usize) -> V2 {
+        let bounds = self.section(t).and_then(Section::bounds);
+        let (lo, hi) = bounds.unwrap_or_default();
+        self.setup.tanks[t].at + (lo + hi) * 0.5
+    }
+
+    /// Move tank `t` and its crew in the setup.
+    pub fn shift_tank(&mut self, t: usize, to: V2) {
+        let by = to - self.setup.tanks[t].at;
+        self.setup.tanks[t].at = to;
+        for k in self.setup.tanks[t].crew.clone() {
+            if let Some(d) = self.setup.dummies.get_mut(k) {
+                d.at = d.at + by;
+            }
+        }
+    }
+
+    /// Show tank `t` from another side, or as its data has it now: whole, with a new crew.
+    pub fn face_tank(&mut self, t: usize, facing: Facing, player: &mut Player) {
+        let at = self.middle(t);
+        self.dismiss(t, player);
+        self.setup.tanks[t].facing = facing;
+        if let Some(section) = self.section(t) {
+            self.setup.tanks[t].at = self.parking(section, at, 300.0);
+        }
+        self.man(t);
+        self.edit_tank(t, player);
     }
 
     /// Where a dummy ends up that is let go at `at`: inside the range, and on the floor if it

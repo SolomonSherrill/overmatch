@@ -196,6 +196,71 @@ pub struct Piece {
     pub fill: Fill,
 }
 
+impl Piece {
+    /// How much of its thickness is material, not gaps, mm. None for a polygon.
+    pub fn solid_mm(&self, data: &GameData) -> Option<f64> {
+        let mm = self.outline.mm()?;
+        let share = match &self.fill {
+            Fill::Solid(_) => 1.0,
+            Fill::Recipe(r) => data.recipe(r).map_or(0.0, |r| {
+                let solid = r.layers.iter().filter(|l| l.material.is_some());
+                solid.map(|l| l.mm).sum::<f64>() / r.total_mm().max(1e-9)
+            }),
+        };
+        Some(mm * share)
+    }
+
+    /// Outward normal in its middle; none for a polygon.
+    pub fn normal(&self) -> Option<V2> {
+        match &self.outline {
+            Outline::Plate { from, to, .. } => Some(-into(*from, *to)),
+            Outline::Arc {
+                start_deg, end_deg, ..
+            } => Some(V2::from_angle((0.5 * (start_deg + end_deg)).to_radians())),
+            Outline::Polygon(_) => None,
+        }
+    }
+
+    /// Line-of-sight thickness for a shot going `dir` (unit vector) through its middle, mm.
+    /// (Without gaps.)
+    pub fn effective_mm(&self, data: &GameData, dir: V2) -> f64 {
+        match (self.solid_mm(data), self.normal()) {
+            (Some(mm), Some(n)) => mm / n.dot(dir).abs().max(0.03),
+            _ => {
+                let shape = self.outline.shape();
+                shape.chord_along(self.middle() - dir * 1e5, dir)
+            }
+        }
+    }
+
+    /// A point in its middle.
+    pub fn middle(&self) -> V2 {
+        match &self.outline {
+            Outline::Plate { from, to, mm } => (*from + *to + into(*from, *to) * *mm) * 0.5,
+            Outline::Arc {
+                center, radius, mm, ..
+            } => *center + self.normal().unwrap_or_default() * (radius - 0.5 * mm),
+            Outline::Polygon(points) => {
+                // (Centre of area.)
+                let (mut c, mut area) = (V2::ZERO, 0.0);
+                for (i, &a) in points.iter().enumerate() {
+                    let b = points[(i + 1) % points.len()];
+                    c = c + (a + b) * a.cross(b);
+                    area += a.cross(b);
+                }
+                let mean = || {
+                    points.iter().fold(V2::ZERO, |s, &p| s + p) * (1.0 / points.len().max(1) as f64)
+                };
+                if area.abs() > 1e-9 {
+                    c * (1.0 / (3.0 * area))
+                } else {
+                    mean()
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModuleKind {
     Engine,

@@ -73,4 +73,4 @@ pub use session::{Input, InputLog, Session};
 pub use setup::SavedSetup;
 pub use shell::{Body, BodyKind};
 pub use sim::{FireCommand, Sim, SimPhase};
-pub use tank::{Facing, TankDef, TankSpec};
+pub use tank::{Facing, Section, TankDef, TankSpec};

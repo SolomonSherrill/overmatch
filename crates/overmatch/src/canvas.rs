@@ -37,7 +37,7 @@ type Quarters = [f32; Q * Q];
 
 /// What the whole picture depends on: view, palette, display block, cells per texel, plate
 /// colours.
-type Key = (View, u64, usize, usize, Vec<i32>);
+type Key = (View, u64, usize, usize, Owners<usize>);
 
 /// A place in the texture.
 #[derive(Default)]
@@ -480,7 +480,7 @@ struct Painter<'a> {
     s: &'a Scene,
     look: &'a Look,
     view: View,
-    plates: &'a [C3],
+    armor: &'a Owners<C3>,
 }
 
 impl Painter<'_> {
@@ -490,7 +490,7 @@ impl Painter<'_> {
         match self.s.chunk(c) {
             Some(look) => {
                 let at = look.at(j % CHUNK * CHUNK + i % CHUNK);
-                cell_colors(self.look, self.view, self.plates, at, self.s.cell_mm, i, j)
+                cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j)
             }
             None => (air(self.look, self.s.cell_mm, i, j), [0.0; 3]),
         }
@@ -523,7 +523,7 @@ impl Painter<'_> {
             let (x, y) = (q % CHUNK, q / CHUNK);
             let cell = self.s.cell_mm;
             let (i, j) = (x0 + x, y0 + y);
-            let (b, e) = cell_colors(self.look, self.view, self.plates, look.at(q), cell, i, j);
+            let (b, e) = cell_colors(self.look, self.view, self.armor, look.at(q), cell, i, j);
             let o = &mut out[y / lod * side + x / lod];
             for n in 0..3 {
                 o.0[n] += b[n] * share;
@@ -580,16 +580,12 @@ pub fn paint(
         PixelSize::Auto => ((cam.ppc / 6.0).round() as usize).clamp(1, 4),
     }
     .next_multiple_of(lod);
-    let plates: Vec<usize> = plate_eff(&range.setup.plates, range.shot_dir())
-        .iter()
-        .map(|&e| armor_level(e))
-        .collect();
-    let plate_cols: Vec<C3> = plates.iter().map(|&l| look.armor[l]).collect();
-    let plate_key = match view {
-        View::Armor => plates.iter().map(|&l| l as i32).collect(),
-        _ => Vec::new(),
+    let levels = match view {
+        View::Armor => effective(&range).map(|&mm| armor_level(mm)),
+        _ => Owners::default(),
     };
-    let key = (view, pal.generation, block, lod, plate_key);
+    let armor = levels.map(|&l| look.armor[l]);
+    let key = (view, pal.generation, block, lod, levels);
     // Texels and slots along a chunk and along the texture.
     let side = CHUNK / lod;
     let (nx, ny) = (size.0 / side, size.1 / side);
@@ -617,7 +613,7 @@ pub fn paint(
         s,
         look: &look,
         view,
-        plates: &plate_cols,
+        armor: &armor,
     };
     let visible = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
     let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
@@ -988,7 +984,7 @@ mod tests {
             s: &scene,
             look: &look,
             view: View::Normal,
-            plates: &[],
+            armor: &Owners::default(),
         };
         let solid = (0..scene.chunks_w * scene.chunks_h)
             .find(|&c| painter.chunk(c, 1).is_some())
