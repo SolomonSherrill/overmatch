@@ -355,7 +355,10 @@ fn a_new_role_or_pose_heals_nothing() {
     settle(&mut s.sim, until);
     let after = s.sim.crew.places(0);
     assert_eq!(after[0], posture[0], "it still sits");
-    assert!(after[arm].pos.y < 60.0, "the arm hangs at {:?}", after[arm]);
+    // (It may lean against the edge of the range.)
+    let hand = after[arm].world(V2::new(0.0, -335.0));
+    let low = after[arm].pos.y.min(hand.y);
+    assert!(low < 60.0, "the arm hangs at {:?}", after[arm]);
     assert!(hurt(&s.sim) == before);
     // Putting it there anew is what heals it.
     s.input(Input::SetDummy {
@@ -525,5 +528,51 @@ fn a_liner_protects_the_crew() {
             thick.1 < bare.1,
             "{at}: {thick:?} with 40 mm, {bare:?} bare"
         );
+    }
+}
+
+/// Fragments thin out behind a plate as they would in 3D: a cone of them hits a dummy about as
+/// often as one whose fragments leave evenly all round the line of fire, at any distance, though
+/// here they all fly in one plane.
+#[test]
+fn fragments_thin_out_as_in_three_dimensions() {
+    let data = GameData::embedded();
+    let line = V2::new(100.0, 1250.0);
+    // Spread over the angles of a real spray.
+    let angles: Vec<f64> = (0..36)
+        .map(|n| f64::to_radians(n as f64 * 2.0 - 35.0))
+        .collect();
+    let mut last = f64::MAX;
+    for dist in [500.0, 1000.0, 2000.0] {
+        let setup = RangeSetup {
+            plates: Vec::new(),
+            dummies: vec![dummy("none", "standing", line.x + dist, 0.0)],
+            ..crewed(Resolution { cell_mm: 8.0 }).0
+        };
+        let (mut hits, mut solid) = (0, 0.0);
+        for seed in 0..40 {
+            let mut sim = Sim::new(&data, SimParams::test_range(), &setup, seed);
+            let rha = data.material_id("rha").unwrap();
+            for a in angles.iter().skip(seed as usize % 4).step_by(4) {
+                let v = V2::from_angle(*a) * 400.0;
+                sim.spawn_debris(line, v, 0.01, rha, 300.0, DebrisKind::Spall);
+                if seed < 4 {
+                    let round = (0..72).map(|n| f64::to_radians(n as f64 * 5.0 + 2.5));
+                    let t = a.tan().abs();
+                    let hit = |q: &f64| sim.crew.on_the_line(0, line, t * q.cos(), t * q.sin());
+                    solid += round.filter(hit).count() as f64 / 72.0;
+                }
+            }
+            settle(&mut sim, 0.01);
+            hits += sim.report.crew.iter().map(|r| r.hits).sum::<u32>();
+        }
+        let slice = hits as f64 / 10.0;
+        println!("{dist} mm: {slice:.1} hits of 36, {solid:.1} in 3D");
+        assert!(
+            (0.7..1.4).contains(&(slice / solid)),
+            "{slice} against {solid}"
+        );
+        assert!(slice < last);
+        last = slice;
     }
 }

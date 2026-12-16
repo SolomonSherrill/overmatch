@@ -31,6 +31,7 @@ impl Sim {
             dt_fine,
             last_dt,
             last_fire,
+            shot_dir,
             debris_acc,
             thermal_acc,
             removed_since_islands,
@@ -59,7 +60,14 @@ impl Sim {
         let mut text = |x: &dyn std::fmt::Debug| write!(h, "{x:?};").expect("hashing cannot fail");
         text(&(data, params, resolution, cell_mm, seed));
         text(&(time, steps, rng, plates, shapes, report));
-        text(&(dt_fine, last_dt, last_fire, debris_acc, thermal_acc));
+        text(&(
+            dt_fine,
+            last_dt,
+            last_fire,
+            shot_dir,
+            debris_acc,
+            thermal_acc,
+        ));
         text(&(removed_since_islands, steps_since_islands, fired));
         text(&(post_decision_steps, cell_updates, diag, stress_source));
         text(&(events, spall_this_step, shed, next_body));
@@ -137,7 +145,7 @@ mod tests {
             ("surface normal", |s, k| s.grid.nx[k] += 1e-6),
             ("chunk flag", |s, _| s.grid.chunk_hot[0] ^= true),
             ("particle mass", |s, _| s.debris[0].mass *= 1.000001),
-            ("particle path", |s, _| s.debris[0].leave_dist += 1e-3),
+            ("particle path", |s, _| s.debris[0].leave_dist *= 1.0001),
             ("body touch time", |s, _| s.bodies[0].touch_time += 1e-12),
             ("random numbers", |s, _| {
                 let _ = s.rng.f32();

@@ -108,6 +108,8 @@ pub struct Sim {
     pub last_dt: f64,
     /// Time and place of the last shot fired (for muzzle flash visuals).
     pub last_fire: Option<(f64, V2)>,
+    /// The way that shot was fired (straight ahead if there was none).
+    pub(crate) shot_dir: V2,
     pub(crate) debris_acc: f64,
     pub(crate) thermal_acc: f64,
     pub(crate) removed_since_islands: usize,
@@ -190,6 +192,7 @@ impl Sim {
             dt_fine: 1e-7,
             last_dt: 0.0,
             last_fire: None,
+            shot_dir: V2::new(1.0, 0.0),
             debris_acc: 0.0,
             thermal_acc: 0.0,
             removed_since_islands: 0,
@@ -355,6 +358,7 @@ impl Sim {
             ..Default::default()
         };
         self.last_fire = Some((self.time, cmd.pos_mm));
+        self.shot_dir = cmd.vel.norm();
         self.fired = true;
         self.stress_source = None;
         self.emit(
@@ -603,7 +607,11 @@ impl Sim {
         }
         self.report.debris_spawned += 1;
         let u = self.rng.f32().max(1e-4);
-        let leave = self.params.fragment_r0_mm / u;
+        // In 3D it leaves at the same angle from the line of fire, but anywhere round it, so some
+        // of the way it goes sideways is out of the picture.
+        let aside = vel.norm().cross(self.shot_dir).abs() as f32;
+        let out = aside * (u * std::f32::consts::FRAC_PI_2).sin();
+        let leave = self.params.slice_half_mm / out.max(1e-6);
         // When full, the new particle takes the slot of the oldest dead or resting one
         // in place (no reordering: step_debris may be iterating over the list).
         let slot = if self.debris.len() >= self.params.max_debris {

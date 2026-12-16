@@ -442,6 +442,22 @@ impl Crew {
         std::array::from_fn(|i| self.dummies[k].parts[i].motion.after(self.acc))
     }
 
+    /// In 3D: does a straight line through `from`, in the plane of the picture, meet dummy `k`?
+    /// For every mm ahead (+x) it goes `up` and `out` (toward the viewer) by so much.
+    pub fn on_the_line(&self, k: usize, from: V2, up: f64, out: f64) -> bool {
+        let st = &self.stances()[k];
+        let steps = ((st.hi.x - st.lo.x) / 8.0).ceil() as usize;
+        (0..steps).any(|n| {
+            let ahead = st.lo.x + (n as f64 + 0.5) * 8.0 - from.x;
+            let p = from + V2::new(1.0, up) * ahead;
+            (0..PARTS).any(|i| {
+                let d = self.def.part(BodyPart::ALL[i]);
+                let beside = (ahead * out - offset(&self.def, i)).abs();
+                beside <= 0.5 * d.depth_mm && d.depth(st.local(i, p)) > 0.0
+            })
+        })
+    }
+
     pub(crate) fn stances(&self) -> Vec<Stance> {
         (0..self.dummies.len())
             .map(|k| {

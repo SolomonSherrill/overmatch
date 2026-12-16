@@ -53,8 +53,10 @@ pub struct SimParams {
     pub elastic_recovery_us: f32,
     /// Shear strain at failure = elongation * strain_factor.
     pub strain_factor: f32,
-    /// Fragments stay in the 2D slice with probability r0 / distance (3D cone thinning).
-    pub fragment_r0_mm: f32,
+    /// Fragments leave the 2D slice once they are this far out of the picture, mm: half as wide
+    /// as a standing dummy is on average (0.61 m^2 over 1.8 m of height), since that is what the
+    /// slice stands for behind a plate.
+    pub slice_half_mm: f32,
     /// Surface cooling time constant, s.
     pub cool_time_s: f32,
     /// Fraction of contact work that heats the plate (plastic work turned to heat). At
@@ -137,7 +139,7 @@ impl Default for SimParams {
             v_damping: 0.004,
             elastic_recovery_us: 40.0,
             strain_factor: 20.0,
-            fragment_r0_mm: 60.0,
+            slice_half_mm: 170.0,
             cool_time_s: 2.0,
             heat_fraction: 0.5,
             wall_heat_share: 0.5,

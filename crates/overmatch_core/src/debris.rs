@@ -32,7 +32,7 @@ pub struct Debris {
     pub alive: bool,
     /// Came to rest (still drawn, no longer moves).
     pub resting: bool,
-    /// Distance from spawn at which it leaves the 2D slice, mm.
+    /// Distance from spawn at which it leaves the 2D slice, mm (see `SimParams::slice_half_mm`).
     pub leave_dist: f32,
     pub ox: f32,
     pub oy: f32,
