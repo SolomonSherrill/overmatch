@@ -32,11 +32,11 @@ impl Fnv {
     pub fn f64(&mut self, v: f64) {
         self.u64(v.to_bits());
     }
-    pub fn f32s(&mut self, v: &[f32]) {
+    pub fn words(&mut self, v: &[u32]) {
         // Fold in chunks for speed; still order-dependent and exact.
         let mut acc: u64 = 0;
         for (i, x) in v.iter().enumerate() {
-            acc = acc.rotate_left(5) ^ (x.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            acc = acc.rotate_left(5) ^ (*x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
             if i % 64 == 63 {
                 self.u64(acc);
             }

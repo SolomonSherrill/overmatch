@@ -6,7 +6,7 @@
 //! bodies, particles, events and the report.
 
 use crate::dummy::Crew;
-use crate::grid::Grid;
+use crate::grid::{CHUNK, Grid};
 use crate::hash::Fnv;
 use crate::sim::Sim;
 use std::fmt::Write;
@@ -106,6 +106,9 @@ impl Sim {
     }
 }
 
+/// Chunk by chunk, so that empty parts of the world cost nothing: a chunk whose cells all have
+/// the value that empty air has is left out, and one whose cells are all the same counts as
+/// that value.
 fn hash_grid(h: &mut Fnv, g: &Grid) {
     let Grid {
         w,
@@ -133,20 +136,52 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         // For the renderer (see `state_hash`).
         chunk_version: _,
     } = g;
-    for n in [*w, *rows, *chunks_w, *chunks_h] {
+    let (w, rows) = (*w, *rows);
+    for n in [w, rows, *chunks_w, *chunks_h] {
         h.u64(n as u64);
     }
     h.f32(*cell_mm);
-    h.bytes(mat);
-    for &o in owner {
-        h.bytes(&o.to_le_bytes());
+    // (There is one more face than cells in a row or column.)
+    for cy in 0..rows / CHUNK + 1 {
+        for cx in 0..w / CHUNK + 1 {
+            let mut plane = |n: u64, blank: u32, at: &dyn Fn(usize, usize) -> Option<u32>| {
+                let mut x = [blank; CHUNK * CHUNK];
+                for (q, x) in x.iter_mut().enumerate() {
+                    let (i, j) = (cx * CHUNK + q % CHUNK, cy * CHUNK + q / CHUNK);
+                    *x = at(i, j).unwrap_or(blank);
+                }
+                let same = x.iter().all(|v| *v == x[0]);
+                if same && x[0] == blank {
+                    return;
+                }
+                h.u64(((cy as u64) << 40) | ((cx as u64) << 16) | n);
+                if same {
+                    h.u64(x[0] as u64);
+                } else {
+                    h.words(&x);
+                }
+            };
+            let cell = |i: usize, j: usize| (i < w && j < rows).then(|| j * w + i);
+            plane(0, 0, &|i, j| cell(i, j).map(|k| mat[k] as u32));
+            plane(1, 0, &|i, j| cell(i, j).map(|k| owner[k] as u32));
+            let zero: [&[f32]; 10] = [cover, integ, nx, ny, p, disp_x, disp_y, strain, eat, crush];
+            for (n, f) in zero.iter().enumerate() {
+                plane(2 + n as u64, 0, &|i, j| cell(i, j).map(|k| f[k].to_bits()));
+            }
+            let ambient = crate::grid::AMBIENT_K.to_bits();
+            plane(20, ambient, &|i, j| cell(i, j).map(|k| temp[k].to_bits()));
+            plane(21, 0, &|i, j| {
+                (i <= w && j < rows).then(|| vx[j * (w + 1) + i].to_bits())
+            });
+            plane(22, 0, &|i, j| {
+                (i < w && j <= rows).then(|| vy[j * w + i].to_bits())
+            });
+        }
     }
-    let fields: [&[f32]; 8] = [integ, p, vx, vy, disp_x, disp_y, strain, cover];
-    for f in fields.into_iter().chain([&nx[..], ny, eat, crush, temp]) {
-        h.f32s(f);
-    }
-    for &c in chunk_active.iter().chain(chunk_hot) {
-        h.bytes(&[c as u8]);
+    for (n, flags) in [chunk_active, chunk_hot].into_iter().enumerate() {
+        for c in (0..flags.len()).filter(|&c| flags[c]) {
+            h.u64(((n as u64) << 32) | c as u64);
+        }
     }
 }
 
