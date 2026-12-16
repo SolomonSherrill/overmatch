@@ -13,6 +13,7 @@
 use crate::data::AIR;
 use crate::debris::{DebrisKind, scatter};
 use crate::geom::V2;
+use crate::nose::{NosePush, Outline};
 use crate::probe::{Part, Probe};
 use crate::sim::Sim;
 
@@ -95,12 +96,13 @@ impl Sim {
                     continue;
                 }
                 // A cell meets what is ahead of it with its leading face: half a cell in front
-                // of its centre, or further back once it has worn. (Looking from the centre
+                // of its centre, or where the shell's surface is (a coarse nose is as pointed as
+                // a fine one), or further back once it has worn. (Looking from the centre
                 // lets the body sink half a cell into the plate before they touch, and stay
                 // that far inside it; ignoring the wear lets a coarse nose reach further than
                 // a fine one, which loses its worn cells sooner.)
                 let at = fr.world(c);
-                let p = at + fr.point_vel(at).norm() * c.face_mm(cell);
+                let p = at + fr.point_vel(at).norm() * s.tips.face(c, cell);
                 if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
                     let k = self.grid.idx(i, j);
                     if self.grid.mat[k] != AIR {
@@ -141,9 +143,21 @@ impl Sim {
         let mut shell_failed = false;
         let mut contact_work = 0.0f64;
         let mut contacts_maxp = 0.0f64;
+        // The same on the nose alone: what bores into the plate (its flank, sweeping along the
+        // plate after the nose has left, neither opens a crater ahead of it nor punches a plug).
+        let mut nose_maxp = 0.0f64;
+        let mut nose_push = NosePush::default();
+        let mut on_nose: Vec<(i32, u16, V2)> = Vec::new();
         let reach = SURFACE_REACH_MM.min(self.bodies[si].penetrator_radius());
         let reach = (reach / cell).round().max(1.0) as i32;
 
+        let outline =
+            if chunk_of_plate || (contacts.is_empty() && !self.bodies[si].nose_load.pending()) {
+                Outline::default()
+            } else {
+                Outline::of(&self.bodies[si])
+            };
+        let forward = self.bodies[si].vel.dot(axis) >= 0.0;
         for &(k, ci) in &contacts {
             let k = k as usize;
             let ci = ci as usize;
@@ -182,6 +196,13 @@ impl Sim {
                 let c = &s.cells[ci];
                 c.a >= s.extent.front[(c.kb - s.extent.kb_min) as usize] - 0.5 * cell
             };
+            // A nose cuts its own shape: it is pushed along its own normal. (That of the ragged
+            // hole ahead of it changes with the cell size.)
+            let boring = frontmost && !outline.is_empty() && v_i.dot(axis) > 0.0;
+            if boring {
+                let (x, y) = outline.normal(self.bodies[si].cells[ci].b);
+                n_out = -(axis * x + side * y);
+            }
             // The flank of a round body can only be pushed sideways, whatever the hole looks
             // like, and over its own width.
             let across = v_i.dot(side);
@@ -250,13 +271,17 @@ impl Sim {
                 (u, rt + 0.5 * ct * u * u, yp, true)
             };
             contacts_maxp = contacts_maxp.max(p_iface);
+            let at_nose = frontmost && !flank;
+            if at_nose {
+                nose_maxp = nose_maxp.max(p_iface);
+            }
             let fmag = p_body * area;
             if !self.bodies[si].cells[ci].penetrator {
                 carrier_force += fmag;
             }
             // The strip area is the projected frontal area; on an inclined surface the real
             // contact patch is larger by 1/cos, so the push along the axis stays P * A.
-            let incl = if frontmost && !flank {
+            let incl = if at_nose {
                 n_out.dot(axis).abs().max(0.3)
             } else {
                 1.0
@@ -269,14 +294,22 @@ impl Sim {
             if vt_len > 1e-6 {
                 f = f - vt * (SLIDING_FRICTION * fmag / vt_len);
             }
-            force = force + f;
-            let r = (p_world - com) * 1e-3;
-            torque += r.cross(f);
-            // (A carrier only holds its core by a press fit, and crushes or lets go long
-            // before it could pass on a load that bends the core.)
-            if self.bodies[si].cells[ci].penetrator {
-                let lever = (p_world - com).dot(axis) * 1e-3;
-                bend += lever * f.dot(side);
+            if boring && forward {
+                let f = V2::new(f.dot(axis), f.dot(side));
+                on_nose.push((self.bodies[si].cells[ci].kb, o, f));
+            } else {
+                force = force + f;
+                let r = (p_world - com) * 1e-3;
+                torque += r.cross(f);
+                // (A carrier only holds its core by a press fit, and crushes or lets go long
+                // before it could pass on a load that bends the core.)
+                if self.bodies[si].cells[ci].penetrator {
+                    let lever = (p_world - com).dot(axis) * 1e-3;
+                    bend += lever * f.dot(side);
+                }
+                if at_nose {
+                    nose_push.add(o, f);
+                }
             }
             // Mechanical work drawn from the body through this contact (normal push plus
             // sliding friction): the budget every bit of contact heat is paid from.
@@ -328,11 +361,18 @@ impl Sim {
             // face it advances at u along the normal, but crosses the cell along the way the
             // body moves, which takes it less time (the force above is charged the same way:
             // pressure times frontal area, over the distance the body goes).
-            // A flank sinks in at u however fast it slides along.
-            let slant = if flank { 1.0 } else { (vn / sp).max(0.3) };
+            // A flank sinks in at u however fast it slides along. (How steep the shell's own face is
+            // is known; the plate's normal is an estimate, and not trusted to be steeper than so.)
+            let least = if boring { 0.02 } else { 0.3 };
+            let slant = if flank { 1.0 } else { (vn / sp).max(least) };
             let swept = u / slant;
             self.grid.eat[k] += (swept * dt * 1000.0 / cell) as f32;
-            cutting.push(k);
+            // (A wall the flank slides along more than it sinks into is in the way of the body's
+            // length, which nothing here cuts: that gets out of the way like any wall beside it,
+            // see `make_room`.)
+            if !flank || across.abs() > v_i.dot(axis) {
+                cutting.push(k);
+            }
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
                 consumed.push((i, j, carea, p_iface));
@@ -359,6 +399,13 @@ impl Sim {
             }
         }
         let _ = contact_work;
+        if !outline.is_empty() {
+            let push = self.bodies[si].push_on_nose(&outline, &on_nose, dt);
+            force = force + push.force;
+            push.from.iter().for_each(|&(o, f)| nose_push.add(o, f));
+            torque += push.torque;
+            bend += push.bend;
+        }
         if !contacts.is_empty() {
             self.diag = (contacts.len(), force.len(), contacts_maxp);
             {
@@ -549,12 +596,12 @@ impl Sim {
         probe.lap(Part::Contact);
         // ---- the plate yields, cracks and flows around the nose ----
         if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
-            self.crater_response(si, contacts_maxp, dt);
+            self.crater_response(si, nose_maxp, dt);
         }
 
         // ---- shear plugging ----
         if self.bodies[si].kind == crate::shell::BodyKind::Shell && !contacts.is_empty() {
-            self.try_plug(si, force, dt);
+            self.try_plug(si, &nose_push, dt);
         }
         probe.lap(Part::Crater);
 
@@ -1021,6 +1068,7 @@ impl Sim {
                     nb_body.kind = crate::shell::BodyKind::Chunk;
                     nb_body.in_contact = false;
                     nb_body.drop_rubble();
+                    nb_body.nose_load = Default::default();
                     nb_body.recompute_mass();
                     for &q in list {
                         self.bodies[si].cells[q].alive = false;

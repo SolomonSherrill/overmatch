@@ -584,6 +584,8 @@ pub struct Body {
     pub contact_point: V2,
     /// How far a shear plug ahead of the nose has formed (0..1); cut free at 1.
     pub plug_progress: f64,
+    /// What the plate pushes on its nose with, as far as it is still to come.
+    pub nose_load: crate::nose::NoseLoad,
     /// Centre of mass and tip when it last cleared the space it moves into (`make_room`).
     pub(crate) room_made: (V2, V2),
     /// Bumped whenever the cell layout changes (cells lost, moved or bent), so
@@ -660,6 +662,7 @@ impl Body {
             contact_normal: V2::ZERO,
             contact_point: V2::ZERO,
             plug_progress: 0.0,
+            nose_load: Default::default(),
             room_made: (V2::ZERO, V2::ZERO),
             shape_version: 0,
             lane: Default::default(),
@@ -1106,7 +1109,9 @@ impl Body {
         self.shape.contains(a, b, self.cell_mm)
     }
     /// Share of the grid cell centred at `c` that the body fills (0..1), from 4 x 4 points.
-    /// A worn cell of the body only reaches as far as its worn face (`face_mm`).
+    /// A cell at the front, or a worn one, only reaches as far as its surface (`Tips::face`),
+    /// which is where contact looks for the plate: room made any further ahead would be dug for
+    /// nothing.
     pub fn share_of_cell(&self, fr: &Frame, c: V2) -> f64 {
         let cell = self.cell_mm;
         let at = |n: i32| (n as f64 - 1.5) * 0.25 * cell;
@@ -1115,9 +1120,10 @@ impl Body {
             let (a, b) = fr.local(w);
             self.shape.cell_at(a, b, cell).is_some_and(|ci| {
                 let q = &self.cells[ci];
-                q.integ >= 1.0 || {
+                let face = self.tips.face(q, cell);
+                face >= 0.5 * cell || {
                     let at = fr.world(q);
-                    (w - at).dot(fr.point_vel(at).norm()) <= q.face_mm(cell)
+                    (w - at).dot(fr.point_vel(at).norm()) <= face
                 }
             })
         };

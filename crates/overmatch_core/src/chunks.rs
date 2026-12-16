@@ -4,14 +4,17 @@
 use crate::data::AIR;
 use crate::events::EventKind;
 use crate::geom::V2;
+use crate::nose::NosePush;
 use crate::shell::{Body, BodyKind, strip_area};
 use crate::sim::Sim;
 
 impl Sim {
-    /// Shear plugging: if the shell's push exceeds the shear capacity of the plate
-    /// material left ahead of it (tau * pi * d * h), the plug is punched out as a chunk.
+    /// Shear plugging: if what the nose pushes the plate ahead of it with exceeds the shear
+    /// capacity of the material left there (tau * pi * d * h), the plug is punched out as a
+    /// chunk. (Not what it still pushes on a plate it has bored through: that does not shear a
+    /// liner behind it.)
     #[inline(never)]
-    pub(crate) fn try_plug(&mut self, si: usize, force: V2, dt: f64) {
+    pub(crate) fn try_plug(&mut self, si: usize, push: &NosePush, dt: f64) {
         let cell = self.cell_mm;
         let (vel, nose, d, m_s) = {
             let s = &self.bodies[si];
@@ -22,8 +25,7 @@ impl Sim {
             return;
         }
         let vh = vel * (1.0 / sp);
-        let f_ax = -force.dot(vh);
-        if f_ax <= 0.0 {
+        if push.from.is_empty() {
             return;
         }
         // March ahead of the nose through the remaining plate.
@@ -54,6 +56,9 @@ impl Sim {
                 strength += mp.yield_mpa as f64 * self.grid.integ[k].max(0.0) as f64;
                 samples += 1.0;
                 t_end = t;
+            } else if !started && t > cell {
+                // Nothing at the nose (any more): it cannot push on what lies further ahead.
+                return;
             } else if started {
                 air_run += step;
                 if air_run > cell {
@@ -65,6 +70,8 @@ impl Sim {
         if !started || h <= 0.0 || samples == 0.0 {
             return;
         }
+        let on_it = push.from.iter().filter(|f| f.0 == owner);
+        let f_ax: f64 = on_it.map(|f| -f.1.dot(vh)).sum();
         let tau = self.params.plug_shear_k as f64 * strength / samples * 1e6;
         let cap = tau * std::f64::consts::PI * d * h * 1e-6;
         if f_ax <= cap {

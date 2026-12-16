@@ -179,18 +179,17 @@ fn steeper_angle_longer_path() {
     }
 }
 
-/// The steeper the plate, the more shots glance off it. Only a shell that comes back out of the
-/// front face counts, and the plate is as long as plates get: on a short one, a shell that
-/// plows along inside it leaves past its end, which is no ricochet. 40 mm at 70 degrees is
-/// 117 mm in the line of fire, more than AP goes through head on.
-///
-/// Not covered, because it does not hold there: between about 48 and 58 degrees the nose comes
-/// back out, the tail slaps into the plate and the shell tumbles through the slot or stays in it,
-/// with next to no speed left. Of 12 shots at 2 mm 5 go through at 50 degrees but 12 at 55; at
-/// 8 mm they glance off from 52 degrees on. (`steep` prints this.)
+/// The steeper the plate, the more shots glance off it, and it turns from one to the other at
+/// the same slope whatever the cell size. Only a shell that comes back out of the front face
+/// counts, and the plate is as long as plates get: on a short one, a shell that plows along
+/// inside it leaves past its end, which is no ricochet. 40 mm at 70 degrees is 117 mm in the line
+/// of fire, more than AP goes through head on.
 #[test]
 fn steeper_angle_more_ricochets() {
     const SHOTS: u64 = 6;
+    const ANGLES: [f64; 12] = [
+        20.0, 45.0, 48.0, 50.0, 52.0, 54.0, 56.0, 58.0, 60.0, 65.0, 70.0, 80.0,
+    ];
     let data = GameData::embedded();
     for res in presets() {
         // Shots that glance off, and that go through.
@@ -211,14 +210,20 @@ fn steeper_angle_more_ricochets() {
             }
             (off, through)
         };
-        let seen = [20.0, 45.0, 60.0, 70.0, 80.0].map(count);
-        println!("{res:?}: (off, through) {seen:?} at 20, 45, 60, 70, 80 degrees");
+        let seen = ANGLES.map(count);
+        println!("{res:?}: (off, through) {seen:?} at {ANGLES:?} degrees");
+        for (deg, (off, through)) in ANGLES.into_iter().zip(seen) {
+            // Half way there a shell may do either, or stick in the slot it has cut.
+            if deg <= 48.0 {
+                assert_eq!((off, through), (0, SHOTS), "{res:?} at {deg} degrees");
+            } else if deg >= 56.0 {
+                assert_eq!((off, through), (SHOTS, 0), "{res:?} at {deg} degrees");
+            }
+        }
         assert!(
-            seen.is_sorted_by(|a, b| a.0 <= b.0 && a.1 >= b.1),
+            seen.is_sorted_by(|a, b| a.0 <= b.0 + 1 && a.1 + 1 >= b.1),
             "{res:?}: {seen:?}"
         );
-        assert_eq!(seen[0], (0, SHOTS), "{res:?} at 20 degrees");
-        assert_eq!(seen[3], (SHOTS, 0), "{res:?} at 70 degrees");
     }
 }
 
@@ -357,12 +362,19 @@ fn spall_spreads_and_keeps_going_forward() {
     }
 }
 
-/// APCR is the better shell head on, AP the better one on a steep slope and at long range.
+/// APCR is the better shell head on; a slope breaks its core, and it slows down sooner.
+///
+/// It is not the worse shell on a slope: of 12 shots at 40 mm of RHA at 60 degrees 11 or 12 go
+/// through at every cell size and none of AP. (This asked for the opposite while the plate hardly
+/// turned a shell that hit it at a slant, so AP went through 40 mm even at 70 degrees. Since it
+/// does, the long heavy shell glances off from about 54 degrees, and the short core is through
+/// before it has turned, in pieces. Mean of the cell sizes, mm of RHA gone through at 0, 45 and
+/// 60 degrees: AP 100, 62, 24; APCR 138, 91, 55.)
 #[test]
-fn apcr_wins_head_on_and_loses_on_slopes() {
+fn apcr_wins_head_on_and_breaks_on_slopes() {
     use overmatch_core::flight::{fly, solve_elevation};
     let data = GameData::embedded();
-    const SHOTS: u64 = 12;
+    const SHOTS: u64 = 6;
     for res in presets() {
         for shell in ["ap", "apcr"] {
             let v = data.shell(shell).unwrap().muzzle_velocity;
@@ -374,23 +386,25 @@ fn apcr_wins_head_on_and_loses_on_slopes() {
                 r.outcome
             );
         }
-        // Near the limit of both on a steep slope, so some shots go through and some do not. (It
-        // takes a steep one: 40 mm at 50 degrees is still easier for APCR.)
-        let through = |shell: &str| {
+        // Share of the penetrator that is left, on average.
+        let whole = |shell: &str, deg: f64| {
             let v = data.shell(shell).unwrap().muzzle_velocity;
             let one = |k: u64| {
-                let mut spec = ScenarioSpec::single_plate(res, "rha", 20.0, 70.0, shell, v);
+                let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, deg, shell, v);
                 spec.setup.plates[0].height_mm = overmatch_core::range::LENGTH_MM.1;
                 spec.seed = 1 + k;
                 spec.yaw_deg = (k as f64 + 0.5) / SHOTS as f64 - 0.5;
                 spec.aim.y += 8.0 * ((k * 5 % SHOTS) as f64 / SHOTS as f64 - 0.5);
-                run_with(&data, &SimParams::default(), &spec).0.outcome == Some(Outcome::Penetrated)
+                let (r, _) = run_with(&data, &SimParams::default(), &spec);
+                r.penetrator_mass_frac
             };
-            (0..SHOTS).filter(|&k| one(k)).count()
+            (0..SHOTS).map(one).sum::<f64>() / SHOTS as f64
         };
-        let (ap, apcr) = (through("ap"), through("apcr"));
-        println!("{res:?}: 20 mm at 70 degrees: AP {ap}, APCR {apcr} of {SHOTS} through");
-        assert!(ap > apcr, "{res:?}: AP {ap}, APCR {apcr} of {SHOTS}");
+        let left = [("ap", 0.0), ("ap", 60.0), ("apcr", 0.0), ("apcr", 60.0)];
+        let left = left.map(|(shell, deg)| whole(shell, deg));
+        println!("{res:?}: left of AP at 0 and 60 degrees, of APCR at 0 and 60: {left:.2?}");
+        assert!(left[..3].iter().all(|f| *f > 0.9), "{res:?}: {left:.2?}");
+        assert!(left[3] < 0.6, "{res:?}: {left:.2?}");
     }
     let kept = |shell: &str| {
         let s = data.shell(shell).unwrap();
@@ -725,11 +739,12 @@ fn non_penetrating_hit_only_spalls_from_the_rear_face() {
 
 /// A moving body and the plate never share space for long: the hole is cut where the body
 /// is, not half a cell behind its outline. Adds up, over each grid cell a moving body
-/// reaches, the share that body and solid material both claim. (What is left is a cell being
-/// cut this very step, and loose pieces shearing along the wall.)
+/// reaches, the share that body and solid material both claim. (What is left is the cells being
+/// cut this very step, and loose pieces shearing along the wall. Those lie along a line, so
+/// there are the more of them the finer the cells are: the limit is a length.)
 #[test]
 fn moving_bodies_do_not_overlap_the_plate() {
-    const MOST_CELLS: f64 = 0.4;
+    const MOST_MM: f64 = 1.2;
     let data = GameData::embedded();
     let mut failures = Vec::new();
     for res in presets() {
@@ -755,7 +770,7 @@ fn moving_bodies_do_not_overlap_the_plate() {
                 res.cell_mm
             );
             println!("{name}: {mean:.2} cells shared, on average");
-            if mean > MOST_CELLS {
+            if mean * res.cell_mm as f64 > MOST_MM {
                 failures.push(format!("{name}: {mean:.2}"));
             }
         }

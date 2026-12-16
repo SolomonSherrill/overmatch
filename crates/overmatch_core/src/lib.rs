@@ -31,6 +31,7 @@ pub mod geom;
 pub mod grid;
 pub mod gun;
 pub mod hash;
+pub mod nose;
 pub mod outcome;
 pub mod overlap;
 pub mod params;
