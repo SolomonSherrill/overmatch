@@ -1222,8 +1222,8 @@ mod tests {
     /// it is sent home.
     #[test]
     fn the_players_view_stays_until_home() {
-        let impact = Some(Vec2::new(900.0, 450.0));
-        let shell = Some(Vec2::new(300.0, 450.0));
+        let (place, at_shell) = (Vec2::new(900.0, 450.0), Vec2::new(300.0, 450.0));
+        let (impact, shell) = (Some(place), Some(at_shell));
         let mut cam = CamState {
             fit_ppc: 3,
             home: Vec2::new(630.0, 440.0),
@@ -1232,7 +1232,7 @@ mod tests {
         cam.look(4.0, None, None);
         assert_eq!((cam.ppc, cam.at), (3, cam.home));
         cam.look(4.0, impact, None);
-        assert_eq!((cam.ppc, cam.at), (6, impact.unwrap()));
+        assert_eq!((cam.ppc, cam.at), (6, place));
         // Zooming keeps the point under the cursor where it is.
         cam.look(4.0, None, None);
         let about = Vec2::new(100.0, 800.0);
@@ -1250,7 +1250,7 @@ mod tests {
         assert_eq!((cam.ppc, Some(cam.at)), (zoomed, shell));
         cam.pan(Vec2::new(70.0, -14.0), 4.0);
         let at = cam.at;
-        assert_eq!(at, shell.unwrap() + Vec2::new(-40.0, -8.0));
+        assert_eq!(at, at_shell + Vec2::new(-40.0, -8.0));
         cam.look(4.0, impact, shell);
         assert_eq!((cam.ppc, cam.at), (zoomed, at));
         // Finer cells: the same view.
@@ -1262,7 +1262,7 @@ mod tests {
         assert_eq!((cam.ppc, cam.at), (1, at));
         cam.automatic();
         cam.look(4.0, impact, None);
-        assert_eq!((cam.ppc, cam.at), (6, impact.unwrap()));
+        assert_eq!((cam.ppc, cam.at), (6, place));
         // A pan alone also holds the zoom it was made at.
         cam.pan(Vec2::X, 4.0);
         let at = cam.at;
