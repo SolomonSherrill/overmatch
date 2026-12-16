@@ -67,6 +67,8 @@ pub enum Pick {
 #[derive(Resource)]
 pub struct Range {
     pub data: GameData,
+    /// How many of the tanks in `data` came with the game; the player's own follow.
+    pub stock_tanks: usize,
     pub params: SimParams,
     pub setup: RangeSetup,
     pub seed: u64,
@@ -86,6 +88,7 @@ impl Range {
         let setup = RangeSetup::single_plate(Resolution::DEFAULT, "rha", 80.0, 30.0);
         let shell_idx = data.shells.iter().position(|s| s.id == "ap").unwrap_or(0);
         let mut r = Range {
+            stock_tanks: data.tanks.len(),
             data,
             params,
             setup,
@@ -152,6 +155,17 @@ impl Range {
         self.selected = None;
         self.rebuild(player);
         Ok(())
+    }
+
+    /// New data from the files, with the player's own tanks added again. (One that does not fit
+    /// the data any more is left out.)
+    pub fn with_own_tanks(&self, mut data: GameData) -> GameData {
+        for t in self.data.tanks.iter().skip(self.stock_tanks) {
+            if data.tank(&t.id).is_none() && t.validate(&data).is_ok() {
+                data.tanks.push(t.clone());
+            }
+        }
+        data
     }
 
     pub fn set_data(&mut self, data: GameData, player: &mut Player) {

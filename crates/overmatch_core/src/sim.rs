@@ -24,6 +24,7 @@ use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
 use crate::shell::Body;
+use crate::tank::{self, TankSpec, owner};
 use serde::{Deserialize, Serialize};
 
 /// Derived per-material constants used in hot loops (SI units).
@@ -102,6 +103,9 @@ pub struct Sim {
     pub steps: u64,
     pub plates: Vec<PlateSpec>,
     pub shapes: Vec<Shape>,
+    pub tanks: Vec<TankSpec>,
+    /// The shapes of each tank's solids (see `tank::owner`).
+    pub tank_shapes: Vec<Vec<Shape>>,
     pub props: Vec<MatProps>,
     pub report: ShotReport,
     pub dt_fine: f64,
@@ -193,6 +197,8 @@ impl Sim {
             steps: 0,
             plates: Vec::new(),
             shapes: Vec::new(),
+            tanks: Vec::new(),
+            tank_shapes: Vec::new(),
             props,
             report: ShotReport::default(),
             dt_fine: 1e-7,
@@ -216,15 +222,33 @@ impl Sim {
             next_body: 1,
             crew: Crew::new(&data.crew, seed, window_mm),
         };
-        sim.set_plates(&setup.plates);
+        sim.set_armor(&setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
             sim.set_dummy(k, Some(d.clone()));
         }
         sim
     }
 
-    /// Put the plates on an empty range.
-    fn set_plates(&mut self, plates: &[PlateSpec]) {
+    /// The shape that cells with this owner number were made from.
+    pub(crate) fn shape_of(&self, owner: u16) -> Option<&Shape> {
+        match owner::tank(owner) {
+            Some((t, n)) => self.tank_shapes.get(t)?.get(n),
+            None => self.shapes.get(owner::plate(owner)?),
+        }
+    }
+
+    /// The solids of tank `t` on the range, as the grid takes them.
+    fn tank_raster(&self, t: usize, spec: &TankSpec) -> Vec<(Shape, MatId, u16)> {
+        let Some(def) = self.data.tank(&spec.tank) else {
+            return Vec::new();
+        };
+        let mut solids = def.section(spec.facing).solids(&self.data);
+        solids.truncate(tank::MAX_SOLIDS);
+        tank::raster(&solids, spec.at, |n| owner::of_tank(t, n))
+    }
+
+    /// Put plates and tanks on an empty range.
+    fn set_armor(&mut self, plates: &[PlateSpec], tanks: &[TankSpec]) {
         let (w, h, cell) = (self.grid.w, self.grid.h, self.grid.cell_mm);
         self.grid = Grid::new(w, h, cell);
         self.plates = plates.to_vec();
@@ -234,6 +258,14 @@ impl Sim {
             if let Some(m) = self.data.material_id(&p.material) {
                 raster.push((self.shapes[i].clone(), m, (i + 1) as u16));
             }
+        }
+        self.tanks = tanks.iter().take(owner::MAX_TANKS).cloned().collect();
+        self.tank_shapes = Vec::new();
+        for (t, spec) in self.tanks.iter().enumerate() {
+            let all = self.tank_raster(t, spec);
+            let shapes = all.iter().map(|s| s.0.clone()).collect();
+            self.tank_shapes.push(shapes);
+            raster.extend(all);
         }
         self.grid.rasterize(&raster);
         self.grid.pack();
@@ -245,31 +277,9 @@ impl Sim {
     /// are renumbered). The edited plate's old cells (including its settled pieces) are
     /// cleared and its new shape is rasterized fresh.
     pub fn set_plate(&mut self, index: usize, spec: Option<PlateSpec>) {
-        let owner = (index + 1) as u16;
-        let (w, h) = (self.grid.w, self.grid.h);
-        let mut cleared: Vec<usize> = Vec::new();
+        let owner = owner::of_plate(index);
         if index < self.plates.len() {
-            let mine = |k: &usize| self.grid.owner[*k] == owner;
-            cleared = self.grid.solid_cells().filter(mine).collect();
-            for &k in &cleared {
-                let (i, j) = self.grid.ij(k);
-                self.grid.clear_cell(i, j);
-            }
-        }
-        // Neighbouring plates that lost contact with the cleared cells get new normals.
-        for &k in &cleared {
-            let (i, j) = self.grid.ij(k);
-            for dj in -1i32..=1 {
-                for di in -1i32..=1 {
-                    let (ni, nj) = (i as i32 + di, j as i32 + dj);
-                    if ni > 0 && nj > 0 && (ni as usize) < w - 1 && (nj as usize) < h - 1 {
-                        let nk = self.grid.idx(ni as usize, nj as usize);
-                        if self.grid.mat[nk] != AIR {
-                            self.grid.recompute_normals(ni as usize, nj as usize, 0);
-                        }
-                    }
-                }
-            }
+            self.clear_owned(|o| o == owner);
         }
         match spec {
             Some(spec) => {
@@ -288,23 +298,88 @@ impl Sim {
                 if index < self.plates.len() {
                     self.plates.remove(index);
                     self.shapes.remove(index);
-                    self.grid.drop_owner(owner);
-                    for b in self.bodies.iter_mut() {
-                        for c in b.cells.iter_mut() {
-                            if c.owner > owner {
-                                c.owner -= 1;
-                            }
+                    self.renumber(|o| owner::without_plate(o, index));
+                }
+            }
+        }
+        self.armor_changed();
+    }
+
+    /// The same for a tank.
+    pub fn set_tank(&mut self, index: usize, spec: Option<TankSpec>) {
+        if index < self.tanks.len() {
+            self.clear_owned(|o| owner::tank(o).is_some_and(|t| t.0 == index));
+        }
+        match spec {
+            Some(_) if index >= owner::MAX_TANKS => {}
+            Some(spec) => {
+                let all = self.tank_raster(index, &spec);
+                let shapes = all.iter().map(|s| s.0.clone()).collect();
+                if index < self.tanks.len() {
+                    self.tanks[index] = spec;
+                    self.tank_shapes[index] = shapes;
+                } else {
+                    self.tanks.push(spec);
+                    self.tank_shapes.push(shapes);
+                }
+                self.grid.rasterize(&all);
+                self.grid.pack();
+                // (It may bring the first of a material with a faster wave.)
+                self.update_dt_fine();
+            }
+            None => {
+                if index < self.tanks.len() {
+                    self.tanks.remove(index);
+                    self.tank_shapes.remove(index);
+                    self.renumber(|o| owner::without_tank(o, index));
+                }
+            }
+        }
+        self.armor_changed();
+    }
+
+    /// Give cells, on the grid and in bodies, new owner numbers.
+    fn renumber(&mut self, new: impl Fn(u16) -> u16) {
+        self.grid.renumber(&new);
+        for c in self.bodies.iter_mut().flat_map(|b| &mut b.cells) {
+            c.owner = new(c.owner);
+        }
+    }
+
+    /// Clear the cells of whatever is taken away.
+    fn clear_owned(&mut self, mine: impl Fn(u16) -> bool) {
+        let (w, h) = (self.grid.w, self.grid.h);
+        let cells = self.grid.solid_cells();
+        let cleared: Vec<usize> = cells.filter(|&k| mine(self.grid.owner[k])).collect();
+        for &k in &cleared {
+            let (i, j) = self.grid.ij(k);
+            self.grid.clear_cell(i, j);
+        }
+        self.removed_since_islands += cleared.len();
+        // Neighbouring plates that lost contact with the cleared cells get new normals.
+        for &k in &cleared {
+            let (i, j) = self.grid.ij(k);
+            for dj in -1i32..=1 {
+                for di in -1i32..=1 {
+                    let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                    if ni > 0 && nj > 0 && (ni as usize) < w - 1 && (nj as usize) < h - 1 {
+                        let nk = self.grid.idx(ni as usize, nj as usize);
+                        if self.grid.mat[nk] != AIR {
+                            self.grid.recompute_normals(ni as usize, nj as usize, 0);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Cells were added or taken away from outside.
+    fn armor_changed(&mut self) {
         for v in self.grid.chunk_version.iter_mut() {
             *v = v.wrapping_add(1);
         }
         self.crew.fit_plates(&self.grid);
-        // Rubble that clung to the plate comes loose with it.
-        self.removed_since_islands += cleared.len();
+        // Rubble that clung to it comes loose with it.
         self.wake_unsupported();
         self.update_dt_fine();
         self.unpacked = true;
@@ -1440,9 +1515,6 @@ impl Sim {
     pub(crate) fn through_plate(&self, si: usize) -> bool {
         let s = &self.bodies[si];
         let o = s.contact_owner;
-        if o == 0 || o as usize > self.shapes.len() {
-            return false;
-        }
         // Judge by the centre of mass, not the nose: a shell that tumbles as it punches
         // through can end the contact with its nose turned back toward the plate.
         self.is_behind(o, s.com_world(), -s.contact_normal)
@@ -1450,10 +1522,8 @@ impl Sim {
 
     /// Is `p` behind plate `owner` as seen along `dir` (the plate lies back along -dir)?
     pub(crate) fn is_behind(&self, owner: u16, p: V2, dir: V2) -> bool {
-        owner > 0
-            && (owner as usize) <= self.shapes.len()
-            && !self.shapes[owner as usize - 1].contains(p)
-            && self.shapes[owner as usize - 1].ray_hit(p, -dir).is_some()
+        self.shape_of(owner)
+            .is_some_and(|s| !s.contains(p) && s.ray_hit(p, -dir).is_some())
     }
 
     /// Record the end of a contact episode for a body (called from contact code).

@@ -3,6 +3,7 @@
 use crate::crew::DummySpec;
 use crate::geom::{Shape, V2};
 use crate::params::Resolution;
+use crate::tank::TankSpec;
 use serde::{Deserialize, Serialize};
 
 /// A rectangular plate. Angle is measured from vertical; positive leans the top away
@@ -88,13 +89,15 @@ impl PlateSpec {
     }
 }
 
-/// Everything needed to rebuild the test range: resolution, plates and crew dummies.
+/// Everything needed to rebuild the test range: resolution, plates, tanks and crew dummies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RangeSetup {
     pub resolution: Resolution,
     pub plates: Vec<PlateSpec>,
     #[serde(default)]
     pub dummies: Vec<DummySpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tanks: Vec<TankSpec>,
 }
 
 impl RangeSetup {
@@ -114,6 +117,7 @@ impl RangeSetup {
                 center: V2::new(800.0, 450.0),
             }],
             dummies: Vec::new(),
+            tanks: Vec::new(),
         }
     }
 }

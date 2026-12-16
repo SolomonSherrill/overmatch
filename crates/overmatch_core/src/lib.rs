@@ -51,6 +51,7 @@ pub mod shell;
 pub mod sim;
 pub mod spall;
 mod state_hash;
+pub mod tank;
 mod wave;
 
 mod contact;
@@ -72,3 +73,4 @@ pub use session::{Input, InputLog, Session};
 pub use setup::SavedSetup;
 pub use shell::{Body, BodyKind};
 pub use sim::{FireCommand, Sim, SimPhase};
+pub use tank::{Facing, TankDef, TankSpec};

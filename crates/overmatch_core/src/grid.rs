@@ -551,8 +551,8 @@ impl Grid {
     }
 
     /// Take shape `owner` out of the numbering: those after it move up.
-    pub(crate) fn drop_owner(&mut self, owner: u16) {
-        self.owner.map(|o| if o > owner { o - 1 } else { o });
+    pub(crate) fn renumber(&mut self, new: impl Fn(u16) -> u16) {
+        self.owner.map(new);
     }
 
     /// Give back the memory of chunks (a plane at a time) that are all the same inside. Call

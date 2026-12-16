@@ -1,4 +1,4 @@
-//! Material, shell and crew data as Bevy assets. On native builds the files are watched and a
+//! Material, shell, crew, recipe and tank data as Bevy assets. On native builds the files are watched and a
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
@@ -8,6 +8,7 @@ use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::*;
 use overmatch_core::GameData;
+use overmatch_core::data::{EMBEDDED_TANKS, Texts};
 
 #[derive(Asset, TypePath, Debug)]
 pub struct RonText(pub String);
@@ -39,6 +40,8 @@ pub struct DataHandles {
     materials: Handle<RonText>,
     shells: Handle<RonText>,
     crew: Handle<RonText>,
+    recipes: Handle<RonText>,
+    tanks: Vec<Handle<RonText>>,
     palettes: Handle<RonText>,
 }
 
@@ -58,6 +61,11 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
         materials: server.load("data/materials.ron"),
         shells: server.load("data/shells.ron"),
         crew: server.load("data/crew.ron"),
+        recipes: server.load("data/recipes.ron"),
+        tanks: EMBEDDED_TANKS
+            .iter()
+            .map(|(file, _)| server.load(format!("data/tanks/{file}")))
+            .collect(),
         palettes: server.load("data/palettes.ron"),
     });
 }
@@ -70,8 +78,17 @@ fn reload(
     mut player: ResMut<Player>,
     mut feel: ResMut<Feel>,
 ) {
-    let files = [&handles.materials, &handles.shells, &handles.crew];
-    let ids = files.map(|h| h.id());
+    let files = [
+        &handles.materials,
+        &handles.shells,
+        &handles.crew,
+        &handles.recipes,
+    ];
+    let ids: Vec<_> = files
+        .into_iter()
+        .chain(&handles.tanks)
+        .map(|h| h.id())
+        .collect();
     let changed = events.read().any(|e| match e {
         AssetEvent::Added { id } | AssetEvent::Modified { id } => ids.contains(id),
         _ => false,
@@ -79,10 +96,25 @@ fn reload(
     if !changed {
         return;
     }
-    let [Some(m), Some(s), Some(c)] = files.map(|h| texts.get(h)) else {
+    let [Some(m), Some(s), Some(c), Some(r)] = files.map(|h| texts.get(h)) else {
         return;
     };
-    match GameData::from_ron(&m.0, &s.0, &c.0) {
+    let names = EMBEDDED_TANKS.iter().map(|t| t.0);
+    let tanks: Option<Vec<(&str, &str)>> = names
+        .zip(&handles.tanks)
+        .map(|(name, h)| Some((name, &*texts.get(h)?.0)))
+        .collect();
+    let Some(tanks) = tanks else {
+        return;
+    };
+    let read = GameData::from_ron(Texts {
+        materials: &m.0,
+        shells: &s.0,
+        crew: &c.0,
+        recipes: &r.0,
+        tanks: &tanks,
+    });
+    match read.map(|d| range.with_own_tanks(d)) {
         Ok(data) => {
             if data != range.data {
                 range.set_data(data, &mut player);

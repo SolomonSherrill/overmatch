@@ -9,6 +9,7 @@ use crate::data::GameData;
 use crate::params::SimParams;
 use crate::range::{PlateSpec, RangeSetup};
 use crate::sim::{FireCommand, Sim};
+use crate::tank::TankSpec;
 use serde::{Deserialize, Serialize};
 
 /// Something done to the sim from outside.
@@ -19,6 +20,11 @@ pub enum Input {
     SetPlate {
         index: usize,
         spec: Option<PlateSpec>,
+    },
+    /// `Sim::set_tank`.
+    SetTank {
+        index: usize,
+        spec: Option<TankSpec>,
     },
     /// `Sim::set_dummy`.
     SetDummy {
@@ -37,7 +43,7 @@ pub enum Input {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InputLog {
     pub params: SimParams,
-    /// Plates, dummies and sim resolution at the start.
+    /// Plates, tanks, dummies and sim resolution at the start.
     pub setup: RangeSetup,
     pub seed: u64,
     /// Each input with the number of steps the sim had taken when it was applied.
@@ -62,6 +68,7 @@ fn apply(sim: &mut Sim, input: &Input) {
             sim.fire(cmd);
         }
         Input::SetPlate { index, spec } => sim.set_plate(*index, spec.clone()),
+        Input::SetTank { index, spec } => sim.set_tank(*index, spec.clone()),
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
         Input::ChangeDummy { index, role, pose } => {
             sim.change_dummy(*index, role.clone(), pose.clone())

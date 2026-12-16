@@ -61,6 +61,7 @@ fn range(data: &GameData, dist: f64, seed: u64) -> Sim {
             pose: "standing".into(),
             at: V2::new(EXIT.x + dist, 0.0),
         }],
+        tanks: Vec::new(),
     };
     let params = SimParams {
         window_w_mm: 3000.0,

@@ -94,6 +94,13 @@
             upper_arm: (-38, -28), lower_arm: (-84, -72),
             upper_leg: (-84, -78), lower_leg: (-8, -2),
         ),
+        (
+            // Leaning back with the legs out in front: fits under a low hull roof.
+            id: "reclined", name: "Reclined",
+            torso: -40, head: -12,
+            upper_arm: (-62, -50), lower_arm: (-98, -86),
+            upper_leg: (-92, -86), lower_leg: (-70, -64),
+        ),
     ],
     // What a role needs to do its job, besides a working head and torso.
     roles: [

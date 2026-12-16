@@ -20,6 +20,7 @@ fn an_empty_range_takes_next_to_no_memory() {
             resolution: Resolution { cell_mm },
             plates: Vec::new(),
             dummies: Vec::new(),
+            tanks: Vec::new(),
         };
         let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
         let cells = sim.grid.w * sim.grid.h;

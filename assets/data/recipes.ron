@@ -1,0 +1,34 @@
+// Layer recipes: stacks of materials from the outside in, for plates and arcs. Thicknesses are
+// in mm; on a piece of another thickness all layers scale with it. A layer without a material
+// is a gap. Placeholder values, in the right ballpark for each idea.
+[
+    (
+        id: "face_hard", name: "Hard face on soft steel", short: "HARD+",
+        description: "A hard face to break up shot, on a tough back that holds it together.",
+        layers: [(material: Some("hhs"), mm: 15.0), (material: Some("rha"), mm: 35.0)],
+    ),
+    (
+        id: "steel_rubber_steel", name: "Steel, rubber, steel", short: "SRS",
+        description: "Two thin plates with rubber between them. Light, and meant to stand off from a thicker one.",
+        layers: [(material: Some("hhs"), mm: 5.0), (material: Some("rubber"), mm: 10.0), (material: Some("hhs"), mm: 5.0)],
+    ),
+    (
+        id: "spaced", name: "Spaced plates", short: "GAP",
+        description: "A thin plate well in front of the main one. It breaks up or tips what comes through.",
+        layers: [(material: Some("hhs"), mm: 10.0), (mm: 60.0), (material: Some("rha"), mm: 50.0)],
+    ),
+    (
+        id: "ceramic_steel", name: "Ceramic on steel", short: "CER+",
+        description: "Ceramic tiles backed by steel, with a liner inside. Stops much for its weight, once.",
+        layers: [(material: Some("ceramic"), mm: 30.0), (material: Some("rha"), mm: 40.0), (material: Some("spall_liner"), mm: 10.0)],
+    ),
+    (
+        id: "composite_heavy", name: "Heavy composite", short: "COMP",
+        description: "Steel, ceramic, rubber and gaps in many layers. Very thick, heavy and expensive.",
+        layers: [
+            (material: Some("rha"), mm: 60.0), (material: Some("ceramic"), mm: 80.0), (material: Some("rubber"), mm: 15.0),
+            (material: Some("hhs"), mm: 20.0), (mm: 40.0), (material: Some("hhs"), mm: 20.0), (material: Some("rubber"), mm: 15.0),
+            (material: Some("ceramic"), mm: 80.0), (material: Some("rha"), mm: 120.0), (material: Some("spall_liner"), mm: 20.0),
+        ],
+    ),
+]

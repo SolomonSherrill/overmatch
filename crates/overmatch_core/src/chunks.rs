@@ -597,6 +597,7 @@ mod tests {
         let data = GameData::embedded();
         let setup = RangeSetup {
             dummies: Vec::new(),
+            tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![PlateSpec {
                 material: material.into(),
@@ -630,6 +631,7 @@ mod tests {
         let data = GameData::embedded();
         let setup = RangeSetup {
             dummies: Vec::new(),
+            tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![
                 PlateSpec {
@@ -732,6 +734,7 @@ mod tests {
         let data = GameData::embedded();
         let setup = RangeSetup {
             dummies: Vec::new(),
+            tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: Vec::new(),
         };
@@ -768,6 +771,7 @@ mod tests {
         let data = GameData::embedded();
         let setup = RangeSetup {
             dummies: Vec::new(),
+            tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: vec![PlateSpec {
                 material: "rha".into(),

@@ -673,14 +673,11 @@ impl Sim {
                 // The plate's own face normal where the nose touched (the grid normal of
                 // a single corner cell can point anywhere at coarse resolution).
                 let nose = s.nose_world();
+                let face = self.shape_of(owner).map(|x| x.outward_normal_near(nose));
+                let s = &mut self.bodies[si];
                 s.contact_point = nose;
                 s.plug_progress = 0.0;
-                s.contact_normal = if owner > 0 && (owner as usize) <= self.shapes.len() {
-                    self.shapes[owner as usize - 1].outward_normal_near(nose)
-                } else {
-                    first_n.unwrap_or(-s.vel.norm())
-                };
-                let s = &mut self.bodies[si];
+                s.contact_normal = face.or(first_n).unwrap_or(-s.vel.norm());
                 s.contact_entry = s.com_world();
                 s.contact_dir = s.vel.norm();
                 s.contact_speed = s.speed();
@@ -736,7 +733,11 @@ impl Sim {
                     self.emit(p, crate::events::EventKind::Embedded { owner });
                 }
                 let s = &self.bodies[si];
-                if s.primary && self.report.outcome.is_none() {
+                // (Once: a shell that is nudged awake and stops again is still the same hit.)
+                let known = self.report.interactions.last().is_some_and(|i| {
+                    i.owner == owner && i.kind == crate::outcome::InteractionKind::Embedded
+                });
+                if s.primary && self.report.outcome.is_none() && !known {
                     let path = s.path_mm;
                     let entry = s.contact_entry;
                     self.report.interactions.push(crate::outcome::Interaction {
@@ -774,8 +775,7 @@ impl Sim {
             0.5 * b.caliber_mm
         });
         let at = self.grid.center_of(k);
-        let owner = self.grid.owner[k] as usize;
-        let plate = owner.checked_sub(1).and_then(|o| self.shapes.get(o));
+        let plate = self.shape_of(self.grid.owner[k]);
         let depth = plate.and_then(|p| p.ray_hit(at, out)).unwrap_or(0.0);
         let s = (depth + 0.5 * self.cell_mm).min(r);
         2.0 * (s * (2.0 * r - s)).sqrt() * self.cell_mm

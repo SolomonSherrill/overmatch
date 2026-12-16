@@ -31,6 +31,7 @@ fn main() {
             resolution,
             plates: Vec::new(),
             dummies: Vec::new(),
+            tanks: Vec::new(),
         };
         let t = Instant::now();
         let mut sim = Sim::new(&data, params.clone(), &empty, 1);

@@ -1,0 +1,47 @@
+// Approximate values, inspired by the rhomboid heavy tanks of the First World War; not a model of any real vehicle.
+// Thin riveted plate and no turret: the guns are in the sides.
+(
+    id: "mule", name: "Mule Mk I", short: "MULE",
+    description: "Big slow box of thin plate. Any gun goes through it, often out of the other side too.",
+    // Cut lengthwise; the gun fires from the left, at the front.
+    front: (
+        armor: [
+            (name: "Nose, lower", group: Hull, outline: Plate(from: (x: 1300.0, y: 420.0), to: (x: 100.0, y: 1450.0), mm: 12.0), fill: Solid("mild_steel")),
+            (name: "Nose, upper", group: Hull, outline: Plate(from: (x: 100.0, y: 1450.0), to: (x: 1050.0, y: 2450.0), mm: 12.0), fill: Solid("mild_steel")),
+            (name: "Roof", group: Hull, outline: Plate(from: (x: 1050.0, y: 2450.0), to: (x: 6100.0, y: 2450.0), mm: 6.0), fill: Solid("mild_steel")),
+            (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 6100.0, y: 2450.0), to: (x: 7900.0, y: 1100.0), mm: 8.0), fill: Solid("mild_steel")),
+            (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 7900.0, y: 1100.0), to: (x: 7200.0, y: 420.0), mm: 8.0), fill: Solid("mild_steel")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 7200.0, y: 420.0), to: (x: 1300.0, y: 420.0), mm: 6.0), fill: Solid("mild_steel")),
+        ],
+        modules: [
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 3350.0, y: 500.0), (x: 4750.0, y: 500.0), (x: 4750.0, y: 1350.0), (x: 3350.0, y: 1350.0)])),
+            (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5500.0, y: 500.0), (x: 6400.0, y: 500.0), (x: 6400.0, y: 1150.0), (x: 5500.0, y: 1150.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1950.0, y: 440.0), (x: 2650.0, y: 440.0), (x: 2650.0, y: 800.0), (x: 1950.0, y: 800.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 4100.0, y: 1450.0), (x: 4700.0, y: 1450.0), (x: 4700.0, y: 1680.0), (x: 4100.0, y: 1680.0)])),
+            (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 6600.0, y: 900.0), (x: 7150.0, y: 900.0), (x: 7150.0, y: 1450.0), (x: 6600.0, y: 1450.0)])),
+        ],
+        crew: [
+            (role: "driver", pose: "seated", at: (x: 1750.0, y: 900.0)),
+            (role: "commander", pose: "seated", at: (x: 2600.0, y: 900.0)),
+            (role: "gunner", pose: "standing", at: (x: 5250.0, y: 440.0)),
+        ],
+    ),
+    // Cut across; the gun fires at the side.
+    side: (
+        armor: [
+            (name: "Side", group: Hull, outline: Plate(from: (x: 0.0, y: 420.0), to: (x: 0.0, y: 2450.0), mm: 10.0), fill: Solid("mild_steel")),
+            (name: "Roof", group: Hull, outline: Plate(from: (x: 0.0, y: 2450.0), to: (x: 2600.0, y: 2450.0), mm: 6.0), fill: Solid("mild_steel")),
+            (name: "Far side", group: Hull, outline: Plate(from: (x: 2600.0, y: 2450.0), to: (x: 2600.0, y: 420.0), mm: 10.0), fill: Solid("mild_steel")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 2600.0, y: 420.0), to: (x: 0.0, y: 420.0), mm: 6.0), fill: Solid("mild_steel")),
+        ],
+        modules: [
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 1150.0, y: 500.0), (x: 1750.0, y: 500.0), (x: 1750.0, y: 1350.0), (x: 1150.0, y: 1350.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 60.0, y: 1250.0), (x: 460.0, y: 1250.0), (x: 460.0, y: 1480.0), (x: 60.0, y: 1480.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)])),
+        ],
+        crew: [
+            (role: "gunner", pose: "standing", at: (x: 930.0, y: 440.0)),
+            (role: "loader", pose: "standing", at: (x: 2300.0, y: 440.0)),
+        ],
+    ),
+)

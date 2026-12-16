@@ -1,0 +1,566 @@
+//! Tanks as data: armor as plates, polygons and arcs, layer recipes, modules and crew seats.
+//!
+//! Everything is in mm on two cross-sections of the tank, one for shots at its front and one
+//! for shots at its side. The gun is on the left, so the front (or the side that is hit) is at
+//! small x; y is up from the ground. Nothing here knows about cells: a section turns into
+//! [`Solid`]s, plain shapes of one material, and those are rasterized at whatever cell size
+//! the range has.
+
+use crate::crew::DummySpec;
+use crate::data::{GameData, MatId};
+use crate::geom::{Shape, V2};
+use crate::grid::Grid;
+use serde::{Deserialize, Serialize};
+
+/// What a piece of armor is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Group {
+    Hull,
+    Turret,
+    Mantlet,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Hull, Group::Turret, Group::Mantlet];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Hull => "Hull",
+            Group::Turret => "Turret",
+            Group::Mantlet => "Mantlet",
+        }
+    }
+}
+
+/// One layer of a recipe.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    /// None: a gap.
+    #[serde(default)]
+    pub material: Option<String>,
+    pub mm: f64,
+}
+
+/// A stack of layers, from the outside in. (recipes.ron)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    pub description: String,
+    pub layers: Vec<Layer>,
+}
+
+impl Recipe {
+    pub fn total_mm(&self) -> f64 {
+        self.layers.iter().map(|l| l.mm).sum()
+    }
+}
+
+/// What a piece is made of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Fill {
+    Solid(String),
+    /// A recipe, with its layers thicker or thinner in proportion so that they fill the piece.
+    /// (Plates and arcs only: a polygon has no outside to start from.)
+    Recipe(String),
+}
+
+impl Fill {
+    pub fn id(&self) -> &str {
+        match self {
+            Fill::Solid(id) | Fill::Recipe(id) => id,
+        }
+    }
+}
+
+/// The outline of a piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Outline {
+    /// A plate by its outer face. It lies to the right of the way from `from` to `to`: going
+    /// round a hull clockwise, its armor is inside.
+    Plate {
+        from: V2,
+        to: V2,
+        mm: f64,
+    },
+    Polygon(Vec<V2>),
+    /// A curved plate by its outer radius, counter-clockwise from `start_deg` to `end_deg`
+    /// (0 = away from the gun, 90 = up). It is `mm` thick, inward.
+    Arc {
+        center: V2,
+        radius: f64,
+        mm: f64,
+        start_deg: f64,
+        end_deg: f64,
+    },
+}
+
+impl Outline {
+    /// Its thickness, if it has one.
+    pub fn mm(&self) -> Option<f64> {
+        match self {
+            Outline::Plate { mm, .. } | Outline::Arc { mm, .. } => Some(*mm),
+            Outline::Polygon(_) => None,
+        }
+    }
+
+    /// The part of it from `a` to `b` mm under its outer face.
+    fn between(&self, a: f64, b: f64) -> Shape {
+        match self {
+            Outline::Plate { from, to, .. } => {
+                let n = into(*from, *to);
+                Shape::Polygon {
+                    points: vec![*from + n * a, *to + n * a, *to + n * b, *from + n * b],
+                }
+            }
+            Outline::Polygon(points) => Shape::Polygon {
+                points: points.clone(),
+            },
+            Outline::Arc {
+                center,
+                radius,
+                start_deg,
+                end_deg,
+                ..
+            } => Shape::Arc {
+                center: *center,
+                r_inner: (radius - b).max(0.0),
+                r_outer: (radius - a).max(0.0),
+                start_deg: *start_deg,
+                end_deg: *end_deg,
+            },
+        }
+    }
+
+    /// All of it as one shape.
+    pub fn shape(&self) -> Shape {
+        self.between(0.0, self.mm().unwrap_or(0.0))
+    }
+
+    /// Move it.
+    pub fn shifted(&self, by: V2) -> Outline {
+        let mut o = self.clone();
+        match &mut o {
+            Outline::Plate { from, to, .. } => {
+                *from = *from + by;
+                *to = *to + by;
+            }
+            Outline::Polygon(points) => points.iter_mut().for_each(|p| *p = *p + by),
+            Outline::Arc { center, .. } => *center = *center + by,
+        }
+        o
+    }
+
+    /// Mirrored left to right about the line x = `x`. (A plate's ends change places, so that
+    /// its armor stays on the inside.)
+    pub fn mirrored(&self, x: f64) -> Outline {
+        let m = |p: V2| V2::new(2.0 * x - p.x, p.y);
+        match self {
+            Outline::Plate { from, to, mm } => Outline::Plate {
+                from: m(*to),
+                to: m(*from),
+                mm: *mm,
+            },
+            Outline::Polygon(points) => Outline::Polygon(points.iter().map(|&p| m(p)).collect()),
+            Outline::Arc {
+                center,
+                radius,
+                mm,
+                start_deg,
+                end_deg,
+            } => Outline::Arc {
+                center: m(*center),
+                radius: *radius,
+                mm: *mm,
+                start_deg: 180.0 - end_deg,
+                end_deg: 180.0 - start_deg,
+            },
+        }
+    }
+}
+
+/// From a plate's outer face into it, given its ends.
+pub fn into(from: V2, to: V2) -> V2 {
+    -(to - from).norm().perp()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Piece {
+    pub name: String,
+    pub group: Group,
+    pub outline: Outline,
+    pub fill: Fill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModuleKind {
+    Engine,
+    Transmission,
+    Breech,
+    TurretRing,
+    AmmoRack,
+    FuelTank,
+}
+
+impl ModuleKind {
+    pub const ALL: [ModuleKind; 6] = [
+        ModuleKind::Engine,
+        ModuleKind::Transmission,
+        ModuleKind::Breech,
+        ModuleKind::TurretRing,
+        ModuleKind::AmmoRack,
+        ModuleKind::FuelTank,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ModuleKind::Engine => "Engine",
+            ModuleKind::Transmission => "Transmission",
+            ModuleKind::Breech => "Gun breech",
+            ModuleKind::TurretRing => "Turret ring",
+            ModuleKind::AmmoRack => "Ammo rack",
+            ModuleKind::FuelTank => "Fuel tank",
+        }
+    }
+}
+
+/// Something inside that the tank needs. For now it only fills space and stops what its
+/// material stops.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Module {
+    pub kind: ModuleKind,
+    pub material: String,
+    pub shape: Shape,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Seat {
+    pub role: String,
+    pub pose: String,
+    /// The middle of the hips (x) and the lowest point of the pose (y).
+    pub at: V2,
+}
+
+/// One cross-section.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Section {
+    pub armor: Vec<Piece>,
+    pub modules: Vec<Module>,
+    pub crew: Vec<Seat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TankDef {
+    pub id: String,
+    pub name: String,
+    pub short: String,
+    /// One line for the player.
+    pub description: String,
+    /// Cut lengthwise: what a shot at its front meets.
+    pub front: Section,
+    /// Cut across: what a shot at its side meets.
+    pub side: Section,
+}
+
+/// Which side of it faces the gun.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Facing {
+    #[default]
+    Front,
+    Side,
+}
+
+/// A tank as placed on the range.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TankSpec {
+    /// `TankDef::id`.
+    pub tank: String,
+    #[serde(default)]
+    pub facing: Facing,
+    /// Where the origin of its section is, mm.
+    pub at: V2,
+    /// Numbers of the dummies that came with it. (They are ordinary dummies; this is only for
+    /// moving and removing them together.)
+    #[serde(default)]
+    pub crew: Vec<usize>,
+}
+
+/// A shape of one material: what the grid is filled with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solid {
+    pub shape: Shape,
+    pub material: MatId,
+    pub from: Origin,
+}
+
+/// What a solid is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Armor(usize),
+    Module(usize),
+}
+
+impl TankDef {
+    pub fn from_ron(text: &str) -> Result<Self, String> {
+        ron::from_str(text).map_err(|e| e.to_string())
+    }
+
+    pub fn section(&self, f: Facing) -> &Section {
+        match f {
+            Facing::Front => &self.front,
+            Facing::Side => &self.side,
+        }
+    }
+
+    pub fn section_mut(&mut self, f: Facing) -> &mut Section {
+        match f {
+            Facing::Front => &mut self.front,
+            Facing::Side => &mut self.side,
+        }
+    }
+
+    pub fn validate(&self, data: &GameData) -> Result<(), String> {
+        for (name, s) in [("front", &self.front), ("side", &self.side)] {
+            s.validate(data)
+                .map_err(|e| format!("tank {} ({name}): {e}", self.id))?;
+        }
+        Ok(())
+    }
+}
+
+/// Solids a section can have: owner numbers are handed out by tank (see `owner`).
+pub const MAX_SOLIDS: usize = owner::PER_TANK as usize;
+
+impl Section {
+    pub fn validate(&self, data: &GameData) -> Result<(), String> {
+        for p in &self.armor {
+            let at = |e: &str| format!("{}: {e}", p.name);
+            match &p.fill {
+                Fill::Solid(m) if data.material_id(m).is_none() => {
+                    return Err(at(&format!("unknown material {m}")));
+                }
+                Fill::Recipe(r) if data.recipe(r).is_none() => {
+                    return Err(at(&format!("unknown recipe {r}")));
+                }
+                Fill::Recipe(_) if p.outline.mm().is_none() => {
+                    return Err(at("a polygon cannot have layers"));
+                }
+                _ => {}
+            }
+            let fits = match &p.outline {
+                Outline::Plate { from, to, mm } => *mm > 0.0 && (*to - *from).len() > 0.0,
+                Outline::Polygon(points) => points.len() >= 3,
+                Outline::Arc { radius, mm, .. } => *mm > 0.0 && mm <= radius,
+            };
+            if !fits {
+                return Err(at("there is nothing to it"));
+            }
+        }
+        for m in &self.modules {
+            if data.material_id(&m.material).is_none() {
+                return Err(format!("{:?}: unknown material {}", m.kind, m.material));
+            }
+            if matches!(&m.shape, Shape::Polygon { points } if points.len() < 3) {
+                return Err(format!("{:?}: there is nothing to it", m.kind));
+            }
+        }
+        for s in &self.crew {
+            if data.crew.role(&s.role).is_none() {
+                return Err(format!("unknown role {}", s.role));
+            }
+            if data.crew.pose(&s.pose).is_none() {
+                return Err(format!("unknown pose {}", s.pose));
+            }
+        }
+        let n = self.solids(data).len();
+        if n > MAX_SOLIDS {
+            return Err(format!("{n} parts, {MAX_SOLIDS} at most"));
+        }
+        Ok(())
+    }
+
+    /// Everything in it as shapes of one material each: armor first, so where a module overlaps
+    /// it the armor stays. What the data does not know is left out.
+    pub fn solids(&self, data: &GameData) -> Vec<Solid> {
+        let mut out = Vec::new();
+        for (i, p) in self.armor.iter().enumerate() {
+            let mut add = |shape: Shape, material: &str| {
+                if let Some(material) = data.material_id(material) {
+                    out.push(Solid {
+                        shape,
+                        material,
+                        from: Origin::Armor(i),
+                    });
+                }
+            };
+            match &p.fill {
+                Fill::Solid(m) => add(p.outline.shape(), m),
+                Fill::Recipe(r) => {
+                    let (Some(r), Some(mm)) = (data.recipe(r), p.outline.mm()) else {
+                        continue;
+                    };
+                    let scale = mm / r.total_mm().max(1e-9);
+                    let mut a = 0.0;
+                    for l in &r.layers {
+                        let b = a + l.mm * scale;
+                        if let Some(m) = &l.material {
+                            add(p.outline.between(a, b), m);
+                        }
+                        a = b;
+                    }
+                }
+            }
+        }
+        for (i, m) in self.modules.iter().enumerate() {
+            if let Some(material) = data.material_id(&m.material) {
+                out.push(Solid {
+                    shape: m.shape.clone(),
+                    material,
+                    from: Origin::Module(i),
+                });
+            }
+        }
+        out
+    }
+
+    /// Box round everything in it but the crew.
+    pub fn bounds(&self) -> Option<(V2, V2)> {
+        let armor = self.armor.iter().map(|p| p.outline.shape());
+        let modules = self.modules.iter().map(|m| m.shape.clone());
+        armor
+            .chain(modules)
+            .flat_map(|s| s.outline())
+            .fold(None, |b, p| {
+                let (lo, hi) = b.unwrap_or((p, p));
+                Some((
+                    V2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    V2::new(hi.x.max(p.x), hi.y.max(p.y)),
+                ))
+            })
+    }
+
+    /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where
+    /// pieces overlap there is material only once, as on the range.)
+    pub fn mass_kg(&self, data: &GameData, cell_mm: f32) -> f64 {
+        let Some((lo, hi)) = self.bounds() else {
+            return 0.0;
+        };
+        let margin = 4.0 * cell_mm as f64;
+        let by = V2::new(margin, margin) - lo;
+        let size = hi - lo;
+        let cells = |mm: f64| ((mm + 2.0 * margin) / cell_mm as f64).ceil() as usize;
+        let mut g = Grid::new(cells(size.x), cells(size.y), cell_mm);
+        g.rasterize(&raster(&self.solids(data), by, |i| i as u16 + 1));
+        let cell_m3 = (cell_mm as f64 * 1e-3).powi(2);
+        g.solid_cells()
+            .map(|k| data.mat(g.mat[k]).density as f64 * g.cover[k] as f64 * cell_m3)
+            .sum()
+    }
+
+    /// Armor along a line: every piece it goes through with the length of its way in it, mm.
+    /// (Of a layered piece, without the gaps.)
+    pub fn line_of_sight(&self, data: &GameData, from: V2, dir: V2) -> Vec<(usize, f64)> {
+        let mut out: Vec<(usize, f64)> = Vec::new();
+        for s in self.solids(data) {
+            let Origin::Armor(i) = s.from else { continue };
+            let mm = s.shape.chord_along(from, dir);
+            if mm > 0.0 {
+                match out.iter_mut().find(|o| o.0 == i) {
+                    Some(o) => o.1 += mm,
+                    None => out.push((i, mm)),
+                }
+            }
+        }
+        out
+    }
+
+    /// The dummies that sit in it when its origin is at `at`.
+    pub fn dummies(&self, at: V2) -> Vec<DummySpec> {
+        let seat = |s: &Seat| DummySpec {
+            role: s.role.clone(),
+            pose: s.pose.clone(),
+            at: s.at + at,
+        };
+        self.crew.iter().map(seat).collect()
+    }
+}
+
+/// Solids as the grid takes them, moved by `by`, with the owner number of each.
+pub fn raster(solids: &[Solid], by: V2, owner: impl Fn(usize) -> u16) -> Vec<(Shape, MatId, u16)> {
+    let each = solids.iter().enumerate();
+    each.map(|(i, s)| (shifted(&s.shape, by), s.material, owner(i)))
+        .collect()
+}
+
+pub fn shifted(s: &Shape, by: V2) -> Shape {
+    match s {
+        Shape::Polygon { points } => Shape::Polygon {
+            points: points.iter().map(|&p| p + by).collect(),
+        },
+        Shape::Arc {
+            center,
+            r_inner,
+            r_outer,
+            start_deg,
+            end_deg,
+        } => Shape::Arc {
+            center: *center + by,
+            r_inner: *r_inner,
+            r_outer: *r_outer,
+            start_deg: *start_deg,
+            end_deg: *end_deg,
+        },
+    }
+}
+
+/// Owner numbers of cells: 0 for loose material, then the plates from 1, then the tanks, each
+/// with a block of its own for its solids.
+pub mod owner {
+    const TANKS: u16 = 0x8000;
+    pub const PER_TANK: u16 = 256;
+    /// Tanks that fit on the range.
+    pub const MAX_TANKS: usize = (TANKS / PER_TANK) as usize;
+
+    pub fn of_plate(i: usize) -> u16 {
+        i as u16 + 1
+    }
+
+    pub fn of_tank(tank: usize, solid: usize) -> u16 {
+        TANKS + tank as u16 * PER_TANK + solid as u16
+    }
+
+    /// The plate with this number.
+    pub fn plate(owner: u16) -> Option<usize> {
+        (owner > 0 && owner < TANKS).then(|| owner as usize - 1)
+    }
+
+    /// The tank and which of its solids.
+    pub fn tank(owner: u16) -> Option<(usize, usize)> {
+        let n = owner.checked_sub(TANKS)?;
+        Some(((n / PER_TANK) as usize, (n % PER_TANK) as usize))
+    }
+
+    /// The number once plate `i` is gone and those after it have moved up.
+    pub fn without_plate(owner: u16, i: usize) -> u16 {
+        match plate(owner) {
+            Some(p) if p > i => owner - 1,
+            _ => owner,
+        }
+    }
+
+    pub fn without_tank(owner: u16, i: usize) -> u16 {
+        match tank(owner) {
+            Some((t, _)) if t > i => owner - PER_TANK,
+            _ => owner,
+        }
+    }
+}

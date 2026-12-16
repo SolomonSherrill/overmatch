@@ -23,7 +23,7 @@ impl Sim {
         write!(h, "{:?}{}", self.grid.disturbed, self.grid.reshaped).expect("hashing cannot fail");
         // (With the data goes the crew's definition.)
         let given = (&self.data, &self.params, self.resolution, self.seed);
-        let placed = (&self.plates, &self.shapes);
+        let placed = (&self.plates, &self.shapes, &self.tanks);
         let measured = (self.cell_updates, self.diag);
         write!(h, "{given:?};{placed:?};{measured:?}").expect("hashing cannot fail");
         h.finish()
@@ -66,6 +66,8 @@ impl Sim {
             seed: _,
             plates: _,
             shapes: _,
+            tanks: _,
+            tank_shapes: _,
             props: _,
             // Measurements.
             cell_updates: _,
