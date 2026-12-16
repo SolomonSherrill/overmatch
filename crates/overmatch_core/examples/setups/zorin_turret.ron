@@ -1,0 +1,19 @@
+// Zorin 43 with its crew, hit on the turret front, APCR.
+(
+    name: "Zorin 43, turret front, APCR",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "reclined", at: (x: 3240.0, y: 445.0)),
+            (role: "gunner", pose: "seated", at: (x: 3820.0, y: 850.0)),
+            (role: "commander", pose: "seated", at: (x: 4400.0, y: 850.0)),
+        ],
+        tanks: [
+            (tank: "zorin", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+        ],
+    ),
+    shell: "apcr",
+    fire: Direct((velocity: 980.0, aim: (x: 2799.2, y: 1900.0))),
+    seed: 1,
+)

@@ -1,0 +1,18 @@
+// Mule Mk I with its crew, hit on the side, AP.
+(
+    name: "Mule Mk I, side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "standing", at: (x: 2430.0, y: 440.0)),
+            (role: "loader", pose: "standing", at: (x: 3800.0, y: 440.0)),
+        ],
+        tanks: [
+            (tank: "mule", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1500.0, y: 900.0))),
+    seed: 1,
+)

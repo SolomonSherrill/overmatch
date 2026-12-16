@@ -1,0 +1,19 @@
+// Mule Mk I with its crew, hit on the cab (it has no turret), APCR.
+(
+    name: "Mule Mk I, cab (it has no turret), APCR",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "seated", at: (x: 3250.0, y: 900.0)),
+            (role: "commander", pose: "seated", at: (x: 4100.0, y: 900.0)),
+            (role: "gunner", pose: "standing", at: (x: 6750.0, y: 440.0)),
+        ],
+        tanks: [
+            (tank: "mule", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+        ],
+    ),
+    shell: "apcr",
+    fire: Direct((velocity: 980.0, aim: (x: 1932.5, y: 1800.0))),
+    seed: 1,
+)

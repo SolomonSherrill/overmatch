@@ -7,7 +7,7 @@ use overmatch_core::{GameData, Resolution, SavedSetup, SimParams};
 use std::time::Instant;
 
 /// The benchmark suite. Keep these files as they are, so timings stay comparable.
-const SUITE: [(&str, &str); 8] = [
+const SUITE: [(&str, &str); 23] = [
     ("medium.ron", include_str!("setups/medium.ron")),
     ("thick.ron", include_str!("setups/thick.ron")),
     ("thick_apcr.ron", include_str!("setups/thick_apcr.ron")),
@@ -16,11 +16,40 @@ const SUITE: [(&str, &str); 8] = [
     ("ceramic.ron", include_str!("setups/ceramic.ron")),
     ("spaced.ron", include_str!("setups/spaced.ron")),
     ("crew.ron", include_str!("setups/crew.ron")),
+    ("mule_front.ron", include_str!("setups/mule_front.ron")),
+    ("mule_side.ron", include_str!("setups/mule_side.ron")),
+    ("mule_turret.ron", include_str!("setups/mule_turret.ron")),
+    (
+        "hartmann_front.ron",
+        include_str!("setups/hartmann_front.ron"),
+    ),
+    (
+        "hartmann_side.ron",
+        include_str!("setups/hartmann_side.ron"),
+    ),
+    (
+        "hartmann_turret.ron",
+        include_str!("setups/hartmann_turret.ron"),
+    ),
+    ("zorin_front.ron", include_str!("setups/zorin_front.ron")),
+    ("zorin_side.ron", include_str!("setups/zorin_side.ron")),
+    ("zorin_turret.ron", include_str!("setups/zorin_turret.ron")),
+    ("kupol_front.ron", include_str!("setups/kupol_front.ron")),
+    ("kupol_side.ron", include_str!("setups/kupol_side.ron")),
+    ("kupol_turret.ron", include_str!("setups/kupol_turret.ron")),
+    ("warden_front.ron", include_str!("setups/warden_front.ron")),
+    ("warden_side.ron", include_str!("setups/warden_side.ron")),
+    (
+        "warden_turret.ron",
+        include_str!("setups/warden_turret.ron"),
+    ),
 ];
 
 const FRAME_S: f64 = 1e-3 / 120.0;
-/// Runs per setup; the fastest counts, to keep other programs out of the numbers.
+/// Runs per setup; the fastest counts, to keep other programs out of the numbers. (Tanks run for
+/// much longer, so they need fewer.)
 const RUNS: usize = 5;
+const TANK_RUNS: usize = 2;
 
 struct Laps {
     last: Instant,
@@ -128,7 +157,11 @@ fn main() {
         let own = [setup.range.resolution.cell_mm];
         for &cell in if cells.is_empty() { &own[..] } else { &cells } {
             setup.range.resolution = Resolution { cell_mm: cell };
-            let best = (0..RUNS)
+            let runs = match setup.range.tanks.is_empty() {
+                true => RUNS,
+                false => TANK_RUNS,
+            };
+            let best = (0..runs)
                 .map(|_| run(&data, &setup).unwrap_or_else(|e| panic!("{file}: {e}")))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .unwrap();

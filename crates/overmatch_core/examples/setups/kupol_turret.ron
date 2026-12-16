@@ -1,0 +1,19 @@
+// Kupol 55 with its crew, hit on the dome, APCR.
+(
+    name: "Kupol 55, dome, APCR",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "reclined", at: (x: 3340.0, y: 455.0)),
+            (role: "gunner", pose: "seated", at: (x: 3980.0, y: 800.0)),
+            (role: "commander", pose: "seated", at: (x: 4450.0, y: 560.0)),
+        ],
+        tanks: [
+            (tank: "kupol", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+        ],
+    ),
+    shell: "apcr",
+    fire: Direct((velocity: 980.0, aim: (x: 2733.1, y: 1800.0))),
+    seed: 1,
+)

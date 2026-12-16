@@ -1,0 +1,19 @@
+// Hartmann D with its crew, hit on the turret front, APCR.
+(
+    name: "Hartmann D, turret front, APCR",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "reclined", at: (x: 3140.0, y: 430.0)),
+            (role: "gunner", pose: "seated", at: (x: 3730.0, y: 860.0)),
+            (role: "commander", pose: "seated", at: (x: 4330.0, y: 1110.0)),
+        ],
+        tanks: [
+            (tank: "hartmann", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+        ],
+    ),
+    shell: "apcr",
+    fire: Direct((velocity: 980.0, aim: (x: 2890.0, y: 2060.0))),
+    seed: 1,
+)

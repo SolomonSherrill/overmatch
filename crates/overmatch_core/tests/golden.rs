@@ -1,4 +1,4 @@
-//! Golden runs: saved setups are run at every preset and what came of them has to be exactly
+//! Golden runs: saved setups are run at every preset (tanks at the two finer ones) and what came of them has to be exactly
 //! what it was before, down to the last bit of the state.
 //!
 //! A change that is meant to alter results updates the stored fingerprints with
@@ -19,6 +19,7 @@ struct Run {
     settle_s: f64,
     /// Size of the world, mm. Fixed here: it is part of the inputs.
     window_mm: (f32, f32),
+    cells: &'static [f32],
     /// How often the shot is fired, a little higher each time, at what the one before left.
     shots: usize,
 }
@@ -30,6 +31,7 @@ macro_rules! run {
             text: include_str!(concat!("../examples/setups/", $file)),
             settle_s: $settle,
             window_mm: $window,
+            cells: &PRESETS,
             shots: 1,
         }
     };
@@ -37,8 +39,19 @@ macro_rules! run {
 
 const PLATES: (f32, f32) = (1600.0, 900.0);
 const CREW: (f32, f32) = (2400.0, 2000.0);
+const TANKS: (f32, f32) = (12000.0, 4500.0);
 
-const RUNS: [Run; 14] = [
+/// A tank with its crew. (At 8 mm thin plates are a cell or two: nothing to go by.)
+macro_rules! tank {
+    ($file:literal) => {
+        Run {
+            cells: &[2.0, 4.0],
+            ..run!($file, 5e-4, TANKS)
+        }
+    };
+}
+
+const RUNS: [Run; 29] = [
     // The benchmark suite (examples/profile.rs).
     run!("medium.ron", 5e-4, PLATES),
     run!("thick.ron", 5e-4, PLATES),
@@ -60,6 +73,22 @@ const RUNS: [Run; 14] = [
         shots: 2,
         ..run!("layers.ron", 0.3, PLATES)
     },
+    // Each tank's hull from the front and from the side, and its turret.
+    tank!("mule_front.ron"),
+    tank!("mule_side.ron"),
+    tank!("mule_turret.ron"),
+    tank!("hartmann_front.ron"),
+    tank!("hartmann_side.ron"),
+    tank!("hartmann_turret.ron"),
+    tank!("zorin_front.ron"),
+    tank!("zorin_side.ron"),
+    tank!("zorin_turret.ron"),
+    tank!("kupol_front.ron"),
+    tank!("kupol_side.ron"),
+    tank!("kupol_turret.ron"),
+    tank!("warden_front.ron"),
+    tank!("warden_side.ron"),
+    tank!("warden_turret.ron"),
 ];
 
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];
@@ -133,7 +162,10 @@ fn fingerprint(data: &GameData, run: &Run, cell_mm: f32) -> Fingerprint {
 /// Every run at every preset, in order, a few at a time.
 fn run_all() -> Vec<Fingerprint> {
     let data = GameData::embedded();
-    let jobs: Vec<(&Run, f32)> = RUNS.iter().flat_map(|r| PRESETS.map(|c| (r, c))).collect();
+    let jobs: Vec<(&Run, f32)> = RUNS
+        .iter()
+        .flat_map(|r| r.cells.iter().map(move |&c| (r, c)))
+        .collect();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
     let mut done: Vec<(usize, Fingerprint)> = std::thread::scope(|s| {
