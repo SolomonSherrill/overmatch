@@ -174,6 +174,9 @@ impl Sim {
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
         let chunk_of_plate = self.bodies[si].shell_id.is_empty();
         let only_knocks = self.drifts(&self.bodies[si]);
+        // (A slow loose piece during a fire takes longer steps while it touches something, too: it
+        // is held back for all of each, or it would creep through what holds it.)
+        let hold = if only_knocks { dt_move } else { dt };
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
@@ -474,7 +477,7 @@ impl Sim {
             }
         }
         if !outline.is_empty() {
-            let push = self.bodies[si].push_on_nose(&outline, &on_nose, dt);
+            let push = self.bodies[si].push_on_nose(&outline, &on_nose, hold);
             force = force + push.force;
             push.from.iter().for_each(|&(o, f)| nose_push.add(o, f));
             torque += push.torque;
@@ -709,11 +712,11 @@ impl Sim {
             let s = &mut self.bodies[si];
             // Contact is resistance: it can stop the body, never drive it. The force is what
             // the material bears at most; a light body is stopped by less.
-            let share = s.stopping_share(force, torque, dt);
+            let share = s.stopping_share(force, torque, hold);
             let ke = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
             s.push = force * share;
-            s.vel = s.vel + force * (share * dt / s.mass);
-            s.omega += torque / s.inertia * (share * dt);
+            s.vel = s.vel + force * (share * hold / s.mass);
+            s.omega += torque / s.inertia * (share * hold);
             let left = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
             s.heat_credit_j = (s.heat_credit_j + ke - left).max(0.0);
             s.vel.y -= 9.81 * dt_move;
@@ -1124,7 +1127,11 @@ impl Sim {
             self.bodies[si].recompute_after_loss(&failed);
             return;
         }
-        // Connectivity: split into components.
+        self.part_body(si);
+    }
+
+    /// What is left of body `si` may no longer hang together: make each piece a body of its own.
+    pub(crate) fn part_body(&mut self, si: usize) {
         let cells_len = self.bodies[si].cells.len();
         let mut comp = vec![u32::MAX; cells_len];
         let mut comps: Vec<(f64, f64, Vec<usize>)> = Vec::new(); // (pen mass, mass, cells)
@@ -1248,7 +1255,13 @@ impl Sim {
                     for &q in list {
                         self.bodies[si].cells[q].alive = false;
                     }
+                    // (A piece of something that burns goes on burning, for as long as that had left.)
+                    let left = self.fire.burn_left(self.bodies[si].id);
                     self.add_body(nb_body);
+                    if let Some(left) = left {
+                        let id = self.bodies.last().expect("it was just added").id;
+                        self.fire.go_on(id, left);
+                    }
                 } else {
                     for &q in list {
                         let (pos, vel, mass, mat, temp) = {

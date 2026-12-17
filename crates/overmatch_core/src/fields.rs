@@ -607,6 +607,17 @@ impl Sim {
             g.mat.window(x, CHUNK + 2, y, m);
         }
         let mut temps = vec![[[0.0f32; CHUNK + 2]; CHUNK + 2]; hot.len()];
+        // A flame does not touch what it heats: the heat goes through a film of gas, which holds it
+        // up as much as so much of the material would, and then half a cell. (Without it twice the
+        // heat would go into a wall at half the cell size.)
+        const FILM_MM: f64 = 8.0;
+        let film = (self.cell_mm / (FILM_MM + 0.5 * self.cell_mm)) as f32;
+        let film = self.fire.burning().then_some(film);
+        let props = &self.props;
+        let flame = |m: crate::data::MatId, t: f32| {
+            let k = props[m as usize].flame_k;
+            k > 0.0 && t >= k - 1.0
+        };
         for _ in 0..n {
             for (&c, t) in hot.iter().zip(&mut temps) {
                 let (x, y) = around(c);
@@ -632,7 +643,11 @@ impl Sim {
                         let mut exposed = false;
                         for (x, y) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
                             if mat[y][x] != AIR {
-                                lap += temp[y][x] - t;
+                                let there = temp[y][x];
+                                lap += match film {
+                                    Some(film) if flame(mat[y][x], there) => film * (there - t),
+                                    _ => there - t,
+                                };
                             } else {
                                 exposed = true;
                             }

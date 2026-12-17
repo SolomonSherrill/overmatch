@@ -157,7 +157,7 @@ fn conditions_begin_at_their_thresholds() {
     assert_eq!(rules.condition(rules.damaged), Damaged);
     assert_eq!(rules.condition(just_below(rules.destroyed)), Damaged);
     assert_eq!(rules.condition(rules.destroyed), Destroyed);
-    assert_eq!(rules.destroyed, 0.5);
+    assert_eq!((rules.damaged, rules.destroyed), (0.05, 0.5));
 }
 
 #[test]

@@ -87,6 +87,15 @@ impl Fire {
         self.bodies.contains_key(&body)
     }
 
+    /// For how much longer a loose piece burns, s.
+    pub(crate) fn burn_left(&self, body: u32) -> Option<f32> {
+        self.bodies.get(&body).copied()
+    }
+
+    pub(crate) fn go_on(&mut self, body: u32, left: f32) {
+        self.bodies.insert(body, left);
+    }
+
     /// Forget who struck what: a new shot.
     pub(crate) fn new_shot(&mut self) {
         self.struck.clear();
@@ -554,6 +563,7 @@ impl Sim {
                 b.alive = false;
             } else {
                 b.recompute_after_loss(&lost);
+                self.part_body(si);
             }
             self.report.cells_destroyed += lost.len();
             if let Some((at, kg, m)) = filler {

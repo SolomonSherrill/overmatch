@@ -7,7 +7,7 @@ use overmatch_core::geom::V2;
 use overmatch_core::session::Session;
 use overmatch_core::setup::DirectShot;
 use overmatch_core::tank::{Facing, ModuleKind, TankSpec};
-use overmatch_core::{EventKind, PlateSpec, RangeSetup, Resolution, Sim, SimParams};
+use overmatch_core::{EventKind, Outcome, PlateSpec, RangeSetup, Resolution, Sim, SimParams};
 
 const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
 
@@ -42,6 +42,12 @@ fn world(cell_mm: f32, plates: Vec<PlateSpec>, dummies: Vec<DummySpec>) -> Sim {
 
 fn mat(sim: &Sim, id: &str) -> u8 {
     sim.data.material_id(id).unwrap()
+}
+
+/// The cell this far along the middle of the blocks.
+fn at(sim: &Sim, x: f64) -> usize {
+    let (i, j) = sim.grid.cell_at(x, 400.0).unwrap();
+    sim.grid.idx(i, j)
 }
 
 fn run(sim: &mut Sim, seconds: f64) {
@@ -112,6 +118,110 @@ fn propellant_burns_for_a_while_and_is_gone() {
     for t in &times {
         assert!((0.3..1.0).contains(t), "{times:?}");
         assert!((t / times[1] - 1.0).abs() < 0.25, "{times:?}");
+    }
+}
+
+/// A wall next to a fire gets about as much heat whatever the cell size.
+#[test]
+fn a_fire_heats_a_wall_alike_at_every_cell_size() {
+    let heat = |cell: f32| {
+        let plates = vec![block("propellant", 800.0, 80.0), block("rha", 864.0, 48.0)];
+        let mut sim = world(cell, plates, Vec::new());
+        let (i, j) = sim.grid.cell_at(780.0, 400.0).unwrap();
+        sim.ignite(sim.grid.idx(i, j));
+        while sim.on_fire() && sim.time < 2.0 {
+            sim.step();
+        }
+        let rha = mat(&sim, "rha");
+        let steel = (0..sim.grid.h * sim.grid.stride()).filter(|&k| sim.grid.mat[k] == rha);
+        let kelvin: f64 = steel.map(|k| sim.grid.temp[k] as f64 - 293.0).sum();
+        kelvin * (cell as f64).powi(2)
+    };
+    let all = CELLS.map(heat);
+    println!("{all:.0?}");
+    let (lo, hi) = (
+        all[0].min(all[1]).min(all[2]),
+        all[0].max(all[1]).max(all[2]),
+    );
+    assert!(lo > 0.0 && hi / lo < 1.6, "{all:.0?}");
+}
+
+/// A fire lets the sim take longer steps with slow loose pieces. They still cannot get into
+/// what is solid.
+#[test]
+fn loose_pieces_stay_out_of_plates_while_something_burns() {
+    for cell in CELLS {
+        for (wall, speed) in [(10.0, 24.0), (10.0, 8.0), (20.0, 24.0)] {
+            let plates = vec![
+                block("rha", 800.0, 40.0),
+                block("mild_steel", 900.0, wall),
+                block("fuel", 2900.0, 80.0),
+            ];
+            let mut sim = world(cell, plates, Vec::new());
+            let of = |sim: &Sim, n: u16| -> Vec<usize> {
+                let cells = 0..sim.grid.h * sim.grid.stride();
+                let mine = cells.filter(|&k| sim.grid.owner[k] == n && sim.grid.mat[k] != AIR);
+                mine.collect()
+            };
+            let plate = of(&sim, sim.grid.owner[at(&sim, 800.0)]);
+            sim.cells_to_chunk(&plate, false, V2::new(speed, 0.0));
+            let (i, j) = sim.grid.cell_at(2900.0, 400.0).unwrap();
+            sim.ignite(sim.grid.idx(i, j));
+            let face = 900.0 - 0.5 * wall;
+            let mut most = f64::MIN;
+            while sim.time < 0.03 {
+                sim.step();
+                for b in sim.bodies.iter().filter(|b| b.alive) {
+                    let cells = b.cells.iter().filter(|c| c.alive);
+                    let x = cells.map(|c| b.cell_world(c).x).fold(f64::MIN, f64::max);
+                    most = most.max(x - face);
+                }
+            }
+            assert!(sim.on_fire());
+            assert!(
+                most > -10.0 && most < cell as f64,
+                "{cell} mm, {wall} mm wall, {speed} m/s: {most:.1} mm past its face"
+            );
+        }
+    }
+}
+
+/// The same for what is left of a shell, with the outcome of the shot decided.
+#[test]
+fn spent_shells_stay_out_of_plates_while_something_burns() {
+    let deep = |cell: f32, speed: f64, yaw_deg: f64, fire: bool| {
+        let plates = vec![block("rha", 900.0, 40.0), block("fuel", 2900.0, 80.0)];
+        let mut sim = world(cell, plates, Vec::new());
+        let shot = DirectShot {
+            velocity: speed,
+            direction_deg: 0.0,
+            yaw_deg,
+            aim: V2::new(880.0, 400.0),
+        };
+        let mut cmd = shot.fire_command("apcr");
+        cmd.pos_mm.x = 700.0;
+        sim.fire(&cmd);
+        sim.report.outcome = Some(Outcome::Stopped);
+        if fire {
+            sim.ignite(at(&sim, 2900.0));
+        }
+        let mut most = f64::MIN;
+        while sim.time < 0.02 {
+            sim.step();
+            for b in sim.bodies.iter().filter(|b| b.alive) {
+                let cells = b.cells.iter().filter(|c| c.alive);
+                let x = cells.map(|c| b.cell_world(c).x).fold(f64::MIN, f64::max);
+                most = most.max(x - 880.0);
+            }
+        }
+        most
+    };
+    for cell in CELLS {
+        for (speed, yaw) in [(24.0, 0.0), (12.0, 0.0), (24.0, 20.0)] {
+            let (calm, fire) = (deep(cell, speed, yaw, false), deep(cell, speed, yaw, true));
+            println!("{cell} mm, {speed} m/s, {yaw} deg: {calm:.1} mm deep, {fire:.1} in a fire");
+            assert!(calm > -50.0 && fire < calm.max(0.0) + cell as f64);
+        }
     }
 }
 
@@ -367,7 +477,8 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
         velocity: 1500.0,
         direction_deg: 0.0,
         yaw_deg: 0.0,
-        aim: (lo + hi) * 0.5 + at,
+        // (At a round, not between two.)
+        aim: (lo + hi) * 0.5 + at - V2::new(0.0, 60.0),
     };
     let mut cmd = shot.fire_command("ap");
     cmd.pos_mm.x = 2500.0;

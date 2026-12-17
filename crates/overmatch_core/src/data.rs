@@ -58,7 +58,8 @@ pub struct Burns {
     pub spreads_m_s: f32,
     /// Temperature of the flame, K.
     pub flame_k: f32,
-    /// Share of the energy that pushes on what is around.
+    /// Share of the energy that pushes on what is around. (What the rest heats follows from the
+    /// temperature of the flame and how long it burns: most of it leaves with the gas.)
     pub push_share: f32,
 }
 

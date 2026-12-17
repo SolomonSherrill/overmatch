@@ -833,7 +833,8 @@ pub fn refresh(
             },
             Root::Toast => panels::note(k, p, text, Face::Text),
             Root::UnderMouse if module.is_some() => {
-                let more = debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover);
+                let more =
+                    debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover, &s.prediction);
                 panels::module_card(k, p, module.as_ref().expect("just checked"), &more);
             }
             Root::Perf | Root::Debug | Root::UnderMouse => panels::note(k, p, text, Face::Mono),

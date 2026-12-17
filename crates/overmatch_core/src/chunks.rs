@@ -239,7 +239,7 @@ impl Sim {
 
     /// Cut grid cells out into a rigid chunk. A `plug` leaves with `vel`; to the velocity of
     /// other chunks that of their cells is added.
-    pub(crate) fn cells_to_chunk(&mut self, ks: &[usize], plug: bool, vel: V2) {
+    pub fn cells_to_chunk(&mut self, ks: &[usize], plug: bool, vel: V2) {
         let cell = self.cell_mm;
         let mut cells = Vec::with_capacity(ks.len());
         let mut vsum = V2::ZERO;
