@@ -3,6 +3,7 @@
 //! usage: cookoff [tank] [front|side] [cell_mm] [seconds]
 //! With NOFIRE=1 nothing burns or goes off: what the same shot costs without.
 use overmatch_core::probe::{Part, Probe};
+use overmatch_core::recording::{Batch, Recording, Run};
 use overmatch_core::session::Session;
 use overmatch_core::setup::DirectShot;
 use overmatch_core::tank::{Facing, ModuleKind, TankSpec};
@@ -24,6 +25,58 @@ impl Probe for Laps {
         let now = Instant::now();
         self.s[part as usize] += (now - self.last).as_secs_f64();
         self.last = now;
+    }
+}
+
+/// The shot as the game runs it: recorded, and shown at the speed it plays at. What has to fit in
+/// the time of a display frame is what it costs to simulate that much of it.
+fn play(session: Session, most_s: f64) {
+    let mut rec = Recording::new(&session.sim);
+    let mut run = Run::new(session, 0);
+    // Milliseconds of work in each display frame, before and after the outcome is known.
+    let mut frames: [Vec<f64>; 2] = Default::default();
+    let mut shown = 0.0;
+    let (mut spent, mut decided_at) = (0.0, f64::MAX);
+    while !run.done() && run.session.sim.time < most_s {
+        let mut batch = Batch::default();
+        let start = Instant::now();
+        run.advance(20, &mut batch);
+        spent += start.elapsed().as_secs_f64() * 1e3;
+        rec.extend(batch);
+        let now = rec.frames.last().map_or(0.0, |f| f.screen_s * 120.0);
+        if now <= shown {
+            continue;
+        }
+        if run.session.sim.report.decided_at_s.is_some() {
+            decided_at = decided_at.min(shown);
+        }
+        // (Spread evenly over the display frames it took.)
+        let each = spent / (now - shown);
+        while shown < now {
+            let f = (shown.floor() + 1.0).min(now);
+            let of = &mut frames[(shown >= decided_at) as usize];
+            match of.last_mut() {
+                Some(ms) if shown.fract() > 0.0 => *ms += each * (f - shown),
+                _ => of.push(each * (f - shown)),
+            }
+            shown = f;
+        }
+        spent = 0.0;
+    }
+    for (what, f) in ["until decided", "after that"].iter().zip(&mut frames) {
+        let n = f.len().max(1) as f64;
+        let mean = f.iter().sum::<f64>() / n;
+        let over = f.iter().filter(|ms| **ms > 6.5).count() as f64 / n;
+        f.sort_by(f64::total_cmp);
+        let q = |x: f64| f.get((f.len() as f64 * x) as usize).copied().unwrap_or(0.0);
+        println!(
+            "played, {what}: {} frames, mean {mean:.2} ms, median {:.2}, p95 {:.2}, max {:.2}, {:.0}% over 6.5",
+            f.len(),
+            q(0.5),
+            q(0.95),
+            q(1.0 - 1e-9),
+            over * 100.0
+        );
     }
 }
 
@@ -61,7 +114,7 @@ fn main() {
             crew: Vec::new(),
         }],
     };
-    let mut s = Session::new(&data, SimParams::test_range(), &setup, 1);
+    let most_s: f64 = arg(3, "6").parse().expect("seconds");
     // (Straight at the rack from close by and very fast, so that it gets there.)
     let shot = DirectShot {
         velocity: 1500.0,
@@ -71,11 +124,16 @@ fn main() {
     };
     let mut cmd = shot.fire_command("ap");
     cmd.pos_mm.x = 400.0;
-    s.fire(&cmd);
+    let session = || {
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 1);
+        s.fire(&cmd);
+        s
+    };
+    play(session(), most_s);
+    let mut s = session();
     let sim = &mut s.sim;
     let (mut seen, mut frames, mut slow) = (0, Vec::new(), Vec::new());
     let mut worst_step = (0.0f64, 0.0);
-    let most_s: f64 = arg(3, "6").parse().expect("seconds");
     let mut laps = Laps {
         last: Instant::now(),
         s: [0.0; Part::ALL.len()],
