@@ -321,7 +321,14 @@ impl Sim {
             //     1/2 rho_p (v - u)^2 + Y_p = C/2 rho_t u^2 + R_t.
             let sp_props = self.props[cmat as usize];
             let hard_ratio = (tp.hardness / sp_props.hardness).sqrt() as f64;
-            let yp = sp_props.resist_pa as f64 / hard_ratio;
+            // (Nothing holds a cap from the side: it gives way at its plain strength, not at what a
+            // nose bears that is as wide as what pushes it.)
+            let bears = if self.bodies[si].is_cap(&self.bodies[si].cells[ci]) {
+                sp_props.yield_pa
+            } else {
+                sp_props.resist_pa
+            };
+            let yp = bears as f64 / hard_ratio;
             let rho_p = sp_props.rho as f64;
             let wide = if self.bodies[si].cells[ci].penetrator {
                 self.bodies[si].penetrator_radius()
@@ -347,7 +354,11 @@ impl Sim {
                 nose_maxp = nose_maxp.max(p_iface);
             }
             let fmag = p_body * area;
-            if !self.bodies[si].cells[ci].penetrator {
+            let on_carrier = {
+                let b = &self.bodies[si];
+                !b.cells[ci].penetrator && !b.is_cap(&b.cells[ci])
+            };
+            if on_carrier {
                 carrier_force += fmag;
             }
             // The strip area is the projected frontal area; on an inclined surface the real
@@ -374,7 +385,7 @@ impl Sim {
                 torque += r.cross(f);
                 // (A carrier only holds its core by a press fit, and crushes or lets go long
                 // before it could pass on a load that bends the core.)
-                if self.bodies[si].cells[ci].penetrator {
+                if !on_carrier {
                     let lever = (p_world - com).dot(axis) * 1e-3;
                     bend += lever * f.dot(side);
                 }
@@ -606,7 +617,8 @@ impl Sim {
             b.nose_crack += too_hard / full * dt / (params.nose_crack_k as f64 * 2.0 * r * 1e-3);
             if b.nose_crack >= 1.0 {
                 b.nose_crack = 0.0;
-                let from = b.extent.nose_a - 2.0 * r;
+                let nose = b.cells.iter().filter(|c| c.alive && c.penetrator);
+                let from = nose.map(|c| c.a).fold(f64::MIN, f64::max) - 2.0 * r;
                 for c in b.cells.iter_mut() {
                     if c.alive && c.penetrator && c.a > from {
                         c.integ = 0.0;
@@ -619,7 +631,7 @@ impl Sim {
         // ---- carrier stripping ----
         // Non-penetrator parts (sabot bodies, windscreens) are crushed by their own
         // inertia when the shell decelerates: the column of material behind a cell
-        // loads it with rho * length * deceleration.
+        // loads it with rho * length * deceleration. (Not a cap: the nose behind it bears that.)
         let carrier = self.bodies[si].extent.carrier;
         if !contacts.is_empty() && carrier {
             let s = &self.bodies[si];
@@ -628,7 +640,11 @@ impl Sim {
                 let tail = s.extent.tail_a;
                 let props = &self.props;
                 let s = &mut self.bodies[si];
-                for c in s.cells.iter_mut().filter(|c| c.alive && !c.penetrator) {
+                let cap = s.tips.cap;
+                let carrier = |c: &&mut crate::shell::ShellCell| {
+                    c.alive && !c.penetrator && cap != Some(c.mat)
+                };
+                for c in s.cells.iter_mut().filter(carrier) {
                     let mp = props[c.mat as usize];
                     let sigma = mp.rho as f64 * (c.a - tail + cell) * 1e-3 * decel;
                     let uts = mp.uts_pa as f64;
@@ -651,7 +667,7 @@ impl Sim {
             let body_mass: f64 = s
                 .cells
                 .iter()
-                .filter(|c| c.alive && !c.penetrator)
+                .filter(|c| c.alive && !c.penetrator && !s.is_cap(c))
                 .map(|c| c.mass)
                 .sum();
             if body_mass > 0.0 && s.pen_mass > 0.0 {
@@ -670,7 +686,7 @@ impl Sim {
                 let body_mat = s
                     .cells
                     .iter()
-                    .find(|c| c.alive && !c.penetrator)
+                    .find(|c| c.alive && !c.penetrator && !s.is_cap(c))
                     .map(|c| c.mat)
                     .unwrap_or(0);
                 let cap =

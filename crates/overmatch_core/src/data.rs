@@ -179,6 +179,10 @@ pub struct LegendEntry {
     pub ch: char,
     pub material: String,
     pub penetrator: bool,
+    /// A cap over the nose: it is driven on by the penetrator behind it, and meets a hard face first
+    /// and in its place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cap: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -282,14 +286,17 @@ impl GameData {
         let materials: Vec<MaterialDef> =
             ron::from_str(t.materials).map_err(|e| format!("materials.ron: {e}"))?;
         materials.iter().try_for_each(|m| m.check_grades())?;
-        // (Behind all others, and tissue behind those: whatever comes later, the others keep their
-        // numbers.)
-        let layers: Vec<_> = materials.iter().flat_map(|m| m.layers()).collect();
+        // The layers of graded materials come in front of the tissues, and what follows those in the
+        // file stays behind them: what is added there, all before keep their numbers.
         let tissue = |m: &MaterialDef| m.category == MaterialCategory::Tissue;
-        let (tissues, hard): (Vec<_>, Vec<_>) = materials.into_iter().partition(tissue);
-        let mut materials = hard;
+        let mut materials = materials;
+        let first = materials.iter().position(tissue);
+        let later = materials.split_off(first.unwrap_or(materials.len()));
+        let layers: Vec<_> = materials.iter().flat_map(|m| m.layers()).collect();
         materials.extend(layers);
-        materials.extend(tissues);
+        let layers: Vec<_> = later.iter().flat_map(|m| m.layers()).collect();
+        materials.extend(later);
+        materials.extend(layers);
         let shells: Vec<ShellDef> =
             ron::from_str(t.shells).map_err(|e| format!("shells.ron: {e}"))?;
         let mut crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;
@@ -357,6 +364,11 @@ impl GameData {
                         return Err(format!("shell {}: layout char '{ch}' not in legend", s.id));
                     }
                 }
+            }
+            if s.legend.iter().filter(|e| e.cap).count() > 1
+                || s.legend.iter().any(|e| e.cap && e.penetrator)
+            {
+                return Err(format!("shell {}: one cap at most, no penetrator", s.id));
             }
             for e in &s.legend {
                 if self.material_id(&e.material).is_none() {

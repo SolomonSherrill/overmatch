@@ -121,15 +121,36 @@ impl Profile {
 
 /// Where the front of each lateral strip of a new shell really is. The cells can only end at
 /// whole steps, and at 8 mm cells those make a 45 degree slope of a nearly flat nose.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Tips {
     /// By strip, of the whole shell and of its penetrator: the lattice place of the foremost
     /// cell, and how far ahead of that cell's own face the surface is on average, mm.
     front: [Vec<(i32, f64)>; 2],
+    /// What the cap over its nose is made of, if it has one.
+    pub(crate) cap: Option<MatId>,
+}
+
+/// (As derived, but a cap is only mentioned where there is one: golden runs hash this text.)
+impl std::fmt::Debug for Tips {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Tips { front, cap } = self;
+        let mut s = f.debug_struct("Tips");
+        s.field("front", front);
+        if let Some(cap) = cap {
+            s.field("cap", cap);
+        }
+        s.finish()
+    }
+}
+
+/// Material of a shell's cap.
+pub(crate) fn cap_of(def: &ShellDef, data: &GameData) -> Option<MatId> {
+    let e = def.legend.iter().find(|e| e.cap)?;
+    data.material_id(&e.material)
 }
 
 impl Tips {
-    fn new(def: &ShellDef, cells: &[ShellCell], cell_mm: f64) -> Self {
+    fn new(def: &ShellDef, data: &GameData, cells: &[ShellCell], cell_mm: f64) -> Self {
         let prof = Profile::new(def);
         let (na, nb) = lattice_size(def, cell_mm);
         let col_mm = prof.length / prof.cols as f64;
@@ -158,6 +179,7 @@ impl Tips {
         };
         Tips {
             front: [all(false), all(true)],
+            cap: cap_of(def, data),
         }
     }
 
@@ -252,8 +274,11 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             let rho = data.mat(mat).density as f64;
             let mass = rho * area * cell_mm * 1e-9;
             let pen_strip = strip_area(r_pen_max, y0, y1);
+            // (What a cap meets it passes on to the nose behind it, over its whole width.)
             let frontal = if penetrator {
                 pen_strip
+            } else if entry.cap {
+                strip_area(r_out_max, y0, y1)
             } else {
                 (strip_area(r_out_max, y0, y1) - pen_strip)
                     .max(strip_area(r_out_max, y0, y1) * 0.25)
@@ -466,7 +491,7 @@ pub struct Extent {
     /// Material of the first live cell, and of the first live penetrator cell.
     pub mat: MatId,
     pub pen_mat: Option<MatId>,
-    /// Some live cells are not part of the penetrator.
+    /// Some live cells are part of neither the penetrator nor a cap on it.
     pub carrier: bool,
 }
 
@@ -721,7 +746,7 @@ impl Body {
     ) -> Self {
         let cells = build_cells(def, data, cell_mm);
         let mut b = Body {
-            tips: std::sync::Arc::new(Tips::new(def, &cells, cell_mm)),
+            tips: std::sync::Arc::new(Tips::new(def, data, &cells, cell_mm)),
             kind: BodyKind::Shell,
             shell_id: def.id.clone(),
             caliber_mm: def.caliber_mm,
@@ -840,6 +865,7 @@ impl Body {
         e.pen_mat = None;
         e.carrier = false;
         e.mat = self.cells.iter().find(|c| c.alive).map_or(0, |c| c.mat);
+        let cap = self.tips.cap;
         let (mut kb0, mut kb1, mut ka0, mut ka1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
         for c in &self.cells {
             (kb0, kb1) = (kb0.min(c.kb), kb1.max(c.kb));
@@ -869,7 +895,7 @@ impl Body {
                 e.pen_mat = e.pen_mat.or(Some(c.mat));
                 let area = &mut e.pen_area[(c.kb - kb0) as usize];
                 *area = area.max(c.area_mm2);
-            } else {
+            } else if cap != Some(c.mat) {
                 e.carrier = true;
             }
         }
@@ -1049,7 +1075,7 @@ impl Body {
         }
     }
 
-    /// Live carrier cells that share a lattice face with a live penetrator cell.
+    /// Live carrier cells (not those of a cap) that share a lattice face with a live penetrator cell.
     pub fn bonded_cells(&self) -> Vec<usize> {
         let (mut a0, mut a1, mut b0, mut b1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
         for c in self.cells.iter().filter(|c| c.alive && c.penetrator) {
@@ -1076,12 +1102,18 @@ impl Body {
                 let c = &self.cells[i];
                 c.alive
                     && !c.penetrator
+                    && !self.is_cap(c)
                     && (is_pen(c.ka - 1, c.kb)
                         || is_pen(c.ka + 1, c.kb)
                         || is_pen(c.ka, c.kb - 1)
                         || is_pen(c.ka, c.kb + 1))
             })
             .collect()
+    }
+
+    /// Is this cell part of the cap over its nose?
+    pub(crate) fn is_cap(&self, c: &ShellCell) -> bool {
+        !c.penetrator && self.tips.cap == Some(c.mat)
     }
 
     pub fn alive_cells(&self) -> usize {
@@ -1245,7 +1277,7 @@ mod tests {
     #[test]
     fn shell_mass_and_area_resolution_independent() {
         let data = GameData::embedded();
-        for id in ["ap", "apcr"] {
+        for id in ["ap", "apcr", "apc"] {
             let def = data.shell(id).unwrap();
             let mut pen_masses = vec![];
             for &cell in &[2.0, 4.0, 8.0] {

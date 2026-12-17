@@ -11,26 +11,34 @@ use crate::data::GameData;
 use crate::outcome::Outcome;
 use crate::params::{Resolution, SimParams};
 use crate::scenario::{ScenarioSpec, run_with};
-use crate::shell::build_cells;
+use crate::shell::{build_cells, cap_of};
 
 pub const DEMARRE_K: f64 = 2400.0;
 
-/// Penetrator diameter (mm) and mass (kg) as the formula sees them.
+/// Penetrator diameter (mm) and mass (kg) as the formula sees them, with the cap if it has one.
 pub fn penetrator_of(data: &GameData, shell: &str) -> (f64, f64) {
     let def = data.shell(shell).expect("shell");
-    let has_body = def.legend.iter().any(|e| !e.penetrator);
+    let has_body = def.legend.iter().any(|e| !e.penetrator && !e.cap);
     if !has_body {
         return (def.caliber_mm, def.mass_kg);
     }
     // Geometric core: fine resolution build.
-    let cells = build_cells(def, data, 0.5);
-    let m: f64 = cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum();
-    let r = cells
-        .iter()
-        .filter(|c| c.penetrator)
-        .map(|c| c.b.abs() + 0.25)
-        .fold(0.0, f64::max);
+    let mut cells = build_cells(def, data, 0.5);
+    let cap = cap_of(def, data);
+    cells.retain(|c| c.penetrator || cap == Some(c.mat));
+    let m: f64 = cells.iter().map(|c| c.mass).sum();
+    let r = cells.iter().map(|c| c.b.abs() + 0.25).fold(0.0, f64::max);
     (2.0 * r, m)
+}
+
+/// What of it is hard core, kg: without its cap.
+pub fn core_kg(data: &GameData, shell: &str) -> f64 {
+    let def = data.shell(shell).expect("shell");
+    if !def.legend.iter().any(|e| e.cap) {
+        return penetrator_of(data, shell).1;
+    }
+    let cells = build_cells(def, data, 0.5);
+    cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum()
 }
 
 /// De Marre penetration estimate (mm of RHA at 0 degrees).
@@ -38,6 +46,12 @@ pub fn demarre_mm(diameter_mm: f64, mass_kg: f64, v: f64) -> f64 {
     let d = diameter_mm / 100.0;
     let t = (v * mass_kg.sqrt() / (DEMARRE_K * d.powf(0.75))).powf(1.0 / 0.7);
     t * 100.0
+}
+
+/// RHA gone through head on at `v` m/s by the empirical formula, mm.
+pub fn empirical_mm(data: &GameData, shell: &str, v: f64) -> f64 {
+    let (d, m) = penetrator_of(data, shell);
+    demarre_mm(d, m, v)
 }
 
 /// Does the shell perforate an RHA plate of this thickness at 0 degrees?

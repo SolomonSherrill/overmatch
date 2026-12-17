@@ -849,6 +849,7 @@ pub fn refresh(
                             s.settings.pixel_size,
                             s.settings.gore,
                             act::Flag::ALL.map(|f| f.of(&s.settings)),
+                            picking.then(|| picker_grid(window, shells.len())),
                             (ui.popup == Some(Popup::Settings))
                                 .then(|| s.frames.note(s.range.setup.resolution)),
                             (a.screen, level.map(|l| &l.0.attempt)),
@@ -1031,7 +1032,10 @@ pub fn refresh(
                         let row_h = shop_row(window, shells.len());
                         levels::shop(k, p, &s.range, play, (l, &shells), row_h);
                     }
-                    None => panels::picker(k, p, &s.range),
+                    None => {
+                        let grid = picker_grid(window, shells.len());
+                        panels::picker(k, p, &s.range, grid);
+                    }
                 },
                 _ => {}
             },

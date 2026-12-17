@@ -46,7 +46,8 @@ impl Outline {
                     b: c.b,
                     a: c.a + body.tips.face(c, body.cell_mm),
                     kb: c.kb,
-                    penetrator: c.penetrator,
+                    // (A cap pushes on the nose it sits on.)
+                    penetrator: c.penetrator || body.is_cap(c),
                 });
             }
         }

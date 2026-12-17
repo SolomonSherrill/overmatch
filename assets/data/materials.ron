@@ -11,8 +11,8 @@
 // than melt_k, extra heat melts them away instead.
 // "description" is the one line shown in the game; the ratings next to it come from
 // overmatch_core::ratings. Display colours live in palettes.ron (visual only).
-// New materials go at the end (those of the dummies behind them): a material's number is its
-// place in this list.
+// New materials go at the very end: a material's number is its place in this list (with the layers
+// of graded ones in front of the tissues).
 [
     (
         id: "mild_steel", name: "Mild steel", short: "MS", category: Armor,
@@ -196,5 +196,13 @@
         density: 1060.0, hardness_bhn: 1.0, yield_mpa: 0.3, uts_mpa: 1.0, elongation: 0.8,
         wave_speed: 1570.0, heat_capacity: 3600.0, conductivity: 0.5, damping: 0.05,
         melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    // For shells, again: behind the tissues, so that everything before keeps its number.
+    (
+        id: "cap_steel", name: "Cap steel", short: "CAPS", category: Projectile,
+        description: "Softer, tougher steel that takes the first shock of a hard face for the nose behind it.",
+        density: 7850.0, hardness_bhn: 220.0, yield_mpa: 600.0, uts_mpa: 760.0, elongation: 0.18,
+        wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0,
     ),
 ]

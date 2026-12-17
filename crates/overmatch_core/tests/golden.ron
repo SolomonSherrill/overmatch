@@ -96,4 +96,10 @@
     (setup:"patton_side",cell_mm:2.0,outcome:"penetrated",exit_speed:480.1238393569729,path_mm:63.49750013497975,cells_destroyed:8078,debris:1385,crew:"1:Incapacitated:108 2:Incapacitated:55",state:"6f9a6b4b7f837c2d"),
     (setup:"patton_side",cell_mm:4.0,outcome:"penetrated",exit_speed:483.9130451544462,path_mm:60.58680141243297,cells_destroyed:1366,debris:374,crew:"1:Incapacitated:39 2:Incapacitated:7",state:"9708c8d0cbd49353"),
     (setup:"patton_side",cell_mm:8.0,outcome:"penetrated",exit_speed:454.94877319642194,path_mm:78.05262252455915,cells_destroyed:952,debris:411,crew:"1:Incapacitated:42 2:Incapacitated:7",state:"e4ef160467f91f76"),
+    (setup:"capped_hard_face",cell_mm:2.0,outcome:"penetrated",exit_speed:342.667540248709,path_mm:109.45991804513076,cells_destroyed:1844,debris:341,crew:"",state:"6b7c9e93076fd260"),
+    (setup:"capped_hard_face",cell_mm:4.0,outcome:"penetrated",exit_speed:294.4935010585373,path_mm:106.40143424881137,cells_destroyed:459,debris:221,crew:"",state:"5da2fcff57383231"),
+    (setup:"capped_hard_face",cell_mm:8.0,outcome:"penetrated",exit_speed:258.999373256331,path_mm:99.99077838352781,cells_destroyed:117,debris:168,crew:"",state:"c8081d48f8910ca9"),
+    (setup:"capped_slope",cell_mm:2.0,outcome:"penetrated",exit_speed:327.9283450864351,path_mm:148.14369298091273,cells_destroyed:2262,debris:627,crew:"",state:"df83f6b96fd8c57d"),
+    (setup:"capped_slope",cell_mm:4.0,outcome:"penetrated",exit_speed:317.7439826165334,path_mm:151.20648120641727,cells_destroyed:599,debris:332,crew:"",state:"2c9477a78dcb8a7e"),
+    (setup:"capped_slope",cell_mm:8.0,outcome:"penetrated",exit_speed:25.403958548860665,path_mm:168.4857827551451,cells_destroyed:163,debris:243,crew:"",state:"659499961fd8daa5"),
 ]

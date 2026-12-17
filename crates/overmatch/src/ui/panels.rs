@@ -1270,55 +1270,67 @@ fn value(k: Kit, p: &mut Spawner, name: &str, v: String, acts: Option<(Act, Act)
     });
 }
 
-pub fn picker(k: Kit, p: &mut Spawner, range: &Range) {
-    p.spawn(k.panel(pad(column_of(0.0), 6.0)))
-        .with_children(|p| {
-            for (i, s) in range.data.shells.iter().enumerate() {
-                let on = i == range.shell_idx;
-                let ring = if on { k.cols.white } else { k.cols.line };
-                p.spawn(k.slot(
+pub fn picker(k: Kit, p: &mut Spawner, range: &Range, grid: PickerGrid) {
+    let node = Node {
+        flex_wrap: FlexWrap::Wrap,
+        width: percent(100.0),
+        ..pad(Node::default(), 6.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        for (i, s) in range.data.shells.iter().enumerate() {
+            let on = i == range.shell_idx;
+            let ring = if on { k.cols.white } else { k.cols.line };
+            p.spawn(k.slot(
+                Node {
+                    margin: UiRect::axes(px(2.0), px(3.0)),
+                    flex_shrink: 0.0,
+                    width: px(grid.wide - 4.0 - 12.0 / grid.cols as f32),
+                    ..pad(row(10.0), 6.0)
+                },
+                ring,
+            ))
+            .insert(k.hit(Act::Shell(i), Some(k.cols.slot)))
+            .with_children(|p| {
+                let long = 96.0;
+                let high = (long * s.caliber_mm / s.length_mm) as f32;
+                p.spawn((
+                    ImageNode::new(k.art.shell(i)),
                     Node {
-                        margin: UiRect::vertical(px(3.0)),
+                        width: px(long as f32),
+                        height: px(high),
                         flex_shrink: 0.0,
-                        ..pad(row(10.0), 6.0)
+                        ..default()
                     },
-                    ring,
-                ))
-                .insert(k.hit(Act::Shell(i), Some(k.cols.slot)))
+                ));
+                p.spawn(Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0.0),
+                    ..column(4.0)
+                })
                 .with_children(|p| {
-                    let long = 96.0;
-                    let high = (long * s.caliber_mm / s.length_mm) as f32;
+                    p.spawn(row(7.0)).with_children(|p| {
+                        badge(k, p, &s.short);
+                        p.spawn(k.text(
+                            format!("{:.0} m/s", s.muzzle_velocity),
+                            Face::Mono,
+                            12.0,
+                            k.cols.text_dim,
+                        ));
+                    });
+                    // (Wraps where the card is narrow.)
                     p.spawn((
-                        ImageNode::new(k.art.shell(i)),
-                        Node {
-                            width: px(long as f32),
-                            height: px(high),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
+                        Text::new(s.name.clone()),
+                        k.font(Face::Strong, 13.0),
+                        TextColor(k.cols.text.color()),
                     ));
-                    p.spawn(Node {
-                        flex_grow: 1.0,
-                        flex_basis: px(0.0),
-                        ..column(4.0)
-                    })
-                    .with_children(|p| {
-                        p.spawn(row(7.0)).with_children(|p| {
-                            badge(k, p, &s.short);
-                            p.spawn(k.text(
-                                format!("{:.0} m/s", s.muzzle_velocity),
-                                Face::Mono,
-                                12.0,
-                                k.cols.text_dim,
-                            ));
-                        });
-                        p.spawn(k.text(s.name.clone(), Face::Strong, 13.0, k.cols.text));
+                    if !grid.short {
                         p.spawn(k.para(s.description.clone(), 11.0, k.cols.text_dim));
                         k.ratings(p, &ratings::shell(&range.data, s));
-                    });
+                    }
                 });
-            }
-        });
+            });
+        }
+    });
 }
 
 pub fn menu(k: Kit, p: &mut Spawner, in_level: bool) {

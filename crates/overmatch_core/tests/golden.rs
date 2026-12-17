@@ -109,6 +109,12 @@ const RUNS: [Run; 37] = [
     later!("patton_side.ron"),
 ];
 
+/// Shells beyond AP and APCR, on plates.
+const SHELLS: &[Run] = &[
+    run!("capped_hard_face.ron", 5e-4, PLATES),
+    run!("capped_slope.ron", 5e-4, PLATES),
+];
+
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];
 
 /// What came of a run. Speeds and lengths are stored exactly. The state hash catches everything,
@@ -182,6 +188,7 @@ fn run_all() -> Vec<Fingerprint> {
     let data = GameData::embedded();
     let jobs: Vec<(&Run, f32)> = RUNS
         .iter()
+        .chain(SHELLS)
         .flat_map(|r| r.cells.iter().map(move |&c| (r, c)))
         .collect();
     let next = AtomicUsize::new(0);

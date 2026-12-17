@@ -17,15 +17,19 @@ pub const TIME_H: f32 = 44.0;
 pub const TIMELINE_H: f32 = 46.0;
 pub const GUN_W: f32 = 544.0;
 pub const GUN_H: f32 = 112.0;
-pub const PICKER_W: f32 = 384.0;
 /// What firing now would do: above the gun, with room for a fourth bar.
 pub const ODDS_W: f32 = 252.0;
 pub const ODDS_H: f32 = 132.0;
 /// The line of the Damage view, under the tabs.
 pub const SUMMARY_W: f32 = 560.0;
 pub const SUMMARY_H: f32 = 70.0;
-/// Room for one shell in the picker.
+/// Room for one shell in the picker, and for one without its description and ratings.
+pub const SHELL_W: f32 = 384.0;
 pub const SHELL_H: f32 = 172.0;
+pub const SHELL_SHORT_W: f32 = 288.0;
+pub const SHELL_SHORT_H: f32 = 68.0;
+/// Above and below the shells in the picker, together.
+const PICKER_PAD: f32 = 12.0;
 /// The editor's tool bar, and its readout of weight and line of sight.
 pub const TOOLS_W: f32 = 650.0;
 pub const READOUT_W: f32 = 300.0;
@@ -100,6 +104,48 @@ pub fn editor_places(window: Vec2) -> Vec<(&'static str, Rect)> {
     v
 }
 
+/// How the shell picker shows its shells in a window.
+#[derive(Clone, Copy, Debug)]
+pub struct PickerGrid {
+    pub cols: usize,
+    /// Of one shell.
+    pub wide: f32,
+    /// Of all of them, with what is above and below.
+    pub high: f32,
+    /// Without descriptions and ratings.
+    pub short: bool,
+}
+
+/// `n` shells in as many columns as they need, and cut short where even that is not enough.
+pub fn picker_grid(window: Vec2, n: usize) -> PickerGrid {
+    // (The prediction stays beside it.)
+    let room = Vec2::new(
+        window.x - 4.0 * GAP - PARTS_W - ODDS_W,
+        window.y - 4.0 * GAP - TOP_H - GUN_H - PICKER_PAD,
+    );
+    let grid = |wide: f32, high: f32, short: bool| {
+        let most = ((room.x / wide) as usize).max(1);
+        let rows = |y: f32| ((y / high) as usize).max(1);
+        let mut cols = n.div_ceil(rows(room.y)).max(1);
+        if cols > 1 {
+            // (More than one column reaches under the line of the Damage view.)
+            cols = n.div_ceil(rows(room.y - SUMMARY_H - GAP));
+        }
+        let high = n.div_ceil(cols.min(most)) as f32 * high + PICKER_PAD;
+        let grid = PickerGrid {
+            cols: cols.min(most),
+            wide,
+            high,
+            short,
+        };
+        (cols <= most, grid)
+    };
+    match grid(SHELL_W, SHELL_H, false) {
+        (true, full) => full,
+        _ => grid(SHELL_SHORT_W, SHELL_SHORT_H, true).1,
+    }
+}
+
 /// The panels' places in a window, with the shell picker open or closed.
 pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
     let Vec2 { x: w, y: h } = window;
@@ -121,21 +167,22 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
         ("gun", at(w - GAP - GUN_W, h - GAP - GUN_H, GUN_W, GUN_H)),
     ];
     // (Level with the gun's left end; the picker moves it aside.)
-    let room = if picker > 0 { PICKER_W } else { INSPECTOR_W };
+    let grid = picker_grid(window, picker);
+    let (pw, ph) = (grid.cols as f32 * grid.wide, grid.high);
+    let room = if picker > 0 { pw } else { INSPECTOR_W };
     let x = (w - GAP - GUN_W).min(w - 2.0 * GAP - room - ODDS_W);
     let y = h - 2.0 * GAP - GUN_H - ODDS_H;
     v.push(("odds", at(x, y, ODDS_W, ODDS_H)));
     // (In the middle of what the panels at the sides leave free, the widest of them counted: it
     // stays where it is when one opens.)
-    let right = w - 2.0 * GAP - INSPECTOR_W.max(PICKER_W);
+    let right = w - 2.0 * GAP - INSPECTOR_W.max(SHELL_W);
     let left = 2.0 * GAP + PARTS_W;
     let wide = SUMMARY_W.min(right - left);
     let x = 0.5 * (left + right - wide);
     v.push(("summary", at(x, body, wide, SUMMARY_H)));
     if picker > 0 {
-        let ph = picker as f32 * SHELL_H + 12.0;
         let y = h - 2.0 * GAP - GUN_H - ph;
-        v.push(("picker", at(w - GAP - PICKER_W, y, PICKER_W, ph)));
+        v.push(("picker", at(w - GAP - pw, y, pw, ph)));
     } else {
         let x = w - GAP - INSPECTOR_W;
         v.push(("inspector", at(x, body, INSPECTOR_W, INSPECTOR_H)));
@@ -228,9 +275,8 @@ mod tests {
             Vec2::new(1728.0, 1080.0),
             Vec2::new(2560.0, 1440.0),
         ] {
-            // (Three shells take a taller window; more than that will need scrolling.)
-            let most = if window == MIN_WINDOW { 2 } else { 3 };
-            let range = [0, 2, most].map(|picker| places(window, picker));
+            // (Ten is as many shells as the smallest window has room for.)
+            let range = [0, 1, 2, 3, 6, 9, 10].map(|picker| places(window, picker));
             let levels = [0, 2, 8].map(|shop| level_places(window, shop));
             let others = [editor_places(window), menu_places(window)];
             for v in range.into_iter().chain(levels).chain(others) {

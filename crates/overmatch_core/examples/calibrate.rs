@@ -21,9 +21,9 @@ fn main() {
         let mv = data.shell(shell).unwrap().muzzle_velocity;
         for f in [0.75, 1.0] {
             let v = mv * f;
-            let reference = demarre_mm(d, m, v);
+            let reference = empirical_mm(&data, shell, v);
             let mut line =
-                format!("{shell:5} v={v:5.0} demarre={reference:6.1}mm (d={d:.1} m={m:.2})");
+                format!("{shell:5} v={v:5.0} formula={reference:6.1}mm (d={d:.1} m={m:.2})");
             for &c in &cells {
                 let lim = ballistic_limit(
                     &data,

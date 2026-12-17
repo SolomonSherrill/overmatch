@@ -33,6 +33,7 @@
         (material: "heart", pattern: Grain, amount: 0.45),
         (material: "lung", pattern: Grain, amount: 0.60),
         (material: "artery", pattern: Grain, amount: 0.45),
+        (material: "cap_steel", pattern: Grain, amount: 0.30),
     ],
 
     // Hard steps of the data views, from low to high.
@@ -149,6 +150,7 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
+                (material: "cap_steel", base: (0.34, 0.45, 0.43)),
             ],
         ),
         (
@@ -181,6 +183,7 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
+                (material: "cap_steel", base: (0.38, 0.47, 0.43)),
             ],
         ),
         (
@@ -217,6 +220,7 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
+                (material: "cap_steel", base: (0.33, 0.45, 0.43)),
             ],
         ),
     ],
