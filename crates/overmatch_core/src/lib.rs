@@ -22,6 +22,7 @@ mod collide;
 pub mod cost;
 mod crater;
 pub mod crew;
+pub mod damage;
 pub mod data;
 pub mod debris;
 pub mod dummy;
@@ -59,7 +60,9 @@ pub mod shell;
 pub mod sim;
 pub mod spall;
 mod state_hash;
+pub mod stood;
 pub mod tank;
+pub mod tracks;
 mod wave;
 
 mod contact;

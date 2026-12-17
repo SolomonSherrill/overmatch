@@ -61,6 +61,17 @@ pub struct Ramps {
     pub temperature: Vec<Rgb>,
     pub armor: Vec<Rgb>,
     pub other: Rgb,
+    pub damage: Vec<Rgb>,
+    pub gone: Rgb,
+}
+
+/// Marks of the Damage view.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Marks {
+    pub whole: Rgb,
+    pub hurt: Rgb,
+    pub out: Rgb,
+    pub track: Rgb,
 }
 
 /// Lines over the range.
@@ -125,6 +136,7 @@ pub struct Colours {
     pub default: String,
     pub textures: Vec<Texture>,
     pub ramps: Ramps,
+    pub marks: Marks,
     pub scene: SceneCols,
     pub crew: CrewCols,
     pub ui: UiCols,
@@ -225,6 +237,7 @@ pub fn parse(text: &str) -> Result<Colours, String> {
         ("tension", &r.tension, 9),
         ("temperature", &r.temperature, 9),
         ("armor", &r.armor, 10),
+        ("damage", &r.damage, 8),
     ] {
         if ramp.len() != steps {
             return Err(format!("the {name} ramp needs {steps} colours"));

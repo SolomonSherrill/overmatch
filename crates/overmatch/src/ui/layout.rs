@@ -21,6 +21,9 @@ pub const PICKER_W: f32 = 384.0;
 /// What firing now would do: above the gun, with room for a fourth bar.
 pub const ODDS_W: f32 = 252.0;
 pub const ODDS_H: f32 = 132.0;
+/// The line of the Damage view, under the tabs.
+pub const SUMMARY_W: f32 = 560.0;
+pub const SUMMARY_H: f32 = 70.0;
 /// Room for one shell in the picker.
 pub const SHELL_H: f32 = 172.0;
 /// The editor's tool bar, and its readout of weight and line of sight.
@@ -76,7 +79,7 @@ pub fn editor_places(window: Vec2) -> Vec<(&'static str, Rect)> {
     let Vec2 { x: w, y: h } = window;
     let at = |x: f32, y: f32, pw: f32, ph: f32| Rect::new(x, y, x + pw, y + ph);
     let mut v = places(window, 0);
-    v.retain(|p| !["time", "timeline", "gun", "odds"].contains(&p.0));
+    v.retain(|p| !["time", "timeline", "gun", "odds", "summary"].contains(&p.0));
     v.push(("tools", at(GAP, h - GAP - TIME_H, TOOLS_W, TIME_H)));
     let (x, y) = (w - GAP - READOUT_W, h - GAP - READOUT_H);
     v.push(("readout", at(x, y, READOUT_W, READOUT_H)));
@@ -108,6 +111,13 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
     let x = (w - GAP - GUN_W).min(w - 2.0 * GAP - room - ODDS_W);
     let y = h - 2.0 * GAP - GUN_H - ODDS_H;
     v.push(("odds", at(x, y, ODDS_W, ODDS_H)));
+    // (In the middle of what the panels at the sides leave free, the widest of them counted: it
+    // stays where it is when one opens.)
+    let right = w - 2.0 * GAP - INSPECTOR_W.max(PICKER_W);
+    let left = 2.0 * GAP + PARTS_W;
+    let wide = SUMMARY_W.min(right - left);
+    let x = 0.5 * (left + right - wide);
+    v.push(("summary", at(x, body, wide, SUMMARY_H)));
     if picker > 0 {
         let ph = picker as f32 * SHELL_H + 12.0;
         let y = h - 2.0 * GAP - GUN_H - ph;

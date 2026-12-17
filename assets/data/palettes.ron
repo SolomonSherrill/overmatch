@@ -43,6 +43,18 @@
         armor: [(0.15, 0.40, 0.30), (0.20, 0.55, 0.30), (0.40, 0.68, 0.25), (0.62, 0.76, 0.22), (0.85, 0.80, 0.20), (0.95, 0.65, 0.18), (0.96, 0.48, 0.16), (0.92, 0.30, 0.18), (0.85, 0.20, 0.35), (0.75, 0.25, 0.65)],
         // Armor view: whatever belongs to no plate.
         other: (0.187, 0.197, 0.209),
+        // Damage view: how much of a cell is gone, and a cell that is no longer there at all.
+        damage: [(0.36, 0.31, 0.16), (0.50, 0.40, 0.15), (0.64, 0.46, 0.13), (0.76, 0.48, 0.12), (0.85, 0.43, 0.12), (0.88, 0.34, 0.13), (0.86, 0.24, 0.14), (0.80, 0.15, 0.15)],
+        gone: (0.30, 0.06, 0.08),
+    ),
+
+    // Damage view: what is whole, what is hurt and what is out of action (modules and crew), and
+    // where the fragments of the last shot went.
+    marks: (
+        whole: (0.45, 0.72, 0.50),
+        hurt: (0.95, 0.76, 0.25),
+        out: (0.95, 0.27, 0.22),
+        track: (0.80, 0.88, 0.95),
     ),
 
     // Lines drawn over the range.

@@ -23,6 +23,8 @@ use crate::session::Session;
 use crate::share::share;
 use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
+use crate::stood::Stood;
+use crate::tracks::{Stretch, Tracker};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -707,6 +709,7 @@ pub struct Batch {
     stress: Vec<(usize, u32, Packed)>,
     heat: Vec<(usize, u32, Packed)>,
     events: Vec<SimEvent>,
+    tracks: Vec<Stretch>,
     bytes: usize,
     /// Steps at which the live sim's state was hashed, with the hash.
     pub hashes: Vec<(u64, u64)>,
@@ -752,6 +755,7 @@ pub struct Recorder {
     crew: Arc<[Figure]>,
     debris: SpecksNow,
     debris_time: f64,
+    tracker: Tracker,
     report: Arc<ShotReport>,
 }
 
@@ -791,9 +795,16 @@ impl Recorder {
             looks: Vec::new(),
             crew: Arc::new([]),
             debris: SpecksNow::new(sim.time),
+            tracker: Tracker::default(),
             debris_time: sim.time,
             report: Arc::new(sim.report.clone()),
         }
+    }
+
+    /// When the particles were last looked at: between two looks they are not recorded.
+    #[cfg(test)]
+    pub(crate) fn debris_time(&self) -> f64 {
+        self.debris_time
     }
 
     /// Display time recorded so far, s at 1x.
@@ -831,6 +842,9 @@ impl Recorder {
     /// Take a complete frame now.
     pub fn finish(&mut self, sim: &Sim, out: &mut Batch) {
         self.take(sim, Motion::of(sim), true, true, out);
+        let tracks = out.tracks.len();
+        self.tracker.finish(&mut out.tracks);
+        out.bytes += (out.tracks.len() - tracks) * size_of::<Stretch>();
     }
 
     fn take(&mut self, sim: &Sim, motion: Motion, waves: bool, looks: bool, out: &mut Batch) {
@@ -925,6 +939,9 @@ impl Recorder {
             let ids: Vec<u32> = ids.collect();
             self.debris_time = sim.time;
             out.bytes += self.debris.take(specks.collect(), &ids, sim.time);
+            let tracks = out.tracks.len();
+            self.tracker.look(&sim.debris, sim.time, &mut out.tracks);
+            out.bytes += (out.tracks.len() - tracks) * size_of::<Stretch>();
         }
         let bodies = sim.bodies.iter().filter(|b| b.alive && !b.exited);
         let poses: Vec<Pose> = bodies.map(|b| self.pose(b, looks, out)).collect();
@@ -1132,11 +1149,15 @@ pub struct Recording {
     pub frames: Vec<Frame>,
     pub events: Vec<SimEvent>,
     pub hashes: Vec<(u64, u64)>,
+    /// Where the fragments went.
+    pub tracks: Vec<Stretch>,
     /// Memory taken, bytes (about).
     pub bytes: usize,
     /// Which cells the modules of each tank are. (They change only with the range, and then a new
     /// recording begins.)
     modules: Arc<[TankModules]>,
+    /// What stood there when it began. (The same goes for that.)
+    stood: Arc<Stood>,
     solid: Vec<Track>,
     stress: Vec<Track>,
     heat: Vec<Track>,
@@ -1155,6 +1176,7 @@ impl Recording {
             cell_mm: g.cell_mm,
             chunks_w: g.chunks_w,
             modules: sim.modules.as_slice().into(),
+            stood: Arc::new(Stood::of(sim)),
             solid: vec![Track::default(); n],
             stress: vec![Track::default(); n],
             heat: vec![Track::default(); n],
@@ -1195,6 +1217,7 @@ impl Recording {
         self.frames.extend(batch.frames);
         self.events.extend(batch.events);
         self.hashes.extend(batch.hashes);
+        self.tracks.extend(batch.tracks);
         self.bytes += batch.bytes;
     }
 
@@ -1247,6 +1270,8 @@ pub struct Scene {
     pub time: f64,
     pub motion: Option<Motion>,
     modules: Arc<[TankModules]>,
+    /// What stood there before it was damaged.
+    pub stood: Arc<Stood>,
 }
 
 /// A chunk's cells, row by row from the bottom.
@@ -1289,6 +1314,7 @@ impl Scene {
         self.shown = vec![[usize::MAX; 3]; self.version.len()];
         self.fresh = true;
         self.modules = rec.modules.clone();
+        self.stood = rec.stood.clone();
         self.parts.clear();
         self.bodies.clear();
     }

@@ -6,7 +6,7 @@ use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
 use super::{Popup, Tab, UiState};
-use crate::palette::Rgb;
+use crate::palette::{Marks, Rgb};
 use crate::player::Player;
 use crate::predict::{ENOUGH, Prediction};
 use crate::state::*;
@@ -95,8 +95,6 @@ pub fn tabs(k: Kit, p: &mut Spawner, view: View) {
                     node(),
                 );
             }
-            // (Phase 3.)
-            k.text_button(p, Act::Close, Tone::Off, "5 X-ray", node());
         });
 }
 
@@ -1141,6 +1139,35 @@ pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction) {
         });
 }
 
+/// The line of the Damage view, and what its colours mean.
+pub fn summary(k: Kit, p: &mut Spawner, line: &str, marks: &Marks) {
+    let node = Node {
+        align_items: AlignItems::Center,
+        ..pad(column_of(5.0), 8.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        p.spawn(k.para(line, 14.0, k.cols.text));
+        p.spawn(row(14.0)).with_children(|p| {
+            for (color, name) in [
+                (marks.whole, "intact"),
+                (marks.hurt, "damaged"),
+                (marks.out, "out of action"),
+                (marks.track, "fragments"),
+            ] {
+                p.spawn(row(5.0)).with_children(|p| {
+                    let square = Node {
+                        width: px(8.0),
+                        height: px(8.0),
+                        ..default()
+                    };
+                    p.spawn((square, BackgroundColor(color.color())));
+                    p.spawn(k.text(name, Face::Text, 11.0, k.cols.text_dim));
+                });
+            }
+        });
+    });
+}
+
 /// A chance (0 to 1, if it is known) as a bar with its percentage.
 fn chance(k: Kit, p: &mut Spawner, name: &str, share: Option<f64>, fill: Rgb) {
     p.spawn(row(8.0)).with_children(|p| {
@@ -1415,7 +1442,7 @@ const HELP: [(&str, &str); 9] = [
     ),
     (
         "View",
-        "1 Normal   2 Stress   3 Heat   4 Armor   L label all plates   P palette   B display pixels   K snap chunks",
+        "1 Normal   2 Stress   3 Heat   4 Armor   5 Damage   L label all plates   P palette   B display pixels   K snap chunks",
     ),
     (
         "Camera",
@@ -1455,7 +1482,7 @@ const EDITOR_HELP: [(&str, &str); 7] = [
     ),
     (
         "View",
-        "1-4 views   L label the armor (Armor view)   wheel or pinch zoom   middle-drag or two fingers pan   Home whole tank   H hide the panels",
+        "1-5 views   L label the armor (Armor view)   wheel or pinch zoom   middle-drag or two fingers pan   Home whole tank   H hide the panels",
     ),
 ];
 

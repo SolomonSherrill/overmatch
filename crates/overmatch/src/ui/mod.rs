@@ -12,6 +12,7 @@ mod layout;
 mod panels;
 
 use crate::canvas::Canvas;
+use crate::damage::Damage;
 use crate::editor::doc::Part;
 use crate::editor::{EditTab, Editor};
 use crate::overlay::Hover;
@@ -193,6 +194,8 @@ pub enum Root {
     Gun,
     /// What firing now would do.
     Odds,
+    /// What has been hit, in the Damage view.
+    Summary,
     /// The editor's tools, and what it says about the tank.
     Tools,
     Readout,
@@ -204,7 +207,7 @@ pub enum Root {
     Ghost,
 }
 
-const ROOTS: [Root; 18] = [
+const ROOTS: [Root; 19] = [
     Root::Actions,
     Root::Title,
     Root::Tabs,
@@ -215,6 +218,7 @@ const ROOTS: [Root; 18] = [
     Root::Timeline,
     Root::Gun,
     Root::Odds,
+    Root::Summary,
     Root::Tools,
     Root::Readout,
     Root::Perf,
@@ -418,6 +422,7 @@ pub struct Shown<'w> {
     fonts: Res<'w, Fonts>,
     editor: Res<'w, Editor>,
     prediction: Res<'w, Prediction>,
+    damage: Res<'w, Damage>,
 }
 
 /// A panel that is to be shown: where, and what its contents depend on.
@@ -531,6 +536,12 @@ pub fn refresh(
         panels::last_hit(&s.player, i).map(|h| (h, fragments))
     };
     let free = |at: Vec2| Rect::from_corners(at, at);
+    // What comes below the tabs makes room for the line of the Damage view.
+    let under = if s.damage.line.is_some() && !editing {
+        SUMMARY_H + GAP
+    } else {
+        0.0
+    };
     let what = |r: Root| -> Option<Show> {
         let show = |place: Rect, key: String| Some(Show { place, key });
         if ui.hidden && r != Root::Ghost {
@@ -543,7 +554,16 @@ pub fn refresh(
             return show(if grows { grow(place) } else { place }, key);
         }
         match r {
-            Root::Time | Root::Timeline | Root::Gun | Root::Odds | Root::Actions if editing => None,
+            Root::Time
+            | Root::Timeline
+            | Root::Gun
+            | Root::Odds
+            | Root::Summary
+            | Root::Actions
+                if editing =>
+            {
+                None
+            }
             Root::Tools | Root::Readout => None,
             Root::Title => show(place("title"), format!("{editing}")),
             Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
@@ -644,9 +664,13 @@ pub fn refresh(
                 let p = &s.prediction;
                 show(place("odds"), format!("{:?}", (p.possible, p.odds, p.done)))
             }
+            Root::Summary => {
+                let line = s.damage.line.as_ref()?;
+                show(grow(place("summary")), line.clone())
+            }
             Root::Toast => {
                 let (text, _) = s.feel.toast.as_ref()?;
-                let y = TOP_H + 2.0 * GAP;
+                let y = TOP_H + 2.0 * GAP + under;
                 show(Rect::new(0.0, y, window.x, y), text.clone())
             }
             Root::Perf => {
@@ -658,7 +682,7 @@ pub fn refresh(
                         debug::perf(&s.clock, &s.times, &s.player, &s.canvas)
                     )
                 };
-                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 40.0);
+                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 40.0 + under);
                 on.then(text).and_then(|t| show(free(at), t))
             }
             Root::Debug => {
@@ -673,7 +697,7 @@ pub fn refresh(
                     &s.frames,
                     &s.canvas,
                 );
-                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 160.0);
+                let at = Vec2::new(PARTS_W + 2.0 * GAP, TOP_H + 2.0 * GAP + 160.0 + under);
                 show(free(at), text)
             }
             Root::UnderMouse => {
@@ -821,6 +845,7 @@ pub fn refresh(
             Root::Timeline => panels::timeline(k, p, marks.as_deref().unwrap_or_default()),
             Root::Gun => panels::gun(k, p, &s.range, picking),
             Root::Odds => panels::odds(k, p, &s.prediction),
+            Root::Summary => panels::summary(k, p, &text, &s.pal.file.marks),
             Root::Popup => match ui.popup {
                 Some(Popup::Menu) => panels::menu(k, p),
                 Some(Popup::Help) => panels::help(k, p, editing),

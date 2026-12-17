@@ -18,10 +18,17 @@ pub enum View {
     Stress,
     Temperature,
     Armor,
+    Damage,
 }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Normal, View::Stress, View::Temperature, View::Armor];
+    pub const ALL: [View; 5] = [
+        View::Normal,
+        View::Stress,
+        View::Temperature,
+        View::Armor,
+        View::Damage,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -29,6 +36,7 @@ impl View {
             View::Stress => "Stress",
             View::Temperature => "Heat",
             View::Armor => "Armor",
+            View::Damage => "Damage",
         }
     }
 }

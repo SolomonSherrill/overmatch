@@ -35,6 +35,9 @@ pub struct Look {
     pub armor: Vec<C3>,
     other: C3,
     spall: C3,
+    /// By how whole a cell still is; none if it is.
+    damage: Vec<Option<C3>>,
+    pub gone: C3,
 }
 
 impl Look {
@@ -62,6 +65,13 @@ impl Look {
             armor: r.armor.iter().map(|c| c.lin()).collect(),
             other: r.other.lin(),
             spall: pal.file.scene.spall.lin(),
+            damage: (0..=255)
+                .map(|sound| {
+                    let step = damage_step(1.0 - sound as f32 / 255.0, r.damage.len())?;
+                    Some(r.damage[step].lin())
+                })
+                .collect(),
+            gone: r.gone.lin(),
         }
     }
     #[inline]
@@ -72,6 +82,11 @@ impl Look {
     fn idle(&self, m: overmatch_core::MatId) -> C3 {
         scale(self.mat(m).dark, 0.5)
     }
+    /// What a cell of it looks like in the Damage view.
+    fn damage(&self, m: overmatch_core::MatId, sound: f32) -> C3 {
+        let whole = (sound.clamp(0.0, 1.0) * 255.0).round() as usize;
+        self.damage[whole].unwrap_or_else(|| self.idle(m))
+    }
     fn stress(&self, m: overmatch_core::MatId, mpa: f32) -> C3 {
         let code = overmatch_core::recording::stress_code(mpa) as u8;
         self.stress[code as usize].unwrap_or_else(|| self.idle(m))
@@ -81,6 +96,12 @@ impl Look {
         self.temperature[code as usize].unwrap_or_else(|| self.idle(m))
     }
 }
+/// The step of the Damage view's ramp for a cell that has lost this share of itself; none for one
+/// that is as good as new.
+pub fn damage_step(lost: f32, steps: usize) -> Option<usize> {
+    (lost > 0.02).then(|| ((lost * steps as f32) as usize).min(steps - 1))
+}
+
 #[inline]
 pub fn mix(a: C3, b: C3, t: f32) -> C3 {
     [
@@ -543,6 +564,7 @@ pub fn cell_colors(
             let n = 1.0 + hash(i, j) * 0.06;
             (mix(look.bg, scale(rgb, n), cov), NONE)
         }
+        View::Damage => (mix(look.bg, look.damage(c.mat, c.sound()), cov), NONE),
     }
 }
 
@@ -644,6 +666,7 @@ fn body_cell_colors(look: &Look, view: View, load: Option<&BodyLoad>, c: &ShellC
             return (look.stress(c.mat, mpa), [0.0; 3]);
         }
         View::Temperature => return (look.temperature(c.mat, c.temp), [0.0; 3]),
+        View::Damage => return (look.damage(c.mat, c.integ), [0.0; 3]),
         View::Normal | View::Armor => {}
     }
     let pal = look.mat(c.mat);
@@ -773,7 +796,7 @@ pub fn bodies(
             View::Stress => look.stress(d.mat, 0.0),
             View::Temperature => look.temperature(d.mat, d.temp()),
             View::Normal => spall_color(&look, d.mat, d.temp(), canvas.light_on(p)),
-            View::Armor => look.mat(d.mat).light,
+            View::Armor | View::Damage => look.mat(d.mat).light,
         };
         poly(square(p), c, 1.0);
     }

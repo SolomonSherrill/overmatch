@@ -21,10 +21,11 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use half::{f16, slice::HalfFloatSliceExt};
-use overmatch_core::V2;
 use overmatch_core::grid::CHUNK;
 use overmatch_core::plane::PAGE;
-use overmatch_core::recording::Scene;
+use overmatch_core::recording::{CellLook, Scene};
+use overmatch_core::stood::Stood;
+use overmatch_core::{AIR, V2};
 
 /// Light with nothing in the way, and inside (behind armor), as a share of full colour.
 pub const AMBIENT: f32 = 0.9;
@@ -44,8 +45,9 @@ type Key = (View, u64, usize, usize, Owners<usize>);
 struct Slot {
     /// The chunk painted there.
     chunk: Option<usize>,
-    /// Versions of its cells, its stress and the ambient light around it when it was painted.
-    cells: (u32, u32),
+    /// Versions of its cells, its stress, what stood there (where that is shown) and the ambient
+    /// light around it when it was painted.
+    cells: (u32, u32, u64),
     ambient: u32,
     /// Colour and glow of its texels, row by row from the bottom; none if it is all air.
     colors: Option<Vec<(C3, C3)>>,
@@ -481,19 +483,25 @@ struct Painter<'a> {
     look: &'a Look,
     view: View,
     armor: &'a Owners<C3>,
+    /// What stood there once, if that is to be seen.
+    stood: Option<&'a Stood>,
 }
 
 impl Painter<'_> {
+    /// Surface colour and glow of cell (i, j), which looks like `at`.
+    fn color(&self, at: (CellLook, i8, u8), i: usize, j: usize) -> (C3, C3) {
+        if at.0.mat == AIR && self.stood.is_some_and(|s| s.held(i, j)) {
+            return (self.look.gone, [0.0; 3]);
+        }
+        cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j)
+    }
+
     /// Surface colour and glow of any cell of the range.
     fn cell(&self, i: usize, j: usize) -> (C3, C3) {
         let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
-        match self.s.chunk(c) {
-            Some(look) => {
-                let at = look.at(j % CHUNK * CHUNK + i % CHUNK);
-                cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j)
-            }
-            None => (air(self.look, self.s.cell_mm, i, j), [0.0; 3]),
-        }
+        let look = self.s.chunk(c);
+        let at = look.map_or_else(Default::default, |l| l.at(j % CHUNK * CHUNK + i % CHUNK));
+        self.color(at, i, j)
     }
 
     /// The mean of the `lod` x `lod` cells from (i, j) on.
@@ -512,18 +520,22 @@ impl Painter<'_> {
         (scale(sum.0, share), scale(sum.1, share))
     }
 
-    /// All texels of chunk `c`, each the mean of `lod` x `lod` cells, unless it is all air.
+    /// All texels of chunk `c`, each the mean of `lod` x `lod` cells, unless it is all air (and
+    /// always was, where that is shown).
     fn chunk(&self, c: usize, lod: usize) -> Option<Vec<(C3, C3)>> {
-        let look = self.s.chunk(c)?;
+        let look = self.s.chunk(c);
         let (x0, y0) = (c % self.s.chunks_w * CHUNK, c / self.s.chunks_w * CHUNK);
+        if look.is_none() && self.stood.is_none_or(|s| s.is_empty(c)) {
+            return None;
+        }
         let side = CHUNK / lod;
         let mut out = vec![([0.0; 3], [0.0; 3]); side * side];
         let share = 1.0 / (lod * lod) as f32;
         for q in 0..PAGE {
             let (x, y) = (q % CHUNK, q / CHUNK);
-            let cell = self.s.cell_mm;
             let (i, j) = (x0 + x, y0 + y);
-            let (b, e) = cell_colors(self.look, self.view, self.armor, look.at(q), cell, i, j);
+            let at = look.as_ref().map_or_else(Default::default, |l| l.at(q));
+            let (b, e) = self.color(at, i, j);
             let o = &mut out[y / lod * side + x / lod];
             for n in 0..3 {
                 o.0[n] += b[n] * share;
@@ -585,6 +597,7 @@ pub fn paint(
         _ => Owners::default(),
     };
     let armor = levels.map(|&l| look.armor[l]);
+    let stood = (view == View::Damage).then_some(&*s.stood);
     let key = (view, pal.generation, block, lod, levels);
     // Texels and slots along a chunk and along the texture.
     let side = CHUNK / lod;
@@ -614,6 +627,7 @@ pub fn paint(
         look: &look,
         view,
         armor: &armor,
+        stood,
     };
     let visible = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
     let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
@@ -627,7 +641,7 @@ pub fn paint(
             View::Stress => s.stress_version[ci],
             _ => 0,
         };
-        let now = (s.version[ci], stress);
+        let now = (s.version[ci], stress, stood.map_or(0, |x| x.version(ci)));
         if slot.chunk != Some(ci) || slot.cells != now {
             slot.colors = painter.chunk(ci, lod);
             let mut texels = slot.colors.iter().flatten();
@@ -990,6 +1004,7 @@ mod tests {
             look: &look,
             view: View::Normal,
             armor: &Owners::default(),
+            stood: None,
         };
         let solid = (0..scene.chunks_w * scene.chunks_h)
             .find(|&c| painter.chunk(c, 1).is_some())

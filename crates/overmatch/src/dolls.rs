@@ -6,7 +6,7 @@ use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::palette::{MatCols, Palettes};
 use crate::player::Player;
-use crate::render::{C3, DOLLS_Z, Shapes, hash, mix};
+use crate::render::{C3, DOLLS_Z, Shapes, damage_step, hash, mix};
 use crate::state::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -101,7 +101,12 @@ struct Style {
     palette: u64,
     /// Data views show a plain shape.
     plain: bool,
+    /// The Damage view also shows what is broken in it.
+    damage: bool,
 }
+
+/// How bright a plain shape is.
+const PLAIN: f32 = 0.35;
 
 impl Style {
     fn px(&self) -> f32 {
@@ -150,6 +155,8 @@ struct Paints {
     blood: C3,
     blood_dark: C3,
     bone: C3,
+    /// The Damage view's ramp.
+    damage: Vec<C3>,
 }
 
 impl Paints {
@@ -170,6 +177,7 @@ impl Paints {
             blood: c.blood.lin(),
             blood_dark: c.blood_dark.lin(),
             bone: c.bone.lin(),
+            damage: pal.file.ramps.damage.iter().map(|c| c.lin()).collect(),
         }
     }
 }
@@ -257,8 +265,11 @@ fn paint(
     let all = (k * k) as f32;
     let there = |t: usize| texels[t].1 >= 0.5 * all;
     let hurt = |t: usize| texels[t].2 >= 0.5 * all && texels[t].1 < 0.88 * texels[t].2;
+    // (The Damage view shows what is worn as it is, and marks only the edges of holes.)
+    let hole = |t: usize| texels[t].2 >= 0.5 * all && !there(t);
+    let wound = |t: usize| if style.damage { hole(t) } else { hurt(t) };
     let mut far: Vec<f32> = (0..w * h)
-        .map(|t| if hurt(t) { 0.0 } else { f32::MAX })
+        .map(|t| if wound(t) { 0.0 } else { f32::MAX })
         .collect();
     spread(&mut far, w);
     // Where something has come off: place and size.
@@ -270,6 +281,12 @@ fn paint(
         .collect();
     let gory = style.gore != Gore::Off;
     let colour = |t: usize| -> C3 {
+        if style.damage {
+            let (_, is, was) = texels[t];
+            let lost = if far[t] < 1.2 { 1.0 } else { 1.0 - is / was };
+            let step = damage_step(lost, paints.damage.len());
+            return step.map_or(paints.body.map(|c| c * PLAIN), |n| paints.damage[n]);
+        }
         if style.plain {
             return paints.body;
         }
@@ -367,6 +384,7 @@ pub fn draw(
         cell: player.scene.cell_mm.max(0.5),
         palette: pal.generation,
         plain,
+        damage: settings.view == View::Damage,
     };
     let mut paints = None;
     let fits = bodies.suit(def, style.cell);
@@ -436,7 +454,8 @@ pub fn draw(
         let size = V2::new(cells.w as f64, cells.h as f64) * cells.cell_mm;
         let middle = cells.lo + size * 0.5;
         let light = match plain {
-            true => [0.35; 3],
+            true if style.damage => [1.0; 3],
+            true => [PLAIN; 3],
             // (At most full colour, so that nothing on a dummy blooms.)
             false => canvas.light_on(v2(place.world(middle))).map(|l| l.min(1.0)),
         };
@@ -463,7 +482,7 @@ pub fn draw(
 }
 
 /// The outline of a dummy, a piece at a time: most of it is under the pictures.
-fn rim(shapes: &mut Shapes, f: &Figure, width: f32, color: Color) {
+pub fn rim(shapes: &mut Shapes, f: &Figure, width: f32, color: Color) {
     let c = color.to_linear().to_f32_array();
     for (p, place) in f.look.pieces.iter().zip(&f.places) {
         let corners: Vec<Vec2> = p.hull.iter().map(|&q| v2(place.world(q))).collect();
@@ -683,6 +702,7 @@ mod tests {
             cell,
             palette: 0,
             plain: false,
+            damage: false,
         };
         let data = GameData::embedded();
         let mut bodies = Bodies::default();

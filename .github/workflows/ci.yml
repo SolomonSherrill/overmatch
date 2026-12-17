@@ -20,7 +20,7 @@ jobs:
           - name: physics
             tests: --test physics
           - name: tanks
-            tests: --test tanks --test crew --test solid
+            tests: --test tanks --test crew --test solid --test modules --test fire --test damage
           - name: the rest
             tests: --lib --test golden --test debris --test world --test prediction
           - name: threads

@@ -82,6 +82,7 @@ pub fn configure(
             Ok("2") => settings.view = View::Stress,
             Ok("3") => settings.view = View::Temperature,
             Ok("4") => settings.view = View::Armor,
+            Ok("5") => settings.view = View::Damage,
             _ => {}
         }
         let gore = std::env::var("OM_GORE").unwrap_or_default();
