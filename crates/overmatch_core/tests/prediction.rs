@@ -59,5 +59,9 @@ fn asking_is_free_of_consequences() {
         assert_eq!(pair[0], pair[1]);
     }
     // (The second shot is at what the first left.)
-    println!("{said:?}");
+    assert_ne!(said[0], said[2]);
+    for o in [said[0], said[2]] {
+        let most = [o.penetrated, o.ricochet, o.stopped].into_iter().max();
+        assert!(most < Some(o.runs()), "all the same: {o:?}");
+    }
 }

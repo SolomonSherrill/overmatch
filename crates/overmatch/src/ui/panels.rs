@@ -340,7 +340,7 @@ fn tanks_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         let (lo, hi) = t.front.hull_bounds().unwrap_or_default();
         let size = hi - lo;
         let size = format!("{:.1} x {:.1} m", size.x * 1e-3, size.y * 1e-3);
-        pair(k, p, "Size without the gun", size);
+        pair(k, p, "Size, no gun or tracks", size);
         for group in Group::ALL {
             let pieces = t.front.armor.iter().filter(|a| a.group == group);
             // What a level shot from the front meets: the pieces that face it.

@@ -67,6 +67,14 @@ pub enum Pick {
     Tank(usize),
 }
 
+/// Something a shot can be aimed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Plate(usize),
+    /// Of tank `.0`.
+    Part(usize, Origin),
+}
+
 #[derive(Resource)]
 pub struct Range {
     pub data: GameData,
@@ -238,26 +246,37 @@ impl Range {
             .fire_command(self.shell(), window_h, self.cell_mm())
     }
 
-    /// Is this shape (moved by `at`) the first thing in the way of a shot fired now?
-    pub fn is_aimed_at(&self, shape: &Shape, at: V2) -> bool {
-        let Some((from, vel)) = self.entry() else {
-            return false;
-        };
+    /// The plate or part of a tank that is first in the way of a shot fired now, as they were
+    /// set up (crew and holes aside).
+    pub fn first_in_the_way(&self) -> Option<Target> {
+        let (from, vel) = self.entry()?;
         let dir = vel.norm();
-        let Some(far) = shape.ray_hit(from - at, dir) else {
-            return false;
+        let mut all = Vec::new();
+        let mut see = |what, shape: &Shape, at: V2| {
+            all.extend(shape.ray_hit(from - at, dir).map(|far| (far, what)));
         };
-        let nearer = |s: &Shape, at: V2| s.ray_hit(from - at, dir).is_some_and(|d| d < far - 1e-6);
-        let tank = |t: usize| {
-            let at = self.setup.tanks[t].at;
-            self.section(t).is_some_and(|s| {
-                let armor = s.armor.iter().map(|p| p.outline.shape());
-                let mut all = armor.chain(s.modules.iter().flat_map(|m| m.shapes()));
-                all.any(|s| nearer(&s, at))
-            })
-        };
-        let mut plates = self.setup.plates.iter();
-        !plates.any(|p| nearer(&p.shape(), V2::ZERO)) && !(0..self.setup.tanks.len()).any(tank)
+        for (i, p) in self.setup.plates.iter().enumerate() {
+            see(Target::Plate(i), &p.shape(), V2::ZERO);
+        }
+        for (t, spec) in self.setup.tanks.iter().enumerate() {
+            let Some(section) = self.section(t) else {
+                continue;
+            };
+            for (i, p) in section.armor.iter().enumerate() {
+                see(
+                    Target::Part(t, Origin::Armor(i)),
+                    &p.outline.shape(),
+                    spec.at,
+                );
+            }
+            for (i, m) in section.modules.iter().enumerate() {
+                for shape in m.shapes() {
+                    see(Target::Part(t, Origin::Module(i)), &shape, spec.at);
+                }
+            }
+        }
+        let first = all.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+        first.map(|f| f.1)
     }
 
     pub fn fire(&mut self, player: &mut Player) -> Result<(), String> {
@@ -767,16 +786,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_shot_is_aimed_at_the_first_thing_in_its_way() {
+    fn the_first_thing_in_a_shots_way_is_found() {
         let mut r = Range::new(GameData::embedded());
         let mut second = r.setup.plates[0].clone();
         second.center.x += 400.0;
         r.setup.plates.push(second);
-        let aimed = |r: &Range, i: usize| r.is_aimed_at(&r.setup.plates[i].shape(), V2::ZERO);
-        assert!(aimed(&r, 0) && !aimed(&r, 1));
+        assert_eq!(r.first_in_the_way(), Some(Target::Plate(0)));
         // Over the first one's top edge.
         r.setup.plates[0].center.y -= 2000.0;
-        assert!(!aimed(&r, 0) && aimed(&r, 1));
+        assert_eq!(r.first_in_the_way(), Some(Target::Plate(1)));
+        r.setup.plates.clear();
+        assert_eq!(r.first_in_the_way(), None);
+        r.setup.tanks.push(TankSpec {
+            tank: "sherman".into(),
+            facing: Facing::Front,
+            at: V2::new(2000.0, -1000.0),
+            crew: Vec::new(),
+        });
+        let hit = r.first_in_the_way();
+        assert!(matches!(hit, Some(Target::Part(0, _))), "{hit:?}");
     }
 
     #[test]

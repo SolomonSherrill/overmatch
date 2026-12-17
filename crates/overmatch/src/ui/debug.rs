@@ -5,7 +5,6 @@ use crate::overlay::Hover;
 use crate::player::Player;
 use crate::predict::Prediction;
 use crate::state::*;
-use overmatch_core::V2;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
 use overmatch_core::tank::{Fill, Origin, owner};
@@ -257,9 +256,11 @@ pub fn status(
     }
 }
 
-/// What is added about the armor that a shot fired now would hit.
-fn odds_line(prediction: &Prediction) -> String {
+/// What is added about `what` if a shot fired now would meet it first: how that shot ends (and
+/// not just what it does to this piece).
+fn odds_line(range: &Range, prediction: &Prediction, what: Target) -> String {
     let odds = prediction.line();
+    let odds = odds.filter(|_| range.first_in_the_way() == Some(what));
     odds.map_or(String::new(), |o| format!("\nif you fire now: {o}"))
 }
 
@@ -296,17 +297,10 @@ pub fn under_mouse(
             let plates = &range.setup.plates;
             if let Some((t, part)) = hover.tank {
                 ht = part_text(range, t, part);
-                let armor = match part {
-                    Origin::Armor(i) => range.section(t).and_then(|s| s.armor.get(i)),
-                    Origin::Module(_) => None,
-                };
-                let at = range.setup.tanks[t].at;
-                if armor.is_some_and(|p| range.is_aimed_at(&p.outline.shape(), at)) {
-                    ht += &odds_line(prediction);
-                }
-            } else if let Some(p) = owner::plate(c.owner)
-                .and_then(|i| plates.get(i))
-                .or(hover.plate.and_then(|i| plates.get(i)))
+                ht += &odds_line(range, prediction, Target::Part(t, part));
+            } else if let Some((index, p)) = owner::plate(c.owner)
+                .and_then(|i| Some((i, plates.get(i)?)))
+                .or(hover.plate.and_then(|i| Some((i, plates.get(i)?))))
             {
                 let dir = range.shot_dir();
                 let cosv = p.front_normal().dot(dir).abs().clamp(0.0, 1.0);
@@ -325,9 +319,7 @@ pub fn under_mouse(
                     p.effective_mm(dir),
                     los
                 );
-                if range.is_aimed_at(&p.shape(), V2::ZERO) {
-                    ht += &odds_line(prediction);
-                }
+                ht += &odds_line(range, prediction, Target::Plate(index));
             }
         } else if !scene.is_air(k) {
             ht = format!(

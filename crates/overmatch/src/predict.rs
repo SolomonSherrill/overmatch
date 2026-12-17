@@ -134,7 +134,7 @@ struct Work {
 }
 
 enum What {
-    Prepare(World),
+    Prepare(World, Option<Arc<Sim>>),
     Run {
         world: Arc<Sim>,
         shot: FireCommand,
@@ -153,7 +153,12 @@ impl Work {
     /// Do a slice of it.
     fn go_on(&mut self) -> Option<Made> {
         match &mut self.what {
-            What::Prepare(from) => {
+            What::Prepare(from, Some(sim)) => Some(Made::Ready(Ready {
+                from: from.clone(),
+                hash: sim.state_hash(),
+                sim: sim.clone(),
+            })),
+            What::Prepare(from, built) => {
                 let sim = match from {
                     World::Fresh {
                         data,
@@ -163,11 +168,8 @@ impl Work {
                     } => Sim::new(data, (**params).clone(), setup, *seed),
                     World::Left(s) => s.sim.clone(),
                 };
-                Some(Made::Ready(Ready {
-                    from: from.clone(),
-                    hash: sim.state_hash(),
-                    sim: Arc::new(sim),
-                }))
+                *built = Some(Arc::new(sim));
+                None
             }
             What::Run {
                 world,
@@ -235,7 +237,7 @@ impl Desk {
             let begin = !std::mem::replace(&mut self.preparing, true);
             return begin.then(|| Work {
                 id,
-                what: What::Prepare(ask.world.clone()),
+                what: What::Prepare(ask.world.clone(), None),
             });
         };
         (self.next < ask.runs).then(|| {
@@ -409,8 +411,8 @@ mod imp {
             (self.desk.odds, self.desk.done())
         }
 
-        /// Work for about `budget_s`. (Getting the world ready and copying it for a run are done
-        /// in one go, however long they take.)
+        /// Work for about `budget_s`. (Setting the world up, hashing it and copying it for a run
+        /// cannot be split: each takes as long as it takes, for a tank longer than the budget.)
         pub fn pump(&mut self, budget_s: f64) {
             let start = Instant::now();
             self.desk.junk.clear();
@@ -481,8 +483,15 @@ impl Prediction {
     }
 }
 
-/// What firing now would do. None if there is nothing to fire at yet, or no way to.
-fn question(range: &Range, player: &Player) -> Option<Ask> {
+/// A shot is still being worked out, and either its impact is on screen or the display is about
+/// to catch up with it. (What is recorded needs no more than to be drawn.)
+fn needs_the_machine(player: &Player) -> bool {
+    let hit = || player.frame().is_some_and(|f| f.motion == Motion::Impact);
+    player.computing() && (hit() || player.ahead_s() < CLOSE_S)
+}
+
+/// What firing now would do. None if what it would be fired at is not settled yet.
+fn question(range: &Range, player: &Player, shot: FireCommand) -> Option<Ask> {
     let world = if range.persist_damage {
         World::Left(player.at_rest()?)
     } else {
@@ -495,7 +504,7 @@ fn question(range: &Range, player: &Player) -> Option<Ask> {
     };
     Some(Ask {
         world,
-        shot: range.shot()?,
+        shot,
         seed: range.seed,
         runs: range.data.prediction.runs,
     })
@@ -510,11 +519,10 @@ pub fn tick(
     mut prediction: ResMut<Prediction>,
 ) {
     let off = settings.hardcore || editor.is_open();
-    let wanted = if off { None } else { question(&range, &player) };
-    let hit = player.frame().is_some_and(|f| f.motion == Motion::Impact);
-    let pause = hit || player.computing() && player.ahead_s() < CLOSE_S;
-    prediction.possible = range.shot().is_some();
-    prediction.advance(time.delta_secs_f64(), wanted, pause);
+    let shot = if off { None } else { range.shot() };
+    prediction.possible = shot.is_some();
+    let wanted = shot.and_then(|s| question(&range, &player, s));
+    prediction.advance(time.delta_secs_f64(), wanted, needs_the_machine(&player));
 }
 
 #[cfg(test)]
@@ -551,7 +559,8 @@ mod tests {
                 speed: 1.0,
                 step: false,
             });
-            let wanted = question(&self.range, &self.player).filter(|_| ask);
+            let shot = self.range.shot().filter(|_| ask);
+            let wanted = shot.and_then(|s| question(&self.range, &self.player, s));
             self.prediction.advance(DT, wanted, false);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -621,6 +630,39 @@ mod tests {
         assert!(g.prediction.done && g.prediction.odds == thin);
     }
 
+    /// Hardcore and the editor put an end to it, and there is nothing to show.
+    #[test]
+    fn hardcore_asks_nothing() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Time>();
+        w.init_resource::<Prediction>();
+        let run = |w: &mut bevy::ecs::world::World,
+                   hardcore: bool,
+                   what: &dyn Fn(&Prediction) -> bool| {
+            w.resource_mut::<Settings>().hardcore = hardcore;
+            for _ in 0..20_000 {
+                let dt = std::time::Duration::from_millis(8);
+                w.resource_mut::<Time>().advance_by(dt);
+                w.resource_mut::<Player>().advance(Tick {
+                    dt: DT,
+                    speed: 1.0,
+                    step: false,
+                });
+                w.run_system_once(tick).unwrap();
+                if what(w.resource::<Prediction>()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("it never came to that");
+        };
+        run(&mut w, false, &|p| p.done && p.line().is_some());
+        run(&mut w, true, &|p| p.odds == Odds::default());
+        let p = w.resource::<Prediction>();
+        assert!(p.wanted.is_none() && !p.possible && p.line().is_none());
+    }
+
     /// What a desk says about a question does not depend on the order the runs end in, and what
     /// was asked before does not count.
     #[test]
@@ -647,6 +689,7 @@ mod tests {
         desk.put(old.id, Made::Outcome(Outcome::Penetrated));
         assert_eq!(desk.odds, Odds::default());
         let mut work = desk.take().unwrap();
+        assert!(work.go_on().is_none());
         let ready = work.go_on().unwrap();
         desk.put(work.id, ready);
         let (a, b) = (desk.take().unwrap(), desk.take().unwrap());

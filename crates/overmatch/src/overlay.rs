@@ -13,7 +13,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::plane::PAGE;
 use overmatch_core::tank::{Origin, shifted};
-use overmatch_core::{BodyKind, Shape, V2};
+use overmatch_core::{BodyKind, Shape};
 
 pub fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     let pts: Vec<Vec2> = shape.outline().into_iter().map(v2).collect();
@@ -234,6 +234,8 @@ pub fn draw(
     // Effective-armor labels.
     if settings.view == View::Armor && settings.label_all {
         let eff = effective(&range).plates;
+        let odds = prediction.line();
+        let aimed = odds.as_ref().and_then(|_| range.first_in_the_way());
         for (i, p) in range.setup.plates.iter().enumerate() {
             let name = range
                 .data
@@ -251,10 +253,8 @@ pub fn draw(
                 "{name} {:.0} mm @ {:.0} deg = {:.0} mm",
                 p.thickness_mm, ang, eff[i]
             );
-            if range.is_aimed_at(&p.shape(), V2::ZERO)
-                && let Some(odds) = prediction.line()
-            {
-                s += &format!(": {odds}");
+            if let Some(odds) = odds.as_ref().filter(|_| aimed == Some(Target::Plate(i))) {
+                s += &format!(", this shot: {odds}");
             }
             text(
                 &mut gizmos,

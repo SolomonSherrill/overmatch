@@ -55,9 +55,14 @@ impl Odds {
     }
 }
 
+/// Steps after which a run counts as stopped. (As many as `scenario::finish` takes at most; no
+/// shot is known to come near it.)
+const MOST_STEPS: usize = 4_000_000;
+
 /// One of the runs, under way.
 pub struct Attempt {
     sim: Sim,
+    steps: usize,
 }
 
 impl Attempt {
@@ -80,7 +85,7 @@ impl Attempt {
             yaw_deg: shot.yaw_deg + yaw,
             ..shot.clone()
         });
-        Attempt { sim }
+        Attempt { sim, steps: 0 }
     }
 
     /// Take up to `steps` steps. The outcome, once it is decided.
@@ -91,6 +96,10 @@ impl Attempt {
         }
         for _ in 0..steps {
             self.sim.step();
+            self.steps += 1;
+            if self.steps >= MOST_STEPS && self.sim.report.outcome.is_none() {
+                return Some(Outcome::Stopped);
+            }
             if self.sim.report.outcome.is_some() {
                 break;
             }
@@ -118,9 +127,12 @@ impl Sim {
     /// Make everything that can be hit (but people) so much stronger.
     fn scale_strength(&mut self, f: f32) {
         use MaterialCategory::{Projectile, Tissue};
-        let materials = self.data.materials.iter();
+        // (Most of the sim goes by the properties, but a plug's edge by the data.)
+        let materials = self.data.materials.iter_mut();
         for (p, m) in self.props.iter_mut().skip(1).zip(materials) {
             if !matches!(m.category, Projectile | Tissue) {
+                m.yield_mpa *= f;
+                m.uts_mpa *= f;
                 p.resist_pa *= f;
                 p.yield_pa *= f;
                 p.uts_pa *= f;
@@ -137,15 +149,16 @@ impl Sim {
         let far = |off: f64| {
             let from = shot.pos_mm + side * off;
             let shapes = self.shapes.iter().chain(self.tank_shapes.iter().flatten());
-            let hits = shapes.filter_map(|s| s.ray_hit(from, dir));
-            hits.min_by(f64::total_cmp)
+            let hits = shapes
+                .enumerate()
+                .filter_map(|(i, s)| Some((i, s.ray_hit(from, dir)?)));
+            hits.min_by(|a, b| a.1.total_cmp(&b.1))
         };
+        // (Two things side by side make no slope.)
         let rise = match (far(-0.5), far(0.5)) {
-            (Some(a), Some(b)) => b - a,
+            (Some((i, a)), Some((k, b))) if i == k => b - a,
             _ => 0.0,
         };
-        // (Steeper than any shot can hit: that is the edge of something in front of another.)
-        let rise = if rise.abs() < 30.0 { rise } else { 0.0 };
         side * (1.0 / (1.0 + rise * rise).sqrt())
     }
 }
@@ -168,5 +181,42 @@ mod tests {
             let cos = angle.to_radians().cos();
             assert!((across - cos).abs() < 1e-6, "{angle}: {across} for {cos}");
         }
+        // Right at the edge of something that stands in front of it.
+        let res = Resolution { cell_mm: 8.0 };
+        let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "ap", 760.0);
+        let shot = spec.fire_command();
+        let mut front = spec.setup.plates[0].clone();
+        front.center.x -= 20.0;
+        front.center.y = shot.pos_mm.y + 0.5 * front.height_mm;
+        spec.setup.plates.push(front);
+        let world = Sim::new(&data, SimParams::default(), &spec.setup, 1);
+        assert!((world.along_the_face(&shot).len() - 1.0).abs() < 1e-6);
+    }
+
+    /// A weaker world is weaker in all that resists.
+    #[test]
+    fn strength_goes_for_everything_that_resists() {
+        let data = GameData::embedded();
+        let res = Resolution { cell_mm: 8.0 };
+        let spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "ap", 760.0);
+        let world = Sim::new(&data, SimParams::default(), &spec.setup, 1);
+        let mut weak = world.clone();
+        weak.scale_strength(0.5);
+        let half = |id: &str| {
+            let m = data.material_id(id).unwrap();
+            let (a, b) = (weak.prop(m), world.prop(m));
+            let (c, d) = (weak.data.mat(m), world.data.mat(m));
+            let pairs = [
+                (a.resist_pa, b.resist_pa),
+                (a.yield_pa, b.yield_pa),
+                (a.uts_pa, b.uts_pa),
+                (a.spall_mpa, b.spall_mpa),
+                (c.yield_mpa, d.yield_mpa),
+                (c.uts_mpa, d.uts_mpa),
+            ];
+            pairs.map(|(a, b)| a / b)
+        };
+        assert_eq!(half("rha"), [0.5; 6]);
+        assert_eq!(half("flesh"), [1.0; 6]);
     }
 }
