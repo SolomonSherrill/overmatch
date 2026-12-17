@@ -167,6 +167,32 @@ fn fillings_slow_a_shell_less_than_steel() {
     }
 }
 
+/// A hard face breaks the nose of an uncapped shell, RHA of the same thickness does not. It takes
+/// speed, and a plate that is not thin for the shell.
+#[test]
+fn a_hard_face_breaks_uncapped_ap() {
+    const SHOTS: u64 = 12;
+    let data = GameData::embedded();
+    for res in presets() {
+        let broken = |mat: &str, mm: f64, v: f64| {
+            let runs = series(&data, res, "ap", (mat, mm, 0.0), v, SHOTS);
+            count(&runs, |r| r.0.penetrator_mass_frac < 0.85)
+        };
+        for (mm, v) in [(80.0, 760.0), (80.0, 950.0), (100.0, 760.0)] {
+            let [rha, hard] = ["rha", "face_hardened"].map(|m| broken(m, mm, v));
+            println!("{res:?}: noses broken on {mm} mm at {v} m/s, RHA {rha}, hard face {hard}");
+            assert!(
+                rha == 0 && hard as u64 >= SHOTS - 1,
+                "{res:?}: {rha}, {hard}"
+            );
+        }
+        let slow = broken("face_hardened", 80.0, 300.0);
+        let thin = broken("face_hardened", 30.0, 760.0);
+        println!("{res:?}: hard face of 80 mm at 300 m/s {slow}, of 30 mm at 760 m/s {thin}");
+        assert!(slow == 0 && thin == 0, "{res:?}: {slow}, {thin}");
+    }
+}
+
 /// Uncapped AP loses more in face-hardened armor than in as much RHA, and is stopped by less.
 #[test]
 fn a_hard_face_resists_uncapped_ap_better() {

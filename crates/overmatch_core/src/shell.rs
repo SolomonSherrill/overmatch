@@ -570,6 +570,9 @@ pub struct Body {
     pub bend_filt: f64,
     /// How far a crack across the body has run (0..1); it snaps in two there at 1.
     pub snap: f64,
+    /// How far cracks through its nose have run (0..1), from hitting something too hard for it; the
+    /// nose goes to pieces at 1.
+    pub nose_crack: f64,
     /// Bending stress over strength, less 1, when the crack last grew.
     pub snap_over: f64,
     /// Cells within two lattice steps of the body's surface: the only ones that can
@@ -685,6 +688,7 @@ impl Body {
             ever_contact: false,
             bend_filt: 0.0,
             snap: 0.0,
+            nose_crack: 0.0,
             snap_over: 0.0,
             surface: Vec::new(),
             load_force: V2::ZERO,

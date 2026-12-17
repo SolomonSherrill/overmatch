@@ -191,6 +191,9 @@ impl Sim {
                 (b.heat_credit_j / asked).clamp(0.0, 1.0)
             }
         };
+        // Pressure on the nose past what it bears (as a share of that) times the speed at which it
+        // is driven into what presses, over its area.
+        let mut too_hard = 0.0f64;
         let mut contacts_maxp = 0.0f64;
         // The same on the nose alone: what bores into the plate (its flank, sweeping along the
         // plate after the nose has left, neither opens a crater ahead of it nor punches a plug).
@@ -330,6 +333,9 @@ impl Sim {
             };
             contacts_maxp = contacts_maxp.max(p_iface);
             let at_nose = frontmost && !flank;
+            if at_nose && eroding && self.bodies[si].cells[ci].penetrator {
+                too_hard += (p_rigid / yp - 1.0) * area * vn;
+            }
             if at_nose {
                 nose_maxp = nose_maxp.max(p_iface);
             }
@@ -572,6 +578,28 @@ impl Sim {
                     self.bodies[si].snap += over * dt / 4e-6;
                     self.bodies[si].snap_over = over;
                 }
+            }
+        }
+
+        // ---- a nose that meets something too hard for it ----
+        // Where the plate resists with more than the nose bears, cracks run into it as it is driven
+        // on. One that stops early, or is through the hard part first, keeps its nose; else the
+        // nose goes to pieces, for the length of a calibre, and the stump carries on.
+        if too_hard > 0.0 && self.bodies[si].kind == crate::shell::BodyKind::Shell {
+            let b = &self.bodies[si];
+            let r = b.penetrator_radius();
+            let full = std::f64::consts::PI * (r * 1e-3).powi(2);
+            let b = &mut self.bodies[si];
+            b.nose_crack += too_hard / full * dt / (params.nose_crack_k as f64 * 2.0 * r * 1e-3);
+            if b.nose_crack >= 1.0 {
+                b.nose_crack = 0.0;
+                let from = b.extent.nose_a - 2.0 * r;
+                for c in b.cells.iter_mut() {
+                    if c.alive && c.penetrator && c.a > from {
+                        c.integ = 0.0;
+                    }
+                }
+                shell_failed = true;
             }
         }
 

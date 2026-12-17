@@ -107,6 +107,10 @@ pub struct SimParams {
     /// A snapping core shatters over this many of its diameters, times its brittleness and
     /// the overstress (stress / strength - 1).
     pub snap_crush: f32,
+    /// How far a nose can be driven into something too hard for it before it goes to pieces, in
+    /// calibres, if it meets twice the pressure it bears over its whole width. At less excess it
+    /// gets further in proportion.
+    pub nose_crack_k: f32,
     /// Plastic nose wear below the erosion threshold: millimetres of nose worn per
     /// millimetre of travel, per unit of overpressure (contact pressure / shell yield - 1).
     pub wear_k: f32,
@@ -167,6 +171,7 @@ impl Default for SimParams {
             max_chunks: 48,
             chunk_fracture_k: 1.0,
             snap_crush: 0.25,
+            nose_crack_k: 0.02,
             wear_k: 0.2,
             plastic_bend_rate: 300.0,
             max_plastic_bend: 0.6,
