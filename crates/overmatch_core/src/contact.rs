@@ -12,6 +12,7 @@
 
 use crate::data::AIR;
 use crate::debris::{DebrisKind, scatter};
+use crate::fire::Striker;
 use crate::geom::V2;
 use crate::nose::{NosePush, Outline};
 use crate::params::{SLICE_MM, fragment_mm};
@@ -172,6 +173,7 @@ impl Sim {
         };
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
         let chunk_of_plate = self.bodies[si].shell_id.is_empty();
+        let only_knocks = self.only_knocks(&self.bodies[si]);
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;
@@ -385,15 +387,18 @@ impl Sim {
             // (An impact cannot load the plate harder than rho c v, however strong it is: a
             // creeping splinter makes no shock.)
             let p_mpa = (p_iface.min(tp.rho as f64 * tp.c as f64 * vn) / 1e6) as f32;
-            let gp = &mut self.grid.p[k];
-            *gp += (p_mpa - *gp) * 0.5;
-            self.grid.activate(i, j);
+            if !only_knocks {
+                let gp = &mut self.grid.p[k];
+                *gp += (p_mpa - *gp) * 0.5;
+                self.grid.activate(i, j);
+            }
 
             // Heat, paid out of the contact work. The plate's share goes partly into the
             // cell being cut (it leaves as hot ejecta) and partly into the crater wall
             // beside the nose (spent by the crater response, where the wall yields). It is
             // held in a thin physical layer, so temperatures do not depend on cell size.
             // Heat past the melting point melts the cell instead of heating it.
+            self.strike(Striker::Body(self.bodies[si].id), k, m, work);
             let asked = work * params.heat_fraction.min(0.5) as f64;
             let q_plate = ready * asked;
             let q_wall = q_plate * params.wall_heat_share as f64;

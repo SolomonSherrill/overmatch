@@ -15,6 +15,7 @@
 #[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
 compile_error!("wasm builds need SIMD: -C target-feature=+simd128 (see .cargo/config.toml)");
 
+pub mod blast;
 pub mod calibration;
 mod chunks;
 mod collide;
@@ -26,6 +27,7 @@ pub mod debris;
 pub mod dummy;
 pub mod events;
 pub mod field;
+pub mod fire;
 pub mod flesh;
 pub mod flight;
 pub mod geom;
@@ -66,6 +68,7 @@ mod fields;
 mod fields_test;
 pub mod share;
 
+pub use blast::{Blast, Casing};
 pub use crew::{BodyPart, Cut, DummySpec};
 pub use data::{AIR, GameData, MatId, MaterialDef, ShellDef};
 pub use dummy::{Condition, CrewState};

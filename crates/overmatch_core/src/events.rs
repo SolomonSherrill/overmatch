@@ -68,6 +68,22 @@ pub enum EventKind {
     Outcome {
         outcome: Outcome,
     },
+    /// The first cell of something caught fire.
+    Ignited {
+        owner: u16,
+        material: MatId,
+    },
+    /// The propellant of an ammo rack caught fire, or a shell in it went off. Once for each rack.
+    CookOff {
+        /// Which tank, and which of its modules.
+        tank: u16,
+        module: u16,
+    },
+    /// A charge went off.
+    Explosion {
+        kg: f64,
+        energy_j: f64,
+    },
     /// Something went into a part of a dummy (1-based), and out again or stayed there.
     CrewHit {
         dummy: u16,

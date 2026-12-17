@@ -151,6 +151,7 @@ impl Sim {
             .map(|(p, r)| (p.x as f32, p.y as f32, r.max(self.cell_mm) as f32))
             .unwrap_or((-1e9, -1e9, 1.0));
         let dtf = dt as f32;
+        let (quiet_mpa, quiet_m_s) = self.quiet();
         let active = self.grid.chunk_active.clone();
         let on: Vec<usize> = active.iter().collect();
         let zones: Vec<(f32, f32, f32)> = self
@@ -454,7 +455,7 @@ impl Sim {
                     if edge_live[3] && cy + 1 < chunks_h {
                         out.wake.push(c + chunks_w);
                     }
-                    if maxp < 0.5 && maxv < 0.02 {
+                    if maxp < quiet_mpa && maxv < quiet_m_s {
                         out.sleep.push(c);
                     }
                 }
@@ -644,7 +645,8 @@ impl Sim {
                         }
                         // (A hotter neighbour of another metal cannot heat it past its own
                         // melting point.)
-                        page[j % CHUNK * CHUNK + i % CHUNK] = nt.min(self.props[m as usize].melt_k);
+                        page[j % CHUNK * CHUNK + i % CHUNK] =
+                            nt.min(self.props[m as usize].hottest_k);
                     }
                 }
             }

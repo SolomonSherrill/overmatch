@@ -99,8 +99,8 @@ fn a_module_is_as_damaged_as_its_cells() {
     for cell in CELLS {
         for (share, want) in [
             (0.0, Intact),
-            (0.06, Intact),
-            (0.14, Damaged),
+            (0.02, Intact),
+            (0.1, Damaged),
             (0.45, Damaged),
             (0.55, Destroyed),
             (1.0, Destroyed),
@@ -112,7 +112,7 @@ fn a_module_is_as_damaged_as_its_cells() {
             let (is, lost) = condition(&sim.tank_state(0), ModuleKind::Engine);
             assert_eq!(is, want, "{cell} mm: {share} taken, {lost} lost");
             assert!(
-                (lost - share).abs() < 0.04,
+                (lost - share).abs() < 0.025,
                 "{cell} mm: {share} taken, {lost} lost"
             );
         }
@@ -130,6 +130,20 @@ fn a_module_is_as_damaged_as_its_cells() {
             (Destroyed, 1.0)
         );
     }
+}
+
+/// The thresholds themselves, as the data have them.
+#[test]
+fn conditions_begin_at_their_thresholds() {
+    use ModuleCondition::*;
+    let rules = GameData::embedded().modules;
+    let just_below = |x: f64| x - 1e-9;
+    assert_eq!(rules.condition(0.0), Intact);
+    assert_eq!(rules.condition(just_below(rules.damaged)), Intact);
+    assert_eq!(rules.condition(rules.damaged), Damaged);
+    assert_eq!(rules.condition(just_below(rules.destroyed)), Damaged);
+    assert_eq!(rules.condition(rules.destroyed), Destroyed);
+    assert_eq!(rules.destroyed, 0.5);
 }
 
 #[test]

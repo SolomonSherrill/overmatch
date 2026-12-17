@@ -13,10 +13,11 @@
 //! are, so the step sequence is independent of the frame rate.
 
 use crate::contact::{Punch, punch};
-use crate::data::{AIR, GameData, MatId};
+use crate::data::{AIR, Burns, GameData, MatId};
 use crate::debris::{Debris, DebrisKind, Shed, scatter};
 use crate::dummy::Crew;
 use crate::events::{EventKind, SimEvent};
+use crate::fire::{Fire, Striker};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::modules::{self, TankModules};
@@ -58,6 +59,20 @@ pub struct MatProps {
     pub melt_k: f32,
     /// Heat of fusion, J/kg.
     pub fusion_j: f32,
+    /// Hottest it gets: its melting point, or its flame if it burns, K.
+    pub hottest_k: f32,
+    /// Hottest that a blow makes it, K. (What no blow sets alight stays just short of it.)
+    pub blow_k: f32,
+    /// For what burns or goes off (see `data::Burns` and `data::Detonates`), else 0.
+    pub ignite_k: f32,
+    pub ignite_j: f32,
+    pub pilot_j: f32,
+    pub flame_k: f32,
+    pub burn_s: f32,
+    /// What its gas can push with, J/kg.
+    pub burn_push_j: f32,
+    /// Goes off, also after a while next to a fire.
+    pub beside_fire: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,6 +101,7 @@ pub enum SimPhase {
 /// Fine-step accumulators for slow processes.
 const DEBRIS_MIN_DT: f64 = 2e-6;
 const THERMAL_MIN_DT: f64 = 50e-6;
+const FIRE_THERMAL_DT: f64 = 1e-3;
 
 /// A shell that has only run into another body and is slower than this has been stopped, m/s.
 const SPENT_M_S: f64 = 20.0;
@@ -151,6 +167,7 @@ pub struct Sim {
     /// Id for the next body that comes into the world.
     pub(crate) next_body: u32,
     pub crew: Crew,
+    pub fire: Fire,
 }
 
 impl MatProps {
@@ -213,7 +230,23 @@ impl Sim {
         let mut props = vec![MatProps::default()];
         for m in &data.materials {
             let rho = m.density;
+            let (burns, goes_off) = (m.burns.as_ref(), m.detonates.as_ref());
+            let burn = |f: fn(&Burns) -> f32| burns.map_or(0.0, f);
+            let by_blow = burns.is_none_or(|b| b.ignition_j.is_some());
             props.push(MatProps {
+                hottest_k: m.melt_k.max(burn(|b| b.flame_k)),
+                blow_k: if by_blow {
+                    m.melt_k
+                } else {
+                    m.melt_k.min(burn(|b| b.ignition_k) - 5.0)
+                },
+                ignite_k: goes_off.map_or(burn(|b| b.ignition_k), |d| d.ignition_k),
+                ignite_j: goes_off.map_or(burn(|b| b.ignition_j.unwrap_or(0.0)), |d| d.ignition_j),
+                pilot_j: burn(|b| b.pilot_j),
+                flame_k: burn(|b| b.flame_k),
+                burn_s: burn(|b| b.burn_s),
+                burn_push_j: burn(|b| b.push_share * b.energy_mj_kg * 1e6),
+                beside_fire: goes_off.is_some(),
                 rho,
                 resist_pa: params.resist_k * m.yield_mpa * 1e6,
                 yield_pa: m.yield_mpa * 1e6,
@@ -276,6 +309,7 @@ impl Sim {
             shed: Vec::new(),
             next_body: 1,
             crew: Crew::new(&data.crew, window_mm, cell as f64),
+            fire: Fire::default(),
         };
         sim.set_armor(&setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
@@ -480,6 +514,7 @@ impl Sim {
     /// Give cells, on the grid and in bodies, new owner numbers.
     fn renumber(&mut self, new: impl Fn(u16) -> u16) {
         self.grid.renumber(&new);
+        self.fire.renumber(&new);
         for c in self.bodies.iter_mut().flat_map(|b| &mut b.cells) {
             c.owner = new(c.owner);
         }
@@ -498,6 +533,7 @@ impl Sim {
             let (i, j) = self.grid.ij(k);
             self.grid.clear_cell(i, j);
         }
+        self.fire.taken_away(&cleared, &mine);
         self.removed_since_islands += cleared.len();
         // Neighbouring plates that lost contact with the cleared cells get new normals.
         for &k in &cleared {
@@ -590,6 +626,7 @@ impl Sim {
             ..Default::default()
         };
         self.last_fire = Some((self.time, cmd.pos_mm));
+        self.fire.new_shot();
         self.fired = true;
         self.stress_source = None;
         self.emit(
@@ -641,6 +678,7 @@ impl Sim {
             || self.any_heat()
             || self.removed_since_islands > 0
             || self.crew.moving()
+            || self.fire.burning()
         {
             SimPhase::Settling
         } else {
@@ -690,7 +728,7 @@ impl Sim {
         if self.any_mech_active() {
             return fine;
         }
-        let mut dt = self.crew_dt().min(10e-3);
+        let mut dt = self.crew_dt().min(self.fire_dt()).min(10e-3);
         if self.any_heat() {
             dt = dt.min(5e-3);
         }
@@ -708,7 +746,7 @@ impl Sim {
             if !s.alive || s.asleep || s.exited {
                 continue;
             }
-            if s.in_contact {
+            if s.in_contact && !(s.free_dist_mm > 0.0 && self.drifts(s)) {
                 return fine;
             }
             let half_len = s.radius();
@@ -758,12 +796,21 @@ impl Sim {
         }
         probe.lap(Part::Debris);
         self.thermal_acc += dt;
-        if self.thermal_acc >= THERMAL_MIN_DT {
+        // (A fire heats things for seconds: once the shot is over a coarser step will do.)
+        let long = self.fire.burning() && self.report.outcome.is_some();
+        let every = if long {
+            FIRE_THERMAL_DT
+        } else {
+            THERMAL_MIN_DT
+        };
+        if self.thermal_acc >= every {
             let a = self.thermal_acc;
             self.thermal_acc = 0.0;
             self.step_thermal(a);
             self.cool_bodies(a);
+            self.find_fires();
         }
+        self.step_fire(dt);
         probe.lap(Part::Heat);
         if self.steps.is_multiple_of(32) {
             self.wake_unsupported();
@@ -1096,6 +1143,8 @@ impl Sim {
                         sp_hit as f64,
                     );
                     self.fresh_holes.push(k);
+                    self.strike(Striker::Fragment(d.id), k, m, (e_destroy / eff) as f64);
+                    self.touch_hot(k, m, d.mass as f64, d.mat, d.temp);
                     let s = (1.0 - e_destroy / ke).max(0.0).sqrt();
                     d.vx *= s;
                     d.vy *= s;
@@ -1103,6 +1152,9 @@ impl Sim {
                 }
                 // Stopped at this cell's face.
                 let used = ke.min(e_pass);
+                let all = 0.5 * d.mass as f64 * v2 as f64;
+                self.strike(Striker::Fragment(d.id), k, m, all);
+                self.touch_hot(k, m, d.mass as f64, d.mat, d.temp);
                 self.grid.integ[k] -= dmg_full * used / e_pass.max(1e-9);
                 let molten = self.heat_grid_cell(k, (used * 0.3) as f64, cell_mass, cell_mass);
                 self.grid.integ[k] -= molten as f32;
@@ -1269,6 +1321,11 @@ impl Sim {
     /// mass is conserved. What finds no room stays a (lighter) resting particle, as does
     /// one resting on open ground.
     fn settle_debris(&mut self, d: &mut Debris) {
+        // (What burns is gone before it matters. As a cell it would start to burn all over again.)
+        let p = &self.props[d.mat as usize];
+        if p.flame_k > 0.0 && d.temp >= p.ignite_k {
+            return;
+        }
         let Some((i, j)) = self.grid.cell_at(d.x as f64, d.y as f64) else {
             return;
         };
@@ -1362,6 +1419,9 @@ impl Sim {
         let k = self.grid.idx(i, j);
         let m = self.grid.mat[k];
         if m == AIR {
+            return;
+        }
+        if self.burns_up(k) {
             return;
         }
         let (ux, uy) = self.grid.cell_vel(i, j);
@@ -1805,12 +1865,13 @@ impl Sim {
         let tp = self.props[m as usize];
         self.report.heat_j += q;
         let t = self.grid.temp[k] as f64 + q / (m_heat * tp.cp as f64);
-        let melt = tp.melt_k as f64;
+        let melt = tp.blow_k as f64;
         if t <= melt {
             self.grid.temp[k] = t as f32;
             return 0.0;
         }
-        self.grid.temp[k] = tp.melt_k;
+        // (What burns already is hotter than that.)
+        self.grid.temp[k] = self.grid.temp[k].max(tp.blow_k);
         let excess = (t - melt) * m_heat * tp.cp as f64;
         excess / (m_cell.max(1e-12) * tp.fusion_j.max(1.0) as f64)
     }

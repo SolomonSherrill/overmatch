@@ -1840,6 +1840,51 @@ mod tests {
         }
     }
 
+    /// Fires and explosions are second to the shot: they never slow the display down again.
+    #[test]
+    fn a_cook_off_plays_at_settling_speed() {
+        use crate::tank::{Facing, ModuleKind, TankSpec};
+        let data = GameData::embedded();
+        let section = &data.tank("hartmann").unwrap().front;
+        let mut racks = section.modules.iter();
+        let rack = racks.find(|m| m.kind == ModuleKind::AmmoRack).unwrap();
+        let (lo, hi) = rack.shape.bbox();
+        let at = V2::new(3000.0, 8.0);
+        let setup = RangeSetup {
+            resolution: Resolution { cell_mm: 8.0 },
+            plates: Vec::new(),
+            dummies: Vec::new(),
+            tanks: vec![TankSpec {
+                tank: "hartmann".into(),
+                facing: Facing::Front,
+                at,
+                crew: Vec::new(),
+            }],
+        };
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 3);
+        s.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: V2::new(2500.0, (lo.y + hi.y) * 0.5 + at.y),
+            vel: V2::new(1500.0, 0.0),
+            yaw_deg: 0.0,
+        });
+        let mut rec = Recording::new(&s.sim);
+        let mut recorder = Recorder::new(&s.sim, 0);
+        while s.sim.time < 0.5 {
+            let mut b = Batch::default();
+            recorder.observe(&s.sim, &mut b);
+            rec.extend(b);
+            s.sim.step();
+        }
+        let bangs = rec.events.iter();
+        let bangs = bangs.filter(|e| matches!(e.kind, EventKind::Explosion { .. }));
+        assert!(s.sim.cooked_off(0) && bangs.count() > 0);
+        for w in rec.frames.windows(2) {
+            assert!(w[1].rate >= w[0].rate, "slower again at {} s", w[1].time);
+        }
+        assert_eq!(rec.frames.last().unwrap().rate, SETTLING);
+    }
+
     /// Frames come at a steady pace on the display's own clock.
     #[test]
     fn frames_are_close_enough_for_slow_motion() {

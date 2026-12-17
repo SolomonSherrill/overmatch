@@ -38,6 +38,50 @@ pub struct Grade {
     pub elongation: f32,
 }
 
+/// How something burns.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Burns {
+    /// Catches fire by itself at this temperature, K. (Below `melt_k`, or it never gets there.)
+    pub ignition_k: f32,
+    /// ...or when one fragment or shell leaves more than this in it, J. None: no blow sets it
+    /// alight, however hard.
+    #[serde(default)]
+    pub ignition_j: Option<f32>,
+    /// ...or when a fragment hotter than that brings at least this much heat with it, J.
+    pub pilot_j: f32,
+    pub energy_mj_kg: f32,
+    /// How long one spot burns, s, and by how much of that it varies.
+    pub burn_s: f32,
+    pub varies: f32,
+    /// How fast the fire spreads through it, m/s.
+    pub spreads_m_s: f32,
+    /// Temperature of the flame, K.
+    pub flame_k: f32,
+    /// Share of the energy that pushes on what is around.
+    pub push_share: f32,
+}
+
+/// How something goes off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detonates {
+    /// Goes off by itself at this temperature, K.
+    pub ignition_k: f32,
+    /// ...or when one fragment or shell leaves more than this in it, J.
+    pub ignition_j: f32,
+    /// Less than this in one piece only burns away, kg.
+    pub least_kg: f32,
+    /// ...or after burning propellant has been next to it for this long, s, more or less.
+    pub beside_fire_s: f32,
+    pub varies: f32,
+    pub energy_mj_kg: f32,
+    /// Share of the energy that goes into the motion of gas and case (Gurney); the rest is heat.
+    pub push_share: f32,
+    /// How much hotter than before the pieces of its case are, K.
+    pub case_heat_k: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaterialDef {
     pub id: String,
@@ -78,6 +122,10 @@ pub struct MaterialDef {
     /// For such a layer: the material it is one of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burns: Option<Burns>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detonates: Option<Detonates>,
 }
 
 impl MaterialDef {

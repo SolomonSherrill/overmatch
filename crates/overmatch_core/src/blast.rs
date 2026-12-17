@@ -1,0 +1,778 @@
+//! Explosions: what a charge does to everything round it.
+//!
+//! The gas of the charge goes out in rays. Each carries its share of the gas, its speed and its
+//! heat, and walks through the cells until something stops it, so a solid cell shields what is
+//! behind it, and a blast finds its way through a hole. (Spreading the gas over the grid instead
+//! would turn corners and fill rooms, but takes hundreds of steps over every cell in reach for one
+//! explosion; line of sight costs one walk, at once.)
+//!
+//! How it falls off with distance: nothing leaves the slice, so the gas spreads over a circle, not
+//! a sphere. The share of it that meets a surface of given height goes down as 1/r, which is the
+//! falloff of the impulse. What falls faster is its speed and with it the energy: on its way the
+//! gas takes along the air before it (its momentum stays the same), and the air in a slice grows
+//! as r^2. Both follow from the geometry; there is no exponent to tune.
+//!
+//! What a ray does when it meets something:
+//! - As long as its pressure is above what the material resists with, it ploughs into it: it pays
+//!   for the volume it breaks, pushes it along, and so gets slower. Cells that are used up fly off
+//!   with the speed the ray has in the end.
+//! - Otherwise it stops there. The fixed grid takes it as a pressure pulse into the stress field;
+//!   loose bodies and dummies take the momentum.
+//!
+//! Every push is an inelastic one out of the energy the ray still has, so all that cells, bodies,
+//! particles and dummies get can never add up to more than the gas had, and that is only a part
+//! of the energy of the charge (the rest is heat and goes up in smoke).
+
+use crate::crew::BodyPart;
+use crate::data::{AIR, MatId};
+use crate::debris::DebrisKind;
+use crate::dummy::KNOCK_NS;
+use crate::events::EventKind;
+use crate::geom::V2;
+use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::params::SLICE_MM;
+use crate::plane::Plane;
+use crate::ragdoll::Push;
+use crate::sim::Sim;
+use std::f64::consts::TAU;
+
+/// The one thickness of the slice, m.
+const SLICE_M: f64 = SLICE_MM * 1e-3;
+const AIR_KG_M3: f64 = 1.2;
+/// How far the gas is drawn out on its way: the length of the cloud grows by this much of the
+/// distance. (Decides how long its push lasts, and with it the pressure, not the impulse.)
+const DRAWN_OUT: f64 = 0.25;
+/// Rays are a cell apart at this distance, mm. (Further out a wall is hit in places.)
+const RAY_REACH_MM: f64 = 1500.0;
+const RAYS: (usize, usize) = (360, 4096);
+/// A ray this slow does nothing more, m/s.
+const SPENT_M_S: f64 = 15.0;
+/// Share of the gas that particles in its way can take; the rest is for what is solid.
+const FOR_DEBRIS: f64 = 0.1;
+/// The pressure pulse goes this deep into a wall at once, mm. (Not a number of cells, or it would
+/// carry more energy on a coarse grid.)
+const PULSE_MM: f64 = 24.0;
+/// Share of the gas's heat that stays on what it meets.
+const WARMS: f64 = 0.5;
+
+/// A piece of the case round a charge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Casing {
+    /// Where it is, mm.
+    pub at: V2,
+    pub mat: MatId,
+    pub kg: f64,
+}
+
+/// What an explosion did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Blast {
+    /// What was in the charge, J.
+    pub energy_j: f64,
+    /// Motion given to the case, to cells (those that flew off, and the waves in the others), to
+    /// loose bodies, particles and dummies, J.
+    pub casing_j: f64,
+    pub cells_j: f64,
+    pub bodies_j: f64,
+    pub debris_j: f64,
+    pub crew_j: f64,
+    /// Cells broken.
+    pub broken: usize,
+}
+
+impl Blast {
+    pub fn motion_j(&self) -> f64 {
+        self.casing_j + self.cells_j + self.bodies_j + self.debris_j + self.crew_j
+    }
+}
+
+/// A cloud of gas about to fly apart.
+pub(crate) struct Gas {
+    pub kg: f64,
+    pub m_s: f64,
+    pub heat_j: f64,
+    /// Size of what it comes from, mm.
+    pub radius_mm: f64,
+    /// A blast makes waves in what it hits. A burning charge only pushes.
+    pub waves: bool,
+}
+
+/// Something in the way that is not a cell of the grid.
+#[derive(Clone, Copy)]
+enum Thing {
+    Body(usize, usize),
+    Crew(CrewCell),
+}
+
+/// A cell of a dummy: which dummy, which of its pieces, which of that one's cells.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct CrewCell {
+    pub dummy: usize,
+    pub part: usize,
+    pub cell: usize,
+}
+
+/// Bodies and dummies drawn onto the grid: the number of the thing in each cell, from 1.
+struct Overlay {
+    at: Plane<u32>,
+    things: Vec<Thing>,
+}
+
+/// A walk along a straight line from cell to cell.
+struct Walk {
+    i: i64,
+    j: i64,
+    /// Distance along the line to the next column and the next row, and between them, mm.
+    next: [f64; 2],
+    each: [f64; 2],
+    step: [i64; 2],
+    /// How far along the current cell starts.
+    t: f64,
+    from: V2,
+    dir: V2,
+    cell: f64,
+}
+
+impl Walk {
+    fn new(from: V2, dir: V2, cell: f64) -> Self {
+        let mut w = Walk {
+            i: 0,
+            j: 0,
+            next: [0.0; 2],
+            each: [cell / dir.x.abs().max(1e-12), cell / dir.y.abs().max(1e-12)],
+            step: [
+                if dir.x < 0.0 { -1 } else { 1 },
+                if dir.y < 0.0 { -1 } else { 1 },
+            ],
+            t: 0.0,
+            from,
+            dir,
+            cell,
+        };
+        w.start(0.0);
+        w
+    }
+
+    /// Begin at distance `t`.
+    fn start(&mut self, t: f64) {
+        let p = self.from + self.dir * t;
+        self.t = t;
+        self.i = (p.x / self.cell).floor() as i64;
+        self.j = (p.y / self.cell).floor() as i64;
+        let to = |at: i64, step: i64, x0: f64, d: f64| {
+            let face = (at + (step > 0) as i64) as f64 * self.cell;
+            if d.abs() < 1e-12 {
+                f64::MAX
+            } else {
+                ((face - x0) / d).max(t)
+            }
+        };
+        self.next = [
+            to(self.i, self.step[0], self.from.x, self.dir.x),
+            to(self.j, self.step[1], self.from.y, self.dir.y),
+        ];
+    }
+
+    /// The next cell with something in it: its index and where the line goes in and out. None at
+    /// the end of the world.
+    fn next(&mut self, g: &Grid, o: &Overlay) -> Option<(usize, f64, f64)> {
+        loop {
+            if self.i < 0 || self.j < 0 || self.i >= g.w as i64 || self.j >= g.h as i64 {
+                return None;
+            }
+            let (i, j) = (self.i as usize, self.j as usize);
+            let tile = g.tile(g.chunk_of(i, j));
+            if g.mat.is_blank(tile) && o.at.is_blank(tile) {
+                // Nothing in the whole chunk: go on where the line leaves it.
+                let c = CHUNK as f64 * self.cell;
+                let out = |at: usize, step: i64, x0: f64, d: f64| {
+                    let face = (at / CHUNK + (step > 0) as usize) as f64 * c;
+                    if d.abs() < 1e-12 {
+                        f64::MAX
+                    } else {
+                        (face - x0) / d
+                    }
+                };
+                let t = out(i, self.step[0], self.from.x, self.dir.x).min(out(
+                    j,
+                    self.step[1],
+                    self.from.y,
+                    self.dir.y,
+                ));
+                self.start(t.max(self.t) + 1e-6 * self.cell);
+                continue;
+            }
+            let k = g.idx(i, j);
+            let t0 = self.t;
+            let axis = (self.next[1] < self.next[0]) as usize;
+            let t1 = self.next[axis];
+            self.t = t1;
+            self.next[axis] += self.each[axis];
+            if axis == 0 {
+                self.i += self.step[0];
+            } else {
+                self.j += self.step[1];
+            }
+            if g.mat[k] != AIR || o.at[k] != 0 {
+                return Some((k, t0, t1));
+            }
+        }
+    }
+}
+
+/// What has been pushed along out of a cell.
+struct Swept {
+    k: usize,
+    kg: f64,
+}
+
+/// A pulse into a wall.
+struct Pulse {
+    k: usize,
+    mpa: f64,
+    dir: V2,
+}
+
+impl Sim {
+    /// Set off `kg` of `explosive` at `at` (mm), in a case of these pieces (none: a bare charge).
+    /// The charge and its case are no longer in the world: whoever calls this has taken them out.
+    ///
+    /// The energy is the mass times what the material's data say. A part of it moves the gas and
+    /// the case (shared between them as Gurney has it, so a heavy case is slower and leaves less
+    /// for the blast); the rest is heat.
+    pub fn explode(&mut self, at: V2, kg: f64, explosive: MatId, casing: &[Casing]) -> Blast {
+        let mut out = Blast::default();
+        let detonates = (explosive != AIR).then(|| self.data.mat(explosive).detonates.clone());
+        let Some(d) = detonates.flatten().filter(|_| kg > 0.0) else {
+            return out;
+        };
+        out.energy_j = kg * d.energy_mj_kg as f64 * 1e6;
+        let moves = out.energy_j * d.push_share as f64;
+        let case_kg: f64 = casing.iter().map(|c| c.kg).sum();
+        // Gurney: the case flies at v, the gas behind it at anything from 0 to v.
+        let v2 = 2.0 * moves / (case_kg + 0.5 * kg);
+        let gas_j = 0.25 * kg * v2;
+        self.emit(
+            at,
+            EventKind::Explosion {
+                kg,
+                energy_j: out.energy_j,
+            },
+        );
+        let rho = self.prop(explosive).rho as f64;
+        let radius_mm = 1e3 * (kg / (rho * SLICE_M * std::f64::consts::PI)).sqrt();
+        let v = v2.sqrt();
+        for c in casing {
+            let away = (c.at - at).norm();
+            let away = if away == V2::ZERO {
+                V2::new(1.0, 0.0)
+            } else {
+                away
+            };
+            let temp = AMBIENT_K + d.case_heat_k;
+            let kind = DebrisKind::ShellFragment;
+            self.shed(c.at, away * v, v, c.kg as f32, c.mat, temp, kind);
+            out.casing_j += 0.5 * c.kg * v * v;
+        }
+        let gas = Gas {
+            kg,
+            m_s: (2.0 * gas_j / kg).sqrt(),
+            heat_j: out.energy_j - moves,
+            radius_mm,
+            waves: true,
+        };
+        self.blow(at, &gas, &mut out);
+        out
+    }
+
+    /// Draw everything loose onto the grid.
+    fn overlay(&self) -> Overlay {
+        let mut o = Overlay {
+            at: Plane::new(self.grid.shift, self.grid.h + 1, 0, 0),
+            things: Vec::new(),
+        };
+        // (A turned cell covers parts of several: a few points of each, so that there are no
+        // gaps to see through.)
+        let q = 0.25 * self.cell_mm;
+        let mut draw = |p: V2, x: V2, thing: Thing| {
+            o.things.push(thing);
+            for (a, b) in [(-q, -q), (q, -q), (-q, q), (q, q)] {
+                let p = p + x * a + x.perp() * b;
+                if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
+                    let k = self.grid.idx(i, j);
+                    if o.at[k] == 0 {
+                        o.at.put(k, o.things.len() as u32);
+                    }
+                }
+            }
+        };
+        for (si, b) in self.bodies.iter().enumerate() {
+            if b.alive && !b.exited {
+                let fr = b.frame();
+                for (ci, c) in b.cells.iter().enumerate().filter(|c| c.1.alive) {
+                    draw(fr.world(c), fr.d, Thing::Body(si, ci));
+                }
+            }
+        }
+        self.crew_cells(|at, x, c| draw(at, x, Thing::Crew(c)));
+        o
+    }
+
+    /// Let a cloud of gas fly apart.
+    pub(crate) fn blow(&mut self, at: V2, gas: &Gas, out: &mut Blast) {
+        let cell = self.cell_mm;
+        let rays = if gas.waves {
+            ((TAU * RAY_REACH_MM / cell).ceil() as usize).clamp(RAYS.0, RAYS.1)
+        } else {
+            RAYS.0 / 2
+        };
+        let each = TAU / rays as f64;
+        let overlay = self.overlay();
+        let gas_kg = gas.kg / rays as f64;
+        let start_m_s = gas.m_s * (1.0 - FOR_DEBRIS).sqrt();
+        let warmth = WARMS * gas.heat_j / rays as f64;
+        let cell_m3 = (cell * 1e-3).powi(2) * SLICE_M;
+        // The air on the way and the width of a ray at some distance.
+        let air = |r: f64| 0.5 * r * r * each * SLICE_M * AIR_KG_M3;
+        let radius = gas.radius_mm * 1e-3;
+        let bodies_before: f64 = self.kinetic_energy_j();
+
+        let mut open = vec![f64::MAX; rays];
+        let mut swept: Vec<(usize, V2)> = Vec::new();
+        let mut broken: Vec<usize> = Vec::new();
+        let mut pulses: Vec<Pulse> = Vec::new();
+        let mut blocked_j = 0.0;
+        let mut lit: Vec<(usize, f64, f64)> = Vec::new();
+        let mut hot_bodies: Vec<(usize, usize, f64, f64)> = Vec::new();
+        let mut crew = CrewBlast::default();
+        let mut way: Vec<Swept> = Vec::new();
+        for (n, open) in open.iter_mut().enumerate() {
+            let dir = V2::from_angle((n as f64 + 0.5) * each);
+            let mut walk = Walk::new(at, dir, cell);
+            let (mut kg, mut v) = (gas_kg, start_m_s);
+            // How thick a layer of solid material it is pushing, m.
+            let mut layer = 0.0;
+            let mut met = false;
+            way.clear();
+            while let Some((k, t0, t1)) = walk.next(&self.grid, &overlay) {
+                let r = (t0 * 1e-3).max(radius).max(0.5e-3 * cell);
+                let wide = r * each;
+                let face = wide * SLICE_M;
+                if !met {
+                    kg += air(r);
+                    v *= gas_kg / kg;
+                    *open = t0;
+                }
+                if v < SPENT_M_S {
+                    break;
+                }
+                let long = radius + DRAWN_OUT * r + layer;
+                let thing = match self.grid.mat[k] {
+                    AIR => Some(overlay.things[overlay.at[k] as usize - 1]),
+                    _ => None,
+                };
+                let first = !std::mem::replace(&mut met, true);
+                let energy = 0.5 * kg * v * v;
+                let (warm, kinetic) = (warmth / face, energy / face);
+                // At a slant it is only the part of its speed toward the surface that presses.
+                let mut square = 1.0;
+                if first && thing.is_none() {
+                    let normal = V2::new(self.grid.nx[k] as f64, self.grid.ny[k] as f64);
+                    if normal.len2() > 0.25 {
+                        square = (-normal.dot(dir)).clamp(0.2, 1.0);
+                    }
+                }
+                let press = 2.0 * kg / (face * long) * (v * square).powi(2);
+                let through = ((t1 - t0) * 1e-3).max(0.0);
+                match thing {
+                    None => {
+                        let mat = self.grid.mat[k];
+                        let p = self.props[mat as usize];
+                        if first {
+                            lit.push((k, warm, kinetic));
+                        }
+                        let integ = self.grid.integ[k] as f64;
+                        if integ <= 0.0 {
+                            continue; // already on its way
+                        }
+                        let resist = p.resist_pa as f64;
+                        if press <= resist * integ.max(0.15) {
+                            let v_wave = press / (p.rho as f64 * p.c as f64);
+                            let mpa = p.rho as f64 * p.c as f64 * v_wave.min(v) * 1e-6;
+                            pulses.push(Pulse { k, mpa, dir });
+                            blocked_j += energy;
+                            v = 0.0;
+                            break;
+                        }
+                        let cover = self.grid.cover[k].max(0.05) as f64;
+                        let m3 = face * through * cover;
+                        let cost = resist * integ * m3;
+                        let paid = (energy / cost.max(1e-12)).min(1.0);
+                        self.grid.integ[k] -= (paid * m3 / (cell_m3 * cover)) as f32;
+                        let (i, j) = self.grid.ij(k);
+                        self.grid.touch(i, j);
+                        if self.grid.integ[k] <= 0.0 {
+                            broken.push(k);
+                        }
+                        if paid < 1.0 {
+                            v = 0.0;
+                            break;
+                        }
+                        let pushed = p.rho as f64 * m3;
+                        v = (2.0 * (energy - cost) / kg).sqrt() * kg / (kg + pushed);
+                        kg += pushed;
+                        layer += through;
+                        way.push(Swept { k, kg: pushed });
+                    }
+                    Some(Thing::Body(si, ci)) => {
+                        hot_bodies.push((si, ci, warm, kinetic));
+                        let p = at + dir * t0;
+                        let b = &self.bodies[si];
+                        let closing = v - b.point_vel(p).dot(dir);
+                        let moved = 1.0 / (1.0 / kg + b.inv_mass_at(p, dir));
+                        if closing > 0.0 {
+                            let push = dir * (moved * closing);
+                            self.push_body(si, p, push, long / v);
+                        }
+                        v = 0.0;
+                        break;
+                    }
+                    Some(Thing::Crew(c)) => {
+                        let (mat, bears, costs, left) = self.crew_tissue(c);
+                        if left <= 0.0 {
+                            continue;
+                        }
+                        let rho = self.props[mat as usize].rho as f64;
+                        let m3 = face * through;
+                        let cost = costs * m3;
+                        crew.meet(c, at + dir * t0, v);
+                        if press <= bears || energy <= cost {
+                            let p = crew.parts.last_mut().expect("just met");
+                            if p.kg <= 0.0 {
+                                p.kg = self.crew.dummies[c.dummy].parts[c.part].kg();
+                            }
+                            p.stop(kg, v, dir);
+                            v = 0.0;
+                            break;
+                        }
+                        self.tear_crew(c, (m3 / cell_m3) as f32);
+                        crew.parts.last_mut().expect("just met").joules += cost;
+                        let pushed = rho * m3;
+                        v = (2.0 * (energy - cost) / kg).sqrt() * kg / (kg + pushed);
+                        kg += pushed;
+                        layer += through;
+                    }
+                }
+            }
+            if v > 0.0 {
+                swept.extend(way.iter().map(|s| (s.k, dir * (s.kg * v))));
+            }
+        }
+
+        // Particles in the open.
+        let budget = FOR_DEBRIS * 0.5 * gas.kg * gas.m_s * gas.m_s;
+        for n in 0..self.debris.len() {
+            let d = &self.debris[n];
+            if !d.alive || out.debris_j > budget {
+                continue;
+            }
+            let rel = V2::new(d.x as f64, d.y as f64) - at;
+            let r = rel.len();
+            let ray = (rel.angle().rem_euclid(TAU) / each) as usize % rays;
+            if r > open[ray] + 0.5 * cell || r < 1e-6 {
+                continue;
+            }
+            let dir = rel * (1.0 / r);
+            let r = (r * 1e-3).max(radius);
+            let cloud = gas_kg + air(r);
+            let v = start_m_s * gas_kg / cloud;
+            let area = (d.mass as f64 / self.props[d.mat as usize].rho as f64).powf(2.0 / 3.0);
+            let on_it = cloud * (area / (r * each * SLICE_M)).min(rays as f64 / 8.0);
+            let was = V2::new(d.vx as f64, d.vy as f64);
+            let closing = v - was.dot(dir);
+            if closing <= 0.0 || v < SPENT_M_S {
+                continue;
+            }
+            let m = d.mass as f64;
+            let new = was + dir * (closing * on_it / (on_it + m));
+            let gain = 0.5 * m * (new.len2() - was.len2());
+            if out.debris_j + gain > budget {
+                continue;
+            }
+            out.debris_j += gain.max(0.0);
+            let d = &mut self.debris[n];
+            (d.vx, d.vy) = (new.x as f32, new.y as f32);
+            d.source_speed = d.source_speed.max(new.len() as f32);
+            d.resting = false;
+        }
+        out.bodies_j += (self.kinetic_energy_j() - bodies_before).max(0.0);
+
+        // Waves in what stood firm. (The same cell may have been hit by many rays.)
+        if gas.waves {
+            out.cells_j += self.send_pulses(pulses, 0.5 * blocked_j);
+        }
+        // What is hot enough, or was hit hard enough, catches fire or goes off; before the broken
+        // cells go, so that their neighbours can take it up.
+        let lit_by = |n: &(usize, f64, f64)| (n.1, n.2);
+        for n in &lit {
+            let (warm, kinetic) = lit_by(n);
+            self.scorch(n.0, warm, kinetic);
+        }
+        for (si, ci, warm, kinetic) in hot_bodies {
+            self.scorch_body(si, ci, warm, kinetic);
+        }
+        // What was broken flies off.
+        swept.sort_by_key(|s| s.0);
+        for &k in &broken {
+            let (i, j) = self.grid.ij(k);
+            let mat = self.grid.mat[k];
+            if mat == AIR {
+                continue;
+            }
+            let first = swept.partition_point(|s| s.0 < k);
+            let all = swept[first..].iter().take_while(|s| s.0 == k);
+            let push = all.fold(V2::ZERO, |sum, s| sum + s.1);
+            let kg = self.props[mat as usize].rho as f64 * self.grid.cover[k] as f64 * cell_m3;
+            let v = push * (1.0 / kg.max(1e-12));
+            out.cells_j += 0.5 * kg * v.len2();
+            // (What burns is thrown burning: it has no time to burn up first.)
+            self.fire.spots.remove(&(k as u32));
+            self.break_cell(i, j, v, v.len());
+        }
+        out.broken += broken.len();
+        out.crew_j += self.end_crew_blast(crew);
+    }
+
+    /// Push a loose body and note how hard that is on it. `over` is how long the push takes, s.
+    fn push_body(&mut self, si: usize, p: V2, push: V2, over: f64) {
+        self.wake_body(si);
+        let over = over.max(self.transit_time(si));
+        let b = &mut self.bodies[si];
+        b.apply_impulse(p, push);
+        b.source_speed = b.source_speed.max(b.top_speed());
+        // (Rays come one by one, but all at the same time.)
+        b.load_force = b.load_force + push * (1.0 / over);
+        b.load_at = p;
+    }
+
+    /// Pressure pulses into the stress field, that take no more than `most` joules.
+    fn send_pulses(&mut self, mut pulses: Vec<Pulse>, most: f64) -> f64 {
+        let cell = self.cell_mm;
+        pulses.sort_by(|a, b| a.k.cmp(&b.k).then(b.mpa.total_cmp(&a.mpa)));
+        pulses.dedup_by_key(|p| p.k);
+        // The cells under each, as far as it goes in.
+        let mut all: Vec<Pulse> = Vec::new();
+        for p in &pulses {
+            let from = self.grid.center_of(p.k);
+            let deep = (PULSE_MM / cell).round().max(1.0) as usize;
+            let mut last = usize::MAX;
+            for n in 0..deep {
+                let at = from + p.dir * (n as f64 * cell);
+                let Some((i, j)) = self.grid.cell_at(at.x, at.y) else {
+                    break;
+                };
+                let k = self.grid.idx(i, j);
+                if self.grid.mat[k] == AIR || i < 1 || j < 1 {
+                    break;
+                }
+                if k != last {
+                    all.push(Pulse { k, ..*p });
+                }
+                last = k;
+            }
+        }
+        all.sort_by(|a, b| a.k.cmp(&b.k).then(b.mpa.total_cmp(&a.mpa)));
+        all.dedup_by_key(|p| p.k);
+        // A wave going one way has as much energy in its motion as in its pressure.
+        let m3 = (cell * 1e-3).powi(2) * SLICE_M;
+        let energy = |sim: &Sim, p: &Pulse| {
+            let bulk = sim.props[sim.grid.mat[p.k] as usize].bulk_mpa as f64;
+            p.mpa * p.mpa / bulk * 1e6 * m3 * sim.grid.cover[p.k] as f64
+        };
+        let total: f64 = all.iter().map(|p| energy(self, p)).sum();
+        let share = (most / total.max(1e-12)).min(1.0);
+        let scale = share.sqrt();
+        let up = self.grid.stride();
+        for p in &all {
+            let tp = self.props[self.grid.mat[p.k] as usize];
+            let mpa = (p.mpa * scale) as f32;
+            if mpa <= self.grid.p[p.k] {
+                continue;
+            }
+            self.grid.p[p.k] = mpa;
+            let v = p.dir * (mpa as f64 * 1e6 / (tp.rho as f64 * tp.c as f64));
+            for (plane, v, next) in [
+                (&mut self.grid.vx, v.x as f32, 1),
+                (&mut self.grid.vy, v.y as f32, up),
+            ] {
+                for f in [p.k, p.k + next] {
+                    if v.abs() > plane[f].abs() {
+                        plane[f] = v;
+                    }
+                }
+            }
+            let (i, j) = self.grid.ij(p.k);
+            self.grid.activate(i, j);
+        }
+        total * share
+    }
+}
+
+/// What a blast does to parts of dummies, summed up over its rays.
+#[derive(Default)]
+struct CrewBlast {
+    parts: Vec<PartBlast>,
+}
+
+struct PartBlast {
+    dummy: usize,
+    part: usize,
+    at: V2,
+    /// Fastest gas that met it, m/s.
+    speed: f64,
+    /// What tearing it cost, J.
+    joules: f64,
+    push: V2,
+    /// How fast it is going by now, m/s.
+    v: V2,
+    kg: f64,
+}
+
+impl CrewBlast {
+    /// The part that `c` is of, last in the list.
+    fn meet(&mut self, c: CrewCell, at: V2, speed: f64) {
+        let known = |p: &PartBlast| (p.dummy, p.part) == (c.dummy, c.part);
+        match self.parts.iter().position(known) {
+            Some(n) => {
+                let last = self.parts.len() - 1;
+                self.parts.swap(n, last);
+                let p = &mut self.parts[last];
+                p.speed = p.speed.max(speed);
+            }
+            None => self.parts.push(PartBlast {
+                dummy: c.dummy,
+                part: c.part,
+                at,
+                speed,
+                joules: 0.0,
+                push: V2::ZERO,
+                v: V2::ZERO,
+                kg: 0.0,
+            }),
+        }
+    }
+}
+
+impl PartBlast {
+    /// A ray of `kg` at `v` ends in it.
+    fn stop(&mut self, kg: f64, v: f64, dir: V2) {
+        let closing = v - self.v.dot(dir);
+        if closing > 0.0 {
+            let push = dir * (closing / (1.0 / kg + 1.0 / self.kg));
+            self.push = self.push + push;
+            self.v = self.v + push * (1.0 / self.kg);
+        }
+    }
+}
+
+// ---- how a blast gets at the dummies ----
+
+/// A piece of a dummy that gets less than this, J, was not hit.
+const LEAST_HIT_J: f64 = 1.0;
+
+impl Sim {
+    /// Every cell of every dummy that is still there: its middle, which way it is turned, and
+    /// which it is.
+    fn crew_cells(&self, mut each: impl FnMut(V2, V2, CrewCell)) {
+        for (dummy, st) in self.crew.stances.iter().enumerate() {
+            for s in &st.spots {
+                let (part, p) = (s.n, &self.crew.dummies[dummy].parts[s.n]);
+                for cell in (0..p.cells.mat.len()).filter(|&q| p.has(q)) {
+                    let at = s.world(p.cells.center(cell));
+                    each(at, s.x, CrewCell { dummy, part, cell });
+                }
+            }
+        }
+    }
+
+    /// Material of a dummy's cell, the pressure it bears and what it costs to tear, both Pa, and
+    /// how much of it is left.
+    fn crew_tissue(&self, c: CrewCell) -> (MatId, f64, f64, f32) {
+        let p = &self.crew.dummies[c.dummy].parts[c.part];
+        let (mat, left) = (p.cells.mat[c.cell], p.left.get(c.cell));
+        let inner = self.props[mat as usize].resist_pa * p.cells.tough[c.cell];
+        // (The skin is on the outside, and has to go first. Of a coarse cell it is only a part.)
+        let skin = (left + p.cells.skin[c.cell] - 1.0).max(0.0);
+        let of_skin = self.props[p.cells.skin_mat as usize].resist_pa;
+        let bears = if skin > 0.0 {
+            inner.max(of_skin)
+        } else {
+            inner
+        };
+        let costs = skin * of_skin + (1.0 - skin) * inner;
+        (mat, bears as f64, costs as f64, left)
+    }
+
+    fn tear_crew(&mut self, c: CrewCell, share: f32) {
+        self.crew.dummies[c.dummy].parts[c.part].take(c.cell, share);
+        self.hurt(c.dummy, c.part);
+    }
+
+    /// The dummies feel it: what was torn counts, and they are thrown. Returns the energy of
+    /// that motion, J.
+    fn end_crew_blast(&mut self, blast: CrewBlast) -> f64 {
+        let mut total = 0.0;
+        let mut parts = blast.parts;
+        parts.sort_by_key(|p| (p.dummy, p.part));
+        for all in parts.chunk_by(|a, b| a.dummy == b.dummy) {
+            let k = all[0].dummy;
+            // (Hard enough to knock one over that holds its pose?)
+            let push: f64 = all.iter().map(|p| p.push.len()).sum();
+            if push >= KNOCK_NS {
+                self.let_go(k);
+            }
+            for p in all {
+                // (One it only tore at has not been given a mass: nothing pushed it.)
+                let thrown = if p.kg > 0.0 {
+                    0.5 * p.push.len2() / p.kg
+                } else {
+                    0.0
+                };
+                total += thrown;
+                self.blast_hits_piece(p, p.joules + thrown);
+            }
+        }
+        self.after_hits();
+        total
+    }
+
+    /// A blast has thrown a piece of a dummy (and torn at it), and left so much energy there, J.
+    fn blast_hits_piece(&mut self, p: &PartBlast, energy_j: f64) {
+        let push = Push {
+            piece: p.part,
+            at: p.at,
+            impulse: p.push,
+            speed: p.speed,
+        };
+        self.crew.pushes.push((p.dummy, push));
+        let (dummy, d) = (p.dummy as u16 + 1, &self.crew.dummies[p.dummy]);
+        let (part, state) = (BodyPart::ALL[d.parts[p.part].of], d.state);
+        let r = self.report.crew_result(dummy);
+        r.energy_j += energy_j;
+        r.state = state;
+        if energy_j < LEAST_HIT_J {
+            return;
+        }
+        r.hits += 1;
+        self.emit(
+            p.at,
+            EventKind::CrewHit {
+                dummy,
+                part,
+                speed: p.speed,
+                energy_j,
+                dir: p.push.norm(),
+            },
+        );
+    }
+}

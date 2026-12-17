@@ -87,7 +87,9 @@ impl Sim {
         }
         // Small pieces become cells, but only against something fixed: one lying on a
         // sleeping body must be able to move with it.
-        if !self.bodies[si].keeps_body() && self.touches_fixed(si) {
+        // (One that burns is not put down: as cells it would start to burn all over again.)
+        let burns = self.fire.burns(self.bodies[si].id);
+        if !self.bodies[si].keeps_body() && !burns && self.touches_fixed(si) {
             self.settle_body(si);
         } else {
             self.sleep_body(si);

@@ -1,8 +1,9 @@
 // When a module counts as damaged and destroyed, and what that means for the tank.
 // All of it is placeholder: change it freely.
 (
-    // Shares of the cells a module was made of that are gone or broken.
-    damaged: 0.10,
+    // Shares of the cells a module was made of that are gone or broken. (5% and not 10%: a 76 mm
+    // shell straight through the engine of the Panzer IV leaves a hole of 7 to 9% of it.)
+    damaged: 0.05,
     destroyed: 0.50,
     // A cell with less than this left of its strength counts as broken.
     broken_below: 0.2,
