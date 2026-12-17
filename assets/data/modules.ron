@@ -35,4 +35,5 @@
             damaged: "Leaking. Still holds fuel that can burn.",
             destroyed: "Most fuel is gone."),
     ],
+    barrel_cut: "Cut through. The gun cannot fire.",
 )

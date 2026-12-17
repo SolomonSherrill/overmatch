@@ -15,6 +15,7 @@ use crate::dummy::Look;
 use crate::events::{EventKind, SimEvent};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::modules::{CellSeen, ModuleCard, ModuleRules, TankModules, TankState};
 use crate::outcome::{Outcome, ShotReport};
 use crate::pack::{KEY_EVERY, pack, pack_sparse, unpack};
 use crate::plane::{Flags, PAGE};
@@ -186,7 +187,6 @@ impl CellLook {
         if g.mat[k] == AIR {
             return Self::default();
         }
-        let sound = (g.integ[k] - g.crush[k]).clamp(0.0, 1.0) * (1.0 - g.eat[k].clamp(0.0, 1.0));
         let (nx, ny) = (g.nx[k], g.ny[k]);
         let normal = if nx == 0.0 && ny == 0.0 {
             0
@@ -198,7 +198,7 @@ impl CellLook {
             owner: g.owner[k],
             mat: g.mat[k],
             cover: (g.cover[k].clamp(0.0, 1.0) * 255.0).round() as u8,
-            sound: (sound * 255.0).round() as u8,
+            sound: g.sound_code(k),
             normal,
         }
     }
@@ -1134,6 +1134,9 @@ pub struct Recording {
     pub hashes: Vec<(u64, u64)>,
     /// Memory taken, bytes (about).
     pub bytes: usize,
+    /// Which cells the modules of each tank are. (They change only with the range, and then a new
+    /// recording begins.)
+    modules: Arc<[TankModules]>,
     solid: Vec<Track>,
     stress: Vec<Track>,
     heat: Vec<Track>,
@@ -1151,6 +1154,7 @@ impl Recording {
             h: g.h,
             cell_mm: g.cell_mm,
             chunks_w: g.chunks_w,
+            modules: sim.modules.as_slice().into(),
             solid: vec![Track::default(); n],
             stress: vec![Track::default(); n],
             heat: vec![Track::default(); n],
@@ -1242,6 +1246,7 @@ pub struct Scene {
     debris_age: f32,
     pub time: f64,
     pub motion: Option<Motion>,
+    modules: Arc<[TankModules]>,
 }
 
 /// A chunk's cells, row by row from the bottom.
@@ -1283,6 +1288,7 @@ impl Scene {
         }
         self.shown = vec![[usize::MAX; 3]; self.version.len()];
         self.fresh = true;
+        self.modules = rec.modules.clone();
         self.parts.clear();
         self.bodies.clear();
     }
@@ -1453,6 +1459,25 @@ impl Scene {
     pub fn look(&self, k: usize) -> CellLook {
         let x = self.solid[k / PAGE].as_ref();
         x.map_or(CellLook::default(), |x| x[k % PAGE])
+    }
+
+    fn seen(&self, i: usize, j: usize) -> CellSeen {
+        let c = self.look(self.cell(i, j));
+        (c.mat != AIR).then(|| (c.owner, c.sound()))
+    }
+
+    /// What has become of the modules of tank `t` by now.
+    pub fn tank_state(&self, rules: &ModuleRules, t: usize) -> TankState {
+        let m = self.modules.get(t);
+        m.map_or_else(TankState::default, |m| {
+            m.state(rules, |i, j| self.seen(i, j))
+        })
+    }
+
+    /// What there is to say about one module of tank `t` by now.
+    pub fn module_card(&self, rules: &ModuleRules, t: usize, module: usize) -> Option<ModuleCard> {
+        let m = self.modules.get(t)?;
+        m.card(module, rules, |i, j| self.seen(i, j))
     }
 
     /// Stress and heat codes of cell `k`.
@@ -1883,6 +1908,21 @@ mod tests {
             assert!(w[1].rate >= w[0].rate, "slower again at {} s", w[1].time);
         }
         assert_eq!(rec.frames.last().unwrap().rate, SETTLING);
+        // What the recording tells about the modules is what the sim says.
+        let mut b = Batch::default();
+        recorder.finish(&s.sim, &mut b);
+        rec.extend(b);
+        let mut scene = Scene::default();
+        scene.switch(&rec);
+        scene.show(&rec, rec.frames.len() - 1, 0.0);
+        let state = scene.tank_state(&data.modules, 0);
+        assert_eq!(state, s.sim.tank_state(0));
+        assert!(state.destroyed(ModuleKind::AmmoRack));
+        for m in &state.modules {
+            let card = scene.module_card(&data.modules, 0, m.index).unwrap();
+            assert_eq!((card.condition, card.lost), (m.condition, m.lost));
+            assert!(!card.meaning.is_empty());
+        }
     }
 
     /// Frames come at a steady pace on the display's own clock.

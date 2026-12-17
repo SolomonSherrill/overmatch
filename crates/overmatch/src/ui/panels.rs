@@ -13,6 +13,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
 use overmatch_core::dummy::{Condition, CrewResult, Look};
+use overmatch_core::modules::{ModuleCard, ModuleCondition};
 use overmatch_core::outcome::{Interaction, InteractionKind, Outcome};
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
 use overmatch_core::tank::{Group, Origin, owner};
@@ -1496,6 +1497,76 @@ pub fn help(k: Kit, p: &mut Spawner, editing: bool) {
 }
 
 /// A box of plain text: toasts, what is under the mouse, the overlays.
+/// What a module is, how it is and what that means, with what else there is to say about the place
+/// under the mouse below it.
+pub fn module_card(k: Kit, p: &mut Spawner, card: &ModuleCard, more: &str) {
+    let tint = match card.condition {
+        ModuleCondition::Intact => k.cols.fine,
+        ModuleCondition::Damaged => k.cols.wounded,
+        ModuleCondition::Destroyed => k.cols.broken,
+    };
+    let node = Node {
+        width: px(MODULE_CARD_W),
+        ..pad(column(5.0), 9.0)
+    };
+    p.spawn(k.raised(node, k.cols.panel.color()))
+        .with_children(|p| {
+            p.spawn(row(7.0)).with_children(|p| {
+                p.spawn((
+                    Node {
+                        width: px(9.0),
+                        height: px(9.0),
+                        ..default()
+                    },
+                    BackgroundColor(tint.color()),
+                ));
+                p.spawn(k.text(card.name, Face::Strong, 14.0, k.cols.text));
+                p.spawn(k.text(card.condition.label(), Face::Text, 13.0, k.cols.text_dim));
+            });
+            p.spawn(k.slot(
+                Node {
+                    height: px(8.0),
+                    width: percent(100.0),
+                    ..default()
+                },
+                k.cols.line,
+            ))
+            .with_children(|p| {
+                p.spawn((
+                    Node {
+                        width: percent(100.0 * card.lost as f32),
+                        height: percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(k.cols.white.color()),
+                ));
+            });
+            p.spawn(k.text(
+                format!("{}% destroyed", whole_percent(card.lost)),
+                Face::Mono,
+                11.0,
+                k.cols.text,
+            ));
+            p.spawn(k.para(card.meaning.clone(), 12.0, k.cols.text));
+            if !more.is_empty() {
+                p.spawn(k.rule());
+                p.spawn(k.text(more, Face::Mono, 11.0, k.cols.text_dim));
+            }
+        });
+}
+
+/// A share in percent. Only nothing at all is 0, and only all of it 100.
+pub fn whole_percent(share: f64) -> u32 {
+    let p = (share * 100.0).round() as u32;
+    match share {
+        s if s <= 0.0 => 0,
+        s if s >= 1.0 => 100,
+        _ => p.clamp(1, 99),
+    }
+}
+
+pub const MODULE_CARD_W: f32 = 250.0;
+
 pub fn note(k: Kit, p: &mut Spawner, text: String, face: Face) {
     let mut node = pad(Node::default(), 7.0);
     node.padding.left = px(10.0);

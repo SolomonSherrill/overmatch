@@ -782,6 +782,8 @@ pub struct Feel {
     pub muzzle: Option<(Vec2, Vec2)>,
     /// Seconds since the gun fired.
     pub fired_s: Option<f32>,
+    /// Explosions just shown: where, how large (mm), and how bright still (from 1).
+    pub blasts: Vec<(Vec2, f32, f32)>,
     /// Seconds until the automatic replay starts.
     pub replay_in: Option<f64>,
 }

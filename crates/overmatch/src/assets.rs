@@ -1,4 +1,4 @@
-//! Material, shell, crew, recipe and tank data as Bevy assets. On native builds the files are watched and a
+//! Material, shell, crew, recipe, module and tank data as Bevy assets. On native builds the files are watched and a
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
@@ -43,6 +43,7 @@ pub struct DataHandles {
     crew: Handle<RonText>,
     bodies: Handle<RonText>,
     recipes: Handle<RonText>,
+    modules: Handle<RonText>,
     prediction: Handle<RonText>,
     tanks: Vec<Handle<RonText>>,
     palettes: Handle<RonText>,
@@ -66,6 +67,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
         crew: server.load("data/crew.ron"),
         bodies: server.load("data/bodies.ron"),
         recipes: server.load("data/recipes.ron"),
+        modules: server.load("data/modules.ron"),
         prediction: server.load("data/prediction.ron"),
         tanks: EMBEDDED_TANKS
             .iter()
@@ -90,6 +92,7 @@ fn reload(
         &handles.crew,
         &handles.bodies,
         &handles.recipes,
+        &handles.modules,
         &handles.prediction,
     ];
     let ids: Vec<_> = files
@@ -104,7 +107,16 @@ fn reload(
     if !changed {
         return;
     }
-    let [Some(m), Some(s), Some(c), Some(b), Some(r), Some(p)] = files.map(|h| texts.get(h)) else {
+    let [
+        Some(m),
+        Some(s),
+        Some(c),
+        Some(b),
+        Some(r),
+        Some(modules),
+        Some(p),
+    ] = files.map(|h| texts.get(h))
+    else {
         return;
     };
     let names = EMBEDDED_TANKS.iter().map(|t| t.0);
@@ -121,6 +133,7 @@ fn reload(
         crew: &c.0,
         bodies: &b.0,
         recipes: &r.0,
+        modules: &modules.0,
         prediction: &p.0,
         tanks: &tanks,
     });

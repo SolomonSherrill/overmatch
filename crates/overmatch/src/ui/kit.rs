@@ -115,7 +115,7 @@ impl Kit<'_> {
     }
 
     /// Bevel: a light line on top, a dark one below, and a black outline.
-    fn raised(&self, mut node: Node, fill: Color) -> impl Bundle {
+    pub fn raised(&self, mut node: Node, fill: Color) -> impl Bundle + use<> {
         node.border = UiRect {
             top: px(1.0),
             bottom: px(2.0),

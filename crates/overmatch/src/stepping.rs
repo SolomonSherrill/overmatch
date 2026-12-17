@@ -105,6 +105,14 @@ pub fn handle_events(player: Res<Player>, mut feel: ResMut<Feel>, settings: Res<
                     feel.shake = feel.shake.max(strength.max(0.5) * 2.5);
                 }
             }
+            EventKind::Explosion { kg, .. } => {
+                // (A kilogram lights up a metre or so.)
+                let size = 500.0 * (*kg as f32).sqrt();
+                feel.blasts.push((v2(e.pos), size, 1.0));
+                if settings.shake {
+                    feel.shake = feel.shake.max(6.0 * (*kg as f32).sqrt().min(1.0));
+                }
+            }
             EventKind::DebrisGuard { speed, source } => {
                 warn!(
                     "debris guard: a particle was leaving at {speed:.0} m/s, thrown by something at {source:.0} m/s"
@@ -128,6 +136,10 @@ pub fn feel_tick(time: Res<Time>, player: Res<Player>, mut feel: ResMut<Feel>) {
     let dt = time.delta_secs();
     feel.shake *= (-dt * 9.0).exp();
     feel.flash *= (-dt * 12.0).exp();
+    feel.blasts
+        .iter_mut()
+        .for_each(|b| b.2 *= (-dt * 9.0).exp());
+    feel.blasts.retain(|b| b.2 > 0.02);
     feel.fired_s = feel.fired_s.map(|s| s + dt).filter(|&s| s < 2.0);
     if let Some((_, t)) = feel.toast.as_mut() {
         *t -= dt as f64;

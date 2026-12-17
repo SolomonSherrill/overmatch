@@ -18,10 +18,12 @@ pub struct ModuleRules {
     /// Shares of its cells lost from which a module is damaged and destroyed.
     pub damaged: f64,
     pub destroyed: f64,
-    /// Integrity below which a cell counts as broken.
+    /// How much of a cell has to be whole still; with less it counts as broken.
     pub broken_below: f32,
     pub rounds: Rounds,
     pub means: Vec<Meaning>,
+    /// What it means that the barrel is cut through, however much of it is left.
+    pub barrel_cut: String,
 }
 
 /// How rounds lie in an ammo rack.
@@ -194,6 +196,16 @@ pub struct ModuleState {
     pub condition: ModuleCondition,
 }
 
+/// One module as its hover card tells about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModuleCard {
+    pub name: &'static str,
+    pub condition: ModuleCondition,
+    /// Share of its cells that is gone or broken.
+    pub lost: f64,
+    pub meaning: String,
+}
+
 /// What has become of a tank's modules.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TankState {
@@ -223,10 +235,17 @@ impl TankState {
 }
 
 impl Grid {
-    /// What is in a cell, as module states are worked out from.
+    /// How whole a cell is, as it is drawn: 255 = undamaged, 0 = all crushed or eaten away.
+    pub(crate) fn sound_code(&self, k: usize) -> u8 {
+        let whole = (self.integ[k] - self.crush[k]).clamp(0.0, 1.0);
+        (whole * (1.0 - self.eat[k].clamp(0.0, 1.0)) * 255.0).round() as u8
+    }
+
+    /// What is in a cell, as module states are worked out from. (Just as it is recorded, so that
+    /// the sim and what is on screen never disagree.)
     pub fn seen(&self, i: usize, j: usize) -> CellSeen {
         let k = self.idx(i, j);
-        (self.mat[k] != AIR).then(|| (self.owner[k], self.integ[k]))
+        (self.mat[k] != AIR).then(|| (self.owner[k], self.sound_code(k) as f32 / 255.0))
     }
 
     /// Cells of `owner` made of `from` with their middle in a box become `to`.
@@ -306,6 +325,16 @@ impl ModuleCells {
         1.0 - (left as f64 / self.total as f64).min(1.0)
     }
 
+    fn state(&self, rules: &ModuleRules, seen: &impl Fn(usize, usize) -> CellSeen) -> ModuleState {
+        let lost = self.lost(seen, rules.broken_below);
+        ModuleState {
+            kind: self.kind,
+            index: self.index,
+            lost,
+            condition: rules.condition(lost),
+        }
+    }
+
     fn middle(&self) -> V2 {
         (self.lo + self.hi) * 0.5
     }
@@ -344,19 +373,33 @@ impl TankModules {
 
     /// The state of every module, going by the cells as they are now.
     pub fn state(&self, rules: &ModuleRules, seen: impl Fn(usize, usize) -> CellSeen) -> TankState {
-        let state = |m: &ModuleCells| {
-            let lost = m.lost(&seen, rules.broken_below);
-            ModuleState {
-                kind: m.kind,
-                index: m.index,
-                lost,
-                condition: rules.condition(lost),
-            }
-        };
+        let one = |m: &ModuleCells| m.state(rules, &seen);
         TankState {
-            modules: self.modules.iter().map(state).collect(),
+            modules: self.modules.iter().map(one).collect(),
             barrel_cut: self.barrel_cut(&seen, rules.broken_below),
         }
+    }
+
+    /// What there is to say about one of the section's modules. None if it has no cells.
+    pub fn card(
+        &self,
+        index: usize,
+        rules: &ModuleRules,
+        seen: impl Fn(usize, usize) -> CellSeen,
+    ) -> Option<ModuleCard> {
+        let m = self.modules.iter().find(|m| m.index == index)?;
+        let state = m.state(rules, &seen);
+        let cut = m.kind == ModuleKind::Barrel && self.barrel_cut(&seen, rules.broken_below);
+        Some(ModuleCard {
+            name: m.kind.label(),
+            condition: state.condition,
+            lost: state.lost,
+            meaning: if cut {
+                rules.barrel_cut.clone()
+            } else {
+                rules.meaning(m.kind, state.condition).into()
+            },
+        })
     }
 
     /// Is there no way left along the barrel, through sound cells, from its breech end to its

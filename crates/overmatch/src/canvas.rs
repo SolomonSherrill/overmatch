@@ -704,6 +704,11 @@ pub fn paint(
         {
             add(i, j, WARM, 40.0 * feel.flash);
         }
+        for &(at, _, strength) in &feel.blasts {
+            if let Some((i, j)) = inside(at) {
+                add(i, j, WARM, 80.0 * strength);
+            }
+        }
         let (cw, ch) = (x1 - x0, y1 - y0);
         for n in (0..sources.len()).filter(|&n| sources[n]) {
             let (x, y) = (n % cw, n / cw);

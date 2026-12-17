@@ -81,6 +81,8 @@ impl Take {
                 EventKind::Embedded { .. } => "stopped",
                 EventKind::SpallBurst { .. } => "spall",
                 EventKind::Plug { .. } => "plug free",
+                EventKind::CookOff { .. } => "ammo cook-off",
+                EventKind::Explosion { .. } => "explosion",
                 _ => continue,
             };
             if out.iter().all(|o| o.1 != name)
@@ -327,6 +329,13 @@ impl Player {
     /// Display time of what is on screen, in the take that is shown.
     pub fn at(&self) -> f64 {
         self.replay.as_ref().map_or(self.live, |r| r.at)
+    }
+
+    /// Which picture is on screen: the run, whether it is the shot before it, and the frame.
+    pub fn picture(&self) -> (u64, bool, usize) {
+        let past = self.replay.as_ref().is_some_and(|r| r.past);
+        let frame = self.shown().map_or(0, |t| t.rec.frame_at(self.at()).0);
+        (self.shown().map_or(0, |t| t.id), past, frame)
     }
 
     pub fn frame(&self) -> Option<&Frame> {

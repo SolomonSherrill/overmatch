@@ -81,6 +81,27 @@ fn flash(lines: &mut Shapes, at: Vec2, way: Vec2, px: f32, strength: f32) {
     }
 }
 
+/// Flash of an explosion: hot blocks all round, the outer ones gone first. `cell` in mm.
+fn blast_flash(lines: &mut Shapes, at: Vec2, size: f32, strength: f32, cell: f32) {
+    const BLOCKS: i32 = 5;
+    let side = ((size / BLOCKS as f32 / cell).round().max(1.0)) * cell;
+    for y in -BLOCKS..=BLOCKS {
+        for x in -BLOCKS..=BLOCKS {
+            let out = Vec2::new(x as f32, y as f32).length() / BLOCKS as f32;
+            let h = 6.0 * (strength - out * 0.9);
+            if h <= 0.05 {
+                continue;
+            }
+            // (Its edge fades into what is behind it.)
+            let color = [h, 0.6 * h, 0.25 * h, h.min(1.0)];
+            let c = at + Vec2::new(x as f32, y as f32) * side;
+            let r = 0.5 * side;
+            let corners = [(-r, -r), (r, -r), (r, r), (-r, r)];
+            lines.quad(corners.map(|(x, y)| c + Vec2::new(x, y)), [color; 4]);
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Hover {
     pub world: Option<Vec2>,
@@ -176,6 +197,9 @@ pub fn draw(
     }
     if let Some((at, way)) = feel.muzzle.filter(|_| feel.flash > 0.02) {
         flash(&mut lines, at, way, px, feel.flash);
+    }
+    for &(at, size, strength) in &feel.blasts {
+        blast_flash(&mut lines, at, size, strength, cell);
     }
 
     // Plates: selection and hover outlines.

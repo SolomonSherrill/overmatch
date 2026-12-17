@@ -581,7 +581,10 @@ fn stuff(kind: ModuleKind) -> &'static str {
         ModuleKind::Engine => "engine_metal",
         ModuleKind::FuelTank => "fuel",
         ModuleKind::AmmoRack => "propellant",
-        ModuleKind::Transmission | ModuleKind::Breech | ModuleKind::TurretRing => "mild_steel",
+        ModuleKind::Transmission
+        | ModuleKind::Breech
+        | ModuleKind::TurretRing
+        | ModuleKind::Barrel => "mild_steel",
     }
 }
 

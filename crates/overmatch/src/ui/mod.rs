@@ -26,7 +26,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use kit::{Block, Face, Fonts, Hit, Kit};
 use layout::*;
-use overmatch_core::tank::Outline;
+use overmatch_core::modules::ModuleCard;
+use overmatch_core::tank::{Origin, Outline};
 use overmatch_core::{RangeSetup, SavedSetup, V2};
 use panels::{Moving, scale};
 
@@ -440,6 +441,9 @@ fn seen_marks(player: &Player) -> Option<Vec<(f32, &'static str)>> {
     Some(marks.map(|(at, name)| (share(at), name)).collect())
 }
 
+/// What a module's hover card was made from: the picture on screen, the tank, the module.
+type CardOf = ((u64, bool, usize), usize, usize);
+
 /// Fill each panel anew if what it shows has changed.
 pub fn refresh(
     mut commands: Commands,
@@ -452,6 +456,7 @@ pub fn refresh(
     mut roots: Query<(Entity, &Root, &mut Node)>,
     mut keys: Local<[Option<String>; ROOTS.len()]>,
     mut setup: Local<Option<RangeSetup>>,
+    mut card: Local<Option<(CardOf, Option<ModuleCard>)>>,
 ) {
     let Ok(win) = windows.single() else { return };
     let window = Vec2::new(win.width(), win.height());
@@ -503,6 +508,20 @@ pub fn refresh(
     // As high as its content; the layout only keeps the room free.
     let grow = |r: Rect| Rect::new(r.min.x, r.min.y, r.max.x, r.min.y);
     let cursor = s.hover.screen.unwrap_or_default();
+    // The module under the mouse, in every view. (Looked at again only when there is another
+    // picture: it counts its cells.)
+    let module = match s.hover.tank {
+        Some((t, Origin::Module(m))) if !editing && !ui.over => Some((t, m)),
+        _ => None,
+    };
+    let module = module.and_then(|(t, m)| {
+        let at = (s.player.picture(), t, m);
+        if card.as_ref().is_none_or(|c| c.0 != at) {
+            let new = s.player.scene.module_card(&s.range.data.modules, t, m);
+            *card = Some((at, new));
+        }
+        card.as_ref()?.1.clone()
+    });
     let marks = seen_marks(&s.player);
     let report_key = |i: usize| {
         let fragments = s.player.report().map_or(0, |r| r.debris_spawned);
@@ -665,6 +684,14 @@ pub fn refresh(
                 let t =
                     debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover, &s.prediction);
                 let at = cursor + Vec2::new(16.0, 14.0);
+                if let Some(m) = &module {
+                    // (Kept inside the window.)
+                    let high = 120.0 + 15.0 * t.lines().count() as f32;
+                    let room = window - Vec2::new(panels::MODULE_CARD_W, high) - GAP;
+                    let percent = panels::whole_percent(m.lost);
+                    let key = format!("{:?}", (m.name, m.condition, percent, &m.meaning, &t));
+                    return show(free(at.min(room)), key);
+                }
                 (!t.is_empty()).then(|| show(free(at), t))?
             }
             Root::Popup => {
@@ -802,6 +829,10 @@ pub fn refresh(
                 _ => {}
             },
             Root::Toast => panels::note(k, p, text, Face::Text),
+            Root::UnderMouse if module.is_some() => {
+                let more = debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover);
+                panels::module_card(k, p, module.as_ref().expect("just checked"), &more);
+            }
             Root::Perf | Root::Debug | Root::UnderMouse => panels::note(k, p, text, Face::Mono),
             Root::Ghost => {
                 let Some(Drag::Part { what, .. }) = &ui.drag else {
@@ -1325,6 +1356,39 @@ mod tests {
         let r = w.resource::<Range>();
         assert_eq!((r.setup.dummies.len(), r.selected), (1, None));
         assert_eq!(r.setup.plates.len(), before.plates.len());
+    }
+
+    /// Hovering a module tells what it is, how it is and what that means; the sim's own count.
+    #[test]
+    fn a_module_under_the_mouse_has_a_card() {
+        use overmatch_core::modules::ModuleCondition;
+        use overmatch_core::tank::ModuleKind;
+        let mut w = world(Act::Fire, 1);
+        w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1300.0)))
+            .unwrap();
+        w.run_system_once(|mut p: ResMut<Player>, range: Res<Range>| {
+            while p.computing() {
+                p.advance(crate::player::Tick {
+                    dt: 0.0,
+                    speed: 0.0,
+                    step: false,
+                });
+            }
+            let section = range.section(0).unwrap();
+            let rules = &range.data.modules;
+            for (m, module) in section.modules.iter().enumerate() {
+                let (lo, hi) = module.shape.bbox();
+                let at = (lo + hi) * 0.5 + range.setup.tanks[0].at;
+                assert_eq!(range.tank_at(at), Some((0, Origin::Module(m))));
+                let card = p.scene.module_card(rules, 0, m).unwrap();
+                assert_eq!(card.name, module.kind.label());
+                assert_eq!((card.condition, card.lost), (ModuleCondition::Intact, 0.0));
+                if module.kind == ModuleKind::Engine {
+                    assert_eq!(card.meaning, "Runs.");
+                }
+            }
+        })
+        .unwrap();
     }
 
     /// A tank dropped on the range stands on the floor with its crew in their seats, and they
