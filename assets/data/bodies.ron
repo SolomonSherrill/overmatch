@@ -37,6 +37,10 @@
     // at least this share of that is left on both.
     joint_reach_mm: 42.0,
     joint_holds: 0.35,
+    // A bone is through where a crack at least this wide, mm, crosses it and cuts off more than a
+    // splinter, mm^2.
+    crack_mm: 4.0,
+    splinter_mm2: 200.0,
     bodies: [
         (id: "side_on", parts: [
             (kind: Torso, side: Middle, drawing: "torso_side", mass_kg: 38.0),

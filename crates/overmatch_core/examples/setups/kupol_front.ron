@@ -5,7 +5,7 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "driver", pose: "reclined", at: (x: 3340.0, y: 455.0)),
+            (role: "driver", pose: "reclined", at: (x: 3310.0, y: 455.0)),
             (role: "gunner", pose: "seated", at: (x: 3980.0, y: 800.0)),
             (role: "commander", pose: "seated", at: (x: 4450.0, y: 560.0)),
         ],

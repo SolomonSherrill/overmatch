@@ -1,6 +1,6 @@
 //! Test-range setup: bare plates described as vector shapes.
 
-use crate::crew::DummySpec;
+use crate::crew::{Cut, DummySpec};
 use crate::geom::{Depth, Shape, V2};
 use crate::params::Resolution;
 use crate::tank::TankSpec;
@@ -99,6 +99,7 @@ impl PlateSpec {
 
 /// Everything needed to rebuild the test range: resolution, plates, tanks and crew dummies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct RangeSetup {
     pub resolution: Resolution,
     pub plates: Vec<PlateSpec>,
@@ -106,6 +107,38 @@ pub struct RangeSetup {
     pub dummies: Vec<DummySpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tanks: Vec<TankSpec>,
+}
+
+/// A setup as it is in a file. Those from before dummies had two cuts do not say which one a
+/// tank's crew is in: it is that of the tank.
+#[derive(Deserialize)]
+#[serde(rename = "RangeSetup")]
+struct Written {
+    resolution: Resolution,
+    plates: Vec<PlateSpec>,
+    #[serde(default)]
+    dummies: Vec<DummySpec>,
+    #[serde(default)]
+    tanks: Vec<TankSpec>,
+}
+
+impl From<Written> for RangeSetup {
+    fn from(w: Written) -> Self {
+        let mut dummies = w.dummies;
+        for t in &w.tanks {
+            for &k in &t.crew {
+                if let Some(d) = dummies.get_mut(k) {
+                    d.cut = Cut::of(t.facing);
+                }
+            }
+        }
+        RangeSetup {
+            resolution: w.resolution,
+            plates: w.plates,
+            dummies,
+            tanks: w.tanks,
+        }
+    }
 }
 
 impl RangeSetup {

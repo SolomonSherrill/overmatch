@@ -7,8 +7,8 @@ use overmatch_core::events::EventKind;
 use overmatch_core::session::Input;
 use overmatch_core::spall::{Layer, series_shot};
 use overmatch_core::{
-    AIR, Condition, CrewState, Cut, DummySpec, FireCommand, GameData, RangeSetup, Resolution,
-    Session, Sim, SimParams, SimPhase, V2,
+    Condition, CrewState, Cut, DummySpec, FireCommand, GameData, RangeSetup, Resolution, Session,
+    Sim, SimParams, SimPhase, V2,
 };
 
 fn presets() -> impl Iterator<Item = Resolution> {
@@ -80,23 +80,26 @@ fn settle(sim: &mut Sim, limit_s: f64) {
 #[test]
 fn the_same_shot_at_a_crew_ends_the_same() {
     let data = GameData::embedded();
-    for res in presets() {
-        let (setup, cmd) = crewed(res);
+    for (res, cut) in presets().flat_map(|r| [(r, Cut::SideOn), (r, Cut::FrontOn)]) {
+        let (mut setup, cmd) = crewed(res);
+        setup.dummies.iter_mut().for_each(|d| d.cut = cut);
         let mut a = Session::new(&data, SimParams::test_range(), &setup, 11);
         a.fire(&cmd);
         settle(&mut a.sim, 1.0);
         assert!(a.sim.crew.dummies[0].limp, "nobody was hit");
-        // The dummies are part of the state...
+        // The dummies are part of the state, down to which cell is gone...
         let hash = a.sim.state_hash();
-        let mut moved = a.sim.clone();
-        let d = &mut moved.crew.dummies[2];
-        let one = d.cells.parts[0].as_ref().unwrap();
-        let some = (0..one.mat.len()).find(|&q| one.mat[q] != AIR).unwrap();
-        let some = one.center(some);
-        let version = d.version;
-        d.destroy(&data.crew, 0, |p| (p - some).len() < 0.1);
-        d.version = version;
-        assert_ne!(moved.state_hash(), hash);
+        let without = |n: usize| {
+            let mut other = a.sim.clone();
+            let d = &mut other.crew.dummies[2];
+            let c = d.cells.clone();
+            let c = c.parts[0].as_ref().unwrap();
+            let mut whole = (0..c.mat.len()).filter(|&q| c.cover[q] == 1.0 && c.organ[q] == 0);
+            let some = c.center(whole.nth(100 + n).unwrap());
+            d.destroy(&data.crew, 0, |p| (p - some).len() < 0.1);
+            other.state_hash()
+        };
+        assert!(without(0) != hash && without(0) != without(1));
         // ...and come out the same from the inputs alone.
         let mut again = a.log.rerun(&data, a.sim.steps);
         while !again.advance(1000) {}
@@ -391,6 +394,106 @@ fn a_fragment_cuts_a_channel() {
                 }
             }
         }
+    }
+}
+
+/// What is nearly spent does nearly nothing, however much of it there is: cells are destroyed only
+/// as far as they are paid for. And a swarm of crumbs costs about as much flesh at every cell size.
+#[test]
+fn a_swarm_of_crumbs_does_not_kill() {
+    let mut first = None;
+    for res in presets() {
+        for (kg, speed) in [(2e-5, 16.0), (2e-4, 60.0)] {
+            let mut sim = alone(res, vec![dummy("none", "standing", 800.0, 0.0)]);
+            for n in 0..200 {
+                throw_at(&mut sim, 1550.0 + n as f64, kg, speed);
+            }
+            settle(&mut sim, 0.05);
+            let d = &sim.crew.dummies[0];
+            let lost: f64 = d.parts.iter().map(|p| p.lost.all).sum();
+            let j: f64 = sim.report.crew.iter().map(|c| c.energy_j).sum();
+            println!("{res:?} 200 of {kg} kg at {speed} m/s: {lost:.0} mm2, {j:.2} J");
+            assert!(j <= 200.0 * 0.5 * kg as f64 * speed * speed * 1.001);
+            if speed < 50.0 {
+                assert!(d.state == CrewState::Fine && lost < 30.0, "{lost} mm2");
+            } else {
+                let was = *first.get_or_insert(lost);
+                // (All of them hit the same skin, which is thinner than a coarse cell.)
+                assert!((0.5..2.0).contains(&(lost / was)), "{lost} mm2, {was} mm2");
+            }
+        }
+    }
+}
+
+/// A fragment that comes out of a limb at the other side of the bone has broken it: whatever its
+/// size, straight or at a slant, at every cell size.
+#[test]
+fn what_goes_through_a_bone_breaks_it() {
+    let shin = part(PartKind::LowerLeg, Side::Left);
+    for res in presets() {
+        let mut came_out = 0;
+        for kg in [0.001, 0.003, 0.012] {
+            for down in [0.0, 1.0] {
+                for n in 0..8 {
+                    let mut sim = alone(res, vec![dummy("loader", "standing", 800.0, 0.0)]);
+                    // (At the shin, from in front of it.)
+                    let y = 260.0 + 7.0 * n as f64 + 150.0 * down;
+                    throw_at(&mut sim, y, kg, 1400.0);
+                    let d = sim.debris.last_mut().unwrap();
+                    (d.x, d.vy) = (650.0, -d.vx * down as f32);
+                    let mut through = false;
+                    while sim.time < 0.001 {
+                        sim.step();
+                        through |= sim.debris.iter().any(|d| d.alive && d.x > 1000.0);
+                    }
+                    let d = &sim.crew.dummies[0];
+                    let what = format!("{res:?} {kg} kg, {down}, {y} mm");
+                    // (Some get stuck in it.)
+                    if !through {
+                        continue;
+                    }
+                    came_out += 1;
+                    let c = d.condition(&sim.crew.def, shin);
+                    assert_eq!(c, Some(Condition::Broken), "{what}");
+                    assert_eq!(d.state, CrewState::Incapacitated, "{what}");
+                }
+            }
+        }
+        println!("{res:?}: {came_out} of 48 came out");
+        assert!(came_out > 30, "{res:?}: only {came_out} of 48 came out");
+    }
+}
+
+/// One thing is one hit on each dummy it goes through, also where they stand in each other's way,
+/// and also if it gets stuck there.
+#[test]
+fn one_thing_is_one_hit() {
+    for res in presets() {
+        for apart in [0.0, 50.0, 700.0] {
+            let two = vec![
+                dummy("gunner", "standing", 800.0, 0.0),
+                dummy("loader", "standing", 800.0 + apart, 0.0),
+            ];
+            let mut sim = alone(res, two);
+            throw_at(&mut sim, 1350.0, 0.1, 1200.0);
+            settle(&mut sim, 0.01);
+            let hits: Vec<u32> = sim.report.crew.iter().map(|c| c.hits).collect();
+            assert_eq!(hits, [1, 1], "{res:?}, {apart} mm apart");
+        }
+        let mut sim = alone(res, vec![dummy("gunner", "standing", 800.0, 0.0)]);
+        sim.fire(&FireCommand {
+            vel: V2::new(45.0, 0.0),
+            ..crewed(res).1
+        });
+        settle(&mut sim, 0.1);
+        let r = &sim.report.crew[0];
+        assert_eq!(r.hits, 1, "{res:?}");
+        let told = sim.events.iter().filter_map(|e| match e.kind {
+            EventKind::CrewHit { energy_j, .. } => Some(energy_j),
+            _ => None,
+        });
+        let told: f64 = told.sum();
+        assert!(told > 0.95 * r.energy_j, "{told} J of {}", r.energy_j);
     }
 }
 
@@ -709,13 +812,41 @@ fn a_new_pose_keeps_the_wounds_of_a_dummy_seen_from_the_front() {
             sim.change_dummy(0, "gunner".into(), pose.into());
             let after = now(&sim);
             assert_eq!((after.0, after.1), (before.0, before.1), "{pose}");
-            let squash = if pose == "reclined" { 0.77 } else { 1.0 };
-            let want = before.2 * squash;
-            assert!(
-                (after.2 - want).abs() < 0.1 * want,
-                "{pose}: {} of {want}",
-                after.2
-            );
+            assert_eq!(after.2, before.2, "{pose}");
+        }
+    }
+}
+
+/// Sitting down or getting up makes nobody better or worse, wherever the wounds are.
+#[test]
+fn no_pose_changes_what_is_wrong_with_anyone() {
+    let data = GameData::embedded();
+    let poses = ["standing", "seated", "reclined"];
+    for res in presets() {
+        for n in 0..24 {
+            let front = DummySpec {
+                cut: Cut::FrontOn,
+                ..dummy("driver", poses[n % 3], 1000.0, 0.0)
+            };
+            let mut sim = alone(res, vec![front]);
+            let d = &mut sim.crew.dummies[0];
+            // A band across each limb, somewhere, from a nick to more than it can take.
+            for i in 0..PARTS {
+                let at = 60.0 - 23.0 * ((n * 7 + i * 5) % 11) as f64;
+                let half = 2.0 + 3.0 * ((n + i) % 6) as f64;
+                d.destroy(&data.crew, i, |p| (p.y - at).abs() < half);
+            }
+            let now = |sim: &Sim| {
+                let d = &sim.crew.dummies[0];
+                let each = std::array::from_fn::<_, PARTS, _>(|i| d.condition(&data.crew, i));
+                (d.state, each)
+            };
+            let before = now(&sim);
+            for k in 1..4 {
+                let pose = poses[(n + k) % 3];
+                sim.change_dummy(0, "driver".into(), pose.into());
+                assert_eq!(now(&sim), before, "{res:?} {n}: {pose}");
+            }
         }
     }
 }

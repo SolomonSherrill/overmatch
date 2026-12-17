@@ -336,8 +336,14 @@ fn a_tank_comes_and_goes_as_a_whole() {
 #[test]
 fn a_shot_at_a_tank_runs_again_the_same() {
     let data = GameData::embedded();
-    let setup = on_range(&data, "hartmann", Facing::Front, 8.0);
-    let mut s = Session::new(&data, SimParams::test_range(), &setup, 11);
+    for facing in [Facing::Front, Facing::Side] {
+        runs_again_the_same(&data, facing);
+    }
+}
+
+fn runs_again_the_same(data: &GameData, facing: Facing) {
+    let setup = on_range(data, "hartmann", facing, 8.0);
+    let mut s = Session::new(data, SimParams::test_range(), &setup, 11);
     s.fire(&shot(V2::new(1500.0, 900.0)));
     while s.sim.report.outcome.is_none() {
         s.sim.step();
@@ -353,7 +359,7 @@ fn a_shot_at_a_tank_runs_again_the_same() {
     let text = ron::to_string(&s.log).unwrap();
     let log: overmatch_core::InputLog = ron::from_str(&text).unwrap();
     assert_eq!(log, s.log);
-    let mut again = log.rerun(&data, s.sim.steps);
+    let mut again = log.rerun(data, s.sim.steps);
     while !again.advance(100) {}
     assert_eq!(again.sim.state_hash(), s.sim.state_hash());
 }

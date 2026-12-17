@@ -5,8 +5,8 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "gunner", pose: "seated", at: (x: 2865.0, y: 800.0)),
-            (role: "loader", pose: "standing", at: (x: 3380.0, y: 455.0)),
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2840.0, y: 780.0)),
+            (role: "loader", pose: "seated", cut: FrontOn, at: (x: 3380.0, y: 700.0)),
         ],
         tanks: [
             (tank: "kupol", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),

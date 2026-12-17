@@ -829,7 +829,7 @@ impl Sim {
             fade: 1.0,
             age: 0.0,
             source_speed: source as f32,
-            passage: Default::default(),
+            passages: Default::default(),
         };
         match slot {
             Some(i) => self.debris[i] = new,
@@ -1193,7 +1193,7 @@ impl Sim {
             let ddy = d.y - d.oy;
             if !d.out_of_slice
                 && !d.resting
-                && !d.passage.inside()
+                && !d.passages.inside()
                 && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
             {
                 d.out_of_slice = true;

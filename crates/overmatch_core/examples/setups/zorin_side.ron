@@ -5,8 +5,8 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "gunner", pose: "seated", at: (x: 2850.0, y: 820.0)),
-            (role: "loader", pose: "standing", at: (x: 3350.0, y: 445.0)),
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2840.0, y: 790.0)),
+            (role: "loader", pose: "seated", cut: FrontOn, at: (x: 3320.0, y: 760.0)),
         ],
         tanks: [
             (tank: "zorin", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),

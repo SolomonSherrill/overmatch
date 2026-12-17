@@ -166,6 +166,20 @@ mod tests {
         }
     }
 
+    /// A crew is seen the way its tank is, also in files that do not say so.
+    #[test]
+    fn a_crew_is_cut_as_its_tank_is() {
+        use crate::crew::Cut;
+        let text = include_str!("../examples/setups/mule_side.ron");
+        let new = SavedSetup::from_ron(text).unwrap();
+        let old = text.replace("cut: FrontOn, ", "");
+        assert!(old != text && SavedSetup::from_ron(&old) == Ok(new.clone()));
+        assert!(new.range.dummies.iter().all(|d| d.cut == Cut::FrontOn));
+        let front = old.replace("facing: Side", "facing: Front");
+        let front = SavedSetup::from_ron(&front).unwrap();
+        assert!(front.range.dummies.iter().all(|d| d.cut == Cut::SideOn));
+    }
+
     #[test]
     fn a_direct_setup_is_the_same_shot_as_a_scenario() {
         let data = GameData::embedded();

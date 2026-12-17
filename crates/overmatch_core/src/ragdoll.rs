@@ -19,6 +19,8 @@ const FRICTION: f32 = 0.7;
 const SWING_DAMPING: f32 = 2.0;
 /// How far anything may move in one step of the solver, m: about the thickness of an arm.
 const FARTHEST_M: f32 = 0.025;
+/// ...unless it would take more steps than this (which is at 800 m/s).
+const MOST_STEPS: f32 = 32.0;
 /// Overlapping things are pushed apart no faster than this, m/s.
 const EASE_M_S: f32 = 1.0;
 
@@ -404,7 +406,9 @@ impl Ragdolls {
         let dolls = self.dolls.iter().flatten().flat_map(|d| d.parts);
         let parts = dolls.flatten().filter_map(|h| self.bodies.get(h));
         let top = parts.map(|b| b.linvel().length()).fold(0.0, f32::max);
-        let steps = (top * STEP_S as f32 / FARTHEST_M).ceil().clamp(1.0, 8.0);
+        let steps = (top * STEP_S as f32 / FARTHEST_M)
+            .ceil()
+            .clamp(1.0, MOST_STEPS);
         let settings = IntegrationParameters {
             dt: STEP_S as f32 / steps,
             ..self.settings

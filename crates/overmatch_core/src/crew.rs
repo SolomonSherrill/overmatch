@@ -297,6 +297,8 @@ pub struct TissueKey {
     /// Number of the material.
     #[serde(skip)]
     pub mat: MatId,
+    #[serde(skip)]
+    yield_mpa: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -329,6 +331,10 @@ pub struct Bodies {
     pub joint_reach_mm: f64,
     /// Share of a bone that has to be left for it to hold.
     pub joint_holds: f64,
+    /// A bone is through where a crack at least this wide, mm, crosses it and cuts off more than a
+    /// splinter of this size, mm^2.
+    pub crack_mm: f64,
+    pub splinter_mm2: f64,
     pub bodies: Vec<BodyDef>,
     pub drawings: Vec<Drawing>,
 }
@@ -446,9 +452,6 @@ impl Place {
 /// The joints a torso has, with its own place in the row first (it has none).
 pub const JOINTS: usize = 6;
 
-/// Height of the slices in which a bone is looked at for where it is through, mm.
-const SLICE_MM: f64 = 8.0;
-
 /// The cells of one part as they are before anything hits it.
 #[derive(Clone, Default, PartialEq)]
 pub struct PartCells {
@@ -462,6 +465,9 @@ pub struct PartCells {
     pub mat: Vec<MatId>,
     pub cover: Vec<f32>,
     pub organ: Vec<u8>,
+    /// How strong what was drawn there is on average, over the strength of its material: skin is
+    /// thinner than a coarse cell, but holds as much there.
+    pub(crate) tough: Vec<f32>,
     pub(crate) bone: Vec<bool>,
     /// Bone at joints: bit 0 for the part's own, then those of the parts that hang from it.
     pub(crate) joints: Vec<u8>,
@@ -470,8 +476,9 @@ pub struct PartCells {
     /// What there is of each, mm^2.
     pub(crate) joint_mm2: [f64; JOINTS],
     pub organ_mm2: [f64; ORGANS],
-    /// Bone in every `SLICE_MM` of its height.
-    pub(crate) slices: Vec<f32>,
+    /// All of its bone, and what of that does not hang together with the joint as it was drawn.
+    pub(crate) bone_mm2: f64,
+    pub(crate) apart_mm2: f64,
 }
 
 impl PartCells {
@@ -492,8 +499,44 @@ impl PartCells {
         self.cover[q] as f64 * self.cell_mm * self.cell_mm
     }
 
-    pub(crate) fn slice(&self, q: usize) -> usize {
-        ((q / self.w) as f64 * self.cell_mm / SLICE_MM) as usize
+    /// How much bone, mm^2, no longer hangs together with that at the part's own joint, if there is
+    /// `left` of each cell. A cell holds nothing where a crack of `crack_mm` goes through: counted
+    /// along the bone over as much to either side, as what a narrow channel takes from a coarse cell
+    /// is never all of it.
+    pub(crate) fn bone_apart(&self, left: impl Fn(usize) -> f32, crack_mm: f64) -> f64 {
+        let reach = (crack_mm / self.cell_mm).round().max(1.0) as usize;
+        let holds = |q: usize| {
+            let (i, j) = (q % self.w, q / self.w);
+            let rows = j.saturating_sub(reach)..(j + reach + 1).min(self.h);
+            let near = rows.map(|j| j * self.w + i).filter(|&q| self.bone[q]);
+            let gone: f64 = near.map(|q| 1.0 - left(q) as f64).sum();
+            gone * self.cell_mm < crack_mm
+        };
+        let bones = || (0..self.bone.len()).filter(|&q| self.bone[q]);
+        let mut open: Vec<bool> = self.bone.clone();
+        bones().for_each(|q| open[q] = holds(q));
+        let mut next: Vec<usize> = bones()
+            .filter(|&q| open[q] && self.joints[q] & 1 != 0)
+            .collect();
+        next.iter().for_each(|&q| open[q] = false);
+        while let Some(q) = next.pop() {
+            let i = q % self.w;
+            let beside = [
+                (i > 0).then(|| q - 1),
+                (i + 1 < self.w).then_some(q + 1),
+                q.checked_sub(self.w),
+                Some(q + self.w).filter(|&q| q < open.len()),
+            ];
+            for n in beside.into_iter().flatten() {
+                if std::mem::take(&mut open[n]) {
+                    next.push(n);
+                }
+            }
+        }
+        bones()
+            .filter(|&q| open[q])
+            .map(|q| left(q) as f64 * self.area(q))
+            .sum()
     }
 }
 
@@ -512,15 +555,25 @@ impl std::fmt::Debug for Anatomy {
     }
 }
 
+/// The material that limbs hang by.
+const BONE: &str = "bone";
+
 impl Bodies {
-    /// Look up what refers to something else. `material` gives the number of a material.
-    pub(crate) fn link(&mut self, material: impl Fn(&str) -> Option<MatId>) -> Result<(), String> {
+    /// Look up what refers to something else. `material` gives the number of a material
+    /// and how strong it is.
+    pub(crate) fn link(
+        &mut self,
+        material: impl Fn(&str) -> Option<(MatId, f64)>,
+    ) -> Result<(), String> {
         let bad = |what: String| Err(format!("bodies.ron: {what}"));
         for k in &mut self.legend {
             match material(&k.material) {
-                Some(m) => k.mat = m,
+                Some(m) => (k.mat, k.yield_mpa) = m,
                 None => return bad(format!("unknown material {}", k.material)),
             }
+        }
+        if !self.legend.iter().any(|k| k.material == BONE) {
+            return bad(format!("nothing in the legend is {BONE}"));
         }
         for o in Organ::ALL {
             if self.organs.iter().filter(|d| d.organ == o).count() != 1 {
@@ -642,13 +695,17 @@ impl Bodies {
             mat: vec![AIR; n],
             cover: vec![0.0; n],
             organ: vec![0; n],
+            tough: vec![1.0; n],
             bone: vec![false; n],
             joints: vec![0; n],
             hang,
-            slices: vec![0.0; (size.y / SLICE_MM) as usize + 2],
             ..Default::default()
         };
-        let bone = self.legend.iter().find(|k| k.ch == 'b').map(|k| k.mat);
+        let bone = self
+            .legend
+            .iter()
+            .find(|k| k.material == BONE)
+            .map(|k| k.mat);
         let mut votes = vec![0u32; self.legend.len() + 1];
         for q in 0..n {
             votes.fill(0);
@@ -668,6 +725,9 @@ impl Bodies {
                 .expect("not empty");
             let key = &self.legend[most - 1];
             out.mat[q] = key.mat;
+            let strong = votes[1..].iter().zip(&self.legend);
+            let strong: f64 = strong.map(|(&v, k)| v as f64 * k.yield_mpa).sum();
+            out.tough[q] = (strong / some as f64 / key.yield_mpa) as f32;
             out.cover[q] = some as f32 / (LOOKS * LOOKS) as f32;
             let area = out.area(q);
             if let Some(o) = key.organ {
@@ -677,8 +737,7 @@ impl Bodies {
             }
             if Some(key.mat) == bone {
                 out.bone[q] = true;
-                let s = out.slice(q);
-                out.slices[s] += area as f32;
+                out.bone_mm2 += area;
                 let at = out.center(q);
                 for (n, j) in joints.iter().enumerate() {
                     if j.is_some_and(|j| (at - j).len() <= self.joint_reach_mm) {
@@ -688,6 +747,7 @@ impl Bodies {
                 }
             }
         }
+        out.apart_mm2 = out.bone_apart(|_| 1.0, self.crack_mm);
         out
     }
 }
@@ -955,6 +1015,11 @@ mod tests {
                             y == 0.0 || x > 2.0 * bodies.fails_mm2(organ),
                             "{at}: {organ:?}"
                         );
+                    }
+                    // Each limb has one bone that a shot can cut, or two side by side.
+                    if !matches!(p.kind, PartKind::Torso | PartKind::Head) {
+                        let held = 1.0 - c.apart_mm2 / c.bone_mm2;
+                        assert!(held > 0.8, "{at}: {held} of the bone hangs together");
                     }
                     for n in (0..c.hang.len()).filter(|n| *n > 0 || p.joint.is_some()) {
                         let (x, y) = (c.joint_mm2[n], f.joint_mm2[n]);
