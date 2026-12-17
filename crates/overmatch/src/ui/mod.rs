@@ -510,8 +510,11 @@ pub fn refresh(
     let cursor = s.hover.screen.unwrap_or_default();
     // The module under the mouse, in every view. (Looked at again only when there is another
     // picture: it counts its cells.)
-    let module = match s.hover.tank {
-        Some((t, Origin::Module(m))) if !editing && !ui.over => Some((t, m)),
+    let module = match (s.hover.tank, s.hover.world) {
+        (Some((t, Origin::Module(m))), Some(at)) if !editing && !ui.over => {
+            let at = V2::new(at.x as f64, at.y as f64);
+            s.player.scene.module_at(t, m, at).map(|n| (t, n))
+        }
         _ => None,
     };
     let module = module.and_then(|(t, m)| {
@@ -1380,11 +1383,22 @@ mod tests {
                 let (lo, hi) = module.shape.bbox();
                 let at = (lo + hi) * 0.5 + range.setup.tanks[0].at;
                 assert_eq!(range.tank_at(at), Some((0, Origin::Module(m))));
-                let card = p.scene.module_card(rules, 0, m).unwrap();
+                let n = p.scene.module_at(0, m, at).unwrap();
+                let card = p.scene.module_card(rules, 0, n).unwrap();
                 assert_eq!(card.name, module.kind.label());
                 assert_eq!((card.condition, card.lost), (ModuleCondition::Intact, 0.0));
                 if module.kind == ModuleKind::Engine {
                     assert_eq!(card.meaning, "Runs.");
+                }
+                // The barrel has a card of its own.
+                if let Some(b) = &module.barrel {
+                    let wall = b.muzzle() - b.dir() * 100.0 + V2::new(0.0, 0.45 * b.outer);
+                    let at = wall + range.setup.tanks[0].at;
+                    assert_eq!(range.tank_at(at), Some((0, Origin::Module(m))));
+                    let n = p.scene.module_at(0, m, at).unwrap();
+                    let card = p.scene.module_card(rules, 0, n).unwrap();
+                    assert_eq!(card.name, "Gun barrel");
+                    assert_eq!((card.condition, card.lost), (ModuleCondition::Intact, 0.0));
                 }
             }
         })

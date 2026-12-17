@@ -287,19 +287,20 @@ pub enum ModuleKind {
     TurretRing,
     AmmoRack,
     FuelTank,
-    /// The tube of the gun, in front of the breech.
+    /// The tube of the gun. Never a module of its own in the data: it is what the `barrel` of a
+    /// breech becomes, with a condition of its own.
     Barrel,
 }
 
 impl ModuleKind {
-    pub const ALL: [ModuleKind; 7] = [
+    /// What a module can be.
+    pub const ALL: [ModuleKind; 6] = [
         ModuleKind::Engine,
         ModuleKind::Transmission,
         ModuleKind::Breech,
         ModuleKind::TurretRing,
         ModuleKind::AmmoRack,
         ModuleKind::FuelTank,
-        ModuleKind::Barrel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -530,6 +531,9 @@ impl Section {
             }
         }
         for m in &self.modules {
+            if m.kind == ModuleKind::Barrel {
+                return Err("a barrel belongs to a breech".into());
+            }
             if data.material_id(&m.material).is_none() {
                 return Err(format!("{:?}: unknown material {}", m.kind, m.material));
             }

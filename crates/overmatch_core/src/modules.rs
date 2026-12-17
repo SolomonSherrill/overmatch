@@ -8,7 +8,7 @@
 use crate::data::{AIR, GameData, MatId};
 use crate::geom::{Shape, V2};
 use crate::grid::Grid;
-use crate::tank::{ModuleKind, Section, TankSpec, owner};
+use crate::tank::{Barrel, ModuleKind, Section, TankSpec, owner};
 use serde::{Deserialize, Serialize};
 
 /// modules.ron
@@ -100,6 +100,7 @@ impl ModuleRules {
         }
         match ModuleKind::ALL
             .iter()
+            .chain(&[ModuleKind::Barrel])
             .find(|k| !self.means.iter().any(|m| m.kind == **k))
         {
             Some(k) => Err(format!("modules.ron: nothing says what {k:?} means")),
@@ -161,8 +162,11 @@ pub struct ModuleCells {
     pub kind: ModuleKind,
     /// Which of the section's modules.
     pub index: usize,
-    /// Owner number of its cells.
+    /// Owner number of its cells. (A barrel has two walls: the second has the next one.)
     pub owner: u16,
+    /// Only for the barrel of a gun: where that is on the range.
+    tube: Option<Barrel>,
+    cell_mm: f64,
     /// Box round them, with a cell to spare: first column and row, columns and rows.
     i0: usize,
     j0: usize,
@@ -173,9 +177,6 @@ pub struct ModuleCells {
     /// Which places in the box count: those it was made of and the ones next to them (a plate that
     /// bulges moves its cells along).
     near: Vec<bool>,
-    /// The box in mm.
-    lo: V2,
-    hi: V2,
 }
 
 /// The modules of one tank on the range.
@@ -268,16 +269,10 @@ impl Grid {
 }
 
 impl ModuleCells {
-    /// The cells of `owner` on the grid. None if there are none (it may all be under armor).
-    fn find(
-        grid: &Grid,
-        kind: ModuleKind,
-        index: usize,
-        owner: u16,
-        shape: &Shape,
-    ) -> Option<Self> {
+    /// Find the cells of this one on the grid, within `lo` to `hi`. None if there are none (it may
+    /// all be under armor).
+    fn find(mut self, grid: &Grid, (lo, hi): (V2, V2)) -> Option<Self> {
         let c = grid.cell_mm as f64;
-        let (lo, hi) = shape.bbox();
         let first = |a: f64| ((a / c).floor() - 2.0).max(0.0) as usize;
         let (i0, j0) = (first(lo.x), first(lo.y));
         let last = |a: f64, n: usize| ((a / c).ceil() as usize + 2).min(n);
@@ -287,7 +282,7 @@ impl ModuleCells {
         let mut total = 0;
         for j in 0..h {
             for i in 0..w {
-                if grid.seen(i0 + i, j0 + j).is_none_or(|s| s.0 != owner) {
+                if grid.seen(i0 + i, j0 + j).is_none_or(|s| !self.has(s.0)) {
                     continue;
                 }
                 total += 1;
@@ -298,20 +293,14 @@ impl ModuleCells {
                 }
             }
         }
-        let mm = |i: usize, j: usize| V2::new(i as f64, j as f64) * c;
-        (total > 0).then(|| ModuleCells {
-            kind,
-            index,
-            owner,
-            i0,
-            j0,
-            w,
-            h,
-            total,
-            near,
-            lo: mm(i0, j0),
-            hi: mm(i1, j1),
-        })
+        (self.i0, self.j0, self.w, self.h) = (i0, j0, w, h);
+        (self.total, self.near) = (total, near);
+        (total > 0).then_some(self)
+    }
+
+    /// Are the cells of this owner its?
+    pub fn has(&self, owner: u16) -> bool {
+        owner == self.owner || (self.tube.is_some() && owner == self.owner + 1)
     }
 
     /// Share of its cells that is gone or broken.
@@ -319,8 +308,7 @@ impl ModuleCells {
         let mut left = 0usize;
         for (q, _) in self.near.iter().enumerate().filter(|n| *n.1) {
             let cell = seen(self.i0 + q % self.w, self.j0 + q / self.w);
-            left +=
-                cell.is_some_and(|(o, sound)| o == self.owner && sound >= broken_below) as usize;
+            left += cell.is_some_and(|(o, sound)| self.has(o) && sound >= broken_below) as usize;
         }
         1.0 - (left as f64 / self.total as f64).min(1.0)
     }
@@ -335,12 +323,56 @@ impl ModuleCells {
         }
     }
 
-    fn middle(&self) -> V2 {
-        (self.lo + self.hi) * 0.5
+    /// If it is a barrel: is there no way left along it, through sound cells, from its breech end to
+    /// its muzzle end? (It is hollow: either wall will do, and where it goes through the mantlet
+    /// that holds it together too, so the cells of the whole tank count. A barrel that has come off
+    /// is a loose body, and no longer in the grid.)
+    fn cut(&self, seen: &impl Fn(usize, usize) -> CellSeen, broken_below: f32) -> bool {
+        let Some(b) = &self.tube else {
+            return false;
+        };
+        let (w, h) = (self.w, self.h);
+        let dir = b.dir();
+        let c = self.cell_mm;
+        let sound = |x: usize, y: usize| {
+            let cell = seen(self.i0 + x, self.j0 + y);
+            cell.is_some_and(|(o, s)| owner::same_tank(o, self.owner) && s >= broken_below)
+        };
+        // How far along the barrel a cell is, if it is on it, mm.
+        let along = |x: usize, y: usize| {
+            let p = V2::new((self.i0 + x) as f64 + 0.5, (self.j0 + y) as f64 + 0.5) * c - b.at;
+            (p.dot(dir.perp()).abs() <= 0.5 * b.outer + c).then(|| p.dot(dir))
+        };
+        // (Some of it may stick in the breech, and its ends do not lie on the edges of cells.)
+        let (near, far) = (2.0 * c, b.length - 2.0 * c);
+        let mut been = vec![false; w * h];
+        let mut next: Vec<(usize, usize)> = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                if along(x, y).is_some_and(|a| a <= near) && sound(x, y) {
+                    been[y * w + x] = true;
+                    next.push((x, y));
+                }
+            }
+        }
+        while let Some((x, y)) = next.pop() {
+            if along(x, y).is_some_and(|a| a >= far) {
+                return false;
+            }
+            for q in y.saturating_sub(1)..(y + 2).min(h) {
+                for p in x.saturating_sub(1)..(x + 2).min(w) {
+                    if !been[q * w + p] && along(p, q).is_some() && sound(p, q) {
+                        been[q * w + p] = true;
+                        next.push((p, q));
+                    }
+                }
+            }
+        }
+        true
     }
 
-    /// Is a point (mm) on it, or where it was?
-    pub fn holds(&self, i: usize, j: usize) -> bool {
+    /// Is this cell its, or was it?
+    fn holds(&self, i: usize, j: usize) -> bool {
         let (Some(x), Some(y)) = (i.checked_sub(self.i0), j.checked_sub(self.j0)) else {
             return false;
         };
@@ -355,12 +387,42 @@ impl TankModules {
             return Self::default();
         };
         let section = def.section(spec.facing);
+        let solids = section.solids(data);
+        let tubes = Section::first_barrel(&solids);
         let mut modules = Vec::new();
-        for (n, s) in section.solids(data).iter().enumerate() {
-            if let crate::tank::Origin::Module(m) = s.from {
-                let shape = crate::tank::shifted(&s.shape, spec.at);
-                let (kind, owner) = (section.modules[m].kind, owner::of_tank(t, n));
-                modules.extend(ModuleCells::find(grid, kind, m, owner, &shape));
+        let mut add = |n: usize, m: usize, shape: &Shape, tube: Option<Barrel>| {
+            let one = ModuleCells {
+                kind: match tube {
+                    Some(_) => ModuleKind::Barrel,
+                    None => section.modules[m].kind,
+                },
+                index: m,
+                owner: owner::of_tank(t, n),
+                tube,
+                cell_mm: grid.cell_mm as f64,
+                i0: 0,
+                j0: 0,
+                w: 0,
+                h: 0,
+                total: 0,
+                near: Vec::new(),
+            };
+            let (lo, hi) = shape.bbox();
+            modules.extend(one.find(grid, (lo + spec.at, hi + spec.at)));
+        };
+        for (n, s) in solids.iter().enumerate() {
+            let crate::tank::Origin::Module(m) = s.from else {
+                continue;
+            };
+            if n < tubes {
+                add(n, m, &s.shape, None);
+            } else if s.material == AIR {
+                // (The hole a barrel goes through. Its walls are the next two.)
+                let tube = section.modules[m].barrel.as_ref().map(|b| Barrel {
+                    at: b.at + spec.at,
+                    ..b.clone()
+                });
+                add(n + 1, m, &s.shape, tube);
             }
         }
         TankModules { modules }
@@ -376,20 +438,28 @@ impl TankModules {
         let one = |m: &ModuleCells| m.state(rules, &seen);
         TankState {
             modules: self.modules.iter().map(one).collect(),
-            barrel_cut: self.barrel_cut(&seen, rules.broken_below),
+            barrel_cut: (self.modules.iter()).any(|m| m.cut(&seen, rules.broken_below)),
         }
     }
 
-    /// What there is to say about one of the section's modules. None if it has no cells.
+    /// Which of `modules` is the section's number `index` at this cell: a gun is its breech and its
+    /// barrel.
+    pub fn at(&self, index: usize, (i, j): (usize, usize)) -> Option<usize> {
+        let of = |m: &ModuleCells| m.index == index;
+        let here = self.modules.iter().position(|m| of(m) && m.holds(i, j));
+        here.or_else(|| self.modules.iter().position(of))
+    }
+
+    /// What there is to say about number `n` of `modules`.
     pub fn card(
         &self,
-        index: usize,
+        n: usize,
         rules: &ModuleRules,
         seen: impl Fn(usize, usize) -> CellSeen,
     ) -> Option<ModuleCard> {
-        let m = self.modules.iter().find(|m| m.index == index)?;
+        let m = self.modules.get(n)?;
         let state = m.state(rules, &seen);
-        let cut = m.kind == ModuleKind::Barrel && self.barrel_cut(&seen, rules.broken_below);
+        let cut = m.cut(&seen, rules.broken_below);
         Some(ModuleCard {
             name: m.kind.label(),
             condition: state.condition,
@@ -400,78 +470,6 @@ impl TankModules {
                 rules.meaning(m.kind, state.condition).into()
             },
         })
-    }
-
-    /// Is there no way left along the barrel, through sound cells, from its breech end to its
-    /// muzzle end? (The barrel is hollow: either wall will do. Where it goes through the mantlet
-    /// the cells are the mantlet's, so those of the whole tank count. A barrel that has come off
-    /// is a loose body, and no longer in the grid.)
-    fn barrel_cut(&self, seen: &impl Fn(usize, usize) -> CellSeen, broken_below: f32) -> bool {
-        let of = |kind: ModuleKind| self.modules.iter().filter(move |m| m.kind == kind);
-        let Some(first) = of(ModuleKind::Barrel).next() else {
-            return false;
-        };
-        let (mut i0, mut j0, mut i1, mut j1) = (usize::MAX, usize::MAX, 0, 0);
-        let (mut lo, mut hi) = (first.lo, first.hi);
-        for m in of(ModuleKind::Barrel) {
-            (i0, j0) = (i0.min(m.i0), j0.min(m.j0));
-            (i1, j1) = (i1.max(m.i0 + m.w), j1.max(m.j0 + m.h));
-            lo = V2::new(lo.x.min(m.lo.x), lo.y.min(m.lo.y));
-            hi = V2::new(hi.x.max(m.hi.x), hi.y.max(m.hi.y));
-        }
-        let middle = (lo + hi) * 0.5;
-        // Which way it points: away from the breech. (Without one: to the left, where the guns of
-        // all tanks point.)
-        let breech = of(ModuleKind::Breech).next().map(|m| m.middle());
-        let away = breech.map_or(V2::new(-1.0, 0.0), |b| middle - b);
-        let long_x = hi.x - lo.x >= hi.y - lo.y;
-        let (w, h) = (i1 - i0, j1 - j0);
-        let tank = owner::tank(first.owner).map(|t| t.0);
-        // Places of the barrel along it, from 0 at the breech.
-        let along = |x: usize, y: usize| match (long_x, long_x && away.x < 0.0, away.y < 0.0) {
-            (true, true, _) => w - 1 - x,
-            (true, false, _) => x,
-            (false, _, true) => h - 1 - y,
-            (false, _, false) => y,
-        };
-        let mut ends = (usize::MAX, 0);
-        for m in of(ModuleKind::Barrel) {
-            for (q, _) in m.near.iter().enumerate().filter(|n| *n.1) {
-                let a = along(m.i0 - i0 + q % m.w, m.j0 - j0 + q / m.w);
-                ends = (ends.0.min(a), ends.1.max(a));
-            }
-        }
-        // (The outermost place at either end is the one next to the barrel, not of it.)
-        let (near, far) = (ends.0 + 2, ends.1.saturating_sub(2));
-        let sound = |x: usize, y: usize| {
-            seen(i0 + x, j0 + y).is_some_and(|(o, sound)| {
-                owner::tank(o).map(|t| t.0) == tank && o != 0 && sound >= broken_below
-            })
-        };
-        let mut been = vec![false; w * h];
-        let mut next: Vec<(usize, usize)> = Vec::new();
-        for y in 0..h {
-            for x in 0..w {
-                if along(x, y) <= near && sound(x, y) {
-                    been[y * w + x] = true;
-                    next.push((x, y));
-                }
-            }
-        }
-        while let Some((x, y)) = next.pop() {
-            if along(x, y) >= far {
-                return false;
-            }
-            for b in y.saturating_sub(1)..(y + 2).min(h) {
-                for a in x.saturating_sub(1)..(x + 2).min(w) {
-                    if !been[b * w + a] && sound(a, b) {
-                        been[b * w + a] = true;
-                        next.push((a, b));
-                    }
-                }
-            }
-        }
-        true
     }
 }
 

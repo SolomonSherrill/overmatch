@@ -53,7 +53,7 @@ fn main() {
                 Origin::Module(i) => match s.modules[i].kind {
                     ModuleKind::Engine => 'E',
                     ModuleKind::Transmission => 'T',
-                    ModuleKind::Breech => 'B',
+                    ModuleKind::Breech | ModuleKind::Barrel => 'B',
                     ModuleKind::TurretRing => 'R',
                     ModuleKind::AmmoRack => 'A',
                     ModuleKind::FuelTank => 'F',

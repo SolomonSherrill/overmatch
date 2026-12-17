@@ -130,7 +130,9 @@ fn more_thickness_less_residual_velocity() {
 /// suggest, and more of it stops more.
 #[test]
 fn fillings_slow_a_shell_less_than_steel() {
-    let data = GameData::embedded();
+    let mut data = GameData::embedded();
+    // (By their strength and weight: a block of filler that goes off would push it back.)
+    data.materials.iter_mut().for_each(|m| m.detonates = None);
     for res in presets() {
         let v = |mat: &str| {
             let r = shot(&data, res, "ap", mat, 60.0, 0.0, 760.0);

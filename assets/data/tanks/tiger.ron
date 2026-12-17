@@ -39,8 +39,7 @@
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2260.0, y: 2080.0), (x: 2740.0, y: 2080.0), (x: 2740.0, y: 2310.0), (x: 2260.0, y: 2310.0)]), barrel: Some((at: (x: 2260.0, y: 2195.0), length: 4394.0, bore: 88.0, outer: 150.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2040.0, y: 1755.0), (x: 2140.0, y: 1755.0), (x: 2140.0, y: 1815.0), (x: 2040.0, y: 1815.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3850.0, y: 1755.0), (x: 3950.0, y: 1755.0), (x: 3950.0, y: 1815.0), (x: 3850.0, y: 1815.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3580.0, y: 505.0), (x: 3960.0, y: 505.0), (x: 3960.0, y: 936.3), (x: 3580.0, y: 936.3)])),
-            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 3580.0, y: 936.3), (x: 3960.0, y: 936.3), (x: 3960.0, y: 1080.0), (x: 3580.0, y: 1080.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3580.0, y: 505.0), (x: 3960.0, y: 505.0), (x: 3960.0, y: 1080.0), (x: 3580.0, y: 1080.0)])),
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1920.0, y: 655.0)),
@@ -66,10 +65,8 @@
             (name: "Far turret side", group: Turret, outline: Plate(from: (x: 2800.0, y: 2650.0), to: (x: 2820.0, y: 1815.0), mm: 80.0), fill: Solid("rha")),
         ],
         modules: [
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 310.0, y: 1165.0), (x: 780.0, y: 1165.0), (x: 780.0, y: 1461.3), (x: 310.0, y: 1461.3)])),
-            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 310.0, y: 1461.3), (x: 780.0, y: 1461.3), (x: 780.0, y: 1560.0), (x: 310.0, y: 1560.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2780.0, y: 1165.0), (x: 3250.0, y: 1165.0), (x: 3250.0, y: 1461.3), (x: 2780.0, y: 1461.3)])),
-            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 2780.0, y: 1461.3), (x: 3250.0, y: 1461.3), (x: 3250.0, y: 1560.0), (x: 2780.0, y: 1560.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 310.0, y: 1165.0), (x: 780.0, y: 1165.0), (x: 780.0, y: 1560.0), (x: 310.0, y: 1560.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2780.0, y: 1165.0), (x: 3250.0, y: 1165.0), (x: 3250.0, y: 1560.0), (x: 2780.0, y: 1560.0)])),
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1660.0, y: 2080.0), (x: 1900.0, y: 2080.0), (x: 1900.0, y: 2310.0), (x: 1660.0, y: 2310.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 865.0, y: 1755.0), (x: 965.0, y: 1755.0), (x: 965.0, y: 1815.0), (x: 865.0, y: 1815.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2595.0, y: 1755.0), (x: 2695.0, y: 1755.0), (x: 2695.0, y: 1815.0), (x: 2595.0, y: 1815.0)])),

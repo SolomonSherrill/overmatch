@@ -1474,10 +1474,16 @@ impl Scene {
         })
     }
 
-    /// What there is to say about one module of tank `t` by now.
-    pub fn module_card(&self, rules: &ModuleRules, t: usize, module: usize) -> Option<ModuleCard> {
+    /// Which of the `modules` of tank `t` number `index` of its section is at this place, mm.
+    pub fn module_at(&self, t: usize, index: usize, at: V2) -> Option<usize> {
+        let k = self.cell_at(at.x as f32, at.y as f32)?;
+        self.modules.get(t)?.at(index, self.ij(k))
+    }
+
+    /// What there is to say about number `n` of the `modules` of tank `t` by now.
+    pub fn module_card(&self, rules: &ModuleRules, t: usize, n: usize) -> Option<ModuleCard> {
         let m = self.modules.get(t)?;
-        m.card(module, rules, |i, j| self.seen(i, j))
+        m.card(n, rules, |i, j| self.seen(i, j))
     }
 
     /// Stress and heat codes of cell `k`.
@@ -1918,8 +1924,8 @@ mod tests {
         let state = scene.tank_state(&data.modules, 0);
         assert_eq!(state, s.sim.tank_state(0));
         assert!(state.destroyed(ModuleKind::AmmoRack));
-        for m in &state.modules {
-            let card = scene.module_card(&data.modules, 0, m.index).unwrap();
+        for (n, m) in state.modules.iter().enumerate() {
+            let card = scene.module_card(&data.modules, 0, n).unwrap();
             assert_eq!((card.condition, card.lost), (m.condition, m.lost));
             assert!(!card.meaning.is_empty());
         }

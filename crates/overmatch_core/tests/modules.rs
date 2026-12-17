@@ -3,7 +3,7 @@
 use overmatch_core::data::GameData;
 use overmatch_core::geom::{Shape, V2};
 use overmatch_core::modules::{ModuleCondition, TankState};
-use overmatch_core::tank::{Facing, Module, ModuleKind, Section, TankDef, TankSpec};
+use overmatch_core::tank::{Barrel, Facing, Module, ModuleKind, Section, TankDef, TankSpec};
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
 const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
@@ -24,13 +24,14 @@ fn module(kind: ModuleKind, material: &str, shape: Shape) -> Module {
         kind,
         material: material.into(),
         shape,
+        barrel: None,
     }
 }
 
-/// A test-only tank of nothing but modules: one of each, and a barrel (two walls round a bore)
-/// that sticks out to the left of the breech.
+/// A test-only tank of nothing but modules: one of each, with a barrel that sticks out to the left
+/// of the breech.
 fn bench_tank() -> TankDef {
-    use ModuleKind::*;
+    use ModuleKind::{Breech, Engine, Transmission, TurretRing};
     let modules = vec![
         module(Engine, "engine_metal", rect(1600.0, 100.0, 1800.0, 300.0)),
         module(
@@ -39,9 +40,16 @@ fn bench_tank() -> TankDef {
             rect(1300.0, 100.0, 1500.0, 300.0),
         ),
         module(TurretRing, "rha", rect(1000.0, 100.0, 1200.0, 200.0)),
-        module(Breech, "rha", rect(1000.0, 480.0, 1200.0, 680.0)),
-        module(Barrel, "rha", rect(200.0, 600.0, 1000.0, 624.0)),
-        module(Barrel, "rha", rect(200.0, 536.0, 1000.0, 560.0)),
+        Module {
+            barrel: Some(Barrel {
+                at: V2::new(1000.0, 580.0),
+                length: 800.0,
+                bore: 40.0,
+                outer: 88.0,
+                elevation_deg: 0.0,
+            }),
+            ..module(Breech, "rha", rect(1000.0, 480.0, 1200.0, 680.0))
+        },
     ];
     let front = Section {
         modules,
@@ -58,11 +66,17 @@ fn bench_tank() -> TankDef {
 }
 
 fn with_tank(tank: TankDef, cell_mm: f32) -> Sim {
+    with_tank_facing(tank, cell_mm, Facing::Front)
+}
+
+fn with_tank_facing(tank: TankDef, cell_mm: f32, facing: Facing) -> Sim {
     let mut data = GameData::embedded();
+    data.tanks.retain(|t| t.id != tank.id);
+    let (lo, _) = tank.section(facing).bounds().unwrap();
     let spec = TankSpec {
         tank: tank.id.clone(),
-        facing: Facing::Front,
-        at: V2::new(600.0, 100.0),
+        facing,
+        at: V2::new(400.0 - lo.x, 100.0),
         crew: Vec::new(),
     };
     data.tanks.push(tank);
@@ -201,6 +215,38 @@ fn a_barrel_cut_through_disables_the_gun() {
     }
 }
 
+/// The same on every tank that has a barrel, however it points: whole as it is placed, and cut
+/// once a slice is out of it ahead of the mantlet.
+#[test]
+fn the_barrel_of_every_tank_can_be_cut() {
+    let data = GameData::embedded();
+    let mut guns = 0;
+    for cell in CELLS {
+        for tank in &data.tanks {
+            for facing in [Facing::Front, Facing::Side] {
+                let section = tank.section(facing).clone();
+                let guns_here = section.modules.iter().filter_map(|m| m.barrel.clone());
+                for b in guns_here {
+                    guns += 1;
+                    let what = format!("{} {facing:?} at {cell} mm", tank.id);
+                    let mut sim = with_tank_facing(tank.clone(), cell, facing);
+                    let s = sim.tank_state(0);
+                    assert!(!s.barrel_cut && !s.gun_disabled(), "{what}: {s:?}");
+                    let (fine, lost) = condition(&s, ModuleKind::Barrel);
+                    assert_eq!((fine, lost), (ModuleCondition::Intact, 0.0), "{what}");
+                    let mid = b.muzzle() - b.dir() * (0.2 * b.length);
+                    let r = b.outer;
+                    cut(&mut sim, mid.x - 30.0, mid.y - r, mid.x + 30.0, mid.y + r);
+                    let s = sim.tank_state(0);
+                    assert!(s.barrel_cut && s.gun_disabled(), "{what}: {s:?}");
+                    assert_eq!(condition(&s, ModuleKind::Breech).0, ModuleCondition::Intact);
+                }
+            }
+        }
+    }
+    assert!(guns >= 3 * 9, "{guns}");
+}
+
 #[test]
 fn every_ammo_rack_holds_propellant_and_filler() {
     let data = GameData::embedded();
@@ -233,7 +279,7 @@ fn every_ammo_rack_holds_propellant_and_filler() {
                     match m.kind {
                         ModuleKind::AmmoRack => {
                             let (filler, powder) = (share("explosive"), share("propellant"));
-                            assert!(filler > 0.02 && filler < 0.2, "{at}: {filler} filler");
+                            assert!(filler > 0.02 && filler < 0.3, "{at}: {filler} filler");
                             assert!((filler + powder - 1.0).abs() < 1e-9, "{at}");
                         }
                         ModuleKind::FuelTank => assert_eq!(share("fuel"), 1.0, "{at}"),
