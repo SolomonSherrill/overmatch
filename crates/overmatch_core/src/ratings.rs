@@ -42,10 +42,14 @@ pub fn material(m: &MaterialDef) -> [Rating; 4] {
     ]
 }
 
+/// Share of its head-on penetration that a shell has left at 60 degrees in the sim: 0.38 for AP and
+/// 0.44 for APCR (`examples/limits.rs`, mean of the cell sizes).
+const KEPT_AT_60: f64 = 0.41;
+
 /// Penetration: De Marre estimate at the muzzle, square on. 5 = 250 mm of RHA.
 /// Speed: at the muzzle. 5 = 1200 m/s.
-/// At angles: the wider the penetrator compared with the armor it can just get through, the
-/// less a slope turns it or lengthens its way. 5 = as wide as that armor is thick.
+/// At angles: the same on a plate at 60 degrees, where it has about `KEPT_AT_60` of it left in
+/// the sim. 5 = 100 mm of RHA, measured through the plate.
 /// Weight: of the whole shell, root scale. 5 = 25 kg.
 pub fn shell(data: &GameData, s: &ShellDef) -> [Rating; 4] {
     let (width, kg) = penetrator_of(data, &s.id);
@@ -53,7 +57,7 @@ pub fn shell(data: &GameData, s: &ShellDef) -> [Rating; 4] {
     [
         ("Penetration", share(mm, 250.0)),
         ("Speed", share(s.muzzle_velocity, 1200.0)),
-        ("At angles", share(width, mm)),
+        ("At angles", share(KEPT_AT_60 * mm, 100.0)),
         ("Weight", share(s.mass_kg.sqrt(), 5.0)),
     ]
 }
@@ -119,7 +123,7 @@ mod tests {
         let [ap, apcr] = ["ap", "apcr"].map(|id| shell(&data, data.shell(id).unwrap()));
         assert!(apcr[0].1 > ap[0].1, "penetration");
         assert!(apcr[1].1 > ap[1].1, "speed");
-        assert!(apcr[2].1 < ap[2].1, "at angles");
+        assert!(apcr[2].1 > ap[2].1, "at angles");
         assert!(apcr[3].1 < ap[3].1, "weight");
         for (name, v) in ap.into_iter().chain(apcr) {
             assert!((0.0..=5.0).contains(&v), "{name} {v}");

@@ -179,7 +179,18 @@ impl Sim {
         // Grid cells being cut in this step, in order.
         let mut cutting: Vec<usize> = Vec::new();
         let mut shell_failed = false;
-        let mut contact_work = 0.0f64;
+        // (The part of the nose that lies behind the slice is still to be pushed on, so the plate
+        // has not got all of this work out of the body yet: heat waits until it has.)
+        let ready = {
+            let b = &mut self.bodies[si];
+            let asked = std::mem::take(&mut b.heat_asked_j);
+            if contacts.is_empty() || asked == 0.0 {
+                b.heat_credit_j = 0.0;
+                0.0
+            } else {
+                (b.heat_credit_j / asked).clamp(0.0, 1.0)
+            }
+        };
         let mut contacts_maxp = 0.0f64;
         // The same on the nose alone: what bores into the plate (its flank, sweeping along the
         // plate after the nose has left, neither opens a crater ahead of it nor punches a plug).
@@ -302,7 +313,13 @@ impl Sim {
             let hard_ratio = (tp.hardness / sp_props.hardness).sqrt() as f64;
             let yp = sp_props.resist_pa as f64 / hard_ratio;
             let rho_p = sp_props.rho as f64;
-            let rt = cover * integ * tp.resist_pa as f64 * size_factor;
+            let wide = if self.bodies[si].cells[ci].penetrator {
+                self.bodies[si].penetrator_radius()
+            } else {
+                0.5 * self.bodies[si].caliber_mm
+            };
+            let backing = self.backing(k, -n_out, wide);
+            let rt = cover * integ * tp.resist_pa as f64 * size_factor * backing;
             let ct = params.dyn_coeff as f64 * cover * tp.rho as f64;
             let p_rigid = rt + 0.5 * ct * vn * vn;
             let (u, p_iface, p_body, eroding) = if p_rigid <= yp {
@@ -355,7 +372,6 @@ impl Sim {
             // Mechanical work drawn from the body through this contact (normal push plus
             // sliding friction): the budget every bit of contact heat is paid from.
             let work = fmag * (vn + SLIDING_FRICTION * vt_len) * dt;
-            contact_work += work;
 
             // Stress source: drive the contact cell toward the interface pressure.
             // (An impact cannot load the plate harder than rho c v, however strong it is: a
@@ -370,7 +386,8 @@ impl Sim {
             // beside the nose (spent by the crater response, where the wall yields). It is
             // held in a thin physical layer, so temperatures do not depend on cell size.
             // Heat past the melting point melts the cell instead of heating it.
-            let q_plate = work * params.heat_fraction.min(0.5) as f64;
+            let asked = work * params.heat_fraction.min(0.5) as f64;
+            let q_plate = ready * asked;
             let q_wall = q_plate * params.wall_heat_share as f64;
             let layer = cell.min(2.0) * 1e-3;
             let m_heat = tp.rho as f64 * area.max(1e-8) * layer;
@@ -394,6 +411,10 @@ impl Sim {
             let q_shell = (params.shell_heat_fraction as f64
                 * (shell_plastic + 0.5 * SLIDING_FRICTION * fmag * vt_len * dt))
                 .min(0.5 * work);
+            let b = &mut self.bodies[si];
+            b.heat_asked_j += asked + q_shell;
+            b.heat_credit_j -= ready * (asked + q_shell);
+            let q_shell = ready * q_shell;
             if self.heat_body_cell(si, ci, q_shell, self.grid.center_mm(i, j)) {
                 shell_failed = true;
             }
@@ -439,7 +460,6 @@ impl Sim {
                 }
             }
         }
-        let _ = contact_work;
         if !outline.is_empty() {
             let push = self.bodies[si].push_on_nose(&outline, &on_nose, dt);
             force = force + push.force;
@@ -655,8 +675,10 @@ impl Sim {
             let ke = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
             s.push = force * share;
             s.vel = s.vel + force * (share * dt / s.mass);
-            s.vel.y -= 9.81 * dt_move;
             s.omega += torque / s.inertia * (share * dt);
+            let left = 0.5 * (s.mass * s.vel.len2() + s.inertia * s.omega * s.omega);
+            s.heat_credit_j = (s.heat_credit_j + ke - left).max(0.0);
+            s.vel.y -= 9.81 * dt_move;
             // An off-centre push turns speed into spin: the rim can get faster than anything
             // was, up to what the body's energy from before the push allows.
             let r = s.radius() * 1e-3;
@@ -849,6 +871,36 @@ impl Sim {
         }
         self.release_pushed(si, dt_move);
         probe.lap(Part::Contact);
+    }
+
+    /// Share of its full resistance with which the plate meets something of radius `r` mm that
+    /// pushes on cell `k` toward `dir`. Deep inside, the steel round a hole yields out to
+    /// `yield_reach` radii, held by what lies beyond. Where a free surface is nearer than that,
+    /// nothing holds it there, and it gives way to less: what it takes to open a cavity of radius
+    /// r in a shell of thickness h (Hill), 2 Y ln(1 + h/r) + 2/3 Y (1 - (1 + h/r)^-3). So a plate
+    /// thinner than a shell is wide holds it up much less than it does a slim core.
+    fn backing(&self, k: usize, dir: V2, r: f64) -> f64 {
+        let cell = self.cell_mm;
+        let hold = |x: f64| 2.0 * (1.0 + x).ln() + 2.0 / 3.0 * (1.0 - (1.0 + x).powi(-3));
+        let most = self.params.yield_reach as f64 - 1.0;
+        let own = self.props[self.grid.mat[k] as usize].resist_pa;
+        let (at, n) = (self.grid.center_of(k), (most * r / cell).ceil() as usize);
+        let mut h = 0.0;
+        for q in 0..=n {
+            let p = at + dir * (q as f64 * cell);
+            let Some((i, j)) = self.grid.cell_at(p.x, p.y) else {
+                break;
+            };
+            let q = self.grid.idx(i, j);
+            let m = self.grid.mat[q];
+            if m == AIR {
+                break;
+            }
+            // (What is weaker than the plate holds it up by as much less.)
+            let holds = (self.props[m as usize].resist_pa / own).min(1.0);
+            h += cell * (self.grid.cover[q] * holds) as f64;
+        }
+        self.params.deep_k as f64 * hold((h / r).min(most)) / hold(most)
     }
 
     /// Note the plates body `si` touches (`votes`: owner and how many cells; `at`: one of them).

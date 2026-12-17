@@ -83,6 +83,13 @@ pub struct SimParams {
     /// the penetrator diameter (smaller penetrators meet stronger material response).
     pub size_ref_mm: f32,
     pub size_exponent: f32,
+    /// How far behind the contact a free surface still weakens the plate, in radii of what pushes
+    /// on it: as far as the steel around a hole yields when it is opened deep inside (cavity
+    /// expansion: (E / 3(1 - nu)Y)^(1/3) = 4.7 radii from the middle for armor steel).
+    pub yield_reach: f32,
+    /// Resistance to a shell that deep, as a multiple of `resist_k` times the yield strength. (What
+    /// a plate averages over its thickness is well below it.)
+    pub deep_k: f32,
     /// Core-to-carrier bond shear strength as a fraction of the carrier's tensile strength.
     pub carrier_bond_factor: f32,
     /// Dynamic shear strength for plugging = plug_shear_k * yield strength.
@@ -152,9 +159,11 @@ impl Default for SimParams {
             push_ahead_fraction: 0.6,
             bending_k: 1.0,
             size_ref_mm: 76.2,
-            size_exponent: 0.7,
+            size_exponent: 0.1,
+            yield_reach: 4.7,
+            deep_k: 1.84,
             carrier_bond_factor: 0.15,
-            plug_shear_k: 2.9,
+            plug_shear_k: 1.2,
             max_chunks: 48,
             chunk_fracture_k: 1.0,
             snap_crush: 0.25,

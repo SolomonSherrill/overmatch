@@ -8,7 +8,63 @@ use crate::nose::NosePush;
 use crate::shell::{Body, BodyKind, strip_area};
 use crate::sim::Sim;
 
+/// Ways a plug can go that are tried besides straight ahead.
+const WAYS_OUT: usize = 4;
+
+/// What is left of a plate ahead of a nose.
+struct Ahead {
+    owner: u16,
+    /// Solid material, and where it ends, mm.
+    mm: f64,
+    to: f64,
+    /// Its mean yield strength, Pa.
+    yield_pa: f64,
+}
+
 impl Sim {
+    /// March from `nose` along `u` through the plate there. None if there is nothing at the nose
+    /// (any more): it cannot push on what lies further ahead.
+    fn ahead_of(&self, nose: V2, u: V2) -> Option<Ahead> {
+        let cell = self.cell_mm;
+        let step = cell * 0.5;
+        let mut t = -cell;
+        let (mut owner, mut mm, mut to) = (None, 0.0, 0.0);
+        let (mut strength, mut samples, mut air_run) = (0.0, 0.0, 0.0);
+        while t < 600.0 {
+            let p = nose + u * t;
+            let Some((i, j)) = self.grid.cell_at(p.x, p.y) else {
+                break;
+            };
+            let k = self.grid.idx(i, j);
+            let m = self.grid.mat[k];
+            if m != AIR {
+                owner.get_or_insert(self.grid.owner[k]);
+                air_run = 0.0;
+                mm += step * self.grid.cover[k] as f64;
+                let mp = &self.data.materials[m as usize - 1];
+                strength += mp.yield_mpa as f64 * 1e6 * self.grid.integ[k].max(0.0) as f64;
+                samples += 1.0;
+                to = t;
+            } else if owner.is_none() && t > cell {
+                return None;
+            } else if owner.is_some() {
+                air_run += step;
+                if air_run > cell {
+                    break;
+                }
+            }
+            t += step;
+        }
+        let yield_pa = strength / samples;
+        let owner = owner.filter(|_| mm > 0.0)?;
+        Some(Ahead {
+            owner,
+            mm,
+            to,
+            yield_pa,
+        })
+    }
+
     /// Shear plugging: if what the nose pushes the plate ahead of it with exceeds the shear
     /// capacity of the material left there (tau * pi * d * h), the plug is punched out as a
     /// chunk. (Not what it still pushes on a plate it has bored through: that does not shear a
@@ -28,60 +84,50 @@ impl Sim {
         if push.from.is_empty() {
             return;
         }
-        // March ahead of the nose through the remaining plate.
-        let step = cell * 0.5;
-        let mut t = -cell;
-        let mut h = 0.0;
-        let mut started = false;
-        let mut air_run = 0.0;
-        let mut owner = 0u16;
-        let mut strength = 0.0;
-        let mut samples = 0.0;
-        let mut t_end = 0.0;
-        while t < 600.0 {
-            let p = nose + vh * t;
-            let Some((i, j)) = self.grid.cell_at(p.x, p.y) else {
-                break;
-            };
-            let k = self.grid.idx(i, j);
-            let m = self.grid.mat[k];
-            if m != AIR {
-                if !started {
-                    owner = self.grid.owner[k];
-                }
-                started = true;
-                air_run = 0.0;
-                h += step * self.grid.cover[k] as f64;
-                let mp = &self.data.materials[m as usize - 1];
-                strength += mp.yield_mpa as f64 * self.grid.integ[k].max(0.0) as f64;
-                samples += 1.0;
-                t_end = t;
-            } else if !started && t > cell {
-                // Nothing at the nose (any more): it cannot push on what lies further ahead.
-                return;
-            } else if started {
-                air_run += step;
-                if air_run > cell {
-                    break;
+        // The plate lets go the weakest way between straight ahead and square out of its rear
+        // face: what the nose pushes that way with, against what is left to shear there.
+        let Some(ahead) = self.ahead_of(nose, vh) else {
+            return;
+        };
+        let owner = ahead.owner;
+        // (The face it came in by: past the middle the nearest one is the rear.)
+        let face = self.bodies[si].met.iter().find(|m| m.owner == owner);
+        let turn = face.map_or(0.0, |m| vh.cross(-m.face).atan2(vh.dot(-m.face)));
+        let pushed = |u: V2| -> f64 {
+            let on_it = push.from.iter().filter(|f| f.0 == owner);
+            on_it.map(|f| -f.1.dot(u)).sum()
+        };
+        let cap = |w: &Ahead| {
+            self.params.plug_shear_k as f64 * w.yield_pa * std::f64::consts::PI * d * w.mm * 1e-6
+        };
+        let mut best = (pushed(vh) / cap(&ahead), vh, ahead);
+        if turn.abs() < std::f64::consts::FRAC_PI_2 {
+            for q in 1..=WAYS_OUT {
+                let u = vh.rotate(turn * q as f64 / WAYS_OUT as f64);
+                let Some(w) = self.ahead_of(nose, u).filter(|w| w.owner == owner) else {
+                    continue;
+                };
+                let over = pushed(u) / cap(&w);
+                if over > best.0 {
+                    best = (over, u, w);
                 }
             }
-            t += step;
         }
-        if !started || h <= 0.0 || samples == 0.0 {
+        let (over, way, ahead) = best;
+        if over <= 1.0 {
             return;
         }
-        let on_it = push.from.iter().filter(|f| f.0 == owner);
-        let f_ax: f64 = on_it.map(|f| -f.1.dot(vh)).sum();
-        let tau = self.params.plug_shear_k as f64 * strength / samples * 1e6;
-        let cap = tau * std::f64::consts::PI * d * h * 1e-6;
-        if f_ax <= cap {
+        let (h, t_end, hold) = (ahead.mm, ahead.to, cap(&ahead));
+        // (How fast the nose comes that way. From here on `vh` is the way the plug goes.)
+        let (sp, vh) = (vel.dot(way), way);
+        if sp < 20.0 {
             return;
         }
         // The plug does not let go at once: shear bands run round it while the nose
         // keeps pushing, so it forms over the time the nose takes to advance about a
         // third of the remaining thickness (faster the harder it is pushed). Until then
         // the band cells weaken and the crater response bulges the rear face.
-        let rate = (f_ax / cap - 1.0).min(2.0) * sp / (h.max(cell) / 3.0 * 1e-3);
+        let rate = (over - 1.0).min(2.0) * sp / (h.max(cell) / 3.0 * 1e-3);
         let progress = {
             let s = &mut self.bodies[si];
             s.plug_progress = (s.plug_progress + rate * dt).min(1.0);
@@ -171,13 +217,15 @@ impl Sim {
                 * cell
                 * 1e-9;
         }
-        // Momentum shared with the plug, minus the work of shearing it out.
+        // Momentum shared with the plug, minus what is still owed of the work of shearing it out:
+        // that is half the plate's hold times its thickness, as the bands give way, and the plate
+        // has pushed back on the nose for a third of the way already while they formed.
         let v_new = m_s * sp / (m_s + m_p);
-        let shear_work = tau * std::f64::consts::PI * d * 1e-3 * (h * 1e-3).powi(2) * 0.5;
+        let owed = hold * h * 1e-3 * (1.0 / 2.0 - 1.0 / 3.0);
         let ke = 0.5 * (m_s + m_p) * v_new * v_new;
-        let v_after = ((ke - shear_work).max(0.0) * 2.0 / (m_s + m_p)).sqrt();
+        let v_after = ((ke - owed).max(0.0) * 2.0 / (m_s + m_p)).sqrt();
         let vel_after = vh * v_after;
-        self.bodies[si].vel = vel_after;
+        self.bodies[si].vel = vel + vh * (v_after - sp);
         let nose_c = nose;
         let plug_vel = vel_after * 1.02;
         let n_before = self.bodies.len();

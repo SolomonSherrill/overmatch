@@ -558,6 +558,10 @@ pub struct Body {
     pub pushed: Vec<crate::pushed::Pushed>,
     /// Contact heat owed to the crater wall this substep, J (spent by the crater response).
     pub heat_wall_j: f64,
+    /// Kinetic energy that the contact has taken from it and that has not turned into heat yet, J,
+    /// and how much heat the last step asked for.
+    pub heat_credit_j: f64,
+    pub heat_asked_j: f64,
     /// Molten shell material not yet thrown off as droplets, kg.
     pub molten_kg: f64,
     pub ever_contact: bool,
@@ -675,6 +679,8 @@ impl Body {
             pool_owner: 0,
             pushed: Vec::new(),
             heat_wall_j: 0.0,
+            heat_credit_j: 0.0,
+            heat_asked_j: 0.0,
             molten_kg: 0.0,
             ever_contact: false,
             bend_filt: 0.0,
