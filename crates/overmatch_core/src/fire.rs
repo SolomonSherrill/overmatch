@@ -10,6 +10,7 @@
 
 use crate::blast::{Blast, Gas};
 use crate::data::{AIR, MatId};
+use crate::debris::DebrisKind;
 use crate::events::EventKind;
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK};
@@ -132,16 +133,17 @@ impl Sim {
         }
     }
 
-    /// A fire eats the ground from under loose pieces, dozens of them for seconds. One this slow
-    /// needs no fine steps until it is two cells away from what it touched.
+    /// A fire eats the ground from under loose pieces and blows them about, dozens of them for
+    /// seconds. One this slow needs no fine steps for what it touches: it moves by a fraction of
+    /// a cell at a time anyway, and makes no waves that could break anything (steel on steel at
+    /// 25 m/s: some 500 MPa, half of what it takes).
     pub(crate) fn drifts(&self, b: &Body) -> bool {
-        self.fire.burning() && b.kind == BodyKind::Chunk && b.top_speed() < 5.0
+        self.fire.burning() && self.is_loose(b) && b.top_speed() < 25.0
     }
 
-    /// ...and one no faster than this makes no waves that could break anything (steel on steel
-    /// at 25 m/s: some 500 MPa, half of what it takes).
-    pub(crate) fn only_knocks(&self, b: &Body) -> bool {
-        self.fire.burning() && b.kind == BodyKind::Chunk && b.top_speed() < 25.0
+    /// A chunk, or a shell that has done what it was fired for.
+    fn is_loose(&self, b: &Body) -> bool {
+        b.kind == BodyKind::Chunk || self.report.outcome.is_some()
     }
 
     pub(crate) fn fire_dt(&self) -> f64 {
@@ -350,9 +352,33 @@ impl Sim {
             let burns = def.burns.as_ref();
             let (burn_s, varies) = burns.map_or((0.0, 0.0), |b| (b.burn_s, b.varies));
             let left = burn_s * (full / n) * (1.0 + varies * (2.0 * self.rng.f32() - 1.0));
-            self.fire.bodies.insert(id, left);
             self.report_lit(at, o, m);
+            if self.is_grain(si) {
+                self.scatter_grain(si, burn_s - left);
+            } else {
+                self.fire.bodies.insert(id, left);
+            }
         }
+    }
+
+    /// A small loose piece of nothing but what burns.
+    fn is_grain(&self, si: usize) -> bool {
+        let b = &self.bodies[si];
+        let mut cells = b.cells.iter().filter(|c| c.alive);
+        !b.keeps_body() && cells.all(|c| self.props[c.mat as usize].flame_k > 0.0)
+    }
+
+    /// A grain that burns flies on as a particle: one that is a body would rattle about between
+    /// others for as long as it burns, and every touch takes thousands of fine steps.
+    fn scatter_grain(&mut self, si: usize, age: f32) {
+        let b = &mut self.bodies[si];
+        b.alive = false;
+        let (at, v, kg) = (b.com_world(), b.vel, b.mass as f32);
+        let mat = b.cells.iter().find(|c| c.alive).map_or(AIR, |c| c.mat);
+        let flame = self.props[mat as usize].flame_k;
+        let new = self.debris.len();
+        self.throw(at, v, v.len(), kg, mat, flame, DebrisKind::Spall);
+        self.debris[new..].iter_mut().for_each(|d| d.age = age);
     }
 
     /// Fires burn on, and what is due goes off.
@@ -378,6 +404,9 @@ impl Sim {
 
     fn burn_cells(&mut self, dt: f32) {
         let up = self.grid.stride();
+        // (What is left of them changes in the rhythm of the puffs: whoever lies on burning
+        // ground looks at it again each time.)
+        let beat = (self.fire.ticks + 1).is_multiple_of(PUFF_TICKS);
         let spots = std::mem::take(&mut self.fire.spots);
         let mut next: Vec<(usize, f32)> = Vec::new();
         let mut beside: Vec<usize> = Vec::new();
@@ -392,7 +421,7 @@ impl Sim {
             if m == AIR || p.flame_k <= 0.0 {
                 continue;
             }
-            let burnt = dt.min(s.left) / s.whole;
+            let burnt = dt.min(s.left.max(0.0)) / s.whole;
             let kg = p.rho as f64 * m2 * (s.cover * burnt) as f64;
             self.fire.gas.0 += kg;
             self.fire.gas.1 += kg * p.burn_push_j as f64;
@@ -412,12 +441,16 @@ impl Sim {
                     next.extend(around.into_iter().filter(burns).map(|q| (q, late)));
                 }
             }
-            if s.left <= 0.0 {
-                gone.push(k);
-                continue;
+            if beat {
+                if s.left <= 0.0 {
+                    gone.push(k);
+                    continue;
+                }
+                self.grid.cover[k] = (s.cover * s.left / s.whole).max(0.05);
+                self.flame(k, p.flame_k);
+            } else {
+                self.grid.temp[k] = p.flame_k;
             }
-            self.grid.cover[k] = (s.cover * s.left / s.whole).max(0.05);
-            self.flame(k, p.flame_k);
             keep.insert(k as u32, s);
         }
         self.fire.spots = keep;

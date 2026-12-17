@@ -746,11 +746,15 @@ impl Sim {
             if !s.alive || s.asleep || s.exited {
                 continue;
             }
-            if s.in_contact && !(s.free_dist_mm > 0.0 && self.drifts(s)) {
+            if s.in_contact && !self.drifts(s) {
                 return fine;
             }
             let half_len = s.radius();
             let vcell = s.speed() + s.omega.abs() * half_len * 1e-3;
+            if self.drifts(s) {
+                dt = dt.min((0.4 * self.cell_mm * 1e-3 / vcell.max(1.0)).min(50e-6));
+                continue;
+            }
             let free = self.free_distance(s);
             let dts = (0.5 * free * 1e-3 / vcell.max(1.0)).clamp(fine, 50e-6);
             // Never move more than 40% of a cell per step near solids.

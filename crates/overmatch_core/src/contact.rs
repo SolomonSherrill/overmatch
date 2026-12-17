@@ -173,7 +173,7 @@ impl Sim {
         };
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
         let chunk_of_plate = self.bodies[si].shell_id.is_empty();
-        let only_knocks = self.only_knocks(&self.bodies[si]);
+        let only_knocks = self.drifts(&self.bodies[si]);
         let mut nose_contact = false;
         let mut carrier_force = 0.0f64;
         let mut first_n: Option<V2> = None;

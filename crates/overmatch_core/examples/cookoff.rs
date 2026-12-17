@@ -1,6 +1,6 @@
 //! A shot into the ammo rack of a tank, and what comes of it: prints what burns and goes off, what
 //! it does to the tank and its crew, and what it costs per display frame.
-//! usage: cookoff [tank] [front|side] [cell_mm] [seconds]
+//! usage: cookoff [tank] [front|side] [cell_mm] [seconds] [shell]
 //! With NOFIRE=1 nothing burns or goes off: what the same shot costs without.
 use overmatch_core::probe::{Part, Probe};
 use overmatch_core::recording::{Batch, Recording, Run};
@@ -122,7 +122,7 @@ fn main() {
         yaw_deg: 0.0,
         aim: (lo + hi) * 0.5 + at,
     };
-    let mut cmd = shot.fire_command("ap");
+    let mut cmd = shot.fire_command(&arg(4, "ap"));
     cmd.pos_mm.x = 400.0;
     let session = || {
         let mut s = Session::new(&data, SimParams::test_range(), &setup, 1);

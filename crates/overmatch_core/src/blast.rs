@@ -26,7 +26,7 @@
 use crate::crew::BodyPart;
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
-use crate::dummy::KNOCK_NS;
+use crate::dummy::{KNOCK_NS, around};
 use crate::events::EventKind;
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
@@ -285,8 +285,8 @@ impl Sim {
         out
     }
 
-    /// Draw everything loose onto the grid.
-    fn overlay(&self) -> Overlay {
+    /// Draw everything loose within `reach` of `from` onto the grid, mm.
+    fn overlay(&self, from: V2, reach: f64) -> Overlay {
         let mut o = Overlay {
             at: Plane::new(self.grid.shift, self.grid.h + 1, 0, 0),
             things: Vec::new(),
@@ -307,14 +307,16 @@ impl Sim {
             }
         };
         for (si, b) in self.bodies.iter().enumerate() {
-            if b.alive && !b.exited {
+            let near = (b.com_world() - from).len() < reach + b.radius() + self.cell_mm;
+            if b.alive && !b.exited && near {
                 let fr = b.frame();
                 for (ci, c) in b.cells.iter().enumerate().filter(|c| c.1.alive) {
                     draw(fr.world(c), fr.d, Thing::Body(si, ci));
                 }
             }
         }
-        self.crew_cells(|at, x, c| draw(at, x, Thing::Crew(c)));
+        let near = around(from, from, reach + self.cell_mm);
+        self.crew_cells(near, |at, x, c| draw(at, x, Thing::Crew(c)));
         o
     }
 
@@ -327,9 +329,12 @@ impl Sim {
             RAYS.0 / 2
         };
         let each = TAU / rays as f64;
-        let overlay = self.overlay();
         let gas_kg = gas.kg / rays as f64;
         let start_m_s = gas.m_s * (1.0 - FOR_DEBRIS).sqrt();
+        // (Where the air on its way has slowed it down too far: it is the same for all of them.)
+        let slower = (start_m_s / SPENT_M_S - 1.0).max(0.0);
+        let reach = (2.0 * gas_kg * slower / (each * SLICE_M * AIR_KG_M3)).sqrt() * 1e3;
+        let overlay = self.overlay(at, reach.max(gas.radius_mm));
         let warmth = WARMS * gas.heat_j / rays as f64;
         let cell_m3 = (cell * 1e-3).powi(2) * SLICE_M;
         // The air on the way and the width of a ray at some distance.
@@ -681,11 +686,11 @@ impl PartBlast {
 const LEAST_HIT_J: f64 = 1.0;
 
 impl Sim {
-    /// Every cell of every dummy that is still there: its middle, which way it is turned, and
-    /// which it is.
-    fn crew_cells(&self, mut each: impl FnMut(V2, V2, CrewCell)) {
+    /// Every cell that is still there of the pieces of dummies that come near that box: its middle,
+    /// which way it is turned, and which it is.
+    fn crew_cells(&self, near: (V2, V2), mut each: impl FnMut(V2, V2, CrewCell)) {
         for (dummy, st) in self.crew.stances.iter().enumerate() {
-            for s in &st.spots {
+            for s in st.spots.iter().filter(|s| s.near(near)) {
                 let (part, p) = (s.n, &self.crew.dummies[dummy].parts[s.n]);
                 for cell in (0..p.cells.mat.len()).filter(|&q| p.has(q)) {
                     let at = s.world(p.cells.center(cell));
