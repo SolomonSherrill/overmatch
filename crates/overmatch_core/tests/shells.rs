@@ -4,7 +4,7 @@
 use overmatch_core::calibration::{ballistic_limit, empirical_mm};
 use overmatch_core::range::LENGTH_MM;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
-use overmatch_core::{GameData, Resolution, ShotReport, SimParams};
+use overmatch_core::{GameData, Gun, Resolution, ShotReport, SimParams};
 
 fn presets() -> Vec<Resolution> {
     let all = Resolution::PRESETS.iter();
@@ -68,14 +68,14 @@ fn broken(runs: &[ShotReport]) -> usize {
 
 #[test]
 fn capped_shot_matches_demarre_head_on() {
-    calibrated(&["apc"], 0.15);
+    calibrated(&["apc", "apcbc"], 0.15);
 }
 
 /// The cap keeps the nose of the shot from breaking on a hard face: in every case more often than
 /// not having one, and by far over all of them.
 #[test]
 fn a_cap_saves_the_nose_on_a_hard_face() {
-    const CAPPED: [&str; 1] = ["apc"];
+    const CAPPED: [&str; 2] = ["apc", "apcbc"];
     let data = GameData::embedded();
     for res in presets() {
         let mut all = [0; 1 + CAPPED.len()];
@@ -93,4 +93,31 @@ fn a_cap_saves_the_nose_on_a_hard_face() {
         }
         assert!(all[1..].iter().all(|n| 2 * n < all[0]), "{res:?}: {all:?}");
     }
+}
+
+/// Speed at which a shell fired by the standard gun arrives, m/s.
+fn arrives(data: &GameData, shell: &str, range_m: f64) -> f64 {
+    let shell = data.shell(shell).expect("shell");
+    let mut gun = Gun {
+        range_m,
+        height_m: 2.0,
+        aim_mm: 2000.0,
+        aim_x_mm: 0.0,
+        elevation_deg: 0.0,
+    };
+    gun.solve_aim(shell);
+    gun.flight(shell).velocity.len()
+}
+
+/// The ballistic cap makes the blunt capped shot slippery again.
+#[test]
+fn a_ballistic_cap_keeps_the_speed_up() {
+    let data = GameData::embedded();
+    let [ap, apc, apcbc] = ["ap", "apc", "apcbc"].map(|s| {
+        let v = arrives(&data, s, 1500.0);
+        (v, v / data.shell(s).expect("shell").muzzle_velocity)
+    });
+    println!("left of the speed at 1500 m: AP {ap:.2?}, APC {apc:.2?}, APCBC {apcbc:.2?}");
+    assert!(apcbc.0 > 1.05 * apc.0 && apcbc.1 > 1.05 * apc.1);
+    assert!(ap.1 > apc.1, "a blunt cap costs speed");
 }

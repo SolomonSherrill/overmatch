@@ -113,6 +113,7 @@ const RUNS: [Run; 37] = [
 const SHELLS: &[Run] = &[
     run!("capped_hard_face.ron", 5e-4, PLATES),
     run!("capped_slope.ron", 5e-4, PLATES),
+    run!("ballistic_cap.ron", 5e-4, PLATES),
 ];
 
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];

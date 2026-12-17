@@ -102,4 +102,7 @@
     (setup:"capped_slope",cell_mm:2.0,outcome:"penetrated",exit_speed:327.9283450864351,path_mm:148.14369298091273,cells_destroyed:2262,debris:627,crew:"",state:"df83f6b96fd8c57d"),
     (setup:"capped_slope",cell_mm:4.0,outcome:"penetrated",exit_speed:317.7439826165334,path_mm:151.20648120641727,cells_destroyed:599,debris:332,crew:"",state:"2c9477a78dcb8a7e"),
     (setup:"capped_slope",cell_mm:8.0,outcome:"penetrated",exit_speed:25.403958548860665,path_mm:168.4857827551451,cells_destroyed:163,debris:243,crew:"",state:"659499961fd8daa5"),
+    (setup:"ballistic_cap",cell_mm:2.0,outcome:"penetrated",exit_speed:352.83253195678225,path_mm:196.04125348884887,cells_destroyed:2372,debris:581,crew:"",state:"73b6f5953c492bf9"),
+    (setup:"ballistic_cap",cell_mm:4.0,outcome:"penetrated",exit_speed:329.6566848022971,path_mm:192.7837092878748,cells_destroyed:632,debris:378,crew:"",state:"be403de650cf7471"),
+    (setup:"ballistic_cap",cell_mm:8.0,outcome:"penetrated",exit_speed:282.4978673309749,path_mm:195.1624431113828,cells_destroyed:166,debris:222,crew:"",state:"a37cf4a2499af9de"),
 ]

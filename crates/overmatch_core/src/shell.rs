@@ -1274,10 +1274,43 @@ mod tests {
             );
         }
     }
+    /// The windscreen hangs together, and the cap under it is as thick as without it.
+    #[test]
+    fn a_ballistic_cap_sits_on_the_same_shot() {
+        let data = GameData::embedded();
+        for cell in [2.0, 4.0, 8.0] {
+            let build = |id: &str| build_cells(data.shell(id).unwrap(), &data, cell);
+            let (apc, apcbc) = (build("apc"), build("apcbc"));
+            // Over the middle half of the nose, where it meets the plate: how thick the cap is, mm.
+            let thick = |cells: &[ShellCell]| {
+                let cap = data.material_id("cap_steel");
+                let middle = |c: &&ShellCell| c.b.abs() < 19.0;
+                let of_cap = cells.iter().filter(middle).filter(|c| Some(c.mat) == cap);
+                let rows: std::collections::BTreeSet<_> = of_cap.clone().map(|c| c.kb).collect();
+                cell * of_cap.count() as f64 / rows.len() as f64
+            };
+            let (a, b) = (thick(&apc), thick(&apcbc));
+            println!("{cell} mm cells: cap of {a:.1} and {b:.1} mm");
+            assert!((a - b).abs() <= 2.0, "{cell} mm cells: {a} and {b} mm");
+            let all: Vec<_> = apcbc.iter().map(|c| (c.ka, c.kb)).collect();
+            let mut joined = vec![all[0]];
+            let mut n = 0;
+            while n < joined.len() {
+                let (a, b) = joined[n];
+                n += 1;
+                for q in [(a - 1, b), (a + 1, b), (a, b - 1), (a, b + 1)] {
+                    if all.contains(&q) && !joined.contains(&q) {
+                        joined.push(q);
+                    }
+                }
+            }
+            assert_eq!(joined.len(), all.len(), "{cell} mm: loose cells");
+        }
+    }
     #[test]
     fn shell_mass_and_area_resolution_independent() {
         let data = GameData::embedded();
-        for id in ["ap", "apcr", "apc"] {
+        for id in ["ap", "apcr", "apc", "apcbc"] {
             let def = data.shell(id).unwrap();
             let mut pen_masses = vec![];
             for &cell in &[2.0, 4.0, 8.0] {

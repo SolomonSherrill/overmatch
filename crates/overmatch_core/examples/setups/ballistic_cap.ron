@@ -1,0 +1,14 @@
+// The windscreen goes to pieces, then the cap, then the nose arrives.
+(
+    name: "60 RHA at 30 behind 10 mild steel, APCBC",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "mild_steel", thickness_mm: 10.0, height_mm: 600.0, angle_deg: 0.0, center: (x: 560.0, y: 450.0)),
+            (material: "rha", thickness_mm: 60.0, height_mm: 600.0, angle_deg: 30.0, center: (x: 800.0, y: 450.0)),
+        ],
+    ),
+    shell: "apcbc",
+    fire: Direct((velocity: 700.0, aim: (x: 800.0, y: 450.0))),
+    seed: 1,
+)
