@@ -43,7 +43,7 @@ fn shot(at: V2) -> FireCommand {
 #[test]
 fn tanks_survive_a_round_trip() {
     let data = GameData::embedded();
-    assert_eq!(data.tanks.len(), 7);
+    assert_eq!(data.tanks.len(), 8);
     for t in &data.tanks {
         let pretty = ron::ser::PrettyConfig::default();
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
@@ -195,7 +195,7 @@ fn the_crew_has_room() {
 
 /// The tanks added after the first five, with the number of men each has. (Not all of them are in
 /// either cut: the loader stands beside the gun, in the way of nobody only in the cut across.)
-const LATER: [(&str, usize); 2] = [("sherman", 5), ("tiger", 5)];
+const LATER: [(&str, usize); 3] = [("sherman", 5), ("tiger", 5), ("is2", 4)];
 
 /// Cell by cell at every size: nothing inside a tank takes the place of something else, plates
 /// share no more than their corners, and no cell of the tank is where a man sits. Each of the men

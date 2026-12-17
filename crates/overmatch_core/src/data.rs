@@ -200,6 +200,10 @@ pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
         include_str!("../../../assets/data/tanks/tiger.ron"),
     ),
     (
+        "is2.ron",
+        include_str!("../../../assets/data/tanks/is2.ron"),
+    ),
+    (
         "kupol.ron",
         include_str!("../../../assets/data/tanks/kupol.ron"),
     ),

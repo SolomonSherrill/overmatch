@@ -1,0 +1,18 @@
+// IS-2, hull side with its crew.
+(
+    name: "IS-2, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2650.0, y: 830.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3530.0, y: 445.0)),
+        ],
+        tanks: [
+            (tank: "is2", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1880.0, y: 1300.0))),
+    seed: 1,
+)
