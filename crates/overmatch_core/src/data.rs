@@ -4,6 +4,7 @@
 //! runs use the copies embedded at compile time by [`GameData::embedded`].
 
 use crate::crew::CrewDef;
+use crate::modules::ModuleRules;
 use crate::predict::Spread;
 use crate::tank::{Recipe, TankDef};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,7 @@ pub struct GameData {
     pub shells: Vec<ShellDef>,
     pub crew: CrewDef,
     pub recipes: Vec<Recipe>,
+    pub modules: ModuleRules,
     pub prediction: Spread,
     /// Those that come with the game, then the player's own.
     pub tanks: Vec<TankDef>,
@@ -173,6 +175,7 @@ pub struct Texts<'a> {
     pub crew: &'a str,
     pub bodies: &'a str,
     pub recipes: &'a str,
+    pub modules: &'a str,
     pub prediction: &'a str,
     /// File name and text of each tank.
     pub tanks: &'a [(&'a str, &'a str)],
@@ -183,6 +186,7 @@ pub const EMBEDDED_SHELLS: &str = include_str!("../../../assets/data/shells.ron"
 pub const EMBEDDED_CREW: &str = include_str!("../../../assets/data/crew.ron");
 pub const EMBEDDED_BODIES: &str = include_str!("../../../assets/data/bodies.ron");
 pub const EMBEDDED_RECIPES: &str = include_str!("../../../assets/data/recipes.ron");
+pub const EMBEDDED_MODULES: &str = include_str!("../../../assets/data/modules.ron");
 pub const EMBEDDED_PREDICTION: &str = include_str!("../../../assets/data/prediction.ron");
 /// The tanks that come with the game, in the order they are offered.
 pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
@@ -247,6 +251,8 @@ impl GameData {
         crew.validate()?;
         let recipes: Vec<Recipe> =
             ron::from_str(t.recipes).map_err(|e| format!("recipes.ron: {e}"))?;
+        let modules: ModuleRules =
+            ron::from_str(t.modules).map_err(|e| format!("modules.ron: {e}"))?;
         let prediction: Spread =
             ron::from_str(t.prediction).map_err(|e| format!("prediction.ron: {e}"))?;
         let mut tanks = Vec::new();
@@ -258,6 +264,7 @@ impl GameData {
             shells,
             crew,
             recipes,
+            modules,
             prediction,
             tanks,
         };
@@ -277,6 +284,7 @@ impl GameData {
             crew: EMBEDDED_CREW,
             bodies: EMBEDDED_BODIES,
             recipes: EMBEDDED_RECIPES,
+            modules: EMBEDDED_MODULES,
             prediction: EMBEDDED_PREDICTION,
             tanks: EMBEDDED_TANKS,
         }
@@ -322,6 +330,7 @@ impl GameData {
                 return Err(format!("recipe {}: every layer needs a thickness", r.id));
             }
         }
+        self.modules.validate(self)?;
         for t in &self.tanks {
             if self.tanks.iter().filter(|o| o.id == t.id).count() > 1 {
                 return Err(format!("tank {} is there twice", t.id));

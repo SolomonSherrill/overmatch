@@ -287,16 +287,19 @@ pub enum ModuleKind {
     TurretRing,
     AmmoRack,
     FuelTank,
+    /// The tube of the gun, in front of the breech.
+    Barrel,
 }
 
 impl ModuleKind {
-    pub const ALL: [ModuleKind; 6] = [
+    pub const ALL: [ModuleKind; 7] = [
         ModuleKind::Engine,
         ModuleKind::Transmission,
         ModuleKind::Breech,
         ModuleKind::TurretRing,
         ModuleKind::AmmoRack,
         ModuleKind::FuelTank,
+        ModuleKind::Barrel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -307,12 +310,12 @@ impl ModuleKind {
             ModuleKind::TurretRing => "Turret ring",
             ModuleKind::AmmoRack => "Ammo rack",
             ModuleKind::FuelTank => "Fuel tank",
+            ModuleKind::Barrel => "Gun barrel",
         }
     }
 }
 
-/// Something inside that the tank needs. For now it only fills space and stops what its
-/// material stops.
+/// Something inside that the tank needs (see `modules`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Module {
@@ -659,6 +662,7 @@ impl Section {
         let cells = |mm: f64| ((mm + 2.0 * margin) / cell_mm as f64).ceil() as usize;
         let mut g = Grid::new(cells(size.x), cells(size.y), cell_mm);
         g.rasterize(&raster(&self.solids(data), by, |i| i as u16 + 1));
+        crate::modules::fill_racks(&mut g, data, self, by, |i| i as u16 + 1);
         let cell_m3 = (cell_mm as f64 * 1e-3).powi(2);
         g.solid_cells()
             .map(|k| data.mat(g.mat[k]).density as f64 * g.cover[k] as f64 * cell_m3)

@@ -19,6 +19,7 @@ use crate::dummy::Crew;
 use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::modules::{self, TankModules};
 use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
 use crate::params::{Resolution, SLICE_MM, SimParams};
 use crate::probe::{NoProbe, Part, Probe};
@@ -113,6 +114,8 @@ pub struct Sim {
     /// The shapes of each tank's solids (see `tank::owner`).
     pub tank_shapes: Vec<Vec<Shape>>,
     pub(crate) interiors: Vec<Interior>,
+    /// Which cells each tank's modules were made of.
+    pub modules: Vec<TankModules>,
     pub props: Vec<MatProps>,
     pub report: ShotReport,
     pub dt_fine: f64,
@@ -250,6 +253,7 @@ impl Sim {
             tanks: Vec::new(),
             tank_shapes: Vec::new(),
             interiors: Vec::new(),
+            modules: Vec::new(),
             props,
             report: ShotReport::default(),
             dt_fine: 1e-7,
@@ -326,6 +330,17 @@ impl Sim {
         }
     }
 
+    /// Tank `t` has been put on the grid: load its ammo racks and note which cells its modules are.
+    fn fit_out(&mut self, t: usize) -> TankModules {
+        let spec = &self.tanks[t];
+        if let Some(def) = self.data.tank(&spec.tank) {
+            let section = def.section(spec.facing);
+            let number = |n| owner::of_tank(t, n);
+            modules::fill_racks(&mut self.grid, &self.data, section, spec.at, number);
+        }
+        TankModules::find(&self.grid, &self.data, t, spec)
+    }
+
     fn interior(&self, spec: &TankSpec) -> Interior {
         let Some(def) = self.data.tank(&spec.tank) else {
             return Interior::default();
@@ -373,7 +388,12 @@ impl Sim {
         }
         self.grid.rasterize(&raster);
         (0..self.plates.len()).for_each(|i| self.grade_plate(i));
-        (0..self.tanks.len()).for_each(|t| self.grade_tank(t));
+        self.modules = Vec::new();
+        for t in 0..self.tanks.len() {
+            self.grade_tank(t);
+            let modules = self.fit_out(t);
+            self.modules.push(modules);
+        }
         self.grid.pack();
         self.update_dt_fine();
     }
@@ -431,9 +451,12 @@ impl Sim {
                     self.tanks.push(spec);
                     self.tank_shapes.push(shapes);
                     self.interiors.push(interior);
+                    self.modules.push(TankModules::default());
                 }
                 self.grid.rasterize(&all);
-                self.grade_tank(index.min(self.tanks.len() - 1));
+                let t = index.min(self.tanks.len() - 1);
+                self.grade_tank(t);
+                self.modules[t] = self.fit_out(t);
                 self.grid.pack();
                 // (It may bring the first of a material with a faster wave.)
                 self.update_dt_fine();
@@ -443,6 +466,10 @@ impl Sim {
                     self.tanks.remove(index);
                     self.tank_shapes.remove(index);
                     self.interiors.remove(index);
+                    self.modules.remove(index);
+                    for m in &mut self.modules {
+                        m.renumber(|o| owner::without_tank(o, index));
+                    }
                     self.renumber(|o| owner::without_tank(o, index));
                 }
             }

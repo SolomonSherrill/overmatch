@@ -1,0 +1,37 @@
+// When a module counts as damaged and destroyed, and what that means for the tank.
+// All of it is placeholder: change it freely.
+(
+    // Shares of the cells a module was made of that are gone or broken.
+    damaged: 0.10,
+    destroyed: 0.50,
+    // A cell with less than this left of its strength counts as broken.
+    broken_below: 0.2,
+    // Every ammo rack holds rounds lying side by side: its own material (propellant) all over, and
+    // in the middle of each round the filler of its shell. The spacing gives way a little so that
+    // the rounds fill the rack evenly.
+    rounds: (
+        filler: "explosive",
+        // From one round to the next, mm: along it, across it.
+        pitch: (500.0, 120.0),
+        // The filler of one round, mm.
+        size: (130.0, 32.0),
+    ),
+    // What the hover card says.
+    means: [
+        (kind: Engine, intact: "Runs.", damaged: "Still runs.", destroyed: "The tank cannot move."),
+        (kind: Transmission, intact: "Works.", damaged: "Still works.",
+            destroyed: "The tank cannot move: no power to the tracks."),
+        (kind: Breech, intact: "The gun can fire.", damaged: "The gun can still fire.",
+            destroyed: "The gun cannot fire."),
+        (kind: Barrel, intact: "The gun can fire.", damaged: "The gun can still fire.",
+            destroyed: "The gun cannot fire."),
+        (kind: TurretRing, intact: "The turret turns.", damaged: "The turret still turns.",
+            destroyed: "The turret is jammed: the gun cannot aim."),
+        (kind: AmmoRack, intact: "Rounds are safe, until something hot or fast gets in.",
+            damaged: "Some rounds are gone. The rest can still cook off.",
+            destroyed: "Most rounds are gone."),
+        (kind: FuelTank, intact: "Holds fuel. Burns if something hot gets in.",
+            damaged: "Leaking. Still holds fuel that can burn.",
+            destroyed: "Most fuel is gone."),
+    ],
+)
