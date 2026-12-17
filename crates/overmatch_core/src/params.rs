@@ -114,9 +114,16 @@ pub struct SimParams {
     /// the overstress (stress / strength - 1).
     pub snap_crush: f32,
     /// How far a nose can be driven into something too hard for it before it goes to pieces, in
-    /// calibres, if it meets twice the pressure it bears over its whole width. At less excess it
-    /// gets further in proportion.
+    /// calibres, if it meets twice the pressure it bears over its whole width, at a speed at which
+    /// its own dynamic pressure (1/2 rho v^2) is as much as its strength. At less of either it gets
+    /// further in proportion: pressure opens the cracks, and the inertia of the shell behind them
+    /// drives them on (Johnson's damage number).
     pub nose_crack_k: f32,
+    /// Pressure at which cracks start in a nose, as a share of that at which it flows: hardened
+    /// steel cracks before all of it gives way. (Not inside a cap: what holds it from the side keeps
+    /// the cracks shut, and it bears all of that.) This and `nose_crack_k` are fitted to which noses
+    /// are to break (tests/physics.rs, `thick_armor_breaks_fast_uncapped_ap_at_every_cell_size`).
+    pub nose_bears: f32,
     /// Plastic nose wear below the erosion threshold: millimetres of nose worn per
     /// millimetre of travel, per unit of overpressure (contact pressure / shell yield - 1).
     pub wear_k: f32,
@@ -176,7 +183,8 @@ impl Default for SimParams {
             max_chunks: 48,
             chunk_fracture_k: 1.0,
             snap_crush: 0.25,
-            nose_crack_k: 0.02,
+            nose_crack_k: 0.011,
+            nose_bears: 0.75,
             wear_k: 0.2,
             plastic_bend_rate: 300.0,
             max_plastic_bend: 0.6,

@@ -198,9 +198,20 @@ impl Sim {
                 (b.heat_credit_j / asked).clamp(0.0, 1.0)
             }
         };
-        // Pressure on the nose past what it bears (as a share of that) times the speed at which it
-        // is driven into what presses, over its area.
+        // Pressure on the nose past what it bears (as a share of that), times how hard its own
+        // inertia drives it (its dynamic pressure over its strength), times the speed at which it
+        // goes into what presses, over its area.
         let mut too_hard = 0.0f64;
+        // A nose that its cap still holds from both sides does not crack before it gives way. (It
+        // holds or it does not: how much of the cap is left makes no difference.)
+        let held = {
+            let b = &self.bodies[si];
+            let cap = |side: f64| {
+                let mut cells = b.cells.iter();
+                cells.any(|c| c.alive && b.is_cap(c) && c.b * side > 0.0)
+            };
+            b.tips.cap.is_some() && cap(1.0) && cap(-1.0)
+        };
         let mut contacts_maxp = 0.0f64;
         // The same on the nose alone: what bores into the plate (its flank, sweeping along the
         // plate after the nose has left, neither opens a crater ahead of it nor punches a plug).
@@ -347,8 +358,14 @@ impl Sim {
             };
             contacts_maxp = contacts_maxp.max(p_iface);
             let at_nose = frontmost && !flank;
-            if at_nose && eroding && self.bodies[si].cells[ci].penetrator {
-                too_hard += (p_rigid / yp - 1.0) * area * vn;
+            if at_nose && self.bodies[si].cells[ci].penetrator {
+                // (A cell that is partly air is as hard as any where there is steel: the nose meets
+                // all of its pressure for a part of the way, not less of it all the way.)
+                let full = p_rigid / cover.max(0.05);
+                let bears = if held { 1.0 } else { params.nose_bears as f64 };
+                let over = full / (bears * yp) - 1.0;
+                let driven = 0.5 * rho_p * vn * vn / yp;
+                too_hard += over.max(0.0) * driven * cover * area * vn;
             }
             if at_nose {
                 nose_maxp = nose_maxp.max(p_iface);
@@ -607,7 +624,9 @@ impl Sim {
 
         // ---- a nose that meets something too hard for it ----
         // Where the plate resists with more than the nose bears, cracks run into it as it is driven
-        // on. One that stops early, or is through the hard part first, keeps its nose; else the
+        // on: at any speed on a hard face, but slowly if it comes slowly; on softer armor only where
+        // that is thick enough to hold firm and the shell so fast that its inertia adds the rest. One
+        // that stops early, or is through the hard part first, keeps its nose; else the
         // nose goes to pieces, for the length of a calibre, and the stump carries on.
         if too_hard > 0.0 && self.bodies[si].kind == crate::shell::BodyKind::Shell {
             let b = &self.bodies[si];

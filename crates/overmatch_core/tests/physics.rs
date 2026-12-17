@@ -169,8 +169,8 @@ fn fillings_slow_a_shell_less_than_steel() {
     }
 }
 
-/// A hard face breaks the nose of an uncapped shell, RHA of the same thickness does not. It takes
-/// speed, and a plate that is not thin for the shell.
+/// A hard face breaks the nose of an uncapped shell where RHA of the same thickness does not. It
+/// takes speed, and a plate that is not thin for the shell.
 #[test]
 fn a_hard_face_breaks_uncapped_ap() {
     const SHOTS: u64 = 12;
@@ -192,6 +192,70 @@ fn a_hard_face_breaks_uncapped_ap() {
         let thin = broken("face_hardened", 30.0, 760.0);
         println!("{res:?}: hard face of 80 mm at 300 m/s {slow}, of 30 mm at 760 m/s {thin}");
         assert!(slow == 0 && thin == 0, "{res:?}: {slow}, {thin}");
+    }
+}
+
+/// Thick homogeneous armor breaks the nose of uncapped AP too, if it strikes fast; thin plates, slow
+/// shot and mild steel never do. And how often that is does not depend on the cell size, for this
+/// or for a hard face.
+#[test]
+fn thick_armor_breaks_fast_uncapped_ap_at_every_cell_size() {
+    const SHOTS: u64 = 12;
+    let data = GameData::embedded();
+    let broken = |mat: &str, mm: f64, v: f64| {
+        let n = presets().into_iter().map(|res| {
+            let runs = series(&data, res, "ap", (mat, mm, 0.0), v, SHOTS);
+            count(&runs, |r| r.0.penetrator_mass_frac < 0.85) as i32
+        });
+        let n: Vec<i32> = n.collect();
+        println!("noses broken on {mm} mm of {mat} at {v} m/s, by cell size: {n:?}");
+        let spread = n.iter().max().unwrap() - n.iter().min().unwrap();
+        assert!(spread <= 2, "{mm} mm of {mat} at {v} m/s: {n:?}");
+        n
+    };
+    let most = |n: &[i32]| *n.iter().max().unwrap();
+    // (One shot of slack between neighbours.)
+    let never_down = |row: &[Vec<i32>]| {
+        for w in row.windows(2) {
+            assert!(w[0].iter().zip(&w[1]).all(|(a, b)| b + 1 >= *a), "{row:?}");
+        }
+    };
+    const THICK: [f64; 4] = [40.0, 60.0, 80.0, 100.0];
+    let fast = |mat: &str| THICK.map(|mm| broken(mat, mm, 950.0));
+
+    let rha = fast("rha");
+    never_down(&rha);
+    assert!(
+        most(&rha[0]) <= 1 && rha[3].iter().all(|&n| n >= 8),
+        "{rha:?}"
+    );
+    assert!(most(&broken("rha", 40.0, 760.0)) <= 1);
+    let slower = [500.0, 760.0].map(|v| broken("rha", 100.0, v));
+    assert!(most(&slower[0]) <= 1);
+    never_down(&[slower[0].clone(), slower[1].clone(), rha[3].clone()]);
+
+    for (cast, rha) in fast("cast_steel").iter().zip(&rha) {
+        assert!(
+            cast.iter().zip(rha).all(|(c, r)| c <= r),
+            "{cast:?}, {rha:?}"
+        );
+    }
+    for mild in fast("mild_steel") {
+        assert!(most(&mild) == 0, "{mild:?}");
+    }
+    // The same at every cell size:
+    broken("rha", 80.0, 500.0);
+    broken("rha", 80.0, 760.0);
+    for (mm, v) in [
+        (30.0, 760.0),
+        (60.0, 950.0),
+        (80.0, 300.0),
+        (80.0, 500.0),
+        (80.0, 760.0),
+        (80.0, 950.0),
+        (100.0, 760.0),
+    ] {
+        broken("face_hardened", mm, v);
     }
 }
 

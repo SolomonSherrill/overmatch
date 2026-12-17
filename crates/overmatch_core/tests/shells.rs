@@ -71,22 +71,28 @@ fn capped_shot_matches_demarre_head_on() {
     calibrated(&["apc", "apcbc"], 0.15);
 }
 
-/// The cap keeps the nose of the shot from breaking on a hard face: in every case more often than
-/// not having one, and by far over all of them.
+/// The cap keeps the nose of the shot from breaking, on a hard face and on thick RHA hit fast: in every
+/// case more often than not having one, and by far over all of them. (Not on a hard face of 100 mm at
+/// 950 m/s: that breaks every nose of AP and APC, and at 4 mm cells of APCBC.)
 #[test]
-fn a_cap_saves_the_nose_on_a_hard_face() {
+fn a_cap_saves_the_nose() {
     const CAPPED: [&str; 2] = ["apc", "apcbc"];
     let data = GameData::embedded();
     for res in presets() {
         let mut all = [0; 1 + CAPPED.len()];
-        for (mm, v) in [(80.0, 760.0), (80.0, 950.0), (100.0, 760.0)] {
-            let of = |s: &str| broken(&series(&data, res, s, ("face_hardened", mm), v));
+        for (mat, mm, v) in [
+            ("face_hardened", 80.0, 760.0),
+            ("face_hardened", 80.0, 950.0),
+            ("face_hardened", 100.0, 760.0),
+            ("rha", 100.0, 950.0),
+        ] {
+            let of = |s: &str| broken(&series(&data, res, s, (mat, mm), v));
             let bare = of("ap");
-            println!("{res:?}: {mm} mm at {v} m/s broke {bare} noses of AP");
+            println!("{res:?}: {mm} mm of {mat} at {v} m/s broke {bare} noses of AP");
             all[0] += bare;
             for (n, shell) in CAPPED.into_iter().enumerate() {
                 let capped = of(shell);
-                println!("{res:?}: {mm} mm at {v} m/s broke {capped} noses of {shell}");
+                println!("{res:?}: {mm} mm of {mat} at {v} m/s broke {capped} of {shell}");
                 assert!(capped < bare, "{res:?}: {shell} {capped}, AP {bare}");
                 all[1 + n] += capped;
             }
