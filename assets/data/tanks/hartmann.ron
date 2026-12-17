@@ -1,5 +1,8 @@
 // Approximate values, simplified for the game; inspired by the Panzer IV of the Second World War.
 // Flat plates, with thin spaced ones added in front of them, round the turret and along the sides.
+// Barrel: calibre as published; as long as it takes to put the muzzle where the published length
+// with the gun forward has it, the rest of the tube being the breech. The outer diameter is a guess.
+// https://en.wikipedia.org/wiki/Panzer_IV https://en.wikipedia.org/wiki/7.5_cm_KwK_40
 (
     id: "hartmann", name: "Panzer IV", short: "PZ4",
     description: "Flat plates behind thin spaced ones. Thick enough in front to matter, weak at the sides. Armor values are approximate and simplified for the game.",
@@ -30,7 +33,7 @@
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 320.0, y: 620.0), (x: 690.0, y: 620.0), (x: 690.0, y: 1040.0), (x: 320.0, y: 1040.0)])),
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 3700.0, y: 480.0), (x: 5000.0, y: 480.0), (x: 5000.0, y: 1300.0), (x: 3700.0, y: 1300.0)])),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 3000.0, y: 430.0), (x: 3550.0, y: 430.0), (x: 3550.0, y: 780.0), (x: 3000.0, y: 780.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1680.0, y: 1960.0), (x: 1950.0, y: 1960.0), (x: 1950.0, y: 2160.0), (x: 1680.0, y: 2160.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1680.0, y: 1960.0), (x: 1950.0, y: 1960.0), (x: 1950.0, y: 2160.0), (x: 1680.0, y: 2160.0)]), barrel: Some((at: (x: 1680.0, y: 2060.0), length: 2780.0, bore: 75.0, outer: 125.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1570.0, y: 1735.0), (x: 1670.0, y: 1735.0), (x: 1670.0, y: 1800.0), (x: 1570.0, y: 1800.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3180.0, y: 1735.0), (x: 3280.0, y: 1735.0), (x: 3280.0, y: 1800.0), (x: 3180.0, y: 1800.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2350.0, y: 430.0), (x: 2900.0, y: 430.0), (x: 2900.0, y: 850.0), (x: 2350.0, y: 850.0)])),

@@ -197,7 +197,9 @@ pub fn draw(
         for (i, m) in section.modules.iter().enumerate() {
             let lit = under == Some(Origin::Module(i));
             let color = faded(cols.label, if lit { 0.9 } else { 0.5 });
-            outline(&mut lines, &shifted(&m.shape, spec.at), color, width);
+            for shape in m.shapes() {
+                outline(&mut lines, &shifted(&shape, spec.at), color, width);
+            }
         }
         for (i, p) in section.armor.iter().enumerate() {
             let color = if chosen {

@@ -372,7 +372,8 @@ impl Range {
     }
 
     /// Where the origin of a cross-section goes when its middle is let go at `at`: inside the
-    /// range as far as it fits, and on the floor if it is no more than `near` mm above it.
+    /// range as far as it fits, with room for a shell to come in ahead of its gun, and on the
+    /// floor if it is no more than `near` mm above it.
     pub fn parking(&self, section: &Section, at: V2, near: f64) -> V2 {
         let (lo, hi) = section.bounds().unwrap_or_default();
         let (w, h) = (
@@ -385,7 +386,8 @@ impl Range {
         } else {
             at.y.min((h - hi.y).max(0.0))
         };
-        V2::new(at.x.min(w - 20.0 - hi.x).max(20.0 - lo.x), y)
+        let ahead = (w - 20.0 - (hi.x - lo.x)).clamp(20.0, 600.0);
+        V2::new(at.x.min(w - 20.0 - hi.x).max(ahead - lo.x), y)
     }
 
     /// A tank with its middle at a point and a dummy on every seat.

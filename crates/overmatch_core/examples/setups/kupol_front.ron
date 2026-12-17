@@ -5,15 +5,15 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "driver", pose: "reclined", at: (x: 3310.0, y: 455.0)),
-            (role: "gunner", pose: "seated", at: (x: 3980.0, y: 800.0)),
-            (role: "commander", pose: "seated", at: (x: 4450.0, y: 560.0)),
+            (role: "driver", pose: "reclined", at: (x: 5710.0, y: 455.0)),
+            (role: "gunner", pose: "seated", at: (x: 6380.0, y: 800.0)),
+            (role: "commander", pose: "seated", at: (x: 6850.0, y: 560.0)),
         ],
         tanks: [
-            (tank: "kupol", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+            (tank: "kupol", facing: Front, at: (x: 3900.0, y: 0.0), crew: [0, 1, 2]),
         ],
     ),
     shell: "ap",
-    fire: Direct((velocity: 720.0, aim: (x: 1967.9, y: 1250.0))),
+    fire: Direct((velocity: 720.0, aim: (x: 4367.9, y: 1250.0))),
     seed: 1,
 )

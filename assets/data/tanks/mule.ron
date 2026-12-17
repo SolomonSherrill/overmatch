@@ -1,5 +1,7 @@
 // Approximate values, simplified for the game; inspired by the Mark IV of the First World War.
 // Thin riveted plate and no turret: the guns are in the sides.
+// Barrels: the 57 mm guns of the sponsons, 23 calibres long. Seen lengthwise, one is trained ahead.
+// The outer diameter is a guess. https://en.wikipedia.org/wiki/Mark_IV_tank
 (
     id: "mule", name: "Mark IV", short: "MK4",
     description: "Big slow box of thin plate. Any gun goes through it, often out of the other side too. Armor values are approximate and simplified for the game.",
@@ -17,7 +19,7 @@
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 3350.0, y: 500.0), (x: 4750.0, y: 500.0), (x: 4750.0, y: 1350.0), (x: 3350.0, y: 1350.0)])),
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5500.0, y: 500.0), (x: 6400.0, y: 500.0), (x: 6400.0, y: 1150.0), (x: 5500.0, y: 1150.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1950.0, y: 440.0), (x: 2650.0, y: 440.0), (x: 2650.0, y: 800.0), (x: 1950.0, y: 800.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 4100.0, y: 1450.0), (x: 4700.0, y: 1450.0), (x: 4700.0, y: 1680.0), (x: 4100.0, y: 1680.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 4100.0, y: 1450.0), (x: 4700.0, y: 1450.0), (x: 4700.0, y: 1680.0), (x: 4100.0, y: 1680.0)]), barrel: Some((at: (x: 4100.0, y: 1565.0), length: 1310.0, bore: 57.0, outer: 110.0))),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 6600.0, y: 900.0), (x: 7150.0, y: 900.0), (x: 7150.0, y: 1450.0), (x: 6600.0, y: 1450.0)])),
         ],
         crew: [
@@ -36,7 +38,7 @@
         ],
         modules: [
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 1150.0, y: 500.0), (x: 1750.0, y: 500.0), (x: 1750.0, y: 1350.0), (x: 1150.0, y: 1350.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 60.0, y: 1250.0), (x: 460.0, y: 1250.0), (x: 460.0, y: 1480.0), (x: 60.0, y: 1480.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 60.0, y: 1250.0), (x: 460.0, y: 1250.0), (x: 460.0, y: 1480.0), (x: 60.0, y: 1480.0)]), barrel: Some((at: (x: 60.0, y: 1365.0), length: 1310.0, bore: 57.0, outer: 110.0))),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)])),
         ],
         crew: [

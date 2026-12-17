@@ -9,6 +9,7 @@
 use crate::data::{AIR, MatId};
 use crate::geom::{Depth, Shape, V2};
 use crate::plane::{Flags, PAGE, Plane};
+use crate::tank::owner;
 
 pub const CHUNK: usize = 32;
 pub const AMBIENT_K: f32 = 293.15;
@@ -218,7 +219,7 @@ impl Grid {
         )
     }
 
-    /// Rasterize vector shapes. Later shapes win where coverage is larger.
+    /// Rasterize vector shapes. Later shapes win where coverage is larger; one of `AIR` is a hole.
     /// Edge cells get coverage < 1 and the true outward normal from the geometry.
     pub fn rasterize(&mut self, shapes: &[(Shape, MatId, u16)]) {
         for (shape, mat, owner) in shapes {
@@ -242,7 +243,29 @@ impl Grid {
         }
     }
 
+    /// Take away what the tank with the number `owner` has inside `shape`. (Cells it covers less
+    /// than half of stay.)
+    fn drill(&mut self, shape: &Shape, owner: u16) {
+        let c = self.cell_mm as f64;
+        let (lo, hi) = shape.bbox();
+        let at = |mm: f64, n: usize| ((mm / c).max(1.0) as usize).min(n - 1);
+        for j in at(lo.y, self.h)..(at(hi.y, self.h) + 1).min(self.h - 1) {
+            for i in at(lo.x, self.w)..(at(hi.x, self.w) + 1).min(self.w - 1) {
+                let k = self.idx(i, j);
+                if self.mat[k] != AIR
+                    && owner::same_tank(self.owner[k], owner)
+                    && shape.contains(self.center_mm(i, j))
+                {
+                    self.clear_cell(i, j);
+                }
+            }
+        }
+    }
+
     fn rasterize_one(&mut self, shape: &Shape, mat: MatId, owner: u16) {
+        if mat == AIR {
+            return self.drill(shape, owner);
+        }
         let c = self.cell_mm as f64;
         let (lo, hi) = shape.bbox();
         let i0 = ((lo.x / c).floor().max(1.0)) as usize;

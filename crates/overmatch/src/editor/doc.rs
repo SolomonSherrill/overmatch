@@ -269,6 +269,7 @@ impl Doc {
             kind,
             material: stuff(kind).into(),
             shape: Shape::Polygon { points },
+            barrel: None,
         });
         self.picked = vec![Part::Module(self.section().modules.len() - 1)];
     }
@@ -303,9 +304,7 @@ impl Doc {
             let s = self.section_mut();
             match p {
                 Part::Armor(i) => s.armor[i].outline = s.armor[i].outline.shifted(by),
-                Part::Module(i) => {
-                    s.modules[i].shape = overmatch_core::tank::shifted(&s.modules[i].shape, by);
-                }
+                Part::Module(i) => s.modules[i].shift(by),
                 Part::Seat(i) => s.crew[i].at = s.crew[i].at + by,
             }
         }
@@ -351,6 +350,8 @@ impl Doc {
             Part::Armor(i) => s.armor[i].outline = s.armor[i].outline.mirrored(x),
             Part::Seat(i) => s.crew[i].at = m(s.crew[i].at),
             Part::Module(i) => {
+                let barrel = &mut s.modules[i].barrel;
+                *barrel = barrel.as_ref().map(|b| b.mirrored(x));
                 let shape = &mut s.modules[i].shape;
                 *shape = match shape {
                     Shape::Polygon { points } => Shape::Polygon {

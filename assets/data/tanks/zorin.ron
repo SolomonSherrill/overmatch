@@ -1,5 +1,8 @@
 // Approximate values, simplified for the game; inspired by the T-34 of the Second World War.
 // Every plate is sloped, so modest thickness goes a long way.
+// Barrel: calibre as published; as long as it takes to put the muzzle where the published length
+// with the gun forward has it, the rest of the tube being the breech. The outer diameter is a guess.
+// https://en.wikipedia.org/wiki/T-34 https://en.wikipedia.org/wiki/F-34_tank_gun
 (
     id: "zorin", name: "T-34", short: "T34",
     description: "Sloped plates all round. Thin for its weight on paper, but flat shots glance off. Armor values are approximate and simplified for the game.",
@@ -23,7 +26,7 @@
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 4550.0, y: 480.0), (x: 5200.0, y: 480.0), (x: 5200.0, y: 1100.0), (x: 4550.0, y: 1100.0)])),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 3120.0, y: 480.0), (x: 3400.0, y: 480.0), (x: 3400.0, y: 1250.0), (x: 3120.0, y: 1250.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2180.0, y: 450.0), (x: 3050.0, y: 450.0), (x: 3050.0, y: 640.0), (x: 2180.0, y: 640.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1720.0, y: 1870.0), (x: 1980.0, y: 1870.0), (x: 1980.0, y: 2070.0), (x: 1720.0, y: 2070.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1720.0, y: 1870.0), (x: 1980.0, y: 1870.0), (x: 1980.0, y: 2070.0), (x: 1720.0, y: 2070.0)]), barrel: Some((at: (x: 1720.0, y: 1970.0), length: 2400.0, bore: 76.2, outer: 130.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1430.0, y: 1565.0), (x: 1530.0, y: 1565.0), (x: 1530.0, y: 1640.0), (x: 1430.0, y: 1640.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3070.0, y: 1565.0), (x: 3170.0, y: 1565.0), (x: 3170.0, y: 1640.0), (x: 3070.0, y: 1640.0)])),
         ],
