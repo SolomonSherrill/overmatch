@@ -36,9 +36,9 @@
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2350.0, y: 430.0), (x: 2900.0, y: 430.0), (x: 2900.0, y: 850.0), (x: 2350.0, y: 850.0)])),
         ],
         crew: [
-            (role: "driver", pose: "reclined", at: (x: 1640.0, y: 430.0)),
-            (role: "gunner", pose: "seated", at: (x: 2230.0, y: 860.0)),
-            (role: "commander", pose: "seated", at: (x: 2830.0, y: 1110.0)),
+            (role: "driver", pose: "reclined", at: (x: 2060.0, y: 490.0)),
+            (role: "gunner", pose: "seated", at: (x: 2050.0, y: 860.0)),
+            (role: "commander", pose: "seated", at: (x: 2790.0, y: 1190.0)),
         ],
     ),
     // Cut across; the gun fires at the side.
@@ -69,8 +69,8 @@
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2130.0, y: 1735.0), (x: 2230.0, y: 1735.0), (x: 2230.0, y: 1800.0), (x: 2130.0, y: 1800.0)])),
         ],
         crew: [
-            (role: "gunner", pose: "seated", at: (x: 1270.0, y: 840.0)),
-            (role: "loader", pose: "standing", at: (x: 1880.0, y: 420.0)),
+            (role: "gunner", pose: "seated", at: (x: 1230.0, y: 840.0)),
+            (role: "loader", pose: "standing", at: (x: 1840.0, y: 420.0)),
         ],
     ),
 )

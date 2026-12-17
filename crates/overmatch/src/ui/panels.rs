@@ -767,6 +767,12 @@ pub fn dummy(
                     k.text_button(p, Act::Pose(pose.id.clone()), tone, &pose.name, node);
                 }
             });
+            // (The crew of a tank is cut the way the tank is.)
+            if !range.setup.tanks.iter().any(|t| t.crew.contains(&i)) {
+                let on = look.spec.cut == Cut::FrontOn;
+                let tone = if on { Tone::White } else { Tone::Normal };
+                k.text_button(p, Act::FrontOn(!on), tone, "Front-on", Node::default());
+            }
             p.spawn(k.rule());
             p.spawn(Node {
                 align_items: AlignItems::FlexStart,

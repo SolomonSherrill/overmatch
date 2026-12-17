@@ -7,7 +7,7 @@
         dummies: [
             (role: "driver", pose: "seated", at: (x: 3250.0, y: 900.0)),
             (role: "commander", pose: "seated", at: (x: 4100.0, y: 900.0)),
-            (role: "gunner", pose: "standing", at: (x: 6750.0, y: 440.0)),
+            (role: "gunner", pose: "standing", at: (x: 6790.0, y: 440.0)),
         ],
         tanks: [
             (tank: "mule", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),

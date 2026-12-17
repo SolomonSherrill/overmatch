@@ -12,6 +12,7 @@ use crate::geom::V2;
 use crate::params::SLICE_MM;
 use crate::tank::Facing;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartKind {
@@ -21,6 +22,11 @@ pub enum PartKind {
     LowerArm,
     UpperLeg,
     LowerLeg,
+}
+
+impl PartKind {
+    /// Index of the head, the other part that is no limb.
+    pub const HEAD: usize = 1;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,43 +141,6 @@ impl Cut {
     }
 }
 
-/// A rod with round ends, thicker at one end than at the other: from, to, radii, mm.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Rod(pub (f64, f64), pub (f64, f64), pub f64, pub f64);
-
-impl Rod {
-    pub fn ends(&self) -> (V2, V2) {
-        (V2::new(self.0.0, self.0.1), V2::new(self.1.0, self.1.1))
-    }
-
-    /// How deep `p` is under the surface, mm (negative outside).
-    fn depth(&self, p: V2) -> f64 {
-        let (a, b) = self.ends();
-        let ab = b - a;
-        let t = ((p - a).dot(ab) / ab.len2().max(1e-9)).clamp(0.0, 1.0);
-        self.2 + (self.3 - self.2) * t - (p - a - ab * t).len()
-    }
-
-    /// The same seen at a slant, so that it is only `s` times as high. (It stays as thick, so its
-    /// ends move in by more than that.)
-    fn squashed(self, s: f64) -> Rod {
-        let Rod(a, b, ra, rb) = self;
-        let (top, low) = (
-            |y: f64, r: f64| s * (y + r) - r,
-            |y: f64, r: f64| s * (y - r) + r,
-        );
-        let (mut ya, mut yb) = if a.1 >= b.1 {
-            (top(a.1, ra), low(b.1, rb))
-        } else {
-            (low(a.1, ra), top(b.1, rb))
-        };
-        if (ya >= yb) != (a.1 >= b.1) {
-            (ya, yb) = (0.5 * (ya + yb), 0.5 * (ya + yb));
-        }
-        Rod((a.0, ya), (b.0, yb), ra, rb)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JointDef {
@@ -196,9 +165,14 @@ pub struct PartDef {
     pub squash: f64,
     #[serde(default)]
     pub joint: Option<JointDef>,
-    /// Its outline, from the drawing.
+    /// What it covers, from the drawing: from the lowest row up how far each reaches to the left
+    /// and to the right, mm; and the bottom of the lowest, and how high a row is.
     #[serde(skip)]
-    pub rods: Vec<Rod>,
+    rows: Vec<(f64, f64)>,
+    #[serde(skip)]
+    low: f64,
+    #[serde(skip)]
+    row_mm: f64,
     /// Where its joint is in the parent's frame, mm.
     #[serde(skip)]
     pub hinge: V2,
@@ -216,10 +190,44 @@ impl PartDef {
         }
     }
 
-    /// How deep `p` (in the part's frame) is under the outline, mm; negative outside.
-    pub fn depth(&self, p: V2) -> f64 {
-        let each = self.rods.iter().map(|r| r.depth(p));
-        each.fold(f64::MIN, f64::max)
+    /// Is it drawn at `p` (in its frame)?
+    pub fn covers(&self, p: V2) -> bool {
+        let row = (p.y - self.low) / self.row_mm;
+        let row = self.rows.get(row.max(0.0) as usize).filter(|_| row >= 0.0);
+        row.is_some_and(|r| r.0 < p.x && p.x < r.1)
+    }
+
+    /// Box round it, in its frame.
+    pub fn span(&self) -> (V2, V2) {
+        let wide = self
+            .rows
+            .iter()
+            .fold((0.0f64, 0.0f64), |w, r| (w.0.min(r.0), w.1.max(r.1)));
+        let top = self.low + self.rows.len() as f64 * self.row_mm;
+        (V2::new(wide.0, self.low), V2::new(wide.1, top))
+    }
+
+    /// Lower left and upper right corner of each of its rows, from the bottom up.
+    pub(crate) fn row_boxes(&self) -> Vec<(V2, V2)> {
+        let row = |(n, &(a, b)): (usize, &(f64, f64))| {
+            let y = self.low + n as f64 * self.row_mm;
+            (V2::new(a, y), V2::new(b, y + self.row_mm))
+        };
+        self.rows.iter().enumerate().map(row).collect()
+    }
+
+    /// The corners of its rows.
+    pub(crate) fn corners(&self) -> impl Iterator<Item = V2> {
+        self.rows.iter().enumerate().flat_map(|(n, &(a, b))| {
+            let y = self.low + n as f64 * self.row_mm;
+            let top = y + self.row_mm;
+            [
+                V2::new(a, y),
+                V2::new(b, y),
+                V2::new(a, top),
+                V2::new(b, top),
+            ]
+        })
     }
 }
 
@@ -255,34 +263,19 @@ impl BodyDef {
     pub fn bounds(&self, places: &[Place; PARTS]) -> (V2, V2) {
         let (mut lo, mut hi) = (V2::new(f64::MAX, f64::MAX), V2::new(f64::MIN, f64::MIN));
         for (i, p) in self.parts() {
-            for rod in &p.rods {
-                let (a, b) = rod.ends();
-                for (q, r) in [(places[i].world(a), rod.2), (places[i].world(b), rod.3)] {
-                    lo = V2::new(lo.x.min(q.x - r), lo.y.min(q.y - r));
-                    hi = V2::new(hi.x.max(q.x + r), hi.y.max(q.y + r));
-                }
+            for q in p.corners().map(|c| places[i].world(c)) {
+                lo = V2::new(lo.x.min(q.x), lo.y.min(q.y));
+                hi = V2::new(hi.x.max(q.x), hi.y.max(q.y));
             }
         }
         (lo, hi)
     }
 
-    /// The part at a point, if any (the one it is deepest in).
+    /// The part at a point, if any.
     pub fn part_at(&self, places: &[Place; PARTS], w: V2) -> Option<usize> {
-        self.parts()
-            .map(|(i, p)| (i, p.depth(places[i].local(w))))
-            .filter(|x| x.1 > 0.0)
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+        let mut all = self.parts();
+        all.find(|(i, p)| p.covers(places[*i].local(w)))
             .map(|x| x.0)
-    }
-
-    /// Which parts are still connected to the torso, going by which are still on their joints.
-    /// (A part that the cut does not have is not.)
-    pub fn connected(&self, attached: &[bool; PARTS]) -> [bool; PARTS] {
-        let mut on = [false; PARTS];
-        for (i, _) in self.parts() {
-            on[i] = attached[i] && self.parent(i).is_none_or(|p| on[p]);
-        }
-        on
     }
 }
 
@@ -318,7 +311,6 @@ pub struct Drawing {
     pub size_mm: (f64, f64),
     /// Where the joint is, from the lower left corner.
     pub joint_mm: (f64, f64),
-    pub rods: Vec<Rod>,
     /// From the top down.
     pub rows: Vec<String>,
 }
@@ -451,9 +443,6 @@ impl Place {
     }
 }
 
-/// The joints a torso has, with its own place in the row first (it has none).
-pub const JOINTS: usize = 6;
-
 /// The cells of one part as they are before anything hits it.
 #[derive(Clone, Default, PartialEq)]
 pub struct PartCells {
@@ -462,23 +451,27 @@ pub struct PartCells {
     /// Its lower left corner in the part's frame, mm.
     pub lo: V2,
     pub cell_mm: f64,
-    /// Row by row from the bottom: material (or `AIR`), how full it is, and the organ it is part
-    /// of (its number in `Organ::ALL` plus one, or 0).
+    /// Row by row from the bottom: material (or `AIR`), and the organ it is part of (its number in
+    /// `Organ::ALL` plus one, or 0). A cell is full or not there.
     pub mat: Vec<MatId>,
-    pub cover: Vec<f32>,
     /// Mass of each, kg.
     pub kg: Vec<f32>,
     pub organ: Vec<u8>,
-    /// How strong what was drawn there is on average, over the strength of its material: skin is
-    /// thinner than a coarse cell, but holds as much there.
+    /// How strong what was drawn there is on average (other than skin), over the strength of its
+    /// material.
     pub(crate) tough: Vec<f32>,
+    /// Share of it that is skin. (In a coarse cell that is only its outer side.)
+    pub(crate) skin: Vec<f32>,
+    pub(crate) skin_mat: MatId,
     pub(crate) bone: Vec<bool>,
-    /// Bone at joints: bit 0 for the part's own, then those of the parts that hang from it.
-    pub(crate) joints: Vec<u8>,
-    /// Which parts those are; the part itself first.
-    pub(crate) hang: Vec<usize>,
-    /// What there is of each, mm^2.
-    pub(crate) joint_mm2: [f64; JOINTS],
+    /// Bone near the part's own joint.
+    pub(crate) root: Vec<bool>,
+    /// All of it, mm^2.
+    pub(crate) area_mm2: f64,
+    /// The cells that lie against the part it hangs from: a limb is held by those.
+    pub seat: Vec<u32>,
+    /// Radius of its round end, mm.
+    ball_mm: f64,
     pub organ_mm2: [f64; ORGANS],
     /// All of its bone, and what of that does not hang together with the joint as it was drawn.
     pub(crate) bone_mm2: f64,
@@ -498,9 +491,236 @@ impl PartCells {
         inside.then(|| v.y as usize * self.w + v.x as usize)
     }
 
-    /// Area of cell `q` that is filled, mm^2.
-    pub fn area(&self, q: usize) -> f64 {
-        self.cover[q] as f64 * self.cell_mm * self.cell_mm
+    #[doc(hidden)]
+    pub fn bone_for_tests(&self, q: usize) -> bool {
+        self.bone[q]
+    }
+
+    /// Area of a cell, mm^2.
+    pub fn cell_mm2(&self) -> f64 {
+        self.cell_mm * self.cell_mm
+    }
+
+    /// Make the end at its joint round: as wide there as it is level with the joint.
+    fn round_off(&mut self) {
+        let solid: Vec<usize> = (0..self.mat.len())
+            .filter(|&q| self.mat[q] != AIR)
+            .collect();
+        let axis = solid
+            .iter()
+            .fold(V2::ZERO, |sum, &q| sum + self.center(q))
+            .norm();
+        let level = solid
+            .iter()
+            .map(|&q| self.center(q))
+            .filter(|p| p.dot(axis).abs() < self.cell_mm);
+        let (lo, hi) = level.fold((0.0f64, 0.0f64), |(lo, hi), p| {
+            let x = p.dot(axis.perp());
+            (lo.min(x), hi.max(x))
+        });
+        let r = (-lo).min(hi) + 0.5 * self.cell_mm;
+        self.ball_mm = r;
+        for q in solid {
+            let p = self.center(q);
+            if p.dot(axis) < 0.0 && p.len() > r {
+                self.clear(q);
+            }
+        }
+        // (Seen at a slant a limb is shorter, but its end is as round: that takes room on top.)
+        let more = ((r - self.lo.y) / self.cell_mm).ceil() as usize;
+        if axis.y < 0.0 && more > self.h {
+            self.h = more;
+            let n = self.w * self.h;
+            self.mat.resize(n, AIR);
+            self.kg.resize(n, 0.0);
+            self.organ.resize(n, 0);
+            self.tough.resize(n, 1.0);
+            self.skin.resize(n, 0.0);
+            self.bone.resize(n, false);
+            self.root.resize(n, false);
+        }
+        // (The steps of the drawing are filled up with what is next to them, toward the middle.)
+        for q in 0..self.mat.len() {
+            let p = self.center(q);
+            if self.mat[q] != AIR || p.len() > r {
+                continue;
+            }
+            let inward = (1..20).filter_map(|n| self.at(p * (1.0 - 0.05 * n as f64)));
+            let from = inward
+                .into_iter()
+                .find(|&x| self.mat[x] != AIR && self.organ[x] == 0);
+            if let Some(x) = from {
+                (self.mat[q], self.kg[q]) = (self.mat[x], self.kg[x]);
+                self.tough[q] = self.tough[x];
+                self.skin[q] = self.skin[x];
+            }
+        }
+    }
+
+    /// Take away what is in the way of part `c`, hinged at `hinge`, wherever it turns between
+    /// the two angles `turn`, with a little play.
+    fn make_room(&mut self, c: &PartCells, hinge: V2, turn: [f64; 2]) {
+        use std::f64::consts::{PI, TAU};
+        // (Two cells that turn against each other touch at most at their corners this far apart.)
+        let play = PLAY * self.cell_mm;
+        let wrap = |a: f64| a - TAU * ((a + PI) / TAU).floor();
+        let solid = || (0..c.mat.len()).filter(|&q| c.mat[q] != AIR);
+        let middle = solid().fold(V2::ZERO, |sum, q| sum + c.center(q));
+        // Round the hinge, ring by ring: between which angles off its middle there is any of it.
+        let ring = 0.5 * self.cell_mm;
+        let mut rings: Vec<Option<(f64, f64)>> = Vec::new();
+        for p in solid().map(|q| c.center(q)) {
+            let (r, at) = (p.len(), wrap(p.angle() - middle.angle()));
+            let last = ((r + play) / ring) as usize;
+            if rings.len() <= last {
+                rings.resize(last + 1, None);
+            }
+            for (n, seen) in rings.iter_mut().enumerate().take(last + 1) {
+                let round = (n as f64 + 0.5) * ring;
+                let off = (r - round).abs();
+                if off >= play {
+                    continue;
+                }
+                let half = ((play * play - off * off).sqrt() / round).min(PI);
+                let (a, b) = seen.unwrap_or((f64::MAX, f64::MIN));
+                *seen = Some((a.min(at - half), b.max(at + half)));
+            }
+        }
+        for q in 0..self.mat.len() {
+            let p = self.center(q) - hinge;
+            let Some(Some((a, b))) = rings.get((p.len() / ring) as usize) else {
+                continue;
+            };
+            let (from, to) = (a + turn[0], b + turn[1]);
+            let at = wrap(p.angle() - middle.angle() - 0.5 * (from + to));
+            if at.abs() <= 0.5 * (to - from) {
+                self.clear(q);
+            }
+        }
+    }
+
+    fn clear(&mut self, q: usize) {
+        (self.mat[q], self.kg[q], self.organ[q]) = (AIR, 0.0, 0);
+        (self.bone[q], self.root[q]) = (false, false);
+    }
+
+    /// Keep only the largest piece of what hangs together: making room can leave scraps.
+    fn drop_scraps(&mut self) {
+        let mut seen = vec![false; self.mat.len()];
+        let mut pieces: Vec<Vec<usize>> = Vec::new();
+        for start in 0..self.mat.len() {
+            if self.mat[start] == AIR || seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            let mut piece = vec![start];
+            let mut next = 0;
+            while let Some(&q) = piece.get(next) {
+                next += 1;
+                let i = q % self.w;
+                let beside = [
+                    (i > 0).then(|| q - 1),
+                    (i + 1 < self.w).then_some(q + 1),
+                    q.checked_sub(self.w),
+                    Some(q + self.w).filter(|&n| n < self.mat.len()),
+                ];
+                for n in beside.into_iter().flatten() {
+                    if self.mat[n] != AIR && !std::mem::replace(&mut seen[n], true) {
+                        piece.push(n);
+                    }
+                }
+            }
+            pieces.push(piece);
+        }
+        pieces.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        for q in pieces.into_iter().skip(1).flatten() {
+            self.clear(q);
+        }
+    }
+
+    /// The cells by which a part that hangs at `place` (in this one's frame) is joined to it: how
+    /// many of its `seat` have one of this part's right beside them, going by which cells are
+    /// still `there` in the two.
+    pub fn ties(
+        &self,
+        there: impl Fn(usize) -> bool,
+        (c, place): (&PartCells, Place),
+        there_c: impl Fn(usize) -> bool,
+    ) -> usize {
+        let reach = TIE * self.cell_mm;
+        let n = TIE.ceil() as i32;
+        let joined = |&&q: &&u32| {
+            let q = q as usize;
+            let p = place.world(c.center(q));
+            there_c(q)
+                && (-n..=n).any(|j| {
+                    (-n..=n).any(|i| {
+                        let near = p + V2::new(i as f64, j as f64) * self.cell_mm;
+                        let x = self.at(near).filter(|&x| self.mat[x] != AIR && there(x));
+                        x.is_some_and(|x| (self.center(x) - p).len() <= reach)
+                    })
+                })
+        };
+        c.seat.iter().filter(joined).count()
+    }
+
+    /// Find the cells of `c` that lie against this part anywhere between the two angles.
+    fn seat(&self, c: &PartCells, hinge: V2, turn: [f64; 2]) -> Vec<u32> {
+        const LOOKS: usize = 9;
+        let solid = |q: usize| c.mat[q] != AIR;
+        let edge = |q: &usize| {
+            let (i, j) = (q % c.w, q / c.w);
+            let inner = i > 0 && j > 0 && i + 1 < c.w && j + 1 < c.h;
+            solid(*q) && !(inner && [q - 1, q + 1, q - c.w, q + c.w].into_iter().all(solid))
+        };
+        // (Only the ball at its end holds it, not what else of it may hang close by.)
+        let ball = |q: &usize| c.center(*q).len() <= c.ball_mm + c.cell_mm;
+        let edges: Vec<usize> = (0..c.mat.len()).filter(edge).filter(ball).collect();
+        let mut meets = vec![false; c.mat.len()];
+        for n in 0..LOOKS {
+            let angle = turn[0] + (turn[1] - turn[0]) * n as f64 / (LOOKS - 1) as f64;
+            let place = Place { pos: hinge, angle };
+            for &q in &edges {
+                if !meets[q] {
+                    let one = PartCells {
+                        seat: vec![q as u32],
+                        ..c.frame_only()
+                    };
+                    meets[q] = self.ties(|_| true, (&one, place), |_| true) > 0;
+                }
+            }
+        }
+        edges
+            .into_iter()
+            .filter(|&q| meets[q])
+            .map(|q| q as u32)
+            .collect()
+    }
+
+    /// The same lattice with nothing in it.
+    fn frame_only(&self) -> PartCells {
+        PartCells {
+            w: self.w,
+            h: self.h,
+            lo: self.lo,
+            cell_mm: self.cell_mm,
+            ..Default::default()
+        }
+    }
+
+    /// Add up what there is of everything.
+    fn count(&mut self, crack_mm: f64) {
+        for q in (0..self.mat.len()).filter(|&q| self.mat[q] != AIR) {
+            let area = self.cell_mm2();
+            self.area_mm2 += area;
+            if self.organ[q] > 0 {
+                self.organ_mm2[self.organ[q] as usize - 1] += area;
+            }
+            if self.bone[q] {
+                self.bone_mm2 += area;
+            }
+        }
+        self.apart_mm2 = self.bone_apart(|_| 1.0, crack_mm);
     }
 
     /// How much bone, mm^2, no longer hangs together with that at the part's own joint, if there is
@@ -519,9 +739,7 @@ impl PartCells {
         let bones = || (0..self.bone.len()).filter(|&q| self.bone[q]);
         let mut open: Vec<bool> = self.bone.clone();
         bones().for_each(|q| open[q] = holds(q));
-        let mut next: Vec<usize> = bones()
-            .filter(|&q| open[q] && self.joints[q] & 1 != 0)
-            .collect();
+        let mut next: Vec<usize> = bones().filter(|&q| open[q] && self.root[q]).collect();
         next.iter().for_each(|&q| open[q] = false);
         while let Some(q) = next.pop() {
             let i = q % self.w;
@@ -539,8 +757,19 @@ impl PartCells {
         }
         bones()
             .filter(|&q| open[q])
-            .map(|q| left(q) as f64 * self.area(q))
+            .map(|q| left(q) as f64 * self.cell_mm2())
             .sum()
+    }
+}
+
+/// (It follows from the data and the cell size, so that says it all.)
+impl std::fmt::Debug for PartCells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} by {} of {} mm, {} mm2",
+            self.w, self.h, self.cell_mm, self.area_mm2
+        )
     }
 }
 
@@ -549,15 +778,7 @@ impl PartCells {
 pub struct Anatomy {
     pub body: String,
     pub cell_mm: f64,
-    pub parts: [Option<PartCells>; PARTS],
-}
-
-impl Anatomy {
-    /// What each part weighs, kg.
-    pub fn masses(&self) -> [f64; PARTS] {
-        let kg = |c: &PartCells| c.kg.iter().map(|m| *m as f64).sum();
-        std::array::from_fn(|i| self.parts[i].as_ref().map_or(0.0, kg))
-    }
+    pub parts: [Option<Arc<PartCells>>; PARTS],
 }
 
 /// (It follows from the data and the cell size, so its name says it all.)
@@ -567,8 +788,17 @@ impl std::fmt::Debug for Anatomy {
     }
 }
 
+/// Play of a joint, in cells.
+const PLAY: f64 = 1.2;
+
+/// Cells of two parts hold together no farther apart than this, in cells: across the play, but not
+/// across a row of destroyed ones.
+const TIE: f64 = 2.3;
+
 /// The material that limbs hang by.
 const BONE: &str = "bone";
+/// What covers it all.
+const SKIN: &str = "skin";
 
 impl Bodies {
     /// Look up what refers to something else. `material` gives a material and its number.
@@ -596,7 +826,7 @@ impl Bodies {
         }
         for d in &self.drawings {
             let wide = d.rows.first().map_or(0, |r| r.chars().count());
-            if wide == 0 || d.rods.is_empty() {
+            if wide == 0 {
                 return bad(format!("{} is empty", d.id));
             }
             for row in &d.rows {
@@ -636,7 +866,20 @@ impl Bodies {
                 if !(0.1..=1.0).contains(&p.squash) {
                     return bad(format!("{at}: squash has to make sense"));
                 }
-                p.rods = d.rods.iter().map(|r| r.squashed(p.squash)).collect();
+                let chars = d.rows[0].chars().count() as f64;
+                let wide = d.size_mm.0 / chars;
+                p.row_mm = d.size_mm.1 * p.squash / d.rows.len() as f64;
+                p.low = -d.joint_mm.1 * p.squash;
+                let reach = |row: &String| {
+                    let full = |c: char| c != '.';
+                    let first = row.chars().position(full);
+                    let past = row.chars().rev().position(full).map(|n| chars - n as f64);
+                    let x = |n: f64| n * wide - d.joint_mm.0;
+                    first
+                        .zip(past)
+                        .map_or((0.0, 0.0), |(a, b)| (x(a as f64), x(b)))
+                };
+                p.rows = d.rows.iter().rev().map(reach).collect();
                 if let Some(j) = &p.joint {
                     let on = squash.iter().find(|s| s.0 == j.parent);
                     p.hinge = V2::new(j.at.0, j.at.1 * on.map_or(1.0, |s| s.1));
@@ -661,14 +904,41 @@ impl Bodies {
     /// Body number `b` in cells of `cell_mm`.
     pub fn anatomy(&self, b: usize, cell_mm: f64) -> Anatomy {
         let body = &self.bodies[b];
+        let mut parts: [Option<PartCells>; PARTS] =
+            std::array::from_fn(|i| Some(self.cells(body.part(i)?, cell_mm)));
+        // Every joint is a ball in a socket: what hangs from a part turns in room of its own.
+        for c in parts.iter_mut().skip(1).flatten() {
+            c.round_off();
+        }
+        for i in 0..PARTS {
+            if let (Some(on), Some(p)) = (body.parent(i), body.part(i))
+                && let (Some(c), Some(j)) = (parts[i].clone(), &p.joint)
+                && let Some(socket) = &mut parts[on]
+            {
+                socket.make_room(&c, p.hinge, [j.min_deg, j.max_deg].map(f64::to_radians));
+            }
+        }
+        for c in parts.iter_mut().flatten() {
+            c.drop_scraps();
+            c.count(self.crack_mm);
+        }
+        for i in 0..PARTS {
+            if let (Some(on), Some(p)) = (body.parent(i), body.part(i))
+                && let (Some(c), Some(socket), Some(j)) = (&parts[i], &parts[on], &p.joint)
+            {
+                let turn = [j.min_deg, j.max_deg].map(f64::to_radians);
+                let seat = socket.seat(c, p.hinge, turn);
+                parts[i].as_mut().expect("it is there").seat = seat;
+            }
+        }
         Anatomy {
             body: body.id.clone(),
             cell_mm,
-            parts: std::array::from_fn(|i| Some(self.cells(body, i, body.part(i)?, cell_mm))),
+            parts: parts.map(|c| c.map(Arc::new)),
         }
     }
 
-    fn cells(&self, body: &BodyDef, i: usize, p: &PartDef, cell: f64) -> PartCells {
+    fn cells(&self, p: &PartDef, cell: f64) -> PartCells {
         /// Looks at the drawing per cell, each way.
         const LOOKS: usize = 3;
         let d = self.drawings.iter().find(|d| d.id == p.drawing);
@@ -684,36 +954,38 @@ impl Bodies {
             })
             .collect();
         let (cols, lines) = (rows[0].len() as f64, rows.len() as f64);
+        // (A limb's joint is between two columns, so that left and right come out the same.)
+        let aside = match p.side {
+            Side::Middle => 0.0,
+            _ => (d.joint_mm.0 / cell).ceil() * cell - d.joint_mm.0,
+        };
         let drawn = |x: f64, y: f64| {
-            if x >= size.x || y >= size.y {
+            let x = x - aside;
+            if x < 0.0 || x >= size.x || y >= size.y {
                 return 0;
             }
             let line = rows.len() - 1 - (y / size.y * lines) as usize;
             rows[line][(x / size.x * cols) as usize]
         };
-        let hang: Vec<usize> = std::iter::once(i)
-            .chain((0..PARTS).filter(|&c| body.parent(c) == Some(i)))
-            .collect();
-        let joint = |n: usize| match n {
-            0 => p.joint.as_ref().map(|_| V2::ZERO),
-            _ => body.part(hang[n]).map(|c| c.hinge),
-        };
-        let joints: Vec<Option<V2>> = (0..hang.len()).map(joint).collect();
-        let (w, h) = ((size.x / cell).ceil(), (size.y / cell).ceil());
+        let (w, h) = (((aside + size.x) / cell).ceil(), (size.y / cell).ceil());
         let n = w as usize * h as usize;
         let mut out = PartCells {
             w: w as usize,
             h: h as usize,
-            lo: V2::new(-d.joint_mm.0, -d.joint_mm.1 * p.squash),
+            lo: V2::new(-d.joint_mm.0 - aside, -d.joint_mm.1 * p.squash),
             cell_mm: cell,
             mat: vec![AIR; n],
-            cover: vec![0.0; n],
             kg: vec![0.0; n],
             organ: vec![0; n],
             tough: vec![1.0; n],
+            skin: vec![0.0; n],
+            skin_mat: self
+                .legend
+                .iter()
+                .find(|k| k.material == SKIN)
+                .map_or(AIR, |k| k.mat),
             bone: vec![false; n],
-            joints: vec![0; n],
-            hang,
+            root: vec![false; n],
             ..Default::default()
         };
         let bone = self
@@ -732,7 +1004,9 @@ impl Bodies {
                 }
             }
             let some: u32 = votes[1..].iter().sum();
-            if some == 0 {
+            // (A cell is there or not: in steel what is left over at the edges counts, here it does
+            // not.)
+            if 2 * some < (LOOKS * LOOKS) as u32 {
                 continue;
             }
             let most = (1..votes.len())
@@ -740,30 +1014,24 @@ impl Bodies {
                 .expect("not empty");
             let key = &self.legend[most - 1];
             out.mat[q] = key.mat;
-            let strong = votes[1..].iter().zip(&self.legend);
-            let strong: f64 = strong.map(|(&v, k)| v as f64 * k.yield_mpa).sum();
-            out.tough[q] = (strong / some as f64 / key.yield_mpa) as f32;
-            out.cover[q] = some as f32 / (LOOKS * LOOKS) as f32;
-            let area = out.area(q);
-            out.kg[q] = (key.density * area * SLICE_MM * 1e-9) as f32;
+            let votes = || votes[1..].iter().zip(&self.legend);
+            let skin: u32 = votes().filter(|v| v.1.material == SKIN).map(|v| v.0).sum();
+            out.skin[q] = skin as f32 / some as f32;
+            if some > skin {
+                let inner = votes().filter(|v| v.1.material != SKIN);
+                let strong: f64 = inner.map(|(&v, k)| v as f64 * k.yield_mpa).sum();
+                out.tough[q] = (strong / (some - skin) as f64 / key.yield_mpa) as f32;
+            }
+            out.kg[q] = (key.density * out.cell_mm2() * SLICE_MM * 1e-9) as f32;
             if let Some(o) = key.organ {
                 let o = Organ::ALL.iter().position(|a| *a == o).expect("listed");
                 out.organ[q] = o as u8 + 1;
-                out.organ_mm2[o] += area;
             }
             if Some(key.mat) == bone {
                 out.bone[q] = true;
-                out.bone_mm2 += area;
-                let at = out.center(q);
-                for (n, j) in joints.iter().enumerate() {
-                    if j.is_some_and(|j| (at - j).len() <= self.joint_reach_mm) {
-                        out.joints[q] |= 1 << n;
-                        out.joint_mm2[n] += area;
-                    }
-                }
+                out.root[q] = p.joint.is_some() && out.center(q).len() <= self.joint_reach_mm;
             }
         }
-        out.apart_mm2 = out.bone_apart(|_| 1.0, self.crack_mm);
         out
     }
 }
@@ -829,48 +1097,6 @@ impl CrewDef {
     /// Box round a whole dummy.
     pub fn bounds(&self, spec: &DummySpec, places: &[Place; PARTS]) -> (V2, V2) {
         self.body(spec).bounds(places)
-    }
-
-    /// The point a dummy is picked up by: where it was placed, if it still holds its pose there,
-    /// or else the lowest level of it, below its middle. Only the parts that are `on` count.
-    pub fn foot(&self, spec: &DummySpec, places: &[Place; PARTS], on: &[bool; PARTS]) -> V2 {
-        let posture = self.posture(spec);
-        if (0..PARTS).all(|i| !on[i] || places[i] == posture[i]) {
-            return spec.at;
-        }
-        // (What is off counts as being where the torso is.)
-        let body = std::array::from_fn(|i| if on[i] { places[i] } else { places[TORSO] });
-        let (lo, hi) = self.bounds(spec, &body);
-        V2::new(0.5 * (lo.x + hi.x), lo.y)
-    }
-
-    /// The parts of a dummy once it is moved with its `foot` to `to`. What has come off stays
-    /// where it is.
-    pub fn moved(
-        &self,
-        spec: &DummySpec,
-        places: &[Place; PARTS],
-        on: &[bool; PARTS],
-        to: V2,
-    ) -> [Place; PARTS] {
-        let by = to - self.foot(spec, places, on);
-        let posture = self.posture(spec);
-        let new = self.posture(&DummySpec {
-            at: to,
-            ..spec.clone()
-        });
-        std::array::from_fn(|i| {
-            if !on[i] {
-                places[i]
-            } else if places[i] == posture[i] {
-                new[i]
-            } else {
-                Place {
-                    pos: places[i].pos + by,
-                    ..places[i]
-                }
-            }
-        })
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -967,6 +1193,90 @@ mod tests {
         }
     }
 
+    /// No limb shares space with the torso or another limb, in any pose, at any cell size.
+    #[test]
+    fn no_part_overlaps_another_in_any_pose() {
+        /// Points looked at per cell, each way, and the share of a cell that may be shared.
+        const LOOKS: usize = 5;
+        const MOST: f64 = 0.4;
+        let crew = GameData::embedded().crew;
+        for cell in [2.0, 4.0, 8.0] {
+            for pose in &crew.poses {
+                for cut in CUTS {
+                    let spec = spec(&pose.id, cut);
+                    let a = crew.bodies.anatomy(crew.body_index(&spec), cell);
+                    let places = crew.posture(&spec);
+                    for i in 0..PARTS {
+                        let Some(c) = &a.parts[i] else { continue };
+                        for q in (0..c.mat.len()).filter(|&q| c.mat[q] != AIR) {
+                            for o in (0..PARTS).filter(|&o| o != i) {
+                                let Some(other) = &a.parts[o] else { continue };
+                                let inside = |n: &usize| {
+                                    let at = |n: usize| (n as f64 + 0.5) / LOOKS as f64 - 0.5;
+                                    let off = V2::new(at(n % LOOKS), at(n / LOOKS)) * cell;
+                                    let w = places[i].world(c.center(q) + off);
+                                    let x = other.at(places[o].local(w));
+                                    x.is_some_and(|x| other.mat[x] != AIR)
+                                };
+                                let n = (0..LOOKS * LOOKS).filter(inside).count();
+                                let share = n as f64 / (LOOKS * LOOKS) as f64;
+                                let name = format!("{} {cut:?} at {cell} mm", pose.id);
+                                assert!(share <= MOST, "{name}: {i} and {o} share {share}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// ...nor does a limb get into what it hangs from however far it turns.
+    #[test]
+    fn no_limb_turns_into_what_it_hangs_from() {
+        const LOOKS: usize = 5;
+        let bodies = GameData::embedded().crew.bodies;
+        let mut bad = Vec::new();
+        for (b, cell) in (0..bodies.bodies.len()).flat_map(|b| [2.0, 4.0, 8.0].map(|c| (b, c))) {
+            let a = bodies.anatomy(b, cell);
+            for (i, p) in bodies.bodies[b].parts() {
+                let Some(j) = &p.joint else { continue };
+                let (c, on) = (
+                    a.parts[i].as_ref().unwrap(),
+                    bodies.bodies[b].parent(i).unwrap(),
+                );
+                let other = a.parts[on].as_ref().unwrap();
+                let mut worst = (0.0f64, 0.0, 0);
+                for n in 0..=20 {
+                    let angle = j.min_deg + (j.max_deg - j.min_deg) * n as f64 / 20.0;
+                    let place = Place {
+                        pos: p.hinge,
+                        angle: angle.to_radians(),
+                    };
+                    let mut cells = 0;
+                    for q in (0..c.mat.len()).filter(|&q| c.mat[q] != AIR) {
+                        let inside = |n: &usize| {
+                            let at = |n: usize| (n as f64 + 0.5) / LOOKS as f64 - 0.5;
+                            let off = V2::new(at(n % LOOKS), at(n / LOOKS)) * cell;
+                            let x = other.at(place.world(c.center(q) + off));
+                            x.is_some_and(|x| other.mat[x] != AIR)
+                        };
+                        let n = (0..LOOKS * LOOKS).filter(inside).count();
+                        let share = n as f64 / (LOOKS * LOOKS) as f64;
+                        cells += (share > 0.4) as usize;
+                        if share > worst.0 {
+                            worst = (share, angle, cells);
+                        }
+                        worst.2 = worst.2.max(cells);
+                    }
+                }
+                if worst.0 > 0.4 {
+                    bad.push(format!("{} {:?} at {cell} mm: {worst:?}", a.body, p.part()));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     #[test]
     fn parts_come_after_what_they_hang_from() {
         let crew = GameData::embedded().crew;
@@ -982,6 +1292,7 @@ mod tests {
     /// more of each organ and joint than it takes to destroy it.
     #[test]
     fn cells_hold_what_was_drawn() {
+        let mut short = false;
         let data = GameData::embedded();
         let bodies = &data.crew.bodies;
         for b in 0..bodies.bodies.len() {
@@ -994,9 +1305,16 @@ mod tests {
                         a.parts[i].as_ref().unwrap(),
                         fine.parts[i].as_ref().unwrap(),
                     );
-                    let area = |c: &PartCells| (0..c.mat.len()).map(|q| c.area(q)).sum::<f64>();
+                    let area = |c: &PartCells| c.area_mm2;
                     let near = |x: f64, y: f64, by: f64| (x - y).abs() <= by * y;
-                    assert!(near(area(c), area(f), 0.03), "{at}");
+                    // (The play of the joints is wider in coarse cells.)
+                    let hung = (0..PARTS).filter(|&o| bodies.bodies[b].parent(o) == Some(i));
+                    let hung = hung.filter_map(|o| a.parts[o].as_ref());
+                    let play: f64 = hung
+                        .map(|o| o.seat.len() as f64 * cell_mm * PLAY * cell_mm)
+                        .sum();
+                    let (x, y) = (area(c), area(f));
+                    assert!((x - y).abs() <= 0.03 * y + play, "{at}: {x} of {y} mm2");
                     for (o, organ) in Organ::ALL.into_iter().enumerate() {
                         let (x, y) = (c.organ_mm2[o], f.organ_mm2[o]);
                         assert!(near(x, y, 0.35), "{at}: {organ:?} {x} of {y}");
@@ -1010,18 +1328,25 @@ mod tests {
                         let held = 1.0 - c.apart_mm2 / c.bone_mm2;
                         assert!(held > 0.8, "{at}: {held} of the bone hangs together");
                     }
-                    for n in (0..c.hang.len()).filter(|n| *n > 0 || p.joint.is_some()) {
-                        let (x, y) = (c.joint_mm2[n], f.joint_mm2[n]);
-                        assert!(y > 500.0 && near(x, y, 0.35), "{at}: joint {n} {x} of {y}");
-                    }
-                    // The outline the ragdoll lies on is that of the cells.
-                    for q in (0..c.mat.len()).filter(|&q| c.mat[q] != AIR) {
-                        let deep = p.depth(c.center(q));
-                        let off = 0.75 * cell_mm + 5.0 + 60.0 * (1.0 - p.squash);
-                        assert!(deep > -off, "{at}: a cell {deep} mm outside");
+                    // It is joined to what it hangs from at every angle, by a good piece.
+                    if let (Some(on), Some(j)) = (bodies.bodies[b].parent(i), &p.joint) {
+                        let socket = a.parts[on].as_ref().unwrap();
+                        let mut least = f64::MAX;
+                        for n in 0..=20 {
+                            let deg = j.min_deg + (j.max_deg - j.min_deg) * n as f64 / 20.0;
+                            let place = Place {
+                                pos: p.hinge,
+                                angle: deg.to_radians(),
+                            };
+                            let ties = socket.ties(|_| true, (c, place), |_| true);
+                            least = least.min(ties as f64 * cell_mm);
+                        }
+                        println!("{at}: joined along {least:.0} mm at least");
+                        short |= least < 24.0;
                     }
                 }
             }
         }
+        assert!(!short, "a joint has too little to hold by");
     }
 }

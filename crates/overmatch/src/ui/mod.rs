@@ -571,7 +571,7 @@ pub fn refresh(
             }
             Root::Actions => {
                 let (at, size, key) = if let Some((_, f)) = dummy {
-                    let (lo, hi) = s.range.data.crew.bounds(&f.look.spec, &f.places);
+                    let (lo, hi) = f.look.bounds(&f.places, true);
                     let at = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
                     let key = format!("{:?}", (&f.look.spec.role, &f.look.spec.pose));
                     (at, panels::DUMMY_ACTIONS, key)
@@ -1397,6 +1397,42 @@ mod tests {
         assert_eq!(w.resource::<Range>().setup, saved);
     }
 
+    /// A dummy can be turned to face the shot, and one that is put where a plate is moves over:
+    /// then that is where it is put.
+    #[test]
+    fn dummies_turn_and_make_room() {
+        let mut w = world(Act::DummyPart, 1);
+        let run = |w: &mut World| {
+            w.run_system_once(|mut p: ResMut<Player>, mut r: ResMut<Range>| {
+                let tick = crate::player::Tick {
+                    dt: 0.01,
+                    speed: 1.0,
+                    step: false,
+                };
+                while p.computing() {
+                    p.advance(tick);
+                    r.follow_crew(&mut p);
+                }
+                assert_eq!(r.setup.dummies[0], p.scene.crew[0].look.spec);
+                r.setup.dummies[0].clone()
+            })
+            .unwrap()
+        };
+        w.run_system_once(|mut ctx: Ctx| ctx.place_dummy(Vec2::new(800.0, 600.0)))
+            .unwrap();
+        let put = w.resource::<Range>().setup.dummies[0].clone();
+        let is = run(&mut w);
+        assert!((is.at.x - put.at.x).abs() > 100.0, "{put:?}, {is:?}");
+        assert_eq!(is.cut, overmatch_core::Cut::SideOn);
+        for (on, cut) in [
+            (true, overmatch_core::Cut::FrontOn),
+            (false, overmatch_core::Cut::SideOn),
+        ] {
+            act(&mut w, Act::FrontOn(on));
+            assert_eq!(run(&mut w).cut, cut);
+        }
+    }
+
     /// Role, pose and dragging leave a wounded dummy wounded; only a reset heals it.
     #[test]
     fn only_a_reset_heals() {
@@ -1408,8 +1444,8 @@ mod tests {
             .unwrap();
         // How much of each cell is gone.
         fn wear(look: &overmatch_core::dummy::Look) -> Vec<Option<Vec<u8>>> {
-            let parts = look.wear.iter();
-            parts.map(|w| w.as_ref().map(|w| w.gone())).collect()
+            let pieces = look.pieces.iter();
+            pieces.map(|p| p.wear.as_ref().map(|w| w.gone())).collect()
         }
         let shown = |w: &mut World, acts: &[Act]| {
             for a in acts {

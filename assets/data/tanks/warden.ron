@@ -36,7 +36,7 @@
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1620.0, y: 490.0)),
             (role: "gunner", pose: "seated", at: (x: 3380.0, y: 880.0)),
-            (role: "commander", pose: "seated", at: (x: 4030.0, y: 900.0)),
+            (role: "commander", pose: "seated", at: (x: 4130.0, y: 900.0)),
         ],
     ),
     // Cut across; the gun fires at the side.
@@ -65,7 +65,7 @@
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2790.0, y: 1535.0), (x: 2890.0, y: 1535.0), (x: 2890.0, y: 1605.0), (x: 2790.0, y: 1605.0)])),
         ],
         crew: [
-            (role: "gunner", pose: "seated", at: (x: 1460.0, y: 880.0)),
+            (role: "gunner", pose: "seated", at: (x: 1440.0, y: 860.0)),
             (role: "loader", pose: "standing", at: (x: 2250.0, y: 490.0)),
         ],
     ),

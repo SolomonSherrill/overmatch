@@ -269,6 +269,7 @@ impl Sim {
         for (k, d) in setup.dummies.iter().enumerate() {
             sim.set_dummy(k, Some(d.clone()));
         }
+        sim.seat_crew();
         sim
     }
 
@@ -480,6 +481,7 @@ impl Sim {
             *v = v.wrapping_add(1);
         }
         self.crew.fit_plates(&self.grid);
+        self.crew.unseated = true;
         // Rubble that clung to it comes loose with it.
         self.wake_unsupported();
         self.update_dt_fine();
@@ -676,7 +678,9 @@ impl Sim {
             let near = 0.4 * self.cell_mm * 1e-3 / vcell.max(1.0);
             dt = dt.min(if free <= 0.0 { near.max(fine) } else { dts });
         }
-        dt.min(self.body_pair_dt()).max(fine)
+        dt.min(self.body_pair_dt())
+            .min(self.body_crew_dt())
+            .max(fine)
     }
 
     /// Advance one step. Returns the step size used.
@@ -686,12 +690,13 @@ impl Sim {
 
     /// `step`, telling `probe` when each part of it is done.
     pub fn step_probed(&mut self, probe: &mut impl Probe) -> f64 {
+        self.seat_crew();
         let dt = self.choose_dt();
         probe.lap(Part::ChooseDt);
         self.step_bodies(dt, probe);
-        self.bodies_meet_crew(dt);
         self.collide_bodies(dt);
         self.maintain_bodies(dt);
+        self.bodies_meet_crew(dt);
         probe.lap(Part::Bodies);
         self.spall_this_step = (0, V2::ZERO);
         if self.any_mech_active() {
@@ -822,7 +827,7 @@ impl Sim {
             oy: pos.y as f32,
             age: 0.0,
             source_speed: source as f32,
-            passages: Default::default(),
+            passage: Default::default(),
         };
         match slot {
             Some(i) => self.debris[i] = new,
@@ -836,7 +841,8 @@ impl Sim {
     fn air_spot_near(&self, pos: V2) -> Option<V2> {
         let g = &self.grid;
         let (i0, j0) = g.cell_at(pos.x, pos.y)?;
-        if g.mat[g.idx(i0, j0)] == AIR {
+        let free = |p: V2| self.crew.at(p).is_none();
+        if g.mat[g.idx(i0, j0)] == AIR && free(pos) {
             return Some(pos);
         }
         let mut best: Option<(f64, V2)> = None;
@@ -856,7 +862,7 @@ impl Sim {
                 }
                 let c = g.center_mm(i, j);
                 let d2 = (c - pos).len2();
-                if best.is_none_or(|b| d2 < b.0) {
+                if best.is_none_or(|b| d2 < b.0) && free(c) {
                     best = Some((d2, c));
                 }
             }
@@ -878,7 +884,6 @@ impl Sim {
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
         let g = 9.81f32;
-        let crew = self.crew.stances();
         let n = self.debris.len();
         let (w, h) = (self.grid.w as i64, self.grid.h as i64);
         // Cells particles broke this step: rubble does not refill a fresh hole.
@@ -919,7 +924,7 @@ impl Sim {
                                 .any(|&(dx, dy)| self.in_target(o, d.x + dx, d.y + dy))
                     })
                 };
-                if !under_body && (supported || on_body()) {
+                if !under_body && (supported || on_body() || self.lies_on_crew(&d)) {
                     if d.age > 4.0 {
                         d.alive = false;
                     }
@@ -927,6 +932,11 @@ impl Sim {
                     continue;
                 }
                 d.resting = false;
+            }
+            if !self.step_out_of_crew(&mut d) {
+                d.alive = false;
+                self.debris[di] = d;
+                continue;
             }
             if !self.step_out_of_material(&mut d) {
                 self.debris[di] = d;
@@ -1104,12 +1114,8 @@ impl Sim {
                 d.x = x0 + dx;
                 d.y = y0 + dy;
             }
-            if !crew.is_empty() && !d.resting {
-                self.fragment_meets_crew(&mut d, V2::new(x0 as f64, y0 as f64), &crew);
-                if !d.alive {
-                    self.debris[di] = d;
-                    continue;
-                }
+            if !self.crew.dummies.is_empty() {
+                self.fragment_meets_crew(&mut d, V2::new(x0 as f64, y0 as f64));
             }
             // Bodies are solid too: a particle that runs into a shell or chunk bounces off
             // it and pushes it (see `debris_hits_body`); it cannot pass through.
@@ -1170,6 +1176,7 @@ impl Sim {
             }
             self.debris[di] = d;
         }
+        self.after_hits();
         // Compact dead particles occasionally (order-preserving, deterministic).
         if self.debris.len() > 256
             && self.debris.iter().filter(|d| !d.alive).count() * 2 > self.debris.len()
@@ -1284,6 +1291,9 @@ impl Sim {
         }
         let k = g.idx(i, j);
         if g.mat[k] != AIR || self.fresh_holes.contains(&k) {
+            return false;
+        }
+        if self.crew_in_cell(i, j) {
             return false;
         }
         let c = g.center_mm(i, j);

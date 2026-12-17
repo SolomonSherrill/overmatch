@@ -5,8 +5,8 @@ use overmatch_core::outcome::InteractionKind;
 use overmatch_core::sim::SimPhase;
 use overmatch_core::tank::{Fill, Outline, TankDef, owner};
 use overmatch_core::{
-    AIR, Facing, FireCommand, GameData, RangeSetup, Resolution, Session, Sim, SimParams, TankSpec,
-    V2,
+    AIR, Facing, FireCommand, GameData, RangeSetup, Resolution, SavedSetup, Session, Sim,
+    SimParams, TankSpec, V2,
 };
 
 const FACINGS: [Facing; 2] = [Facing::Front, Facing::Side];
@@ -182,7 +182,7 @@ fn a_tank_weighs_the_same_at_every_cell_size() {
     }
 }
 
-/// Nobody sits inside armor or a module, and everyone is inside the tank.
+/// Nobody sits inside armor, a module or somebody else, and everyone is inside the tank.
 #[test]
 fn the_crew_has_room() {
     let data = GameData::embedded();
@@ -190,7 +190,6 @@ fn the_crew_has_room() {
     for t in &data.tanks {
         for f in FACINGS {
             let s = t.section(f);
-            let solids = s.solids(&data);
             let (lo, hi) = s.bounds().unwrap();
             assert!(!s.crew.is_empty(), "{} {f:?} has no crew", t.id);
             for (seat, d) in s.crew.iter().zip(s.dummies(f, V2::ZERO)) {
@@ -198,19 +197,61 @@ fn the_crew_has_room() {
                 let (a, b) = crew.bounds(&d, &places);
                 let inside = a.x > lo.x && a.y > lo.y && b.x < hi.x && b.y < hi.y;
                 assert!(inside, "{} {f:?}: the {} sticks out", t.id, seat.role);
-                let mut p = a;
-                while p.y < b.y {
-                    p.x = a.x;
-                    while p.x < b.x {
-                        let body = crew.body(&d).part_at(&places, p).is_some();
-                        if body && solids.iter().any(|s| s.shape.contains(p)) {
-                            panic!("{} {f:?}: the {} is in the way at {p:?}", t.id, seat.role);
-                        }
-                        p.x += 10.0;
-                    }
-                    p.y += 10.0;
+            }
+            // Who has no room is moved when the range is set up: nobody is.
+            for (_, cell_mm) in Resolution::PRESETS {
+                let place = |setup: &RangeSetup, k: usize| {
+                    let sim = Sim::new(&data, SimParams::test_range(), setup, 1);
+                    sim.crew.places(k)[0].pos
+                };
+                let setup = on_range(&data, &t.id, f, cell_mm);
+                for (k, d) in setup.dummies.iter().enumerate() {
+                    let alone = RangeSetup {
+                        tanks: Vec::new(),
+                        dummies: vec![d.clone()],
+                        ..setup.clone()
+                    };
+                    let moved = (place(&setup, k) - place(&alone, 0)).len();
+                    let who = format!("{} {f:?} at {cell_mm} mm: the {}", t.id, d.role);
+                    assert!(moved < 0.01, "{who} has no room, moved {moved:.0} mm");
                 }
             }
+        }
+    }
+}
+
+/// The saved tank setups have everyone where the tank has their seat.
+#[test]
+fn saved_crews_sit_in_their_seats() {
+    let data = GameData::embedded();
+    macro_rules! saved {
+        ($($name:literal),*) => {
+            [$(($name, include_str!(concat!("../examples/setups/", $name, ".ron")))),*]
+        };
+    }
+    for (name, text) in saved![
+        "busy",
+        "mule_front",
+        "mule_side",
+        "mule_turret",
+        "hartmann_front",
+        "hartmann_side",
+        "hartmann_turret",
+        "zorin_front",
+        "zorin_side",
+        "zorin_turret",
+        "kupol_front",
+        "kupol_side",
+        "kupol_turret",
+        "warden_front",
+        "warden_side",
+        "warden_turret"
+    ] {
+        let s: SavedSetup = ron::from_str(text).unwrap();
+        for t in &s.range.tanks {
+            let seats = data.tank(&t.tank).unwrap().section(t.facing);
+            let have: Vec<_> = t.crew.iter().map(|&k| s.range.dummies[k].clone()).collect();
+            assert_eq!(have, seats.dummies(t.facing, t.at), "{name}");
         }
     }
 }

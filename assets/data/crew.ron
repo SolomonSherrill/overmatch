@@ -18,11 +18,11 @@
             id: "standing", name: "Standing",
             side_on: (
                 body: "side_on", torso: 0, head: 0,
-                upper_arm: [-14], lower_arm: [-62], upper_leg: [-2], lower_leg: [3],
+                upper_arm: [-24], lower_arm: [-68], upper_leg: [-1], lower_leg: [0],
             ),
             front_on: (
                 body: "front_on", torso: 0, head: 0,
-                upper_arm: [4, -4], lower_arm: [0, 0], upper_leg: [2, -2], lower_leg: [1, -1],
+                upper_arm: [8, -8], lower_arm: [2, -2], upper_leg: [2, -2], lower_leg: [0, 0],
             ),
         ),
         (
@@ -33,7 +33,7 @@
             ),
             front_on: (
                 body: "front_on_seated", torso: 0, head: 0,
-                upper_arm: [10, -10], lower_arm: [0, 0], upper_leg: [0, 0], lower_leg: [2, -2],
+                upper_arm: [10, -10], lower_arm: [0, 0], upper_leg: [2, -2], lower_leg: [2, -2],
             ),
         ),
         (
@@ -45,7 +45,7 @@
             ),
             front_on: (
                 body: "front_on_reclined", torso: 0, head: 0,
-                upper_arm: [12, -12], lower_arm: [0, 0], upper_leg: [0, 0], lower_leg: [3, -3],
+                upper_arm: [12, -12], lower_arm: [0, 0], upper_leg: [2, -2], lower_leg: [3, -3],
             ),
         ),
     ],

@@ -325,6 +325,25 @@ impl Range {
         }
     }
 
+    /// Whoever had no room where they were put has moved over: that is where they are put now.
+    pub fn follow_crew(&mut self, player: &mut Player) {
+        let Some(seated) = player.seated.take() else {
+            return;
+        };
+        if player.starting() {
+            return; // something newer is on its way
+        }
+        for (d, is) in self.setup.dummies.iter_mut().zip(seated) {
+            let here = DummySpec {
+                at: d.at,
+                ..is.clone()
+            };
+            if *d == here {
+                d.at = is.at;
+            }
+        }
+    }
+
     /// Take dummy `k` out of the setup. The crews of tanks keep theirs.
     fn drop_dummy(&mut self, k: usize) {
         self.setup.dummies.remove(k);

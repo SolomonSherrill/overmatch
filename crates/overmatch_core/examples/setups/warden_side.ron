@@ -5,7 +5,7 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2960.0, y: 880.0)),
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2940.0, y: 860.0)),
             (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3750.0, y: 490.0)),
         ],
         tanks: [

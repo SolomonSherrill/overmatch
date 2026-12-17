@@ -45,6 +45,8 @@ pub enum Input {
         role: String,
         pose: String,
     },
+    /// All that is to be put on the range for now is there: `Sim::seat_crew`.
+    SeatCrew,
 }
 
 /// Seed and inputs: all a replay needs besides the data files.
@@ -80,6 +82,7 @@ fn apply(sim: &mut Sim, input: &Input) {
         Input::SetTank { index, spec } => sim.set_tank(*index, spec.clone()),
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
         Input::MoveDummy { index, to } => sim.move_dummy(*index, *to),
+        Input::SeatCrew => sim.seat_crew(),
         Input::ChangeDummy { index, role, pose } => {
             sim.change_dummy(*index, role.clone(), pose.clone())
         }

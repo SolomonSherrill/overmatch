@@ -8,7 +8,7 @@
 //!
 //! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
 
-use crate::crew::{PARTS, Place};
+use crate::crew::Place;
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
 use crate::dummy::Look;
@@ -582,7 +582,8 @@ struct Pose {
 /// A dummy in one frame.
 #[derive(Clone, Debug)]
 pub struct Figure {
-    pub places: [Place; PARTS],
+    /// Of each of its pieces.
+    pub places: Vec<Place>,
     pub look: Arc<Look>,
 }
 

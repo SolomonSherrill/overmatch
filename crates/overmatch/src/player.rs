@@ -171,6 +171,8 @@ pub struct Player {
     pub total_stalled_s: f64,
     /// Set when a replay check comes back.
     pub checked: Option<bool>,
+    /// Set when a run begins: where everyone is then.
+    pub seated: Option<Vec<overmatch_core::DummySpec>>,
 }
 
 /// What moves playback on in one frame.
@@ -211,6 +213,7 @@ impl Player {
             total_stalls: 0,
             total_stalled_s: 0.0,
             checked: None,
+            seated: None,
         }
     }
 
@@ -352,6 +355,11 @@ impl Player {
         self.waiting.is_some() || self.end.is_none()
     }
 
+    /// What was asked for last has not begun yet.
+    pub fn starting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// The last shot whose outcome has been shown.
     fn replayable(&self) -> Option<bool> {
         let current = self.take.as_ref().filter(|t| t.is_shot());
@@ -453,6 +461,8 @@ impl Player {
                         verified: None,
                     };
                     let shot = take.is_shot();
+                    let crew = base.sim.crew.dummies.iter();
+                    self.seated = Some(crew.map(|d| d.spec.clone()).collect());
                     let old = self.take.replace(take);
                     let old_base = self.base.replace(base);
                     let old_end = self.end.take();

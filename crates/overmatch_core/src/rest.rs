@@ -150,10 +150,11 @@ impl Sim {
         })
     }
 
-    /// Something at rest holds body `si`: the ground, a grid cell or a sleeping body. (Pieces
+    /// Something at rest holds body `si`: the ground, a grid cell, a dummy or a sleeping body. (Pieces
     /// that start to fall side by side touch each other and are slow for a while, too.)
     fn is_held(&self, si: usize) -> bool {
         self.touches_fixed(si)
+            || self.touches_crew(si)
             || (0..self.bodies.len()).any(|o| {
                 let b = &self.bodies[o];
                 o != si && b.alive && !b.exited && b.asleep && self.bodies_touch(si, o)
@@ -161,7 +162,7 @@ impl Sim {
     }
 
     /// Wake sleeping bodies that nothing holds up any more: neither the ground nor a
-    /// grid cell, directly or through other sleeping bodies.
+    /// grid cell nor a dummy, directly or through other sleeping bodies.
     #[inline(never)]
     pub(crate) fn wake_unsupported(&mut self) {
         let mut loose: Vec<usize> = (0..self.bodies.len())
@@ -178,7 +179,7 @@ impl Sim {
         }
         let mut held: Vec<usize> = Vec::new();
         loose.retain(|&si| {
-            let fixed = self.touches_fixed(si);
+            let fixed = self.touches_fixed(si) || self.touches_crew(si);
             if fixed {
                 held.push(si);
             }

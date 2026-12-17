@@ -39,7 +39,7 @@ pub struct Debris {
     /// Speed of the fastest thing that had a part in throwing it, m/s (see `throw`).
     pub source_speed: f32,
     /// Where it is in a dummy it is passing through.
-    pub passages: crate::dummy::Passages,
+    pub passage: crate::dummy::Passage,
 }
 
 impl Debris {

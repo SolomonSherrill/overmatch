@@ -98,9 +98,11 @@ impl Sim {
             dolls,
             acc,
             pushes,
-            touched,
+            unseated,
+            // Follows from the rest.
+            stances: _,
         } = crew;
-        text(&(dummies, dolls, acc, pushes, touched));
+        text(&(dummies, dolls, acc, pushes, unseated));
         h.finish()
     }
 }

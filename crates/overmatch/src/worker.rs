@@ -237,6 +237,9 @@ impl Engine {
                         let old_events = session.sim.events.len();
                         // (After a shot nothing follows that fast.)
                         let fired = |i: &Input| matches!(i, Input::Fire(_));
+                        // (Who has no room where they have been put is seen moving over at once,
+                        // not only as time goes on.)
+                        let puts = |i: &Input| !matches!(i, Input::Fire(_) | Input::SetTankData(_));
                         self.before =
                             start
                                 .filter(|_| !inputs.iter().any(fired))
@@ -246,6 +249,9 @@ impl Engine {
                                 });
                         for i in &inputs {
                             session.input(i.clone());
+                        }
+                        if inputs.iter().any(puts) {
+                            session.input(Input::SeatCrew);
                         }
                         let base = Arc::new((*session).clone());
                         let mut rec = Box::new(Recording::new(&session.sim));

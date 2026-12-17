@@ -544,6 +544,17 @@ impl Sim {
         );
     }
 
+    /// Make all there is of the plates one loose chunk.
+    #[doc(hidden)]
+    pub fn drop_plate_for_tests(&mut self) {
+        let all: Vec<usize> = self
+            .grid
+            .solid_cells()
+            .filter(|&k| self.grid.mat[k] != AIR)
+            .collect();
+        self.cells_to_chunk(&all, false, V2::ZERO);
+    }
+
     /// A body at rest becomes solid cells again. Its quad mesh (what was drawn while it
     /// moved) is rasterized onto the grid by coverage, so the settled shape is the shape
     /// it had, with no holes at any angle or bend, and coverage is scaled so the slice
@@ -568,7 +579,8 @@ impl Sim {
                     && r.j > 0
                     && r.i < w - 1
                     && r.j < h - 1
-                    && self.grid.mat[self.grid.idx(r.i, r.j)] == AIR;
+                    && self.grid.mat[self.grid.idx(r.i, r.j)] == AIR
+                    && !self.crew_in_cell(r.i, r.j);
                 if open { r.cover as f64 } else { 0.0 }
             })
             .collect();

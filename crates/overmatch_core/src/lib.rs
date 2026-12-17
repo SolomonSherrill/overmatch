@@ -26,6 +26,7 @@ pub mod debris;
 pub mod dummy;
 pub mod events;
 pub mod field;
+pub mod flesh;
 pub mod flight;
 pub mod geom;
 pub mod grid;

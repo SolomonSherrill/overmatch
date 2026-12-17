@@ -13,7 +13,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
 use overmatch_core::tank::{Group, ModuleKind};
-use overmatch_core::{Facing, Input, Resolution, SavedSetup, V2};
+use overmatch_core::{Cut, Facing, Input, Resolution, SavedSetup, V2};
 
 /// What a slider or a drag changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +116,8 @@ pub enum Act {
     Face(Facing),
     Role(String),
     Pose(String),
+    /// Show the selected dummy from the front, or from the side.
+    FrontOn(bool),
     SaveSetup,
     LoadSetup(usize),
     Deselect,
@@ -205,11 +207,7 @@ impl Ctx<'_> {
     pub fn grip(&self, k: usize) -> V2 {
         let spec = &self.range.setup.dummies[k];
         match self.player.scene.crew.get(k) {
-            Some(f) if f.look.spec == *spec => {
-                let crew = &self.range.data.crew;
-                let on = crew.body(spec).connected(&f.look.attached);
-                crew.foot(spec, &f.places, &on)
-            }
+            Some(f) if f.look.spec == *spec => f.look.foot(&f.places),
             _ => spec.at,
         }
     }
@@ -385,6 +383,16 @@ impl Ctx<'_> {
                 self.change_dummy(|d| d.role = id);
             }
             Act::Pose(id) => self.change_dummy(|d| d.pose = id),
+            Act::FrontOn(on) => {
+                let Some(k) = self.range.dummy() else { return };
+                let cut = if on { Cut::FrontOn } else { Cut::SideOn };
+                let d = &mut self.range.setup.dummies[k];
+                if d.cut != cut {
+                    // (Another cut is another body: it starts out whole.)
+                    d.cut = cut;
+                    self.range.edit_dummy(k, &mut self.player);
+                }
+            }
             Act::Gore(g) => self.settings.gore = g,
             Act::SaveSetup => {
                 let setup = SavedSetup {

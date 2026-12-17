@@ -15,6 +15,7 @@ pub fn advance(
     time: Res<Time>,
     mut clock: ResMut<Clock>,
     mut player: ResMut<Player>,
+    mut range: ResMut<Range>,
     mut feel: ResMut<Feel>,
     mut frames: ResMut<FrameTimes>,
     monitor: Query<&Monitor, With<PrimaryMonitor>>,
@@ -53,6 +54,9 @@ pub fn advance(
     };
     let replaying = player.replay.is_some();
     player.advance(Tick { dt, speed, step });
+    if player.seated.is_some() {
+        range.follow_crew(&mut player);
+    }
     if player.waited_s > LONG_WAIT_S {
         // (Gone as soon as there is something to see.)
         feel.toast = Some(("preparing...".into(), 0.1));

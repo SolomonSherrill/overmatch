@@ -6,8 +6,9 @@
 // is a tissue from the legend: a material of materials.ron and, for what nobody can do without,
 // the organ it belongs to. "joint_mm" is where the part's own joint is, from the lower left
 // corner; everything is drawn hanging straight down from it (the torso and head stand on it).
-// "rods" are tapered rods (from, to, radius at each end; mm from the joint) that follow the
-// outline: what rapier2d lets a limp body fall and lie on.
+// Cells are whole or not there, and a joint is a ball in a socket: the end of a limb is made round, and
+// the part it hangs from is cleared where the limb turns, so no two parts ever share space. A limb
+// holds on by the cells that lie against each other there.
 //
 // A cut holds only what lies in the slice. From the side that is one arm and one leg, from the
 // front both of each. ("side_on" is for the tanks cut lengthwise, "front_on" for those cut
@@ -24,8 +25,7 @@
         (ch: 'A', material: "artery", organ: Some(Artery)),
     ],
     // How much of an organ has to be destroyed in the cut before it fails, mm^2. A usual fragment
-    // is 11 mm wide: it destroys about 1500 on its way through the brain, 900 in the heart, 350
-    // in the spine and 130 in an artery.
+    // of armor, 12 g at 500 m/s, destroys about 500 on its way in.
     organs: [
         (organ: Brain, fails_mm2: 250.0),
         (organ: Spine, fails_mm2: 150.0),
@@ -33,8 +33,8 @@
         (organ: Lungs, fails_mm2: 2500.0),
         (organ: Artery, fails_mm2: 80.0),
     ],
-    // The bone of a joint is what lies within this far of it, mm, on either side. It holds while
-    // at least this share of that is left on both.
+    // A limb is broken once less than this share of its bone is left, or once it is through. (What
+    // still hangs together does so with the bone within this far of its joint, mm.)
     joint_reach_mm: 42.0,
     joint_holds: 0.35,
     // A bone is through where a crack at least this wide, mm, crosses it and cuts off more than a
@@ -45,34 +45,34 @@
         (id: "side_on", parts: [
             (kind: Torso, side: Middle, drawing: "torso_side",),
             (kind: Head, side: Middle, drawing: "head_side",
-                joint: Some((parent: Torso, at: (14.0, 585.0), min_deg: -40.0, max_deg: 45.0))),
+                joint: Some((parent: Torso, at: (0.0, 585.0), min_deg: -40.0, max_deg: 45.0))),
             (kind: UpperArm, side: Left, drawing: "upper_arm",
-                joint: Some((parent: Torso, at: (0.0, 500.0), min_deg: -170.0, max_deg: 50.0))),
+                joint: Some((parent: Torso, at: (-118.0, 490.0), min_deg: -140.0, max_deg: -20.0))),
             (kind: LowerArm, side: Left, drawing: "lower_arm",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -145.0, max_deg: 2.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -95.0, max_deg: 2.0))),
             (kind: UpperLeg, side: Left, drawing: "upper_leg",
-                joint: Some((parent: Torso, at: (0.0, 0.0), min_deg: -120.0, max_deg: 25.0))),
+                joint: Some((parent: Torso, at: (0.0, 0.0), min_deg: -95.0, max_deg: 25.0))),
             (kind: LowerLeg, side: Left, drawing: "lower_leg_side",
-                joint: Some((parent: UpperLeg, at: (0.0, -420.0), min_deg: -2.0, max_deg: 140.0))),
+                joint: Some((parent: UpperLeg, at: (0.0, -420.0), min_deg: -2.0, max_deg: 95.0))),
         ]),
         (id: "front_on", parts: [
             (kind: Torso, side: Middle, drawing: "torso_front",),
             (kind: Head, side: Middle, drawing: "head_front",
                 joint: Some((parent: Torso, at: (0.0, 585.0), min_deg: -40.0, max_deg: 40.0))),
             (kind: UpperArm, side: Left, drawing: "upper_arm",
-                joint: Some((parent: Torso, at: (184.0, 500.0), min_deg: -25.0, max_deg: 150.0))),
+                joint: Some((parent: Torso, at: (215.0, 500.0), min_deg: 6.0, max_deg: 150.0))),
             (kind: LowerArm, side: Left, drawing: "lower_arm",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -100.0, max_deg: 30.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -15.0, max_deg: 95.0))),
             (kind: UpperLeg, side: Left, drawing: "upper_leg",
-                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: -20.0, max_deg: 60.0))),
+                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: 0.0, max_deg: 40.0))),
             (kind: LowerLeg, side: Left, drawing: "lower_leg_front",
                 joint: Some((parent: UpperLeg, at: (0.0, -420.0), min_deg: -15.0, max_deg: 15.0))),
             (kind: UpperArm, side: Right, drawing: "upper_arm",
-                joint: Some((parent: Torso, at: (-184.0, 500.0), min_deg: -150.0, max_deg: 25.0))),
+                joint: Some((parent: Torso, at: (-215.0, 500.0), min_deg: -150.0, max_deg: -6.0))),
             (kind: LowerArm, side: Right, drawing: "lower_arm",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -30.0, max_deg: 100.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -95.0, max_deg: 15.0))),
             (kind: UpperLeg, side: Right, drawing: "upper_leg",
-                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -60.0, max_deg: 20.0))),
+                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -40.0, max_deg: 0.0))),
             (kind: LowerLeg, side: Right, drawing: "lower_leg_front",
                 joint: Some((parent: UpperLeg, at: (0.0, -420.0), min_deg: -15.0, max_deg: 15.0))),
         ]),
@@ -81,19 +81,19 @@
             (kind: Head, side: Middle, drawing: "head_front",
                 joint: Some((parent: Torso, at: (0.0, 585.0), min_deg: -40.0, max_deg: 40.0))),
             (kind: UpperArm, side: Left, drawing: "upper_arm", squash: 0.85,
-                joint: Some((parent: Torso, at: (184.0, 500.0), min_deg: -25.0, max_deg: 150.0))),
+                joint: Some((parent: Torso, at: (215.0, 500.0), min_deg: 6.0, max_deg: 150.0))),
             (kind: LowerArm, side: Left, drawing: "forearm_end",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -100.0, max_deg: 30.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -15.0, max_deg: 95.0))),
             (kind: UpperLeg, side: Left, drawing: "thigh_end",
-                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: -20.0, max_deg: 60.0))),
+                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: 0.0, max_deg: 40.0))),
             (kind: LowerLeg, side: Left, drawing: "lower_leg_front",
                 joint: Some((parent: UpperLeg, at: (0.0, -44.0), min_deg: -15.0, max_deg: 15.0))),
             (kind: UpperArm, side: Right, drawing: "upper_arm", squash: 0.85,
-                joint: Some((parent: Torso, at: (-184.0, 500.0), min_deg: -150.0, max_deg: 25.0))),
+                joint: Some((parent: Torso, at: (-215.0, 500.0), min_deg: -150.0, max_deg: -6.0))),
             (kind: LowerArm, side: Right, drawing: "forearm_end",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -30.0, max_deg: 100.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -95.0, max_deg: 15.0))),
             (kind: UpperLeg, side: Right, drawing: "thigh_end",
-                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -60.0, max_deg: 20.0))),
+                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -40.0, max_deg: 0.0))),
             (kind: LowerLeg, side: Right, drawing: "lower_leg_front",
                 joint: Some((parent: UpperLeg, at: (0.0, -44.0), min_deg: -15.0, max_deg: 15.0))),
         ]),
@@ -102,19 +102,19 @@
             (kind: Head, side: Middle, drawing: "head_front",
                 joint: Some((parent: Torso, at: (0.0, 585.0), min_deg: -40.0, max_deg: 40.0))),
             (kind: UpperArm, side: Left, drawing: "upper_arm", squash: 0.6,
-                joint: Some((parent: Torso, at: (184.0, 500.0), min_deg: -25.0, max_deg: 150.0))),
+                joint: Some((parent: Torso, at: (215.0, 500.0), min_deg: 6.0, max_deg: 150.0))),
             (kind: LowerArm, side: Left, drawing: "forearm_end",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -100.0, max_deg: 30.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -15.0, max_deg: 95.0))),
             (kind: UpperLeg, side: Left, drawing: "thigh_end",
-                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: -20.0, max_deg: 60.0))),
+                joint: Some((parent: Torso, at: (92.0, 0.0), min_deg: 0.0, max_deg: 40.0))),
             (kind: LowerLeg, side: Left, drawing: "lower_leg_front", squash: 0.45,
                 joint: Some((parent: UpperLeg, at: (0.0, -44.0), min_deg: -15.0, max_deg: 15.0))),
             (kind: UpperArm, side: Right, drawing: "upper_arm", squash: 0.6,
-                joint: Some((parent: Torso, at: (-184.0, 500.0), min_deg: -150.0, max_deg: 25.0))),
+                joint: Some((parent: Torso, at: (-215.0, 500.0), min_deg: -150.0, max_deg: -6.0))),
             (kind: LowerArm, side: Right, drawing: "forearm_end",
-                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -30.0, max_deg: 100.0))),
+                joint: Some((parent: UpperArm, at: (0.0, -290.0), min_deg: -95.0, max_deg: 15.0))),
             (kind: UpperLeg, side: Right, drawing: "thigh_end",
-                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -60.0, max_deg: 20.0))),
+                joint: Some((parent: Torso, at: (-92.0, 0.0), min_deg: -40.0, max_deg: 0.0))),
             (kind: LowerLeg, side: Right, drawing: "lower_leg_front", squash: 0.45,
                 joint: Some((parent: UpperLeg, at: (0.0, -44.0), min_deg: -15.0, max_deg: 15.0))),
         ]),
@@ -123,7 +123,6 @@
         (
             // Torso from the side, cut down the middle. (Its "joint" is the hips.)
             id: "torso_side", size_mm: (250.0, 645.0), joint_mm: (130.0, 65.0),
-            rods: [((0.0, 45.0), (0.0, 220.0), 108.0, 98.0), ((0.0, 220.0), (-4.0, 455.0), 98.0, 122.0)],
             rows: [
                 "..................................................",
                 "...................sssssssssssss..................",
@@ -258,8 +257,7 @@
         ),
         (
             // Head and neck from the side.
-            id: "head_side", size_mm: (195.0, 355.0), joint_mm: (120.0, 55.0),
-            rods: [((-14.0, 0.0), (-14.0, 80.0), 52.0, 52.0), ((-22.0, 165.0), (-22.0, 205.0), 92.0, 95.0)],
+            id: "head_side", size_mm: (195.0, 355.0), joint_mm: (106.0, 55.0),
             rows: [
                 "...............sssssssss...............",
                 "............sssffbbbbbbfsss............",
@@ -337,7 +335,6 @@
         (
             // From the side and from the front alike.
             id: "upper_arm", size_mm: (100.0, 385.0), joint_mm: (50.0, 335.0),
-            rods: [((0.0, 0.0), (0.0, -290.0), 50.0, 42.0)],
             rows: [
                 ".......ssssss.......",
                 ".....ssffffffss.....",
@@ -421,7 +418,6 @@
         (
             // Forearm and hand, from the side and from the front alike.
             id: "lower_arm", size_mm: (90.0, 410.0), joint_mm: (45.0, 365.0),
-            rods: [((0.0, 0.0), (0.0, -260.0), 42.0, 30.0), ((0.0, -290.0), (0.0, -335.0), 32.0, 30.0)],
             rows: [
                 "..................",
                 ".....ssssssss.....",
@@ -510,7 +506,6 @@
         (
             // From the side and from the front alike.
             id: "upper_leg", size_mm: (160.0, 560.0), joint_mm: (80.0, 480.0),
-            rods: [((0.0, 0.0), (0.0, -420.0), 80.0, 58.0)],
             rows: [
                 "............ssssssss............",
                 ".........sssffffffffsss.........",
@@ -629,7 +624,6 @@
         (
             // Shin and foot from the side.
             id: "lower_leg_side", size_mm: (235.0, 550.0), joint_mm: (175.0, 490.0),
-            rods: [((0.0, 0.0), (0.0, -400.0), 58.0, 38.0), ((10.0, -452.0), (-145.0, -460.0), 34.0, 28.0)],
             rows: [
                 ".................................ssss..........",
                 "..............................ssssffssss.......",
@@ -746,7 +740,6 @@
         (
             // Torso from the front, its left side on the right.
             id: "torso_front", size_mm: (370.0, 680.0), joint_mm: (185.0, 60.0),
-            rods: [((-70.0, 50.0), (-52.0, 220.0), 106.0, 90.0), ((70.0, 50.0), (52.0, 220.0), 106.0, 90.0), ((-52.0, 220.0), (-70.0, 430.0), 90.0, 112.0), ((52.0, 220.0), (70.0, 430.0), 90.0, 112.0), ((-128.0, 505.0), (128.0, 505.0), 54.0, 54.0), ((0.0, 505.0), (0.0, 575.0), 54.0, 45.0)],
             rows: [
                 "..................................ssssss..................................",
                 "................................ssfSSSSfss................................",
@@ -889,7 +882,6 @@
         (
             // Head and neck from the front.
             id: "head_front", size_mm: (160.0, 340.0), joint_mm: (80.0, 55.0),
-            rods: [((0.0, 0.0), (0.0, 80.0), 55.0, 55.0), ((0.0, 165.0), (0.0, 205.0), 76.0, 80.0)],
             rows: [
                 "............ssssssss............",
                 ".........sssbbbbbbbbsss.........",
@@ -964,7 +956,6 @@
         (
             // Shin and foot from the front.
             id: "lower_leg_front", size_mm: (120.0, 550.0), joint_mm: (60.0, 490.0),
-            rods: [((0.0, 0.0), (0.0, -400.0), 58.0, 38.0), ((0.0, -440.0), (0.0, -448.0), 42.0, 40.0)],
             rows: [
                 "..........ssss..........",
                 ".......ssssffssss.......",
@@ -1081,7 +1072,6 @@
         (
             // The thigh of someone who sits, seen from the front: end on.
             id: "thigh_end", size_mm: (160.0, 185.0), joint_mm: (80.0, 105.0),
-            rods: [((0.0, 0.0), (0.0, -44.0), 80.0, 60.0)],
             rows: [
                 "............ssssssss............",
                 ".........sssffffffffsss.........",
@@ -1125,7 +1115,6 @@
         (
             // The forearm of someone who reaches forward, seen from the front: nearly end on.
             id: "forearm_end", size_mm: (90.0, 140.0), joint_mm: (45.0, 95.0),
-            rods: [((0.0, 0.0), (0.0, -60.0), 42.0, 34.0)],
             rows: [
                 "..................",
                 ".....ssssssss.....",

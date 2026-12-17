@@ -23,7 +23,7 @@
         crew: [
             (role: "driver", pose: "seated", at: (x: 1750.0, y: 900.0)),
             (role: "commander", pose: "seated", at: (x: 2600.0, y: 900.0)),
-            (role: "gunner", pose: "standing", at: (x: 5250.0, y: 440.0)),
+            (role: "gunner", pose: "standing", at: (x: 5290.0, y: 440.0)),
         ],
     ),
     // Cut across; the gun fires at the side.
@@ -40,8 +40,8 @@
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)])),
         ],
         crew: [
-            (role: "gunner", pose: "standing", at: (x: 900.0, y: 440.0)),
-            (role: "loader", pose: "standing", at: (x: 2300.0, y: 440.0)),
+            (role: "gunner", pose: "standing", at: (x: 840.0, y: 440.0)),
+            (role: "loader", pose: "standing", at: (x: 2280.0, y: 440.0)),
         ],
     ),
 )
