@@ -192,6 +192,10 @@ pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
         include_str!("../../../assets/data/tanks/zorin.ron"),
     ),
     (
+        "sherman.ron",
+        include_str!("../../../assets/data/tanks/sherman.ron"),
+    ),
+    (
         "kupol.ron",
         include_str!("../../../assets/data/tanks/kupol.ron"),
     ),

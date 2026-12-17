@@ -43,7 +43,7 @@ fn shot(at: V2) -> FireCommand {
 #[test]
 fn tanks_survive_a_round_trip() {
     let data = GameData::embedded();
-    assert_eq!(data.tanks.len(), 5);
+    assert_eq!(data.tanks.len(), 6);
     for t in &data.tanks {
         let pretty = ron::ser::PrettyConfig::default();
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
@@ -191,6 +191,114 @@ fn the_crew_has_room() {
             }
         }
     }
+}
+
+/// The tanks added after the first five, with the number of men each has. (Not all of them are in
+/// either cut: the loader stands beside the gun, in the way of nobody only in the cut across.)
+const LATER: [(&str, usize); 1] = [("sherman", 5)];
+
+/// Cell by cell at every size: nothing inside a tank takes the place of something else, plates
+/// share no more than their corners, and no cell of the tank is where a man sits. Each of the men
+/// has the arms and legs his role needs, and there are as many as the real one had.
+#[test]
+fn the_later_tanks_fit_together() {
+    let data = GameData::embedded();
+    let mut wrong = Vec::new();
+    for (id, men) in LATER {
+        let t = data.tank(id).unwrap();
+        let all = t.front.crew.iter().chain(&t.side.crew);
+        let roles: std::collections::BTreeSet<&str> = all.map(|s| s.role.as_str()).collect();
+        assert_eq!(roles.len(), men, "{id}: {roles:?}");
+        for f in FACINGS {
+            let s = t.section(f);
+            let solids = s.solids(&data);
+            let names: Vec<String> = solids
+                .iter()
+                .map(|s| match s.from {
+                    Origin::Armor(i) => t.section(f).armor[i].name.clone(),
+                    Origin::Module(i) => format!("{:?} {i}", t.section(f).modules[i].kind),
+                })
+                .collect();
+            let built = Section::first_barrel(&solids);
+            for c in [2.0, 4.0, 8.0] {
+                let setup = on_range(&data, id, f, c);
+                let at = setup.tanks[0].at;
+                let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+                let g = &sim.grid;
+                let men: Vec<_> = (setup.dummies.iter())
+                    .map(|d| (d, data.crew.body(d), data.crew.posture(d)))
+                    .collect();
+                let mut cells = vec![0usize; built];
+                let mut shared = std::collections::BTreeMap::new();
+                let mut hurt = std::collections::BTreeSet::new();
+                for k in g.solid_cells() {
+                    let p = g.center_of(k);
+                    for m in men.iter().filter(|m| m.1.part_at(&m.2, p).is_some()) {
+                        if hurt.insert(&m.0.role) {
+                            wrong.push(format!("{id} {f:?} {c} mm: {} at {:?}", m.0.role, p - at));
+                        }
+                    }
+                    // (A barrel goes through the plates in front of its breech.)
+                    if owner::tank(g.owner[k]).is_none_or(|o| o.1 >= built) {
+                        continue;
+                    }
+                    let here: Vec<usize> = (0..built)
+                        .filter(|&n| solids[n].shape.contains(p - at))
+                        .collect();
+                    for (i, &a) in here.iter().enumerate() {
+                        cells[a] += 1;
+                        for &b in &here[i + 1..] {
+                            *shared.entry((a, b)).or_insert(0usize) += 1;
+                        }
+                    }
+                }
+                for (n, &count) in cells.iter().enumerate() {
+                    if count == 0 {
+                        wrong.push(format!("{id} {f:?} {c} mm: no {}", names[n]));
+                    }
+                }
+                for ((a, b), n) in shared {
+                    // (A corner is as big as both are thick, and more where they meet at a slant.)
+                    let thick = [a, b].map(|i| match solids[i].from {
+                        Origin::Armor(i) => s.armor[i].outline.mm().unwrap_or(0.0),
+                        Origin::Module(_) => 0.0,
+                    });
+                    let most = 1.5 * thick[0] * thick[1] / (c as f64 * c as f64);
+                    if n as f64 > most {
+                        let of = cells[a].min(cells[b]);
+                        let (a, b) = (&names[a], &names[b]);
+                        wrong.push(format!("{id} {f:?} {c} mm: {a} and {b} share {n} of {of}"));
+                    }
+                }
+                for (k, d) in setup.dummies.iter().enumerate() {
+                    use overmatch_core::crew::PartKind::{self, *};
+                    let role = data.crew.role(&d.role).unwrap();
+                    let body = data.crew.body(d);
+                    let made = &sim.crew.dummies[k].cells.parts;
+                    let count = |kind: PartKind| {
+                        let parts = body.parts().filter(|p| p.1.kind == kind);
+                        let cells = |i: usize| {
+                            made[i]
+                                .as_ref()
+                                .map_or(0, |c| c.mat.iter().filter(|&&m| m != AIR).count())
+                        };
+                        parts.filter(|p| cells(p.0) > 0).count()
+                    };
+                    assert!(count(Torso) == 1 && count(Head) == 1, "{id}: {}", d.role);
+                    for (kinds, needs) in [
+                        ([UpperArm, LowerArm], role.arms),
+                        ([UpperLeg, LowerLeg], role.legs),
+                    ] {
+                        assert!(kinds.iter().all(|&k| count(k) >= needs), "{id}: {}", d.role);
+                    }
+                    let fine = overmatch_core::dummy::CrewState::Fine;
+                    let state = sim.crew.dummies[k].overall(&data.crew);
+                    assert_eq!(state, fine, "{id} {f:?}: {}", d.role);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Layers fill a piece from the outside in, in proportion, with the gaps left empty.
