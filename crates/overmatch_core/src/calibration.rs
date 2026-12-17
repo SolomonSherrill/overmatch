@@ -17,7 +17,11 @@ pub const DEMARRE_K: f64 = 2400.0;
 
 /// Penetrator diameter (mm) and mass (kg) as the formula sees them, with the cap if it has one.
 pub fn penetrator_of(data: &GameData, shell: &str) -> (f64, f64) {
-    let def = data.shell(shell).expect("shell");
+    penetrator_of_def(data, data.shell(shell).expect("shell"))
+}
+
+/// The same, of a shell given whole.
+pub fn penetrator_of_def(data: &GameData, def: &crate::data::ShellDef) -> (f64, f64) {
     let has_body = def.legend.iter().any(|e| !e.penetrator && !e.cap);
     if !has_body {
         return (def.caliber_mm, def.mass_kg);
@@ -63,10 +67,62 @@ pub fn demarre_mm(diameter_mm: f64, mass_kg: f64, v: f64) -> f64 {
     t * 100.0
 }
 
-/// RHA gone through head on at `v` m/s by the empirical formula, mm.
+/// What a long rod goes through, after W. Lanz and W. Odermatt (longrods.ch, perforation limit of a
+/// finite plate, tungsten alloy): mm along the line of fire.
+///     P = a Lw coth(b0 + b1 Lw/D) cos(deg)^m sqrt(rho_p/rho_t) exp(-s2 / (rho_p v^2)),
+///     s2 = (c0 + c1 BHN) BHN, v in km/s
+/// with a = 0.994, b0 = 0.283, b1 = 0.0656, m = -0.224, c0 = 134.5, c1 = -0.148.
+/// `length_mm` is the working length: a tip counts as the cylinder of its mass.
+pub fn lanz_odermatt_mm(
+    (length_mm, diameter_mm, rho_p): (f64, f64, f64),
+    (rho_t, bhn): (f64, f64),
+    v: f64,
+    deg: f64,
+) -> f64 {
+    let s2 = (134.5 - 0.148 * bhn) * bhn;
+    let slender = 1.0 / (0.283 + 0.0656 * length_mm / diameter_mm).tanh();
+    let slope = deg.to_radians().cos().powf(-0.224);
+    let speed = (-s2 / (rho_p * (v * 1e-3).powi(2))).exp();
+    0.994 * length_mm * slender * slope * (rho_p / rho_t).sqrt() * speed
+}
+
+/// Penetrators at least this many times as long as wide are judged as long rods. (Full-calibre shot
+/// and the cores of APCR are 3 to 4 long; Lanz and Odermatt measured rods from 11 on.)
+const LONG_ROD: f64 = 8.0;
+/// A penetrator that stretches at least this much before it breaks flows at its nose instead of
+/// cracking (as the sim takes brittleness, see `Sim::new`).
+const DUCTILE: f32 = 0.1;
+
+/// A penetrator's width and working length, mm (as long as a cylinder of that width and mass),
+/// its density, kg/m^3, and whether it is ductile.
+fn rod_of(data: &GameData, def: &crate::data::ShellDef) -> (f64, f64, f64, bool) {
+    let (d, m) = penetrator_of_def(data, def);
+    let pen = def.legend.iter().find(|e| e.penetrator);
+    let mat = pen.and_then(|e| data.material_id(&e.material)).map(|id| data.mat(id));
+    let rho = mat.map_or(7850.0, |m| m.density as f64);
+    let length = m / (rho * std::f64::consts::PI * 0.25 * (d * 1e-3).powi(2)) * 1e3;
+    (d, length, rho, mat.is_some_and(|m| m.elongation >= DUCTILE))
+}
+
+/// Is it a long rod that wears away as it digs: slender, and tough enough to flow at its nose
+/// instead of cracking? The sim gives such a rod its own contact (see `contact.rs`) and the
+/// calibration Lanz and Odermatt's estimate, by this one rule.
+pub fn is_long_rod(data: &GameData, def: &crate::data::ShellDef) -> bool {
+    let (d, length, _, ductile) = rod_of(data, def);
+    ductile && length >= LONG_ROD * d
+}
+
+/// RHA gone through head on at `v` m/s by the empirical formula for that kind of penetrator, mm:
+/// De Marre's for those that stay whole, Lanz and Odermatt's for long rods.
 pub fn empirical_mm(data: &GameData, shell: &str, v: f64) -> f64 {
-    let (d, m) = penetrator_of(data, shell);
-    demarre_mm(d, m, v)
+    let def = data.shell(shell).expect("shell");
+    let (d, length, rho, _) = rod_of(data, def);
+    if !is_long_rod(data, def) {
+        return demarre_mm(d, penetrator_of_def(data, def).1, v);
+    }
+    let rha = data.mat(data.material_id("rha").expect("rha"));
+    let plate = (rha.density as f64, rha.hardness_bhn as f64);
+    lanz_odermatt_mm((length, d, rho), plate, v, 0.0)
 }
 
 /// Does the shell perforate an RHA plate of this thickness at 0 degrees?
@@ -85,6 +141,9 @@ pub fn perforates(
     r.outcome == Some(Outcome::Penetrated)
 }
 
+/// Plates up to this thick stand in the middle of the window.
+const THICK_MM: f64 = 400.0;
+
 /// Do most of three slightly different shots (seed, a fraction of a degree of yaw
 /// and a few mm of aim) perforate? Near the limit single outcomes flip on details
 /// such as whether the last layer plugs out; the majority is the ballistic limit.
@@ -99,6 +158,8 @@ pub fn perforates_mostly(
     let mut yes = 0;
     for k in 0..3u64 {
         let mut spec = ScenarioSpec::single_plate(res, "rha", t_mm, 0.0, shell, v);
+        // (A plate as thick as a long rod goes through reaches further back, not toward the gun.)
+        spec.setup.plates[0].center.x += 0.5 * (t_mm - THICK_MM).max(0.0);
         spec.seed = 1 + k;
         spec.yaw_deg = (k as f64 - 1.0) * 0.4;
         spec.aim.y += (k as f64 - 1.0) * 3.0;

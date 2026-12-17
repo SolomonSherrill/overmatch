@@ -1,0 +1,13 @@
+// A long rod digs in and wears away; it stops deep inside.
+(
+    name: "480 mm RHA at 0, 120 mm APFSDS",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 480.0, height_mm: 600.0, angle_deg: 0.0, center: (x: 860.0, y: 450.0)),
+        ],
+    ),
+    shell: "apfsds_120",
+    fire: Direct((velocity: 1650.0, aim: (x: 640.0, y: 450.0))),
+    seed: 1,
+)

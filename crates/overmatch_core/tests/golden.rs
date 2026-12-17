@@ -102,6 +102,9 @@ const SHELLS: &[Run] = &[
     run!("ballistic_cap.ron", 5e-4, PLATES),
     run!("aphe_behind.ron", 3e-3, CREW),
     run!("aphe_stuck.ron", 2e-3, PLATES),
+    run!("rod_thick.ron", 5e-4, PLATES),
+    run!("rod_steep.ron", 5e-4, PLATES),
+    run!("rod_through.ron", 5e-4, PLATES),
 ];
 
 /// Shots into the ground, long enough for what they loosen to fall.

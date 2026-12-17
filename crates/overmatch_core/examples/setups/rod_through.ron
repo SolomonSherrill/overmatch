@@ -1,0 +1,14 @@
+// Far more than it takes: what is behind gets the rest.
+(
+    name: "80 mm RHA at 45, 120 mm APFSDS, with a thin plate behind",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 80.0, height_mm: 700.0, angle_deg: 45.0, center: (x: 700.0, y: 450.0)),
+            (material: "mild_steel", thickness_mm: 20.0, height_mm: 600.0, angle_deg: 0.0, center: (x: 1200.0, y: 450.0)),
+        ],
+    ),
+    shell: "apfsds_120",
+    fire: Direct((velocity: 1500.0, aim: (x: 700.0, y: 450.0))),
+    seed: 1,
+)

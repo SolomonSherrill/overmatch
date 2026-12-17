@@ -245,4 +245,12 @@
         wave_speed: 1500.0, heat_capacity: 1300.0, conductivity: 0.06, damping: 0.05,
         melt_k: 600.0, fusion_kj_kg: 300.0, woven: true,
     ),
+    (
+        // Tungsten grains in a nickel-iron binder: as dense as the carbide, but tough.
+        id: "tungsten_alloy", name: "Tungsten alloy", short: "WHA", category: Projectile,
+        description: "Dense and tough. A fast, thin rod of it digs deep while it wears away.",
+        density: 17500.0, hardness_bhn: 420.0, yield_mpa: 1100.0, uts_mpa: 1250.0, elongation: 0.12,
+        wave_speed: 5200.0, heat_capacity: 140.0, conductivity: 100.0, damping: 0.0,
+        melt_k: 1770.0, fusion_kj_kg: 220.0,
+    ),
 ]

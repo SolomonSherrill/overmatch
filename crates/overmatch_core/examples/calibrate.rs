@@ -18,6 +18,7 @@ fn main() {
         .unwrap_or(vec!["ap".into(), "apcr".into()]);
     for shell in shells.iter().map(|s| s.as_str()) {
         let (d, m) = penetrator_of(&data, shell);
+        // (The formula meant for it: De Marre, or Lanz and Odermatt for long rods.)
         let mv = data.shell(shell).unwrap().muzzle_velocity;
         for f in [0.75, 1.0] {
             let v = mv * f;

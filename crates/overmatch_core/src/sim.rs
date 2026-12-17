@@ -156,7 +156,7 @@ pub struct Sim {
     pub(crate) seen: crate::plane::Plane<u32>,
     /// Waves have run since the grid was last packed.
     pub(crate) unpacked: bool,
-    pub(crate) contacts: Vec<(u32, u32)>,
+    pub(crate) contacts: Vec<(u32, u32, f32)>,
     pub(crate) fired: bool,
     pub(crate) post_decision_steps: u64,
     /// Total cell updates done by the stress solver (benchmarking).

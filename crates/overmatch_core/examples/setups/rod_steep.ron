@@ -1,0 +1,13 @@
+// A slope as thick as the plate above along the line of fire, if not for what is left over.
+(
+    name: "120 mm RHA at 68, 125 mm APFSDS",
+    range: (
+        resolution: (cell_mm: 2.0),
+        plates: [
+            (material: "rha", thickness_mm: 120.0, height_mm: 880.0, angle_deg: 68.0, center: (x: 900.0, y: 450.0)),
+        ],
+    ),
+    shell: "apfsds_125",
+    fire: Direct((velocity: 1700.0, aim: (x: 900.0, y: 450.0))),
+    seed: 1,
+)

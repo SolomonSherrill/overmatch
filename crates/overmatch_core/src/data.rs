@@ -223,6 +223,10 @@ pub struct ShellDef {
     /// One line for the player: what it is good and bad at.
     pub description: String,
     pub caliber_mm: f64,
+    /// Bore of the gun that fires it, mm, where that is not its own width (a rod whose sabot
+    /// falls away at the muzzle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gun_mm: Option<f64>,
     pub length_mm: f64,
     pub mass_kg: f64,
     pub muzzle_velocity: f64,

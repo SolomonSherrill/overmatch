@@ -129,6 +129,15 @@ impl Sim {
         let mut contacts = std::mem::take(&mut self.contacts);
         contacts.clear();
         let fr = self.bodies[si].frame();
+        // (The columns of a long rod need not line up with the rows of the grid, and it wears away
+        // over many of them: each half of a column meets what lies ahead of that half, so the rows
+        // it straddles are both cut, each by as much of it as covers them.)
+        let flowing = self.is_flowing_rod(si);
+        let probes: &[(f64, f32)] = if flowing {
+            &[(-0.25, 0.5), (0.25, 0.5)]
+        } else {
+            &[(0.0, 1.0)]
+        };
         {
             let s = &self.bodies[si];
             for &ci in &s.surface {
@@ -144,17 +153,31 @@ impl Sim {
                 // that far inside it; ignoring the wear lets a coarse nose reach further than
                 // a fine one, which loses its worn cells sooner.)
                 let at = fr.world(c);
-                let p = at + fr.point_vel(at).norm() * s.tips.face(c, cell);
-                if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
-                    let k = self.grid.idx(i, j);
-                    if self.grid.mat[k] != AIR {
-                        contacts.push((k as u32, ci as u32));
+                let ahead = at + fr.point_vel(at).norm() * s.tips.face(c, cell);
+                for &(off, w) in probes {
+                    let p = ahead + fr.p * (off * cell);
+                    if let Some((i, j)) = self.grid.cell_at(p.x, p.y) {
+                        let k = self.grid.idx(i, j);
+                        if self.grid.mat[k] != AIR {
+                            contacts.push((k as u32, ci as u32, w));
+                        }
                     }
                 }
             }
         }
-        contacts.sort_unstable();
-        contacts.dedup_by_key(|c| c.0);
+        contacts.sort_unstable_by_key(|c| (c.0, c.1));
+        if flowing {
+            // (Two columns can each have half of one grid cell ahead of them.)
+            contacts.dedup_by(|this, kept| {
+                let same = (this.0, this.1) == (kept.0, kept.1);
+                if same {
+                    kept.2 += this.2;
+                }
+                same
+            });
+        } else {
+            contacts.dedup_by_key(|c| c.0);
+        }
         if contacts.is_empty() {
             self.bodies[si].touch_time = 0.0;
         }
@@ -170,7 +193,13 @@ impl Sim {
         let (axis, side, com_a, size_factor, nose_a) = {
             let s = &self.bodies[si];
             let d = 2.0 * s.penetrator_radius();
-            let sf = (params.size_ref_mm as f64 / d.max(1.0)).powf(params.size_exponent as f64);
+            // (Not for a rod that wears away: how deep that gets goes with its length, at any size,
+            // as Lanz and Odermatt found with rods of one shape and different sizes.)
+            let sf = if flowing {
+                1.0
+            } else {
+                (params.size_ref_mm as f64 / d.max(1.0)).powf(params.size_exponent as f64)
+            };
             let nose_a = s.extent.nose_a;
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
@@ -231,16 +260,17 @@ impl Sim {
                 Outline::of(&self.bodies[si])
             };
         let forward = self.bodies[si].vel.dot(axis) >= 0.0;
-        for &(k, ci) in &contacts {
+        for &(k, ci, share) in &contacts {
             let k = k as usize;
             let ci = ci as usize;
+            let share = share as f64;
             let (i, j) = self.grid.ij(k);
             let m = self.grid.mat[k];
             let tp = self.props[m as usize];
             let (p_world, v_i, cmat, carea, c_a) = {
                 let c = &self.bodies[si].cells[ci];
                 let p = fr.world(c);
-                (p, fr.point_vel(p), c.mat, c.area_mm2, c.a)
+                (p, fr.point_vel(p), c.mat, c.area_mm2 * share, c.a)
             };
             if c_a >= nose_a - cell * 1.01 {
                 nose_contact = true;
@@ -275,6 +305,13 @@ impl Sim {
             if boring {
                 let (x, y) = outline.normal(self.bodies[si].cells[ci].b);
                 n_out = -(axis * x + side * y);
+                // (Once its drawn tip has worn away, a rod that wears away is a stump that flows at
+                // its end and pushes straight back along itself, as Tate has it. The worn ends of
+                // its cells are ragged by a cell, and would tilt it by as much as that.)
+                let b = &self.bodies[si];
+                if flowing && !b.tips.is_drawn_tip(&b.cells[ci]) {
+                    n_out = -axis;
+                }
             }
             // The flank of a round body can only be pushed sideways, whatever the hole looks
             // like, and over its own width.
@@ -288,10 +325,23 @@ impl Sim {
             };
             let carea = if flank {
                 n_out = side * -across.signum();
-                self.flank_area(si, ci, k, n_out)
+                self.flank_area(si, ci, k, n_out) * share
             } else {
                 carea
             };
+            // (In a rod that wears away, a cell with another ahead of it in its column, reaching
+            // further, only meets what lies beside it: ahead is the rod itself, or plate that the
+            // nose of the column next to it has still to cut. The foremost cell of a pointed tip
+            // may end short of the one behind it, which is then the front.)
+            if flowing && !frontmost && !flank && {
+                let b = &self.bodies[si];
+                let c = &b.cells[ci];
+                let reach = |q: &crate::shell::ShellCell| q.a + b.tips.face(q, cell);
+                let next = b.lattice.get(c.ka + 1, c.kb).map(|q| &b.cells[q]);
+                next.is_some_and(|q| q.alive && reach(q) >= reach(c))
+            } {
+                continue;
+            }
             let vn = -v_i.dot(n_out);
             // vote for owner
             let o = self.grid.owner[k];
@@ -316,7 +366,7 @@ impl Sim {
                     let f = v_i * (-0.5 * rt * carea * 1e-6 / sp);
                     force = force + f;
                     torque += ((p_world - com) * 1e-3).cross(f);
-                    self.grid.eat[k] += (sp * dt * 1000.0 / cell) as f32;
+                    self.grid.eat[k] += (share * sp * dt * 1000.0 / cell) as f32;
                     cutting.push(k);
                     self.grid.touch(i, j);
                     if self.grid.eat[k] >= 1.0 {
@@ -336,9 +386,13 @@ impl Sim {
             let sp_props = self.props[cmat as usize];
             let hard_ratio = (tp.hardness / sp_props.hardness).sqrt() as f64;
             // (Nothing holds a cap from the side: it gives way at its plain strength, not at what a
-            // nose bears that is as wide as what pushes it.)
+            // nose bears that is as wide as what pushes it. Nor a flowing rod, but for its own
+            // inertia: Tate (1986) puts that at 1.7 times its strength.)
+            let rod = self.is_flowing_rod(si) && Some(cmat) == self.bodies[si].extent.pen_mat;
             let bears = if self.bodies[si].is_cap(&self.bodies[si].cells[ci]) {
                 sp_props.yield_pa
+            } else if rod {
+                1.7 * sp_props.yield_pa
             } else {
                 sp_props.resist_pa
             };
@@ -395,6 +449,12 @@ impl Sim {
             let vt_len = vt.len();
             if vt_len > 1e-6 {
                 f = f - vt * (SLIDING_FRICTION * fmag / vt_len);
+            }
+            // (The tip of a ductile rod that wears away flows: it passes on the push along the rod,
+            // but nothing holds it from the side, where it gives way at its plain strength.)
+            if at_nose && eroding && rod && boring {
+                let held = (sp_props.yield_pa / sp_props.resist_pa) as f64;
+                f = axis * f.dot(axis) + side * (held * f.dot(side));
             }
             if boring && forward {
                 let f = V2::new(f.dot(axis), f.dot(side));
@@ -475,7 +535,7 @@ impl Sim {
             let least = if boring { 0.02 } else { 0.3 };
             let slant = if flank { 1.0 } else { (vn / sp).max(least) };
             let swept = u / slant;
-            self.grid.eat[k] += (swept * dt * 1000.0 / cell) as f32;
+            self.grid.eat[k] += (share * swept * dt * 1000.0 / cell) as f32;
             // (A wall the flank slides along more than it sinks into is in the way of the body's
             // length, which nothing here cuts: that gets out of the way like any wall beside it,
             // see `make_room`.)
@@ -492,7 +552,7 @@ impl Sim {
             let s = &mut self.bodies[si];
             let c = &mut s.cells[ci];
             if eroding {
-                c.integ -= ((vn - u) / slant * dt * 1000.0 / cell) as f32;
+                c.integ -= (share * (vn - u) / slant * dt * 1000.0 / cell) as f32;
                 if c.integ <= 0.0 {
                     shell_failed = true;
                 }
@@ -501,7 +561,7 @@ impl Sim {
                 // away: worn length (mm) = wear_k * overpressure * distance travelled, so
                 // it is the same at every cell size. Fully worn cells become debris.
                 let over = (p_rigid / sp_props.yield_pa as f64 - 1.0).min(4.0);
-                c.integ -= (params.wear_k as f64 * over * vn * dt * 1000.0 / cell) as f32;
+                c.integ -= (share * params.wear_k as f64 * over * vn * dt * 1000.0 / cell) as f32;
                 if c.integ <= 0.0 {
                     shell_failed = true;
                 }
@@ -518,7 +578,7 @@ impl Sim {
             self.diag = (contacts.len(), force.len(), contacts_maxp);
             {
                 let mut c = V2::ZERO;
-                for &(k, _) in &contacts {
+                for &(k, _, _) in &contacts {
                     c = c + self.grid.center_of(k as usize);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
@@ -547,7 +607,7 @@ impl Sim {
             }
             if self.bodies[si].primary || self.stress_source.is_none() {
                 let mut c = V2::ZERO;
-                for &(k, _) in &contacts {
+                for &(k, _, _) in &contacts {
                     c = c + self.grid.center_of(k as usize);
                 }
                 let c = c * (1.0 / contacts.len() as f64);
@@ -559,10 +619,15 @@ impl Sim {
         // ---- bending fracture under side load ----
         // A free body under a side load at lever l carries roughly a third of F*l as
         // internal moment near its middle (the rest goes into angular acceleration).
+        let bending = if self.is_flowing_rod(si) {
+            self.bodies[si].flexing_time()
+        } else {
+            0.0
+        };
         {
             let s = &mut self.bodies[si];
             let len = s.extent.nose_a - s.extent.tail_a;
-            let tau = (len * 1e-3 / 5000.0).max(5e-6);
+            let tau = (len * 1e-3 / 5000.0).max(5e-6).max(bending);
             let k = (dt / tau).min(1.0);
             // (One that hardly moves is not loaded with all that the material could bear: a lodged
             // core does not snap because a crumb has nudged it.)
@@ -631,7 +696,9 @@ impl Sim {
         // that is thick enough to hold firm and the shell so fast that its inertia adds the rest. One
         // that stops early, or is through the hard part first, keeps its nose; else the
         // nose goes to pieces, for the length of a calibre, and the stump carries on.
-        if too_hard > 0.0 && self.bodies[si].kind == crate::shell::BodyKind::Shell {
+        // (Not into a ductile rod: that flows, and wears away.)
+        let cracks = !self.is_flowing_rod(si);
+        if cracks && too_hard > 0.0 && self.bodies[si].kind == crate::shell::BodyKind::Shell {
             let b = &self.bodies[si];
             let r = b.penetrator_radius();
             let full = std::f64::consts::PI * (r * 1e-3).powi(2);
@@ -965,6 +1032,13 @@ impl Sim {
         }
         self.release_pushed(si, dt_move);
         probe.lap(Part::Contact);
+    }
+
+    /// Is this a long rod that wears away as it digs (slender, its core ductile enough to flow at
+    /// its nose instead of cracking)? (A piece broken off it is a chunk, and is not.)
+    fn is_flowing_rod(&self, si: usize) -> bool {
+        let b = &self.bodies[si];
+        b.kind == crate::shell::BodyKind::Shell && b.tips.long_rod
     }
 
     /// Share of its full resistance with which the plate meets something of radius `r` mm that

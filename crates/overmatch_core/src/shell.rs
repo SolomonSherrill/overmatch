@@ -128,16 +128,25 @@ pub struct Tips {
     front: [Vec<(i32, f64)>; 2],
     /// What the cap over its nose is made of, if it has one.
     pub(crate) cap: Option<MatId>,
+    /// It is a long rod that wears away as it digs (`calibration::is_long_rod`).
+    pub(crate) long_rod: bool,
 }
 
 /// (As derived, but a cap is only mentioned where there is one: golden runs hash this text.)
 impl std::fmt::Debug for Tips {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let Tips { front, cap } = self;
+        let Tips {
+            front,
+            cap,
+            long_rod,
+        } = self;
         let mut s = f.debug_struct("Tips");
         s.field("front", front);
         if let Some(cap) = cap {
             s.field("cap", cap);
+        }
+        if *long_rod {
+            s.field("long_rod", long_rod);
         }
         s.finish()
     }
@@ -180,7 +189,15 @@ impl Tips {
         Tips {
             front: [all(false), all(true)],
             cap: cap_of(def, data),
+            long_rod: crate::calibration::is_long_rod(data, def),
         }
+    }
+
+    /// Is cell `c` the foremost one of its strip as the shell was drawn?
+    pub(crate) fn is_drawn_tip(&self, c: &ShellCell) -> bool {
+        let strip = &self.front[c.penetrator as usize];
+        let at = usize::try_from(c.kb).ok().and_then(|q| strip.get(q));
+        at.is_some_and(|&(ka, _)| ka == c.ka)
     }
 
     /// How far ahead of the centre of cell `c` the surface is, mm. The foremost cell of a strip
@@ -1111,6 +1128,19 @@ impl Body {
             .collect()
     }
 
+    /// How long a long rod takes to bend all along, s: the first mode of a free beam of its length
+    /// and width. Until then a side load at one end is not felt at the other. (0 for anything
+    /// stubbier, where that is over before a wave along it has come back.)
+    pub(crate) fn flexing_time(&self) -> f64 {
+        const C: f64 = 5000.0;
+        let long = (self.extent.nose_a - self.extent.tail_a) * 1e-3;
+        let gyration = 0.5e-3 * self.penetrator_radius();
+        if self.extent.carrier || gyration <= 0.0 {
+            return 0.0;
+        }
+        long * long / (22.4 * gyration * C)
+    }
+
     /// Is this cell part of the cap over its nose?
     pub(crate) fn is_cap(&self, c: &ShellCell) -> bool {
         !c.penetrator && self.tips.cap == Some(c.mat)
@@ -1310,7 +1340,7 @@ mod tests {
     #[test]
     fn shell_mass_and_area_resolution_independent() {
         let data = GameData::embedded();
-        for id in ["ap", "apcr", "apc", "apcbc"] {
+        for id in ["ap", "apcr", "apc", "apcbc", "apfsds_120", "apfsds_125"] {
             let def = data.shell(id).unwrap();
             let mut pen_masses = vec![];
             for &cell in &[2.0, 4.0] {

@@ -43,6 +43,12 @@ fn calibrated(shells: &[&str], tolerance: f64) {
     assert!(off.is_empty(), "off by more than {tolerance}: {off:#?}");
 }
 
+/// Long rods wear away as they dig: Lanz and Odermatt's formula, not De Marre's.
+#[test]
+fn long_rods_match_lanz_odermatt_head_on() {
+    calibrated(&["apfsds_120", "apfsds_125"], 0.15);
+}
+
 const SHOTS: u64 = 12;
 
 /// Shots at a plate that differ a little in yaw and aim.
@@ -314,5 +320,76 @@ fn a_burst_gives_out_no_more_than_the_charge() {
             // (Of close to 5000. What is there of it is what the gas pushes on in the same step.)
             assert!(pushed < 30.0, "{pushed} N s from nowhere");
         }
+    }
+}
+
+/// A thin heavy rod hardly slows down on its way; the light body of APCR does.
+#[test]
+fn long_rods_beat_apcr_by_more_the_further_away() {
+    let data = GameData::embedded();
+    let params = SimParams::default();
+    for res in presets() {
+        let through = |shell: &str, range_m: f64| {
+            let v = arrives(&data, shell, range_m);
+            let formula = empirical_mm(&data, shell, v);
+            let (lo, hi) = (0.4 * formula, 1.8 * formula);
+            ballistic_limit(&data, &params, res, shell, v, lo, hi, 7)
+        };
+        let apcr = [500.0, 2000.0].map(|m| through("apcr", m));
+        for rod in ["apfsds_120", "apfsds_125"] {
+            let far = [500.0, 2000.0].map(|m| through(rod, m));
+            println!("{res:?}: at 500 and 2000 m {rod} {far:.0?} mm, APCR {apcr:.0?} mm");
+            assert!(
+                far[1] - apcr[1] > far[0] - apcr[0],
+                "{res:?}: {far:?}, {apcr:?}"
+            );
+            assert!(
+                far[1] / apcr[1] > far[0] / apcr[0],
+                "{res:?}: {far:?}, {apcr:?}"
+            );
+        }
+    }
+}
+
+/// How deep a rod gets into a block too thick for it, with its axis this far off the way it flies:
+/// the most of two slightly different shots, mm.
+fn rod_depth(data: &GameData, res: Resolution, yaw_deg: f64) -> f64 {
+    let mm = 700.0;
+    let mut depths = Vec::new();
+    for k in 0..2u64 {
+        let mut spec = ScenarioSpec::single_plate(res, "rha", mm, 0.0, "apfsds_120", 1650.0);
+        spec.setup.plates[0].center.x += 0.5 * (mm - 400.0);
+        let front = spec.setup.plates[0].center.x - 0.5 * mm;
+        spec.seed = 1 + k;
+        spec.yaw_deg = yaw_deg + 0.2 * k as f64;
+        let mut sim = Sim::new(data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let id = sim.bodies.iter().find(|b| b.primary).expect("fired").id;
+        let mut deepest = 0.0f64;
+        while sim.time < 2e-3 {
+            sim.step();
+            let Some(b) = sim.bodies.iter().find(|b| b.id == id && b.alive) else {
+                break;
+            };
+            if b.vel.len() < 50.0 || b.mass < 0.08 {
+                break;
+            }
+            deepest = deepest.max(b.nose_world().x - front);
+        }
+        depths.push(deepest);
+    }
+    depths.iter().sum::<f64>() / depths.len() as f64
+}
+
+/// A long rod that comes in yawed digs a wider, shallower hole: a few degrees cost it much of its
+/// depth.
+#[test]
+fn yaw_costs_a_long_rod_depth() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let straight = rod_depth(&data, res, 0.0);
+        let yawed = rod_depth(&data, res, 5.0);
+        println!("{res:?}: {straight:.0} mm straight, {yawed:.0} mm at 5 degrees of yaw");
+        assert!(yawed < 0.9 * straight, "{res:?}: {straight} mm, {yawed} mm yawed");
     }
 }
