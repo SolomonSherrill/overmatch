@@ -19,6 +19,8 @@ pub enum MaterialCategory {
     Internal,
     /// Only used inside shells.
     Projectile,
+    /// What the crew dummies are made of. Not offered as plates.
+    Tissue,
     /// A layer of a graded one. Made from that, never in the data.
     Grade,
 }
@@ -199,12 +201,17 @@ pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
 
 impl GameData {
     pub fn from_ron(t: Texts) -> Result<Self, String> {
-        let mut materials: Vec<MaterialDef> =
+        let materials: Vec<MaterialDef> =
             ron::from_str(t.materials).map_err(|e| format!("materials.ron: {e}"))?;
         materials.iter().try_for_each(|m| m.check_grades())?;
-        // (Behind all others: those keep their numbers.)
+        // (Behind all others, and tissue behind those: whatever comes later, the others keep their
+        // numbers.)
         let layers: Vec<_> = materials.iter().flat_map(|m| m.layers()).collect();
+        let tissue = |m: &MaterialDef| m.category == MaterialCategory::Tissue;
+        let (tissues, hard): (Vec<_>, Vec<_>) = materials.into_iter().partition(tissue);
+        let mut materials = hard;
         materials.extend(layers);
+        materials.extend(tissues);
         let shells: Vec<ShellDef> =
             ron::from_str(t.shells).map_err(|e| format!("shells.ron: {e}"))?;
         let crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;

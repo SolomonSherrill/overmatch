@@ -11,7 +11,8 @@
 // than melt_k, extra heat melts them away instead.
 // "description" is the one line shown in the game; the ratings next to it come from
 // overmatch_core::ratings. Display colours live in palettes.ron (visual only).
-// New materials go at the end: a material's number is its place in this list.
+// New materials go at the end (those of the dummies behind them): a material's number is its
+// place in this list.
 [
     (
         id: "mild_steel", name: "Mild steel", short: "MS", category: Armor,
@@ -130,5 +131,57 @@
         density: 3400.0, hardness_bhn: 180.0, yield_mpa: 220.0, uts_mpa: 200.0, elongation: 0.02,
         wave_speed: 4300.0, heat_capacity: 520.0, conductivity: 45.0, damping: 0.02,
         melt_k: 1450.0, fusion_kj_kg: 240.0,
+    ),
+    // What the crew dummies are made of (bodies.ron says what is where). Only their resistance and
+    // density count so far: nothing in a dummy carries stress waves or gets hot. The skin is drawn
+    // 5 mm thick, twice what it is, so it is half as strong here.
+    (
+        id: "skin", name: "Skin", short: "SKIN", category: Tissue,
+        description: "Tough for its weight, but thin. Stops only what is nearly spent.",
+        density: 1100.0, hardness_bhn: 2.0, yield_mpa: 6.0, uts_mpa: 15.0, elongation: 0.6,
+        wave_speed: 1600.0, heat_capacity: 3500.0, conductivity: 0.35, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    (
+        id: "flesh", name: "Flesh", short: "FLESH", category: Tissue,
+        description: "Muscle and fat. Soft, but there is a lot of it: fast fragments lose most of their speed in it.",
+        density: 1050.0, hardness_bhn: 1.0, yield_mpa: 0.3, uts_mpa: 0.3, elongation: 0.5,
+        wave_speed: 1550.0, heat_capacity: 3500.0, conductivity: 0.5, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    (
+        id: "bone", name: "Bone", short: "BONE", category: Tissue,
+        description: "The only hard thing in a body. Slows fragments well, and breaks.",
+        density: 1800.0, hardness_bhn: 20.0, yield_mpa: 45.0, uts_mpa: 50.0, elongation: 0.015,
+        wave_speed: 3000.0, heat_capacity: 1300.0, conductivity: 0.4, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 1000.0,
+    ),
+    (
+        id: "brain", name: "Brain", short: "BRAIN", category: Tissue,
+        description: "Softer than anything else in the body. Only the skull protects it.",
+        density: 1040.0, hardness_bhn: 1.0, yield_mpa: 0.05, uts_mpa: 0.02, elongation: 0.3,
+        wave_speed: 1540.0, heat_capacity: 3600.0, conductivity: 0.5, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    (
+        id: "heart", name: "Heart", short: "HEART", category: Tissue,
+        description: "Dense muscle full of blood, behind the ribs.",
+        density: 1060.0, hardness_bhn: 1.0, yield_mpa: 0.4, uts_mpa: 0.4, elongation: 0.5,
+        wave_speed: 1570.0, heat_capacity: 3600.0, conductivity: 0.55, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    (
+        id: "lung", name: "Lung", short: "LUNG", category: Tissue,
+        description: "Mostly air: it hardly slows anything. It takes a lot of damage before it fails.",
+        density: 300.0, hardness_bhn: 1.0, yield_mpa: 0.05, uts_mpa: 0.05, elongation: 0.5,
+        wave_speed: 650.0, heat_capacity: 3700.0, conductivity: 0.3, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
+    ),
+    (
+        id: "artery", name: "Artery", short: "ART", category: Tissue,
+        description: "A main blood vessel. Small, so seldom hit, but one good cut is enough.",
+        density: 1060.0, hardness_bhn: 1.0, yield_mpa: 0.3, uts_mpa: 1.0, elongation: 0.8,
+        wave_speed: 1570.0, heat_capacity: 3600.0, conductivity: 0.5, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2250.0,
     ),
 ]

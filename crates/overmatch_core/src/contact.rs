@@ -76,13 +76,7 @@ pub(crate) fn punch(
     let rt = tp.resist_pa * cover * integ.max(0.05);
     let ct = dyn_coeff * tp.rho * cover;
     let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
-    let u = tate_u(
-        fp.rho as f64,
-        yp as f64,
-        rt as f64,
-        ct as f64,
-        speed as f64,
-    ) as f32;
+    let u = tate_u(fp.rho as f64, yp as f64, rt as f64, ct as f64, speed as f64) as f32;
     let eff = if speed > 1e-3 {
         (u / speed).clamp(0.0, 1.0)
     } else {
