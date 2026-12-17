@@ -15,6 +15,7 @@
 #[cfg(all(target_arch = "wasm32", not(target_feature = "simd128")))]
 compile_error!("wasm builds need SIMD: -C target-feature=+simd128 (see .cargo/config.toml)");
 
+pub mod attack;
 pub mod blast;
 pub mod calibration;
 mod chunks;

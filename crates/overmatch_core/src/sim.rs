@@ -686,6 +686,15 @@ impl Sim {
         }
     }
 
+    /// Does any piece, particle or dummy still move, or any wave run? (Heat does not count.)
+    pub fn anything_moves(&self) -> bool {
+        let awake = |b: &Body| b.alive && !b.asleep && !b.exited;
+        self.any_mech_active()
+            || self.bodies.iter().any(awake)
+            || self.debris.iter().any(|d| d.alive && !d.resting)
+            || self.crew.moving()
+    }
+
     /// Free distance (mm) ahead of a shell before it could touch a solid cell.
     fn free_distance(&self, s: &Body) -> f64 {
         let v = s.vel;

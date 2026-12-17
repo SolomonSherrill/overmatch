@@ -8,6 +8,7 @@
 //!
 //! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
 
+use crate::attack::{Progress, Rules};
 use crate::crew::Place;
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
@@ -609,6 +610,8 @@ pub struct Frame {
     debris: Arc<Specks>,
     /// When the particles were looked at.
     debris_time: f64,
+    /// Something is on fire.
+    burning: bool,
 }
 
 /// The versions of one chunk, packed one behind the other.
@@ -992,6 +995,7 @@ impl Recorder {
             crew: self.crew.clone(),
             debris: self.debris.packed.clone(),
             debris_time: self.debris_time,
+            burning: sim.on_fire(),
         });
     }
 
@@ -1158,6 +1162,8 @@ pub struct Recording {
     modules: Arc<[TankModules]>,
     /// What stood there when it began. (The same goes for that.)
     stood: Arc<Stood>,
+    /// The crew of each tank, and whether its ammunition had cooked off before.
+    crews: Arc<[(Vec<usize>, bool)]>,
     solid: Vec<Track>,
     stress: Vec<Track>,
     heat: Vec<Track>,
@@ -1177,6 +1183,9 @@ impl Recording {
             chunks_w: g.chunks_w,
             modules: sim.modules.as_slice().into(),
             stood: Arc::new(Stood::of(sim)),
+            crews: (0..sim.tanks.len())
+                .map(|t| (sim.tanks[t].crew.clone(), sim.cooked_off(t)))
+                .collect(),
             solid: vec![Track::default(); n],
             stress: vec![Track::default(); n],
             heat: vec![Track::default(); n],
@@ -1269,9 +1278,13 @@ pub struct Scene {
     debris_age: f32,
     pub time: f64,
     pub motion: Option<Motion>,
+    /// Something is on fire.
+    pub burning: bool,
     modules: Arc<[TankModules]>,
     /// What stood there before it was damaged.
     pub stood: Arc<Stood>,
+    /// Each tank's crew, and whether its ammunition has cooked off by now.
+    crews: Vec<(Vec<usize>, bool)>,
 }
 
 /// A chunk's cells, row by row from the bottom.
@@ -1379,6 +1392,16 @@ impl Scene {
         }
         self.debris_age = (self.time - f.debris_time) as f32;
         self.motion = Some(f.motion);
+        self.burning = f.burning;
+        self.crews.clear();
+        self.crews.extend_from_slice(&rec.crews);
+        for e in &rec.events[..f.events.min(rec.events.len())] {
+            if let EventKind::CookOff { tank, .. } = e.kind
+                && let Some(c) = self.crews.get_mut(tank as usize)
+            {
+                c.1 = true;
+            }
+        }
     }
 
     fn show_bodies(&mut self, f: &Frame) {
@@ -1498,6 +1521,16 @@ impl Scene {
         m.map_or_else(TankState::default, |m| {
             m.state(rules, |i, j| self.seen(i, j))
         })
+    }
+
+    /// How far tank `t` is from being knocked out by now.
+    pub fn progress(&self, modules: &ModuleRules, rules: &Rules, t: usize) -> Progress {
+        let Some((crew, cooked)) = self.crews.get(t) else {
+            return Progress::default();
+        };
+        let crew = crew.iter().filter_map(|&k| self.crew.get(k));
+        let state = self.tank_state(modules, t);
+        Progress::new(rules, modules, &state, *cooked, crew.map(|f| f.look.state))
     }
 
     /// Which of the `modules` of tank `t` number `index` of its section is at this place, mm.

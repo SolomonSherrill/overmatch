@@ -1,0 +1,254 @@
+//! Attacker mode: what wins a level, what it costs, and that every level can be won.
+
+use overmatch_core::attack::{
+    Aimed, Attempt, Level, Levels, Objective, Progress, Rules, Way, price, shoot,
+};
+use overmatch_core::modules::{ModuleRules, ModuleState, TankState};
+use overmatch_core::recording::{Batch, Recorder, Recording, Scene};
+use overmatch_core::tank::{Facing, ModuleKind};
+use overmatch_core::{CrewState, GameData, Resolution, SimParams, V2};
+
+fn rules() -> Rules {
+    Levels::embedded(&GameData::embedded()).rules
+}
+
+/// A tank that has lost these shares of its modules.
+fn tank(modules: &ModuleRules, lost: &[(ModuleKind, f64)]) -> TankState {
+    let one = |(index, &(kind, lost)): (usize, &(ModuleKind, f64))| ModuleState {
+        kind,
+        index,
+        lost,
+        condition: modules.condition(lost),
+    };
+    TankState {
+        modules: lost.iter().enumerate().map(one).collect(),
+        barrel_cut: false,
+    }
+}
+
+/// A crew of so many, some of them out and some only wounded.
+fn crew(n: usize, down: usize, wounded: usize) -> impl Iterator<Item = CrewState> {
+    (0..n).map(move |k| match k {
+        k if k < down => CrewState::Incapacitated,
+        k if k < down + wounded => CrewState::Wounded,
+        _ => CrewState::Fine,
+    })
+}
+
+fn progress(lost: &[(ModuleKind, f64)], cook_off: bool, down: (usize, usize, usize)) -> Progress {
+    let data = GameData::embedded();
+    let state = tank(&data.modules, lost);
+    let people = crew(down.0, down.1, down.2);
+    Progress::new(&rules(), &data.modules, &state, cook_off, people)
+}
+
+/// A level to try things with, whatever there is in levels.ron.
+fn level(budget: u32, par: u32) -> Level {
+    Level {
+        id: "test".into(),
+        tank: "mule".into(),
+        facing: Facing::Front,
+        range_m: 500.0,
+        gun_height_m: 2.0,
+        caliber_mm: 76.2,
+        objective: Objective::Knockout,
+        closed: None,
+        budget,
+        par,
+        provisional: None,
+        solution: Vec::new(),
+    }
+}
+
+#[test]
+fn an_ammo_cook_off_alone_is_a_knockout() {
+    use ModuleKind::*;
+    let p = progress(&[(AmmoRack, 0.01)], true, (5, 0, 0));
+    assert!(p.won(Objective::Knockout, &rules()));
+    let how = p.won_by(Objective::Knockout, &rules());
+    assert_eq!(how, Some(Way::CookOff));
+    // Rounds that are only shot to pieces do not knock a tank out.
+    let p = progress(&[(AmmoRack, 0.9)], false, (5, 0, 0));
+    assert!(!p.won(Objective::Knockout, &rules()));
+}
+
+#[test]
+fn half_the_crew_down_alone_is_a_knockout() {
+    for (n, needed) in [(2, 1), (3, 2), (4, 2), (5, 3)] {
+        let p = progress(&[], false, (n, needed, 0));
+        assert!(p.won(Objective::Knockout, &rules()), "{needed} of {n}");
+        let how = p.won_by(Objective::Knockout, &rules());
+        assert_eq!(how, Some(Way::Crew));
+    }
+}
+
+#[test]
+fn two_of_five_crew_down_is_no_knockout() {
+    let p = progress(&[], false, (5, 2, 3));
+    assert_eq!((p.crew_down, p.crew_wounded, p.crew_needed), (2, 3, 3));
+    assert!(!p.won(Objective::Knockout, &rules()));
+    assert_eq!(p.won_by(Objective::Knockout, &rules()), None);
+}
+
+#[test]
+fn gun_and_engine_out_is_a_knockout_and_one_of_them_is_not() {
+    use ModuleKind::*;
+    for (lost, wins) in [
+        (vec![(Breech, 0.6), (Engine, 0.6)], true),
+        (vec![(TurretRing, 0.6), (Transmission, 0.6)], true),
+        (vec![(Breech, 0.6), (Engine, 0.4)], false),
+        (vec![(Breech, 0.6), (TurretRing, 0.9)], false),
+        (vec![(Transmission, 0.6), (Engine, 0.9)], false),
+    ] {
+        let p = progress(&lost, false, (5, 0, 0));
+        assert_eq!(p.won(Objective::Knockout, &rules()), wins, "{lost:?}");
+        let how = p.won_by(Objective::Knockout, &rules());
+        assert_eq!(how, wins.then_some(Way::GunAndEngine));
+    }
+}
+
+#[test]
+fn an_ammo_hunt_takes_a_cook_off_or_a_quarter_of_a_rack() {
+    use ModuleKind::*;
+    let hunt = |lost, fire| {
+        let p = progress(&[(AmmoRack, 0.0), (AmmoRack, lost)], fire, (4, 4, 0));
+        p.won(Objective::AmmoHunt, &rules())
+    };
+    assert!(hunt(0.25, false) && hunt(0.0, true));
+    assert!(!hunt(0.24, false));
+}
+
+#[test]
+fn stars_are_for_winning_for_par_and_for_one_shot() {
+    let (r, l) = (rules(), level(600, 400));
+    assert_eq!(r.stars(&l, 401, 1), 1);
+    assert_eq!(r.stars(&l, 400, 2), 2);
+    assert_eq!(r.stars(&l, 400, 1), 3);
+    // (One shot does not make up for what was spent.)
+    assert_eq!(r.stars(&l, 600, 1), 1);
+}
+
+#[test]
+fn only_rounds_that_were_bought_can_be_fired() {
+    let data = GameData::embedded();
+    let (ap, apcr) = (data.shell("ap").unwrap(), data.shell("apcr").unwrap());
+    let mut a = Attempt::new(&level(2 * price(&data, ap), 1));
+    assert!(!a.fire("ap"));
+    assert!(a.buy(&data, ap));
+    assert!(!a.fire("apcr"));
+    assert!(a.fire("ap") && !a.fire("ap"));
+    assert_eq!(a.shots, ["ap"]);
+    // More can be bought at any time, as far as the money goes.
+    assert!(a.buy(&data, ap));
+    assert!(!a.buy(&data, ap) && !a.buy(&data, apcr));
+    assert_eq!((a.rounds("ap"), a.left()), (1, 0));
+    // What has not been fired can be given back.
+    assert!(a.give_back(&data, ap) && !a.give_back(&data, ap));
+    assert_eq!((a.rounds("ap"), a.left()), (0, price(&data, ap)));
+}
+
+#[test]
+fn a_level_is_lost_only_without_rounds_and_without_money_for_one() {
+    let data = GameData::embedded();
+    let l = level(1500, 400);
+    let cheapest = l.shells(&data)[0];
+    let cost = price(&data, cheapest);
+    assert!(l.shells(&data).iter().all(|s| price(&data, s) >= cost));
+    let mut a = Attempt::new(&level(2 * cost - 1, 1));
+    assert!(!a.out_of_rounds(&data, &l), "there is money left");
+    a.buy(&data, cheapest);
+    assert!(!a.out_of_rounds(&data, &l), "there is a round left");
+    a.fire(&cheapest.id);
+    assert!(a.out_of_rounds(&data, &l));
+    a.budget += 1;
+    assert!(!a.out_of_rounds(&data, &l), "one more can be bought");
+}
+
+#[test]
+fn every_level_has_the_budget_its_par_gives() {
+    let data = GameData::embedded();
+    let Levels { rules, levels } = Levels::embedded(&data);
+    let open = |o: Objective| {
+        let of = levels.iter().filter(|l| l.closed.is_none());
+        of.filter(|l| l.objective == o).count()
+    };
+    assert!(open(Objective::Knockout) > 0 && open(Objective::AmmoHunt) > 0);
+    for l in &levels {
+        if l.closed.is_some() {
+            continue;
+        }
+        assert!(l.budget >= l.par, "{}", l.id);
+        assert_eq!(l.budget, rules.budget(l.par), "{}", l.id);
+        let cost = l.solution.iter().map(|a| data.shell(&a.shell).unwrap());
+        let cost: u32 = cost.map(|s| price(&data, s)).sum();
+        assert_eq!(l.par, cost, "{}: par is what the solution costs", l.id);
+    }
+}
+
+/// Play a level's stored solution as the player would: buy, then fire.
+#[test]
+fn every_stored_solution_wins() {
+    let data = GameData::embedded();
+    let params = SimParams::test_range();
+    let Levels { rules, levels } = Levels::embedded(&data);
+    for l in levels.iter().filter(|l| l.closed.is_none()) {
+        let mut a = Attempt::new(l);
+        for shot in &l.solution {
+            assert!(a.buy(&data, data.shell(&shot.shell).unwrap()), "{}", l.id);
+        }
+        let mut s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
+        let mut p = Progress::default();
+        for shot in &l.solution {
+            assert!(a.fire(&shot.shell));
+            let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, shot);
+            p = shoot(&mut s, &cmd.unwrap(), l.objective, &rules);
+        }
+        assert!(p.won(l.objective, &rules), "{}: {p:?}", l.id);
+        assert!(a.spent <= l.par);
+        let stars = rules.stars(l, a.spent, a.shots.len() as u32);
+        assert_eq!(stars == 3, l.solution.len() == 1, "{}", l.id);
+    }
+}
+
+/// Two shots at a tank, the second while its damage is there still: the log of it gives the same
+/// world again, and what the recording tells about the objective is what the sim says.
+#[test]
+fn an_attempt_replays_the_same() {
+    let data = GameData::embedded();
+    let (params, res) = (SimParams::test_range(), Resolution { cell_mm: 8.0 });
+    let l = level(2000, 400);
+    let mut s = l.start(&data, res, rules().seed).unwrap();
+    let mut rec = Recording::new(&s.sim);
+    let mut recorder = Recorder::new(&s.sim, 0);
+    for y in [1500.0, 900.0] {
+        let shot = Aimed {
+            shell: "ap".into(),
+            at: V2::new(1000.0, y),
+            gun_height_m: 2.0,
+        };
+        let cmd = l.fire_command(&data, &params, res, &shot).unwrap();
+        s.fire(&cmd);
+        for _ in 0..4000 {
+            s.sim.step();
+            let mut b = Batch::default();
+            recorder.observe(&s.sim, &mut b);
+            rec.extend(b);
+        }
+    }
+    let again = {
+        let mut r = s.log.rerun(&data, s.sim.steps);
+        while !r.advance(1000) {}
+        r.sim
+    };
+    assert_eq!(again.state_hash(), s.sim.state_hash());
+    let mut b = Batch::default();
+    recorder.finish(&s.sim, &mut b);
+    rec.extend(b);
+    let mut scene = Scene::default();
+    scene.switch(&rec);
+    scene.show(&rec, rec.frames.len() - 1, 0.0);
+    let shown = scene.progress(&data.modules, &rules(), 0);
+    assert_eq!(shown, s.sim.progress(&rules(), 0));
+    assert_eq!(again.progress(&rules(), 0), shown);
+    assert!(shown.crew > 0);
+}

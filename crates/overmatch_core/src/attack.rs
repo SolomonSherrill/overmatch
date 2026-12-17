@@ -1,0 +1,495 @@
+//! Attacker mode: levels, the money for rounds, what wins and how many stars it is worth.
+//!
+//! A level is a tank, the side it shows, a distance and a budget. The player buys rounds, aims and
+//! fires; what is broken stays broken. Everything that decides a level is here and works on the
+//! sim as on a recording of it; the game only shows it.
+
+use crate::cost::shell_price;
+use crate::data::{GameData, ShellDef};
+use crate::dummy::CrewState;
+use crate::geom::V2;
+use crate::gun::Gun;
+use crate::modules::{ModuleRules, TankState};
+use crate::params::{Resolution, SimParams};
+use crate::range::RangeSetup;
+use crate::session::Session;
+use crate::sim::{FireCommand, Sim, SimPhase};
+use crate::tank::{Facing, ModuleKind, TankSpec};
+use serde::{Deserialize, Serialize};
+
+pub const EMBEDDED_LEVELS: &str = include_str!("../../../assets/data/levels.ron");
+
+/// levels.ron
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Levels {
+    pub rules: Rules,
+    /// In the order they are offered.
+    pub levels: Vec<Level>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    /// Share of its crew that has to be out for a tank to be (rounded up to whole people).
+    pub crew_share: f64,
+    /// Share of an ammo rack's cells that has to be gone in an ammo hunt.
+    pub ammo_lost: f64,
+    /// Money there is for each part of par, rounded up to a multiple of `budget_step`.
+    pub budget_per_par: f64,
+    pub budget_step: u32,
+    /// Shots with which a win can still earn the third star.
+    pub best_shots: u32,
+    /// The seed of every level: the same shot does the same each time.
+    pub seed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Objective {
+    /// Cook off the ammunition, or put half the crew out, or gun and engine both.
+    Knockout,
+    /// Cook off the ammunition, or destroy enough of a rack.
+    AmmoHunt,
+}
+
+impl Objective {
+    pub fn label(self) -> &'static str {
+        match self {
+            Objective::Knockout => "Knockout",
+            Objective::AmmoHunt => "Ammo hunt",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Level {
+    pub id: String,
+    /// `TankDef::id`.
+    pub tank: String,
+    pub facing: Facing,
+    pub range_m: f64,
+    /// Where the gun is to begin with. The player may move it.
+    pub gun_height_m: f64,
+    /// Of the player's gun: which shells there are to buy.
+    pub caliber_mm: f64,
+    pub objective: Objective,
+    /// Why it cannot be won yet. It is shown, but not played.
+    #[serde(default)]
+    pub closed: Option<String>,
+    #[serde(default)]
+    pub budget: u32,
+    /// What the cheapest way to win that was found costs.
+    #[serde(default)]
+    pub par: u32,
+    /// Why there may be a cheaper one.
+    #[serde(default)]
+    pub provisional: Option<String>,
+    /// That way to win, at the default resolution.
+    #[serde(default)]
+    pub solution: Vec<Aimed>,
+}
+
+/// One shot of a level.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aimed {
+    pub shell: String,
+    /// In the tank's own drawing, mm.
+    pub at: V2,
+    pub gun_height_m: f64,
+}
+
+/// From the edge of the range where the shells come in to the tank, mm.
+const CLEAR_MM: f64 = 600.0;
+
+impl Levels {
+    pub fn from_ron(text: &str, data: &GameData) -> Result<Self, String> {
+        let l: Levels = ron::from_str(text).map_err(|e| format!("levels.ron: {e}"))?;
+        for (n, v) in l.levels.iter().enumerate() {
+            let wrong = |what: &str| Err(format!("levels.ron: {}: {what}", v.id));
+            if data.tank(&v.tank).is_none() {
+                return wrong("unknown tank");
+            }
+            if l.levels[..n].iter().any(|o| o.id == v.id) {
+                return wrong("there are two of it");
+            }
+            if v.closed.is_none() && (v.shells(data).is_empty() || v.budget < v.par) {
+                return wrong("nobody can win it");
+            }
+            if v.solution.iter().any(|s| data.shell(&s.shell).is_none()) {
+                return wrong("unknown shell");
+            }
+        }
+        Ok(l)
+    }
+
+    pub fn embedded(data: &GameData) -> Self {
+        Self::from_ron(EMBEDDED_LEVELS, data).expect("embedded levels must parse")
+    }
+}
+
+impl Rules {
+    /// What a level with this par gives to spend.
+    pub fn budget(&self, par: u32) -> u32 {
+        let step = self.budget_step.max(1);
+        ((par as f64 * self.budget_per_par / step as f64).ceil() as u32) * step
+    }
+
+    /// Stars for a win: for winning, for doing it at or under par, and for doing that with one shot.
+    pub fn stars(&self, level: &Level, spent: u32, shots: u32) -> u8 {
+        let cheap = spent <= level.par;
+        1 + cheap as u8 + (cheap && shots <= self.best_shots) as u8
+    }
+}
+
+pub fn price(data: &GameData, shell: &ShellDef) -> u32 {
+    shell_price(data, shell).max(1.0) as u32
+}
+
+impl Level {
+    /// The shells for its gun, the cheapest first.
+    pub fn shells<'a>(&self, data: &'a GameData) -> Vec<&'a ShellDef> {
+        let fits = |s: &&ShellDef| (s.caliber_mm - self.caliber_mm).abs() < 0.05;
+        let mut all: Vec<&ShellDef> = data.shells.iter().filter(fits).collect();
+        all.sort_by_key(|s| price(data, s));
+        all
+    }
+
+    /// Where the tank stands: near the edge, for the shell's way to it is shown slowly.
+    fn place(&self, data: &GameData) -> Option<V2> {
+        let (lo, _) = data.tank(&self.tank)?.section(self.facing).bounds()?;
+        Some(V2::new(CLEAR_MM - lo.x, 0.0))
+    }
+
+    /// The range with the tank and its crew on it.
+    pub fn setup(&self, data: &GameData, resolution: Resolution) -> Option<RangeSetup> {
+        let at = self.place(data)?;
+        let dummies = data
+            .tank(&self.tank)?
+            .section(self.facing)
+            .dummies(self.facing, at);
+        Some(RangeSetup {
+            resolution,
+            plates: Vec::new(),
+            tanks: vec![TankSpec {
+                tank: self.tank.clone(),
+                facing: self.facing,
+                at,
+                crew: (0..dummies.len()).collect(),
+            }],
+            dummies,
+        })
+    }
+
+    /// The gun laid on a point of the tank's drawing.
+    pub fn gun(&self, data: &GameData, shot: &Aimed) -> Option<Gun> {
+        let at = shot.at + self.place(data)?;
+        let mut gun = Gun {
+            range_m: self.range_m,
+            height_m: shot.gun_height_m,
+            aim_mm: at.y,
+            aim_x_mm: at.x,
+            elevation_deg: 0.0,
+        };
+        gun.solve_aim(data.shell(&shot.shell)?);
+        Some(gun)
+    }
+
+    /// The shot as it enters the range. None if it passes it by.
+    pub fn fire_command(
+        &self,
+        data: &GameData,
+        params: &SimParams,
+        resolution: Resolution,
+        shot: &Aimed,
+    ) -> Option<FireCommand> {
+        let gun = self.gun(data, shot)?;
+        let (h, cell) = (params.window_h_mm as f64, resolution.cell_mm as f64);
+        gun.fire_command(data.shell(&shot.shell)?, h, cell)
+    }
+
+    /// The level as it begins: the tank whole and everything at rest.
+    pub fn start(&self, data: &GameData, resolution: Resolution, seed: u64) -> Option<Session> {
+        let params = SimParams::test_range();
+        let setup = self.setup(data, resolution)?;
+        let mut s = Session::new(data, params, &setup, seed);
+        s.sim.step();
+        while s.sim.phase() != SimPhase::Idle && s.sim.time < MOST_S {
+            s.sim.step();
+        }
+        Some(s)
+    }
+}
+
+/// How far a tank is from being knocked out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Progress {
+    pub cook_off: bool,
+    /// Largest share of an ammo rack that is gone.
+    pub ammo_lost: f64,
+    pub crew: usize,
+    pub crew_down: usize,
+    pub crew_wounded: usize,
+    /// How many have to be out.
+    pub crew_needed: usize,
+    pub gun_out: bool,
+    pub engine_out: bool,
+    /// How far along those two are, from 0 to 1.
+    pub gun: f64,
+    pub engine: f64,
+}
+
+impl Progress {
+    pub fn new(
+        rules: &Rules,
+        modules: &ModuleRules,
+        tank: &TankState,
+        cook_off: bool,
+        crew: impl Iterator<Item = CrewState>,
+    ) -> Self {
+        let mut p = Progress {
+            cook_off,
+            gun_out: tank.gun_disabled(),
+            engine_out: tank.engine_disabled(),
+            ..Default::default()
+        };
+        for state in crew {
+            p.crew += 1;
+            p.crew_down += (state == CrewState::Incapacitated) as usize;
+            p.crew_wounded += (state == CrewState::Wounded) as usize;
+        }
+        p.crew_needed = (p.crew as f64 * rules.crew_share).ceil() as usize;
+        let worst = |kinds: &[ModuleKind]| {
+            let of = tank.modules.iter().filter(|m| kinds.contains(&m.kind));
+            of.map(|m| m.lost).fold(0.0, f64::max)
+        };
+        let share = |kinds: &[ModuleKind], out: bool| match out {
+            true => 1.0,
+            false => (worst(kinds) / modules.destroyed).min(0.99),
+        };
+        p.ammo_lost = worst(&[ModuleKind::AmmoRack]);
+        let guns = [ModuleKind::Breech, ModuleKind::TurretRing];
+        p.gun = share(&guns, p.gun_out);
+        p.engine = share(
+            &[ModuleKind::Engine, ModuleKind::Transmission],
+            p.engine_out,
+        );
+        p
+    }
+
+    /// Is half the crew out?
+    pub fn crew_out(&self) -> bool {
+        self.crew > 0 && self.crew_down >= self.crew_needed
+    }
+
+    pub fn knocked_out(&self) -> bool {
+        self.cook_off || self.crew_out() || (self.gun_out && self.engine_out)
+    }
+
+    pub fn won(&self, objective: Objective, rules: &Rules) -> bool {
+        match objective {
+            Objective::Knockout => self.knocked_out(),
+            Objective::AmmoHunt => self.cook_off || self.ammo_lost >= rules.ammo_lost,
+        }
+    }
+
+    /// What it was won by: the first of these that holds.
+    pub fn won_by(&self, objective: Objective, rules: &Rules) -> Option<Way> {
+        let ways = self.ways(objective, rules).into_iter();
+        let mut done = ways.filter(|w| w.1 >= 1.0).map(|w| w.0);
+        done.next().filter(|_| self.won(objective, rules))
+    }
+
+    /// Each way to win and how far along it is, from 0 to 1.
+    pub fn ways(&self, objective: Objective, rules: &Rules) -> Vec<(Way, f64)> {
+        let ammo = match self.cook_off {
+            true => 1.0,
+            false => (self.ammo_lost / rules.ammo_lost).min(1.0),
+        };
+        match objective {
+            // (A rack can lose a lot without burning. That alone does not knock a tank out.)
+            Objective::Knockout => vec![
+                (Way::CookOff, if self.cook_off { 1.0 } else { 0.0 }),
+                (
+                    Way::Crew,
+                    (self.crew_down as f64 / self.crew_needed.max(1) as f64).min(1.0),
+                ),
+                (Way::GunAndEngine, 0.5 * (self.gun + self.engine)),
+            ],
+            Objective::AmmoHunt => vec![(Way::Ammo, ammo)],
+        }
+    }
+
+    /// One number for how close this is to a win, for the search: the best of the ways, with
+    /// something for rounds that are gone and people who are hurt.
+    pub fn close(&self, objective: Objective, rules: &Rules) -> f64 {
+        let ammo = 0.9 * (self.ammo_lost / rules.ammo_lost).min(1.0);
+        let hurt = self.crew_down as f64 + 0.4 * self.crew_wounded as f64;
+        let crew = hurt / self.crew_needed.max(1) as f64;
+        match objective {
+            _ if self.won(objective, rules) => 2.0,
+            Objective::AmmoHunt => ammo,
+            Objective::Knockout => ammo.max(crew).max(0.5 * (self.gun + self.engine)),
+        }
+    }
+}
+
+/// A way to win.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    CookOff,
+    /// The ammunition, in an ammo hunt.
+    Ammo,
+    Crew,
+    GunAndEngine,
+}
+
+impl Way {
+    pub fn label(self) -> &'static str {
+        match self {
+            Way::CookOff => "Ammo cooked off",
+            Way::Ammo => "Ammo destroyed",
+            Way::Crew => "Crew down",
+            Way::GunAndEngine => "Gun and engine",
+        }
+    }
+}
+
+impl Sim {
+    /// How far tank `t` is from being knocked out.
+    pub fn progress(&self, rules: &Rules, t: usize) -> Progress {
+        let crew = self.tanks.get(t).map_or(&[][..], |t| &t.crew);
+        let crew = crew.iter().filter_map(|&k| self.crew.dummies.get(k));
+        Progress::new(
+            rules,
+            &self.data.modules,
+            &self.tank_state(t),
+            self.cooked_off(t),
+            crew.map(|d| d.state),
+        )
+    }
+}
+
+/// What the player has bought and fired in one go at a level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Attempt {
+    pub budget: u32,
+    /// Paid for rounds, fired or not.
+    pub spent: u32,
+    /// Rounds left, by shell.
+    rounds: Vec<(String, u32)>,
+    /// What was fired, in order.
+    pub shots: Vec<String>,
+}
+
+impl Attempt {
+    pub fn new(level: &Level) -> Self {
+        Attempt {
+            budget: level.budget,
+            ..Default::default()
+        }
+    }
+
+    pub fn left(&self) -> u32 {
+        self.budget - self.spent
+    }
+
+    /// Rounds of a shell not fired yet.
+    pub fn rounds(&self, shell: &str) -> u32 {
+        let mut all = self.rounds.iter();
+        all.find(|r| r.0 == shell).map_or(0, |r| r.1)
+    }
+
+    pub fn rounds_in_all(&self) -> u32 {
+        self.rounds.iter().map(|r| r.1).sum()
+    }
+
+    /// Buy one more round. False if the money does not reach.
+    pub fn buy(&mut self, data: &GameData, shell: &ShellDef) -> bool {
+        let cost = price(data, shell);
+        if cost > self.left() {
+            return false;
+        }
+        self.spent += cost;
+        match self.rounds.iter_mut().find(|r| r.0 == shell.id) {
+            Some(r) => r.1 += 1,
+            None => self.rounds.push((shell.id.clone(), 1)),
+        }
+        true
+    }
+
+    /// Give back a round that has not been fired. False if there is none.
+    pub fn give_back(&mut self, data: &GameData, shell: &ShellDef) -> bool {
+        let mut all = self.rounds.iter_mut();
+        let Some(r) = all.find(|r| r.0 == shell.id && r.1 > 0) else {
+            return false;
+        };
+        r.1 -= 1;
+        self.spent -= price(data, shell);
+        true
+    }
+
+    /// Use up a round. False, and nothing may be fired, if there is none.
+    pub fn fire(&mut self, shell: &str) -> bool {
+        let mut all = self.rounds.iter_mut();
+        let Some(r) = all.find(|r| r.0 == shell && r.1 > 0) else {
+            return false;
+        };
+        r.1 -= 1;
+        self.shots.push(shell.into());
+        true
+    }
+
+    /// No rounds left, and no money for even the cheapest.
+    pub fn out_of_rounds(&self, data: &GameData, level: &Level) -> bool {
+        let cheapest = level.shells(data).first().map(|s| price(data, s));
+        self.rounds_in_all() == 0 && cheapest.is_none_or(|c| c > self.left())
+    }
+}
+
+/// A shot is over when nothing has burnt or moved for this long, s.
+const STILL_S: f64 = 0.5;
+/// No shot is followed for longer than this, s. What burns then no longer counts.
+const MOST_S: f64 = 3.0;
+/// How often to look whether it is won, s. (It counts every cell of every module.)
+const LOOK_S: f64 = 1e-3;
+
+/// Follows a shot until it has done all it does. The par search and the game go by this one rule, so
+/// that none is called lost which the search knows to win in the end.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Watch {
+    /// When something last moved or burnt, s after firing.
+    busy_s: f64,
+}
+
+impl Watch {
+    /// Is it over, `age_s` after firing? `busy`: something moves or burns. `at_rest`: not even heat
+    /// flows any more. (Until then something hot can still light what it touches.)
+    pub fn over(&mut self, age_s: f64, busy: bool, at_rest: bool) -> bool {
+        if busy {
+            self.busy_s = age_s;
+        }
+        at_rest || age_s >= MOST_S || age_s > self.busy_s + STILL_S
+    }
+}
+
+/// Fire and run on until the tank is knocked out, or the shell has stopped and nothing has burnt or
+/// moved for a while, or it has taken long enough.
+pub fn shoot(s: &mut Session, cmd: &FireCommand, objective: Objective, rules: &Rules) -> Progress {
+    s.fire(cmd);
+    let sim = &mut s.sim;
+    let (start, mut look, mut watch) = (sim.time, sim.time + LOOK_S, Watch::default());
+    loop {
+        sim.step();
+        let busy = sim.report.outcome.is_none() || sim.on_fire() || sim.anything_moves();
+        let over = watch.over(sim.time - start, busy, sim.phase() == SimPhase::Idle);
+        if sim.time >= look || over {
+            look = sim.time + LOOK_S;
+            let p = sim.progress(rules, 0);
+            if over || p.won(objective, rules) {
+                return p;
+            }
+        }
+    }
+}
