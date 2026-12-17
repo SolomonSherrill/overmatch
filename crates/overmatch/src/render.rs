@@ -815,6 +815,7 @@ pub fn camera(
     settings: Res<Settings>,
     feel: Res<Feel>,
     buttons: Res<ButtonInput<MouseButton>>,
+    attacker: Res<crate::attacker::Attacker>,
     mut cam: ResMut<CamState>,
     q: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
@@ -827,7 +828,11 @@ pub fn camera(
         cam.view = home_view(&range);
     }
     let Vec2 { x: ww, y: wh } = cam.view;
-    let fit = (pw / ((ww + EDGE) / cell)).min(ph / (wh / cell));
+    let framed = attacker.framing(&range, Vec2::new(pw, ph) / sf);
+    let fit = match &framed {
+        Some((lo, hi, free)) => (free.size() * sf * cell / (*hi - *lo)).min_element(),
+        None => (pw / ((ww + EDGE) / cell)).min(ph / (wh / cell)),
+    };
     let fit = if fit >= 1.0 {
         fit.floor()
     } else {
@@ -838,7 +843,14 @@ pub fn camera(
     cam.window = Vec2::new(pw, ph);
     // Some ground below the range, as far as there is room.
     let spare = (ph * cell / fit - wh).max(0.0) * 0.5;
-    cam.home = Vec2::new((ww - EDGE) * 0.5, wh * 0.5 - spare.min(30.0));
+    cam.home = match framed {
+        // The middle of the one in the middle of the other.
+        Some((lo, hi, free)) => {
+            let off = (free.center() * sf - 0.5 * cam.window) * cell / fit;
+            0.5 * (lo + hi) - Vec2::new(off.x, -off.y)
+        }
+        None => Vec2::new((ww - EDGE) * 0.5, wh * 0.5 - spare.min(30.0)),
+    };
     let focus = player.focus();
     let mut shell = player.scene.bodies.iter().filter(|b| b.primary);
     let shell = shell.next().map(|b| v2(b.com_world()));

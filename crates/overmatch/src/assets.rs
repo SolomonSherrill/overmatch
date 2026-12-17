@@ -2,6 +2,7 @@
 //! change resets the range and re-rasterizes it with the new data. The game starts from
 //! the embedded copy, so it runs even before (or without) the files loading.
 
+use crate::attacker::{Attacker, Screen};
 use crate::editor::Editor;
 use crate::player::Player;
 use crate::state::{Feel, Range};
@@ -9,6 +10,7 @@ use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::*;
 use overmatch_core::GameData;
+use overmatch_core::attack::Levels;
 use overmatch_core::data::{EMBEDDED_TANKS, Texts};
 
 #[derive(Asset, TypePath, Debug)]
@@ -44,6 +46,7 @@ pub struct DataHandles {
     bodies: Handle<RonText>,
     recipes: Handle<RonText>,
     modules: Handle<RonText>,
+    levels: Handle<RonText>,
     prediction: Handle<RonText>,
     tanks: Vec<Handle<RonText>>,
     palettes: Handle<RonText>,
@@ -68,6 +71,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
         bodies: server.load("data/bodies.ron"),
         recipes: server.load("data/recipes.ron"),
         modules: server.load("data/modules.ron"),
+        levels: server.load("data/levels.ron"),
         prediction: server.load("data/prediction.ron"),
         tanks: EMBEDDED_TANKS
             .iter()
@@ -85,6 +89,7 @@ fn reload(
     mut player: ResMut<Player>,
     mut feel: ResMut<Feel>,
     mut editor: ResMut<Editor>,
+    mut attacker: ResMut<Attacker>,
 ) {
     let files = [
         &handles.materials,
@@ -93,6 +98,7 @@ fn reload(
         &handles.bodies,
         &handles.recipes,
         &handles.modules,
+        &handles.levels,
         &handles.prediction,
     ];
     let ids: Vec<_> = files
@@ -114,6 +120,7 @@ fn reload(
         Some(b),
         Some(r),
         Some(modules),
+        Some(levels),
         Some(p),
     ] = files.map(|h| texts.get(h))
     else {
@@ -137,10 +144,31 @@ fn reload(
         prediction: &p.0,
         tanks: &tanks,
     });
+    let read = read.and_then(|data| {
+        let levels = Levels::from_ron(&levels.0, &data)?;
+        Ok((data, levels))
+    });
     match read {
-        Ok(data) => {
+        Ok((data, levels)) => {
+            let same = attacker.levels == levels;
+            if same && !editor.is_new(&data, &range) {
+                return;
+            }
+            // (It is the test range that gets the new data. What else is on screen begins again.)
+            let (screen, level) = (attacker.screen, attacker.level().map(|l| l.1.id.clone()));
+            attacker.go(Screen::Range, &mut range, &mut player);
+            attacker.set_levels(levels);
             if editor.new_data(data, &mut range, &mut player) {
                 feel.say("data files changed: range reset with the new data");
+            }
+            let mut all = attacker.levels.levels.iter();
+            let n = level
+                .as_ref()
+                .and_then(|id| all.position(|l| l.id == *id && l.closed.is_none()));
+            match (level, n) {
+                (_, Some(n)) => attacker.begin(n, &mut range, &mut player),
+                (Some(_), None) => attacker.go(Screen::Levels, &mut range, &mut player),
+                _ => attacker.go(screen, &mut range, &mut player),
             }
         }
         Err(e) => feel.say(format!("data file error (keeping old data): {e}")),

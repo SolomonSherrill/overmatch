@@ -9,7 +9,7 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use overmatch_core::tank::{Origin, Recipe, raster};
-use overmatch_core::{Condition, GameData, Grid, MatId, ShellDef, TankDef, V2};
+use overmatch_core::{Condition, Facing, GameData, Grid, MatId, Section, ShellDef, TankDef, V2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
@@ -44,10 +44,13 @@ pub enum Icon {
     Redo,
     Brush,
     Grid,
+    Star,
+    NoStar,
+    Back,
 }
 
 /// In the order of `Icon`.
-const ICONS: [[&str; 12]; 30] = [
+const ICONS: [[&str; 12]; 33] = [
     [
         "............",
         "............",
@@ -468,6 +471,48 @@ const ICONS: [[&str; 12]; 30] = [
         ".#..#..#..#.",
         "............",
     ],
+    [
+        ".....##.....",
+        ".....##.....",
+        "....####....",
+        "....####....",
+        "############",
+        ".##########.",
+        "..########..",
+        "...######...",
+        "..########..",
+        "..###..###..",
+        ".##......##.",
+        "............",
+    ],
+    [
+        ".....##.....",
+        ".....##.....",
+        "....#..#....",
+        "....#..#....",
+        "#####..#####",
+        ".#........#.",
+        "..#......#..",
+        "...#....#...",
+        "..#..##..#..",
+        "..#.#..#.#..",
+        ".##......##.",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        "....##......",
+        "...##.......",
+        "..##........",
+        ".##########.",
+        ".##########.",
+        "..##........",
+        "...##.......",
+        "....##......",
+        "............",
+        "............",
+    ],
 ];
 
 #[derive(Resource)]
@@ -478,6 +523,8 @@ pub struct Art {
     shells: Vec<Handle<Image>>,
     /// Small pictures of the tanks, in their order.
     tanks: Vec<Handle<Image>>,
+    /// Larger ones for the levels: seen from the front, and from the side.
+    cuts: Vec<[Handle<Image>; 2]>,
     /// The layer recipes cut through, in their order.
     recipes: Vec<Handle<Image>>,
     /// Parts of the body diagram: size, then condition.
@@ -500,6 +547,14 @@ impl Art {
     }
     pub fn tank(&self, i: usize) -> Handle<Image> {
         self.tanks.get(i).cloned().unwrap_or_default()
+    }
+    /// The large picture of a tank.
+    pub fn cut(&self, i: usize, facing: Facing) -> Handle<Image> {
+        let of = self
+            .cuts
+            .get(i)
+            .map(|c| &c[(facing == Facing::Side) as usize]);
+        of.cloned().unwrap_or_default()
     }
     pub fn recipe(&self, i: usize) -> Handle<Image> {
         self.recipes.get(i).cloned().unwrap_or_default()
@@ -606,11 +661,12 @@ fn recipe(r: &Recipe, data: &GameData, mats: &[MatCols]) -> Image {
 
 /// Size of a tank's picture in its slot, pixels.
 pub const TANK_PICTURE: (usize, usize) = (58, 34);
+/// Of the large one in the levels.
+pub const CUT_PICTURE: (usize, usize) = (116, 68);
 
-/// The tank cut lengthwise, small: armor in its material's colour, modules darker.
-fn tank(t: &TankDef, data: &GameData, mats: &[MatCols]) -> Image {
-    let (w, h) = TANK_PICTURE;
-    let (lo, hi) = t.front.bounds().unwrap_or_default();
+/// A tank cut open, small: armor in its material's colour, modules darker.
+fn tank(t: &Section, data: &GameData, mats: &[MatCols], (w, h): (usize, usize)) -> Image {
+    let (lo, hi) = t.bounds().unwrap_or_default();
     let size = hi - lo;
     let mm = (size.x / (w - 2) as f64)
         .max(size.y / (h - 2) as f64)
@@ -618,7 +674,7 @@ fn tank(t: &TankDef, data: &GameData, mats: &[MatCols]) -> Image {
     let room = V2::new(w as f64 * mm, h as f64 * mm) - size;
     // (In the middle, standing at the bottom.)
     let by = V2::new(0.5 * room.x, mm) - lo;
-    let solids = t.front.solids(data);
+    let solids = t.solids(data);
     let mut g = Grid::new(w, h, mm as f32);
     g.rasterize(&raster(&solids, by, |i| i as u16 + 1));
     let mut px = Vec::new();
@@ -719,6 +775,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         swatches: Vec::new(),
         shells: Vec::new(),
         tanks: Vec::new(),
+        cuts: Vec::new(),
         recipes: Vec::new(),
         patches: Vec::new(),
         gun_card: images.add(image(1, 1, vec![0; 4])),
@@ -744,7 +801,14 @@ pub fn refresh(art: &mut Art, images: &mut Assets<Image>, pal: &Palettes, data: 
         .map(|r| images.add(recipe(r, data, &mats)))
         .collect();
     let tanks = data.tanks.iter();
-    art.tanks = tanks.map(|t| images.add(tank(t, data, &mats))).collect();
+    art.tanks = tanks
+        .clone()
+        .map(|t| images.add(tank(&t.front, data, &mats, TANK_PICTURE)))
+        .collect();
+    let large = |s: &Section| tank(s, data, &mats, CUT_PICTURE);
+    art.cuts = tanks
+        .map(|t| [&t.front, &t.side].map(|s| images.add(large(s))))
+        .collect();
     let cols = &pal.file.ui;
     art.patches = PATCHES
         .iter()
@@ -819,7 +883,7 @@ mod tests {
 
     #[test]
     fn icons_are_twelve_by_twelve() {
-        assert_eq!(Icon::Grid as usize + 1, ICONS.len());
+        assert_eq!(Icon::Back as usize + 1, ICONS.len());
         for (i, rows) in ICONS.iter().enumerate() {
             assert!(rows.iter().all(|r| r.len() == 12), "icon {i}");
             assert!(rows.iter().any(|r| r.contains('#')), "icon {i}");

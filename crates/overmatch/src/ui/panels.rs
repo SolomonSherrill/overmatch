@@ -6,6 +6,7 @@ use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
 use super::{Popup, Tab, UiState};
+use crate::attacker::Screen;
 use crate::palette::{Marks, Rgb};
 use crate::player::Player;
 use crate::predict::{ENOUGH, Prediction};
@@ -906,9 +907,25 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
         });
 }
 
-pub fn time(k: Kit, p: &mut Spawner, clock: &Clock, replaying: bool, has_shot: bool) {
-    p.spawn(k.panel(pad(fill_row(5.0), 6.0)))
-        .with_children(|p| {
+/// The time controls, with a line below them if there is something to say.
+pub fn time(
+    k: Kit,
+    p: &mut Spawner,
+    clock: &Clock,
+    (replaying, has_shot): (bool, bool),
+    hint: Option<String>,
+) {
+    let node = Node {
+        width: percent(100.0),
+        height: percent(100.0),
+        ..pad(column(5.0), 6.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        let buttons = Node {
+            width: percent(100.0),
+            ..row(5.0)
+        };
+        p.spawn(buttons).with_children(|p| {
             let paused = if clock.paused {
                 Tone::White
             } else {
@@ -949,6 +966,10 @@ pub fn time(k: Kit, p: &mut Spawner, clock: &Clock, replaying: bool, has_shot: b
                 p.spawn(k.text("Replay last shot (T)", Face::Strong, 13.0, c));
             });
         });
+        if let Some(hint) = hint {
+            p.spawn(k.text(hint, Face::Text, 12.0, k.cols.text_dim));
+        }
+    });
 }
 
 /// Moves with the playback, without building the panel again.
@@ -1016,7 +1037,7 @@ pub fn timeline(k: Kit, p: &mut Spawner, marks: &[(f32, &'static str)]) {
         });
 }
 
-fn badge(k: Kit, p: &mut Spawner, code: &str) {
+pub fn badge(k: Kit, p: &mut Spawner, code: &str) {
     p.spawn(k.slot(
         Node {
             height: px(20.0),
@@ -1031,7 +1052,9 @@ fn badge(k: Kit, p: &mut Spawner, code: &str) {
     });
 }
 
-pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
+/// The firing panel. In a level there are only so many `rounds` of the shell, and the range is
+/// what it is.
+pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option<u32>) {
     let shell = range.shell();
     p.spawn(k.panel(pad(fill_row(10.0), 10.0)))
         .with_children(|p| {
@@ -1072,6 +1095,9 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
                     badge(k, p, &shell.short);
                     p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
                     p.spawn(spacer());
+                    if let Some(n) = rounds {
+                        p.spawn(k.text(format!("{n} left"), Face::Mono, 12.0, c));
+                    }
                     p.spawn(k.icon(Icon::Down, 12.0, c));
                 });
                 p.spawn(Node {
@@ -1082,8 +1108,13 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
                     let gun = &range.gun;
                     let speed = format!("{:.0} m/s", shell.muzzle_velocity);
                     value(k, p, "Muzzle", speed, None);
-                    let acts = (Act::Range(-50.0), Act::Range(50.0));
-                    value(k, p, "Range", format!("{:.0} m", gun.range_m), Some(acts));
+                    let far = format!("{:.0} m", gun.range_m);
+                    if rounds.is_some() {
+                        value(k, p, "Range", format!("{far} (fixed)"), None);
+                    } else {
+                        let acts = (Act::Range(-50.0), Act::Range(50.0));
+                        value(k, p, "Range", far, Some(acts));
+                    }
                     let acts = (Act::Height(-0.1), Act::Height(0.1));
                     value(
                         k,
@@ -1100,15 +1131,20 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
                 flex_direction: FlexDirection::Column,
                 ..default()
             };
-            k.button(p, Act::Fire, Tone::Fire, node, |p, c| {
+            let tone = if rounds == Some(0) {
+                Tone::NoFire
+            } else {
+                Tone::Fire
+            };
+            k.button(p, Act::Fire, tone, node, |p, c| {
                 p.spawn(k.text("FIRE", Face::Strong, 24.0, c));
                 p.spawn(k.text("F", Face::Mono, 11.0, c));
             });
         });
 }
 
-/// What would come of firing now.
-pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction) {
+/// What would come of firing now, and whether that would win (if there is anything to win).
+pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction, goal: Option<&str>) {
     let o = now.odds;
     let enough = now.done || o.runs() >= ENOUGH;
     let note = match (now.possible, now.done, o.missed) {
@@ -1129,12 +1165,13 @@ pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction) {
                 p.spawn(k.text(note, Face::Mono, 10.0, k.cols.text_dim));
             });
             let bars = [
-                ("Penetrates", o.penetrated),
-                ("Ricochets", o.ricochet),
-                ("Stopped", o.stopped),
+                ("Penetrates", o.penetrated, k.cols.white),
+                ("Ricochets", o.ricochet, k.cols.white),
+                ("Stopped", o.stopped, k.cols.white),
             ];
-            for (name, n) in bars {
-                chance(k, p, name, enough.then(|| o.share(n)), k.cols.white);
+            let goal = goal.map(|name| (name, o.won, k.cols.brass));
+            for (name, n, fill) in bars.into_iter().chain(goal) {
+                chance(k, p, name, enough.then(|| o.share(n)), fill);
             }
         });
 }
@@ -1284,20 +1321,27 @@ pub fn picker(k: Kit, p: &mut Spawner, range: &Range) {
         });
 }
 
-pub fn menu(k: Kit, p: &mut Spawner) {
+pub fn menu(k: Kit, p: &mut Spawner, in_level: bool) {
     p.spawn(k.panel(pad(column(4.0), 8.0))).with_children(|p| {
         let wide = || Node {
             width: px(200.0),
             justify_content: JustifyContent::FlexStart,
             ..default()
         };
-        for (act, name) in [
-            (Act::RepairAll, "Repair and reset all (R)"),
+        let first = match in_level {
+            true => vec![
+                (Act::Retry, "Start the level again"),
+                (Act::Go(Screen::Levels), "Level select"),
+            ],
+            false => vec![(Act::RepairAll, "Repair and reset all (R)")],
+        };
+        for (act, name) in first.into_iter().chain([
+            (Act::Go(Screen::Home), "Main menu"),
             (Act::Home, "Reset the camera (Home)"),
             (Act::Open(Popup::Settings), "Settings"),
             (Act::Open(Popup::Help), "Help"),
             (Act::Quit, "Quit"),
-        ] {
+        ]) {
             k.text_button(p, act, Tone::Normal, name, wide());
         }
     });
@@ -1307,6 +1351,7 @@ pub fn settings(
     k: Kit,
     p: &mut Spawner,
     (range, settings, frames, palette): (&Range, &Settings, &FrameTimes, &str),
+    on_range: bool,
 ) {
     let head = |p: &mut Spawner, s: &str| {
         p.spawn(k.text(s, Face::Strong, 12.0, k.cols.text_dim));
@@ -1406,14 +1451,41 @@ pub fn settings(
                 p.spawn(k.text(name, Face::Text, 13.0, c));
             });
         };
-        let name = "Damage stays between shots (G)".to_string();
-        tick(p, Act::Persist, range.persist_damage, name);
+        // (In a level it always does.)
+        if on_range {
+            let name = "Damage stays between shots (G)".to_string();
+            tick(p, Act::Persist, range.persist_damage, name);
+        }
         for f in Flag::ALL {
             let (name, key, _) = f.about();
             tick(p, Act::Flag(f), f.of(settings), format!("{name} ({key})"));
         }
     });
 }
+
+/// The same in a level.
+const LEVEL_HELP: [(&str, &str); 5] = [
+    (
+        "Fire",
+        "F fire   Tab shell   click or drag on the tank to aim, Up/Down for finer steps   PgUp/PgDn gun height",
+    ),
+    (
+        "Rounds",
+        "the shell button opens the shop: buy at any time while the budget lasts   rounds not fired can be given back   damage stays",
+    ),
+    (
+        "Time",
+        "Space pause   . next frame   Z 1x   X 0.25x   C 0.05x   T replay the last shot   [ ] scrub   Esc back to now",
+    ),
+    (
+        "View",
+        "1 Normal   2 Stress   3 Heat   4 Armor   L label the armor   wheel or pinch zoom   middle-drag or two fingers pan   Home whole tank",
+    ),
+    (
+        "Other",
+        "H hide the panels   V sim resolution (starts the level again)   F3 performance   F9 hardcore",
+    ),
+];
 
 const HELP: [(&str, &str); 9] = [
     (
@@ -1486,8 +1558,12 @@ const EDITOR_HELP: [(&str, &str); 7] = [
     ),
 ];
 
-pub fn help(k: Kit, p: &mut Spawner, editing: bool) {
-    let lines: &[(&str, &str)] = if editing { &EDITOR_HELP } else { &HELP };
+pub fn help(k: Kit, p: &mut Spawner, editing: bool, in_level: bool) {
+    let lines: &[(&str, &str)] = match (editing, in_level) {
+        (true, _) => &EDITOR_HELP,
+        (_, true) => &LEVEL_HELP,
+        _ => &HELP,
+    };
     p.spawn(k.panel(Node {
         width: px(560.0),
         ..pad(column(8.0), 12.0)

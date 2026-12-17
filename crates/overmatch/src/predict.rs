@@ -2,13 +2,14 @@
 //! its own on native builds, in slices between frames otherwise. The answer depends on the
 //! question alone, never on timing; only how much of it is known already does.
 
+use crate::attacker::{Attacker, Play};
 use crate::editor::Editor;
 use crate::player::Player;
 use crate::state::*;
 use bevy::prelude::*;
-use overmatch_core::predict::Attempt;
+use overmatch_core::predict::{Attempt, Fate, Goal};
 use overmatch_core::recording::Motion;
-use overmatch_core::{FireCommand, GameData, Odds, Outcome, RangeSetup, Session, Sim, SimParams};
+use overmatch_core::{FireCommand, GameData, Odds, RangeSetup, Session, Sim, SimParams};
 use std::sync::Arc;
 
 /// How long the question has to stay the same before work on it begins, s.
@@ -65,6 +66,7 @@ impl PartialEq for World {
 pub struct Ask {
     world: World,
     shot: FireCommand,
+    goal: Option<Goal>,
     seed: u64,
     runs: u32,
 }
@@ -75,6 +77,7 @@ struct Key {
     /// Hash of the full state; the data and the resolution are part of that.
     world: u64,
     shot: FireCommand,
+    goal: Option<Goal>,
     cell_mm: f32,
     seed: u64,
     runs: u32,
@@ -138,6 +141,7 @@ enum What {
     Run {
         world: Arc<Sim>,
         shot: FireCommand,
+        goal: Option<Goal>,
         seed: u64,
         n: u32,
         attempt: Option<Box<Attempt>>,
@@ -146,7 +150,7 @@ enum What {
 
 enum Made {
     Ready(Ready),
-    Outcome(Outcome),
+    Fate(Fate),
 }
 
 impl Work {
@@ -174,15 +178,17 @@ impl Work {
             What::Run {
                 world,
                 shot,
+                goal,
                 seed,
                 n,
                 attempt,
             } => {
                 let Some(a) = attempt else {
-                    *attempt = Some(Box::new(Attempt::new(world, shot, *seed, *n)));
+                    let new = Attempt::new(world, shot, *seed, *n).going_for(goal.clone());
+                    *attempt = Some(Box::new(new));
                     return None;
                 };
-                a.advance(SLICE).map(Made::Outcome)
+                a.advance(SLICE).map(Made::Fate)
             }
         }
     }
@@ -215,6 +221,7 @@ impl Desk {
         (a.world == r.from).then(|| Key {
             world: r.hash,
             shot: a.shot.clone(),
+            goal: a.goal.clone(),
             cell_mm: r.sim.resolution.cell_mm,
             seed: a.seed,
             runs: a.runs,
@@ -247,6 +254,7 @@ impl Desk {
                 what: What::Run {
                     world: ready.sim.clone(),
                     shot: ask.shot.clone(),
+                    goal: ask.goal.clone(),
                     seed: ask.seed,
                     n: self.next - 1,
                     attempt: None,
@@ -269,8 +277,8 @@ impl Desk {
                 self.preparing = false;
                 self.look_up();
             }
-            Made::Outcome(o) => {
-                self.odds.add(o);
+            Made::Fate(f) => {
+                self.odds.add(f);
                 if self.done()
                     && let Some(key) = self.key()
                 {
@@ -491,7 +499,7 @@ fn needs_the_machine(player: &Player) -> bool {
 }
 
 /// What firing now would do. None if what it would be fired at is not settled yet.
-fn question(range: &Range, player: &Player, shot: FireCommand) -> Option<Ask> {
+fn question(range: &Range, player: &Player, shot: FireCommand, goal: Option<Goal>) -> Option<Ask> {
     let world = if range.persist_damage {
         World::Left(player.at_rest()?)
     } else {
@@ -505,6 +513,7 @@ fn question(range: &Range, player: &Player, shot: FireCommand) -> Option<Ask> {
     Some(Ask {
         world,
         shot,
+        goal,
         seed: range.seed,
         runs: range.data.prediction.runs,
     })
@@ -516,12 +525,21 @@ pub fn tick(
     player: Res<Player>,
     settings: Res<Settings>,
     editor: Res<Editor>,
+    attacker: Res<Attacker>,
     mut prediction: ResMut<Prediction>,
 ) {
-    let off = settings.hardcore || editor.is_open();
+    let level = attacker.level();
+    let off = settings.hardcore
+        || editor.is_open()
+        || attacker.in_menus()
+        || level.is_some_and(|(play, _): (&Play, _)| play.decided());
     let shot = if off { None } else { range.shot() };
     prediction.possible = shot.is_some();
-    let wanted = shot.and_then(|s| question(&range, &player, s));
+    let goal = level.map(|(_, l)| Goal {
+        objective: l.objective,
+        rules: attacker.levels.rules.clone(),
+    });
+    let wanted = shot.and_then(|s| question(&range, &player, s, goal));
     prediction.advance(time.delta_secs_f64(), wanted, needs_the_machine(&player));
 }
 
@@ -529,9 +547,16 @@ pub fn tick(
 mod tests {
     use super::*;
     use crate::player::Tick;
-    use overmatch_core::Resolution;
+    use overmatch_core::{Outcome, Resolution};
 
     const DT: f64 = 1.0 / 120.0;
+
+    fn ended(outcome: Outcome) -> Made {
+        Made::Fate(Fate {
+            outcome,
+            won: false,
+        })
+    }
 
     struct Game {
         range: Range,
@@ -560,7 +585,7 @@ mod tests {
                 step: false,
             });
             let shot = self.range.shot().filter(|_| ask);
-            let wanted = shot.and_then(|s| question(&self.range, &self.player, s));
+            let wanted = shot.and_then(|s| question(&self.range, &self.player, s, None));
             self.prediction.advance(DT, wanted, false);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -637,6 +662,7 @@ mod tests {
         let mut w = crate::ui::world_for_tests();
         w.init_resource::<Time>();
         w.init_resource::<Prediction>();
+        w.init_resource::<Attacker>();
         let run = |w: &mut bevy::ecs::world::World,
                    hardcore: bool,
                    what: &dyn Fn(&Prediction) -> bool| {
@@ -676,6 +702,7 @@ mod tests {
                 seed: 1,
             },
             shot: range.shot().unwrap(),
+            goal: None,
             seed: 1,
             runs: 2,
         };
@@ -686,7 +713,7 @@ mod tests {
         let mut other = ask(&g.range);
         other.shot.yaw_deg = 1.0;
         desk.ask(Some(other));
-        desk.put(old.id, Made::Outcome(Outcome::Penetrated));
+        desk.put(old.id, ended(Outcome::Penetrated));
         assert_eq!(desk.odds, Odds::default());
         let mut work = desk.take().unwrap();
         assert!(work.go_on().is_none());
@@ -694,9 +721,9 @@ mod tests {
         desk.put(work.id, ready);
         let (a, b) = (desk.take().unwrap(), desk.take().unwrap());
         assert!(desk.take().is_none());
-        desk.put(b.id, Made::Outcome(Outcome::Ricochet));
+        desk.put(b.id, ended(Outcome::Ricochet));
         assert!(!desk.done());
-        desk.put(a.id, Made::Outcome(Outcome::Stopped));
+        desk.put(a.id, ended(Outcome::Stopped));
         assert!(desk.done() && desk.known.0.len() == 1);
     }
 
@@ -707,6 +734,7 @@ mod tests {
         let key = |n: u64| Key {
             world: n,
             shot: shot.clone(),
+            goal: None,
             cell_mm: 4.0,
             seed: 1,
             runs: 16,

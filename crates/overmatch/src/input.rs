@@ -1,5 +1,6 @@
 //! Keyboard, and the mouse on the range itself (on panels it is `ui::mouse`'s).
 
+use crate::attacker::Screen;
 use crate::editor::{Press, Tool, close_polygon};
 use crate::overlay::Hover;
 use crate::render::{whole_scale, zoomed};
@@ -44,6 +45,8 @@ pub struct DragState {
     pan: Option<Vec2>,
     from: Vec2,
     moved: bool,
+    /// Laying the gun on the tank in a level.
+    aiming: bool,
 }
 
 /// Scrolling and pinching, from one frame to the next.
@@ -157,6 +160,15 @@ pub fn mouse(
         };
         let px = cell / ctx.cam.ppc * ctx.cam.scale_factor;
         crate::editor::mouse(&mut ctx, &hover, press, px);
+        return;
+    }
+
+    // In a level: aim, by a click or by dragging. There is nothing to select.
+    if ctx.attacker.screen == Screen::Level {
+        drag.aiming = left && (drag.aiming || buttons.just_pressed(MouseButton::Left) && !over);
+        if drag.aiming || buttons.just_pressed(MouseButton::Right) && !over {
+            ctx.aim_at(world);
+        }
         return;
     }
 
@@ -408,7 +420,11 @@ pub fn keyboard(
     }
     if keys.just_pressed(K::Escape) {
         let open = ctx.ui.popup.is_some();
-        ctx.run(if open { Act::Close } else { Act::StopReplay });
+        ctx.run(match ctx.attacker.screen {
+            _ if open => Act::Close,
+            Screen::Levels => Act::Go(Screen::Home),
+            _ => Act::StopReplay,
+        });
     }
     if keys.just_pressed(K::KeyN)
         && let Some(at) = hover.world

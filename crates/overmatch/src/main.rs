@@ -4,6 +4,7 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
 mod assets;
+mod attacker;
 mod autorun;
 mod canvas;
 mod damage;
@@ -116,6 +117,7 @@ fn main() {
     .init_resource::<damage::Damage>()
     .init_resource::<overlay::Hover>()
     .init_resource::<editor::Editor>()
+    .init_resource::<attacker::Attacker>()
     .init_resource::<dolls::Blood>()
     .insert_resource(full_speed())
     .add_systems(
@@ -123,6 +125,7 @@ fn main() {
         (
             editor::load_tanks,
             autorun::configure,
+            attacker::start,
             canvas::setup,
             render::setup,
         )
@@ -136,9 +139,15 @@ fn main() {
             input::keyboard,
             input::mouse,
             editor::sync,
-            stepping::advance,
-            stepping::handle_events,
-            (stepping::feel_tick, predict::tick, damage::look).chain(),
+            (
+                stepping::advance,
+                attacker::tick,
+                stepping::handle_events,
+                stepping::feel_tick,
+                predict::tick,
+                damage::look,
+            )
+                .chain(),
             render::camera,
             canvas::paint,
             render::bodies,

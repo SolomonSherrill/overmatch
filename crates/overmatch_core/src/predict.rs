@@ -4,12 +4,13 @@
 //!
 //! Nothing here touches the world it is asked about.
 
+use crate::attack::{Objective, Rules};
 use crate::data::MaterialCategory;
 use crate::geom::V2;
 use crate::hash::Fnv;
 use crate::outcome::Outcome;
 use crate::rng::SimRng;
-use crate::sim::{FireCommand, Sim};
+use crate::sim::{FireCommand, Sim, SimPhase};
 use serde::{Deserialize, Serialize};
 
 /// How many runs there are and how far they are from each other (prediction.ron).
@@ -22,6 +23,23 @@ pub struct Spread {
     pub aim_mm: f64,
     pub yaw_deg: f64,
     pub strength: f64,
+    /// How long a run goes on once its outcome is decided if there is something to win, s.
+    pub after_s: f64,
+}
+
+/// What there is to win with the shot: a level of attacker mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal {
+    pub objective: Objective,
+    pub rules: Rules,
+}
+
+/// What came of one run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fate {
+    pub outcome: Outcome,
+    /// The goal was reached.
+    pub won: bool,
 }
 
 /// What came of the runs so far.
@@ -33,11 +51,14 @@ pub struct Odds {
     pub stopped: u32,
     /// Nothing was hit.
     pub missed: u32,
+    /// Those of all these that reached the goal.
+    pub won: u32,
 }
 
 impl Odds {
-    pub fn add(&mut self, outcome: Outcome) {
-        *match outcome {
+    pub fn add(&mut self, fate: Fate) {
+        self.won += fate.won as u32;
+        *match fate.outcome {
             Outcome::Penetrated => &mut self.penetrated,
             Outcome::Ricochet => &mut self.ricochet,
             Outcome::Stopped | Outcome::Shattered => &mut self.stopped,
@@ -63,7 +84,15 @@ const MOST_STEPS: usize = 4_000_000;
 pub struct Attempt {
     sim: Sim,
     steps: usize,
+    goal: Option<Goal>,
+    /// When to look whether the goal is reached, and when to leave it at that, s of sim time.
+    /// Set once the outcome is decided.
+    look: f64,
+    end: Option<f64>,
 }
+
+/// How often to look at that, s. (It counts every cell of every module.)
+const LOOK_S: f64 = 1e-3;
 
 impl Attempt {
     /// Run `n` of a prediction. The same world, shot, seed and number always give the same run.
@@ -85,40 +114,85 @@ impl Attempt {
             yaw_deg: shot.yaw_deg + yaw,
             ..shot.clone()
         });
-        Attempt { sim, steps: 0 }
+        Attempt {
+            sim,
+            steps: 0,
+            goal: None,
+            look: 0.0,
+            end: None,
+        }
     }
 
-    /// Take up to `steps` steps. The outcome, once it is decided.
-    pub fn advance(&mut self, steps: usize) -> Option<Outcome> {
+    /// Go on for a bounded time after the outcome, to see whether this is reached. (What the
+    /// fragments do is decided by then. What a fire does much later is not waited for.)
+    pub fn going_for(mut self, goal: Option<Goal>) -> Self {
+        self.goal = goal;
+        self
+    }
+
+    /// Take up to `steps` steps. What came of it, once that is decided.
+    pub fn advance(&mut self, steps: usize) -> Option<Fate> {
+        let without = |outcome| {
+            Some(Fate {
+                outcome,
+                won: false,
+            })
+        };
         // (There is no such shell.)
         if !self.sim.bodies.iter().any(|b| b.primary) {
-            return Some(Outcome::Miss);
+            return without(Outcome::Miss);
         }
         for _ in 0..steps {
             self.sim.step();
             self.steps += 1;
-            if self.steps >= MOST_STEPS && self.sim.report.outcome.is_none() {
-                return Some(Outcome::Stopped);
-            }
-            if self.sim.report.outcome.is_some() {
-                break;
+            let Some(outcome) = self.sim.report.outcome else {
+                if self.steps >= MOST_STEPS {
+                    return without(Outcome::Stopped);
+                }
+                continue;
+            };
+            let Some(goal) = &self.goal else {
+                return without(outcome);
+            };
+            let now = self.sim.time;
+            let after = self.sim.data.prediction.after_s;
+            let end = *self.end.get_or_insert(now + after);
+            let over = now >= end || self.sim.phase() == SimPhase::Idle;
+            if now >= self.look || over {
+                self.look = now + LOOK_S;
+                let progress = self.sim.progress(&goal.rules, 0);
+                let won = progress.won(goal.objective, &goal.rules);
+                if won || over {
+                    return Some(Fate { outcome, won });
+                }
             }
         }
-        self.sim.report.outcome
+        None
     }
 }
 
 /// The odds of `shot` at `world` (at its resolution) from `runs` runs, one after the other.
 pub fn predict(world: &Sim, shot: &FireCommand, seed: u64, runs: u32) -> Odds {
+    predict_win(world, shot, None, seed, runs)
+}
+
+/// The same with the odds of reaching `goal`.
+pub fn predict_win(
+    world: &Sim,
+    shot: &FireCommand,
+    goal: Option<&Goal>,
+    seed: u64,
+    runs: u32,
+) -> Odds {
     let mut odds = Odds::default();
     for n in 0..runs {
-        let mut run = Attempt::new(world, shot, seed, n);
-        let outcome = loop {
-            if let Some(o) = run.advance(1024) {
-                break o;
+        let mut run = Attempt::new(world, shot, seed, n).going_for(goal.cloned());
+        let fate = loop {
+            if let Some(f) = run.advance(1024) {
+                break f;
             }
         };
-        odds.add(outcome);
+        odds.add(fate);
     }
     odds
 }

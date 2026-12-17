@@ -8,4 +8,7 @@
     yaw_deg: 1.0,
     // How strong everything that is hit is in this run: up to this share more or less.
     strength: 0.03,
+    // In attacker mode a run goes on for so long after the shell has stopped, left or broken up, to
+    // see whether the tank is knocked out, s of sim time: a fragment at 100 m/s crosses 2 m.
+    after_s: 0.02,
 )

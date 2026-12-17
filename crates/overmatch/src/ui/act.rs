@@ -2,6 +2,7 @@
 //! `Ctx::run`, so they cannot drift apart.
 
 use super::{Popup, Tab, UiState};
+use crate::attacker::{Attacker, Screen};
 use crate::editor::{EditTab, Editor, Hold, Tool};
 use crate::palette::Palettes;
 use crate::player::Player;
@@ -13,7 +14,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use overmatch_core::setup::Fire;
 use overmatch_core::tank::{Group, ModuleKind};
-use overmatch_core::{Cut, Facing, Input, Resolution, SavedSetup, V2};
+use overmatch_core::{Cut, Facing, Input, Resolution, SavedSetup, ShellDef, V2};
 
 /// What a slider or a drag changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +185,17 @@ pub enum Act {
     MoreTanks,
     OpenTank(String),
     DeleteTank,
+    /// Between the menus and the test range.
+    Go(Screen),
+    /// Look at a level in the list.
+    PickLevel(usize),
+    /// Begin it.
+    Play(usize),
+    /// Begin the level that is being played again.
+    Retry,
+    /// One more round of a shell, by its id, or one less.
+    Buy(String),
+    Sell(String),
 }
 
 #[derive(SystemParam)]
@@ -198,6 +210,7 @@ pub struct Ctx<'w> {
     pub frames: Res<'w, FrameTimes>,
     pub ui: ResMut<'w, UiState>,
     pub editor: ResMut<'w, Editor>,
+    pub attacker: ResMut<'w, Attacker>,
     exit: MessageWriter<'w, AppExit>,
 }
 
@@ -356,7 +369,84 @@ impl Ctx<'_> {
         self.cam.automatic();
     }
 
+    /// Another screen, with everything as it is at first.
+    fn turn_to(&mut self, f: impl FnOnce(&mut Attacker, &mut Range, &mut Player)) {
+        self.switch(false);
+        f(&mut self.attacker, &mut self.range, &mut self.player);
+        (self.ui.popup, self.ui.typing, self.ui.hidden) = (None, None, false);
+        *self.feel = Feel::default();
+        self.clock.paused = false;
+        self.cam.automatic();
+    }
+
+    /// Fire a round in a level, if there is one.
+    fn fire_round(&mut self) {
+        let (range, player) = (&mut *self.range, &mut *self.player);
+        let Some(play) = &mut self.attacker.play else {
+            return;
+        };
+        let (id, short) = (range.shell().id.clone(), range.shell().short.clone());
+        if play.attempt.rounds(&id) == 0 {
+            (self.ui.popup, self.ui.hidden) = (Some(Popup::Shells), false);
+            self.feel.say(format!("no {short} rounds: buy some first"));
+        } else if !player.ready() {
+            self.feel.say("the range is not ready yet");
+        } else if let Err(e) = range.fire(player) {
+            self.feel.say(e);
+        } else {
+            play.fire(&id);
+            self.load_what_there_is();
+        }
+    }
+
+    /// None of the loaded shell left: load another there are still rounds of.
+    fn load_what_there_is(&mut self) {
+        let (range, Some(play)) = (&mut *self.range, &self.attacker.play) else {
+            return;
+        };
+        let left = |s: &ShellDef| play.attempt.rounds(&s.id) > 0;
+        if !left(range.shell())
+            && let Some(n) = range.data.shells.iter().position(left)
+        {
+            range.shell_idx = n;
+            range.solve_aim();
+        }
+    }
+
+    /// Buy a round (or give one back), and load a shell there are rounds of.
+    fn trade(&mut self, id: &str, buy: bool) {
+        let (range, Some(play)) = (&mut *self.range, &mut self.attacker.play) else {
+            return;
+        };
+        let Some(n) = range.data.shells.iter().position(|s| s.id == id) else {
+            return;
+        };
+        let shell = &range.data.shells[n];
+        if buy {
+            play.attempt.buy(&range.data, shell);
+        } else {
+            play.attempt.give_back(&range.data, shell);
+        }
+        self.load_what_there_is();
+    }
+
+    /// The shells to choose from, by their numbers: those in the level's gun, or all of them.
+    pub fn shells(&self) -> Vec<usize> {
+        let all = self.range.data.shells.iter();
+        match self.attacker.level() {
+            Some((_, level)) => {
+                let fit = level.shells(&self.range.data);
+                let number = |s: &&overmatch_core::ShellDef| all.clone().position(|o| o.id == s.id);
+                fit.iter().filter_map(number).collect()
+            }
+            None => (0..all.len()).collect(),
+        }
+    }
+
     pub fn run(&mut self, act: Act) {
+        if !self.attacker.allows(&act) {
+            return;
+        }
         if self.editor.is_open() && self.run_in_editor(&act) {
             return;
         }
@@ -548,15 +638,28 @@ impl Ctx<'_> {
                 }
             }
             Act::StopReplay => self.player.stop_replay(),
+            Act::Go(to) => self.turn_to(|a, range, player| a.go(to, range, player)),
+            Act::PickLevel(n) => self.attacker.chosen = n,
+            Act::Play(n) => self.turn_to(|a, range, player| a.begin(n, range, player)),
+            Act::Retry => self.turn_to(|a, range, player| a.retry(range, player)),
+            Act::Buy(id) => self.trade(&id, true),
+            Act::Sell(id) => self.trade(&id, false),
             Act::Shell(i) => {
-                self.ui.popup = None;
+                // (The shop stays open: there is more to do in it.)
+                if self.attacker.play.is_none() {
+                    self.ui.popup = None;
+                }
                 self.range.shell_idx = i.min(self.range.data.shells.len() - 1);
                 self.range.solve_aim();
             }
             Act::NextShell(by) => {
-                let n = self.range.data.shells.len() as i32;
-                self.range.shell_idx = (self.range.shell_idx as i32 + by).rem_euclid(n) as usize;
-                self.range.solve_aim();
+                let all = self.shells();
+                let now = all.iter().position(|&i| i == self.range.shell_idx);
+                let next = now.map_or(0, |n| (n as i32 + by).rem_euclid(all.len() as i32));
+                if let Some(&i) = all.get(next as usize) {
+                    self.range.shell_idx = i;
+                    self.range.solve_aim();
+                }
             }
             Act::Range(by) => {
                 self.range.gun.range_m = (self.range.gun.range_m + by).clamp(10.0, 4000.0);
@@ -573,7 +676,9 @@ impl Ctx<'_> {
             Act::Fire => {
                 self.feel.replay_in = None;
                 self.ui.popup = None;
-                if let Err(e) = self.range.fire(&mut self.player) {
+                if self.attacker.play.is_some() {
+                    self.fire_round();
+                } else if let Err(e) = self.range.fire(&mut self.player) {
                     self.feel.say(e);
                 }
             }
@@ -583,6 +688,9 @@ impl Ctx<'_> {
                     self.range.setup.resolution = res;
                     self.range.rebuild(&mut self.player);
                     self.range.solve_aim();
+                    // (Other cells, other physics: a level starts again.)
+                    let ctx = &mut *self;
+                    ctx.attacker.again(&mut ctx.range, &mut ctx.player);
                 }
                 let note = self.frames.note(res);
                 self.feel.say(format!("sim resolution: {note}"));

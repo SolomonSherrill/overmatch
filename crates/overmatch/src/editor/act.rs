@@ -109,6 +109,7 @@ impl Ctx<'_> {
             | Act::Flag(_)
             | Act::Gore(_)
             | Act::Editor(_)
+            | Act::Go(_)
             | Act::Quit => return false,
             Act::EditTab(t) => self.editor.tab = *t,
             Act::Tool(t) => {

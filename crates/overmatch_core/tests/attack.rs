@@ -4,6 +4,7 @@ use overmatch_core::attack::{
     Aimed, Attempt, Level, Levels, Objective, Progress, Rules, Way, price, shoot,
 };
 use overmatch_core::modules::{ModuleRules, ModuleState, TankState};
+use overmatch_core::predict::{Goal, predict, predict_win};
 use overmatch_core::recording::{Batch, Recorder, Recording, Scene};
 use overmatch_core::tank::{Facing, ModuleKind};
 use overmatch_core::{CrewState, GameData, Resolution, SimParams, V2};
@@ -251,4 +252,40 @@ fn an_attempt_replays_the_same() {
     assert_eq!(shown, s.sim.progress(&rules(), 0));
     assert_eq!(again.progress(&rules(), 0), shown);
     assert!(shown.crew > 0);
+}
+
+/// The odds of a win come from the same runs as the others, and are the same each time.
+#[test]
+fn the_odds_of_a_win_are_predicted() {
+    let data = GameData::embedded();
+    let levels = Levels::embedded(&data);
+    // (One that a single shot wins, at once.)
+    let mut all = levels.levels.iter();
+    let level = all.find(|l| l.solution.len() == 1).expect("such a level");
+    let aimed = &level.solution[0];
+    let s = level
+        .start(&data, Resolution::DEFAULT, levels.rules.seed)
+        .expect("a range");
+    let params = SimParams::test_range();
+    let shot = |aimed: &Aimed| {
+        level
+            .fire_command(&data, &params, Resolution::DEFAULT, aimed)
+            .expect("a shot")
+    };
+    let goal = Goal {
+        objective: level.objective,
+        rules: levels.rules.clone(),
+    };
+    let odds = |aimed: &Aimed| predict_win(&s.sim, &shot(aimed), Some(&goal), 1, 4);
+    let good = odds(aimed);
+    assert!(good.won >= 1 && good.runs() == 4, "{good:?}");
+    assert_eq!(odds(aimed), good);
+    // Nobody is hit by a shot over the top of it.
+    let over = Aimed {
+        at: aimed.at + V2::new(0.0, 3000.0),
+        ..aimed.clone()
+    };
+    assert_eq!(odds(&over).won, 0);
+    // Without anything to win nothing is won.
+    assert_eq!(predict(&s.sim, &shot(aimed), 1, 4).won, 0);
 }

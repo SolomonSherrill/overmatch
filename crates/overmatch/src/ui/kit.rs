@@ -76,9 +76,15 @@ pub enum Tone {
     /// The active speed.
     White,
     Fire,
+    /// FIRE with nothing to fire.
+    NoFire,
     /// Shown, but not usable yet.
     Off,
 }
+
+/// A button, whether it does something now or not.
+#[derive(Component)]
+pub struct IsButton;
 
 impl Kit<'_> {
     pub fn font(&self, face: Face, size: f32) -> TextFont {
@@ -191,6 +197,12 @@ impl Kit<'_> {
             Tone::Brass => (c.brass, c.brass_text),
             Tone::White => (c.white, c.brass_text),
             Tone::Fire => (c.fire, c.brass_text),
+            Tone::NoFire => {
+                let mix = |a: f32, b: f32| 0.3 * a + 0.7 * b;
+                let (f, p) = (c.fire, c.panel);
+                let dim = Rgb(mix(f.0, p.0), mix(f.1, p.1), mix(f.2, p.2));
+                (dim, c.text_dim)
+            }
             Tone::Off => (c.panel, c.line),
         }
     }
@@ -213,7 +225,7 @@ impl Kit<'_> {
             },
             ..node
         };
-        let mut e = p.spawn(self.raised(node, fill.color()));
+        let mut e = p.spawn((self.raised(node, fill.color()), IsButton));
         if tone != Tone::Off {
             let rest = (tone == Tone::Normal).then_some(fill);
             e.insert(self.hit(act, rest));
@@ -241,6 +253,54 @@ impl Kit<'_> {
         };
         self.button(p, act, tone, node, |p, c| {
             p.spawn(self.icon(i, 18.0, c));
+        });
+    }
+
+    /// A bar filled to a share of its length, with a mark somewhere along it.
+    pub fn bar(&self, p: &mut Spawner, share: f64, fill: Rgb, mark: Option<f64>) {
+        let wide = |v: f64| percent(v.clamp(0.0, 1.0) as f32 * 100.0);
+        let node = Node {
+            height: px(10.0),
+            width: percent(100.0),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        p.spawn(self.slot(node, self.cols.line)).with_children(|p| {
+            p.spawn((
+                Node {
+                    width: wide(share),
+                    height: percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(fill.color()),
+            ));
+            if let Some(at) = mark {
+                p.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: wide(at),
+                        top: px(-3.0),
+                        width: px(2.0),
+                        height: px(14.0),
+                        margin: UiRect::left(px(-1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(self.cols.brass.color()),
+                ));
+            }
+        });
+    }
+
+    /// So many stars of three.
+    pub fn stars(&self, p: &mut Spawner, n: u8, size: f32) {
+        p.spawn(row(size * 0.2)).with_children(|p| {
+            for i in 0..3 {
+                let (icon, color) = match i < n {
+                    true => (Icon::Star, self.cols.brass),
+                    false => (Icon::NoStar, self.cols.text_dim),
+                };
+                p.spawn(self.icon(icon, size, color));
+            }
         });
     }
 

@@ -30,6 +30,20 @@ pub const SHELL_H: f32 = 172.0;
 pub const TOOLS_W: f32 = 650.0;
 pub const READOUT_W: f32 = 300.0;
 pub const READOUT_H: f32 = 150.0;
+/// In a level: how far along it is, the hint under the time controls, and the shop.
+pub const OBJECTIVE_H: f32 = 330.0;
+pub const HINT_H: f32 = 18.0;
+pub const SHOP_W: f32 = 456.0;
+/// What the shop needs besides its rows.
+const SHOP_FRAME: f32 = 100.0;
+/// In the list of levels: the stars in the corner, and the panel about the one picked.
+pub const STARS_W: f32 = 150.0;
+pub const DETAIL_W: f32 = 384.0;
+/// Cards side by side.
+pub const CARDS: usize = 3;
+pub const CARD_GAP: f32 = 8.0;
+/// The panel when a level is over.
+pub const RESULT_W: f32 = 460.0;
 /// The smallest window the panels fit in.
 pub const MIN_WINDOW: Vec2 = Vec2::new(1120.0, 680.0);
 
@@ -129,6 +143,79 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
     v
 }
 
+/// Height of a row of the shop with `n` shells in it.
+pub fn shop_row(window: Vec2, n: usize) -> f32 {
+    let room = window.y - TOP_H - 4.0 * GAP - GUN_H - SHOP_FRAME;
+    (room / n.max(1) as f32).floor().clamp(40.0, 84.0)
+}
+
+/// The panels' places in a level, with so many shells in the shop if it is open.
+pub fn level_places(window: Vec2, shop: usize) -> Vec<(&'static str, Rect)> {
+    let mut v = places(window, 0);
+    v.retain(|p| !["parts", "inspector"].contains(&p.0));
+    for (name, r) in &mut v {
+        match *name {
+            "time" => r.min.y -= HINT_H,
+            "timeline" => *r = Rect::new(r.min.x, r.min.y - HINT_H, r.max.x, r.max.y - HINT_H),
+            // (The shop moves it aside.)
+            "odds" if shop > 0 => {
+                let x = r.min.x.min(window.x - 2.0 * GAP - SHOP_W - ODDS_W);
+                (r.min.x, r.max.x) = (x, x + ODDS_W);
+            }
+            // (Between the objective and the shop, open or not: it stays where it is.)
+            "summary" => {
+                let (left, right) = (2.0 * GAP + PARTS_W, window.x - 2.0 * GAP - SHOP_W);
+                let wide = SUMMARY_W.min(right - left);
+                r.min.x = 0.5 * (left + right - wide);
+                r.max.x = r.min.x + wide;
+            }
+            _ => {}
+        }
+    }
+    let body = TOP_H + 2.0 * GAP;
+    let corner = Vec2::new(GAP, body);
+    let size = Vec2::new(PARTS_W, OBJECTIVE_H);
+    v.push(("objective", Rect::from_corners(corner, corner + size)));
+    if shop > 0 {
+        let high = SHOP_FRAME + shop as f32 * shop_row(window, shop);
+        let end = window - Vec2::new(GAP, 2.0 * GAP + GUN_H);
+        let size = Vec2::new(SHOP_W, high);
+        v.push(("picker", Rect::from_corners(end - size, end)));
+    }
+    v
+}
+
+/// Where the tank is best seen in a level: between the panels.
+pub fn free_in_level(window: Vec2) -> Rect {
+    let left = PARTS_W + 2.0 * GAP;
+    let (top, bottom) = (TOP_H + 2.0 * GAP, GUN_H + 2.0 * GAP);
+    Rect::new(left, top, window.x - GAP, window.y - bottom)
+}
+
+/// The panels' places in the list of levels.
+pub fn menu_places(window: Vec2) -> Vec<(&'static str, Rect)> {
+    let body = TOP_H + 2.0 * GAP;
+    let (right, bottom) = (window.x - GAP, window.y - GAP);
+    let left = right - DETAIL_W;
+    vec![
+        ("title", Rect::new(GAP, GAP, GAP + TOP_LEFT_W, GAP + TOP_H)),
+        (
+            "buttons",
+            Rect::new(right - STARS_W, GAP, right, GAP + TOP_H),
+        ),
+        ("levels", Rect::new(GAP, body, left - GAP, bottom)),
+        ("detail", Rect::new(left, body, right, bottom)),
+    ]
+}
+
+/// Size of one of `n` cards in the list of levels.
+pub fn card_size(window: Vec2, n: usize) -> Vec2 {
+    let all = menu_places(window)[2].1.size();
+    let share = |room: f32, n: usize| ((room + CARD_GAP) / n.max(1) as f32 - CARD_GAP).floor();
+    let high = share(all.y, n.div_ceil(CARDS));
+    Vec2::new(share(all.x, CARDS), high.min(172.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,7 +231,9 @@ mod tests {
             // (Three shells take a taller window; more than that will need scrolling.)
             let most = if window == MIN_WINDOW { 2 } else { 3 };
             let range = [0, 2, most].map(|picker| places(window, picker));
-            for v in range.into_iter().chain([editor_places(window)]) {
+            let levels = [0, 2, 8].map(|shop| level_places(window, shop));
+            let others = [editor_places(window), menu_places(window)];
+            for v in range.into_iter().chain(levels).chain(others) {
                 let inside = Rect::from_corners(Vec2::ZERO, window);
                 for (i, (a, ra)) in v.iter().enumerate() {
                     assert_eq!(inside.intersect(*ra), *ra, "{a} leaves {window}");
@@ -152,6 +241,19 @@ mod tests {
                         assert!(ra.intersect(*rb).is_empty(), "{a} covers {b} in {window}");
                     }
                 }
+            }
+        }
+    }
+
+    /// Ten levels fit on the screen, each card large enough for what is on it.
+    #[test]
+    fn level_cards_fit() {
+        for window in [MIN_WINDOW, Vec2::new(1440.0, 860.0)] {
+            for n in [1, 3, 5, 10, 12] {
+                let (c, all) = (card_size(window, n), menu_places(window)[2].1.size());
+                let rows = n.div_ceil(CARDS) as f32;
+                assert!(c.x * 3.0 + 2.0 * CARD_GAP <= all.x && c.x > 200.0);
+                assert!(c.y * rows + (rows - 1.0) * CARD_GAP <= all.y && c.y > 140.0);
             }
         }
     }

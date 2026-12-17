@@ -9,8 +9,10 @@ mod editpanels;
 pub mod guncard;
 mod kit;
 mod layout;
+mod levels;
 mod panels;
 
+use crate::attacker::{Attacker, Best, Ending, Screen};
 use crate::canvas::Canvas;
 use crate::damage::Damage;
 use crate::editor::doc::Part;
@@ -32,7 +34,7 @@ use overmatch_core::tank::{Origin, Outline};
 use overmatch_core::{RangeSetup, SavedSetup, V2};
 use panels::{Moving, scale};
 
-pub use layout::MIN_WINDOW;
+pub use layout::{MIN_WINDOW, free_in_level};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
@@ -183,6 +185,8 @@ fn load_setups(mut ui: ResMut<UiState>, mut feel: ResMut<Feel>) {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Root {
+    /// Dims what is behind the menus.
+    Shade,
     Actions,
     Title,
     Tabs,
@@ -199,6 +203,15 @@ pub enum Root {
     /// The editor's tools, and what it says about the tank.
     Tools,
     Readout,
+    /// The main menu, and the cell size in its corner.
+    Home,
+    Version,
+    /// The list of levels, and the one that is picked.
+    Levels,
+    Detail,
+    /// Dims a level that is over; and how it ended.
+    Veil,
+    Result,
     Perf,
     Debug,
     Toast,
@@ -207,7 +220,8 @@ pub enum Root {
     Ghost,
 }
 
-const ROOTS: [Root; 19] = [
+const ROOTS: [Root; 26] = [
+    Root::Shade,
     Root::Actions,
     Root::Title,
     Root::Tabs,
@@ -221,6 +235,12 @@ const ROOTS: [Root; 19] = [
     Root::Summary,
     Root::Tools,
     Root::Readout,
+    Root::Home,
+    Root::Version,
+    Root::Levels,
+    Root::Detail,
+    Root::Veil,
+    Root::Result,
     Root::Perf,
     Root::Debug,
     Root::Toast,
@@ -421,6 +441,7 @@ pub struct Shown<'w> {
     hover: Res<'w, Hover>,
     fonts: Res<'w, Fonts>,
     editor: Res<'w, Editor>,
+    attacker: Res<'w, Attacker>,
     prediction: Res<'w, Prediction>,
     damage: Res<'w, Damage>,
 }
@@ -495,17 +516,27 @@ pub fn refresh(
     });
     let dummy = s.range.dummy().and_then(|k| Some((k, figures.get(k)?)));
     let picking = ui.popup == Some(Popup::Shells);
-    let shells = if picking {
-        s.range.data.shells.len()
-    } else {
-        0
+    let a = &*s.attacker;
+    let level = a.level();
+    // (Those in the shop, in a level.)
+    let shells: Vec<usize> = match level {
+        _ if !picking => Vec::new(),
+        Some((_, l)) => {
+            let number = |id: &str| s.range.data.shells.iter().position(|o| o.id == id);
+            let fit = l.shells(&s.range.data);
+            fit.iter().filter_map(|f| number(&f.id)).collect()
+        }
+        None => (0..s.range.data.shells.len()).collect(),
     };
     let editing = s.editor.is_open();
-    let places = if editing {
-        editor_places(window)
-    } else {
-        places(window, shells)
+    let places = match a.screen {
+        _ if editing => editor_places(window),
+        Screen::Range => places(window, shells.len()),
+        Screen::Level => level_places(window, shells.len()),
+        Screen::Home | Screen::Levels => menu_places(window),
     };
+    let ending = level.and_then(|(play, _)| play.ending);
+    let ending = ending.filter(|_| s.player.replay.is_none());
     let place = |name: &str| {
         let p = places.iter().find(|p| p.0 == name);
         p.map_or(Rect::default(), |p| p.1)
@@ -553,6 +584,26 @@ pub fn refresh(
             let grows = matches!(r, Root::Parts | Root::Inspector);
             return show(if grows { grow(place) } else { place }, key);
         }
+        let whole = Rect::from_corners(Vec2::ZERO, window);
+        let stars = (a.stars(), a.chosen, &a.best, a.last_level());
+        // (What there is of the range behind the menus has no panels.)
+        let menu_root = matches!(
+            r,
+            Root::Shade
+                | Root::Home
+                | Root::Version
+                | Root::Levels
+                | Root::Detail
+                | Root::Title
+                | Root::Buttons
+                | Root::Toast
+                | Root::Perf
+                | Root::Debug
+                | Root::Popup
+        );
+        if a.in_menus() && !menu_root {
+            return None;
+        }
         match r {
             Root::Time
             | Root::Timeline
@@ -565,7 +616,54 @@ pub fn refresh(
                 None
             }
             Root::Tools | Root::Readout => None,
-            Root::Title => show(place("title"), format!("{editing}")),
+            Root::Shade => a.in_menus().then(|| show(whole, String::new()))?,
+            Root::Home => {
+                let place = Rect::new(48.0, 56.0, 48.0 + 330.0, 56.0);
+                (a.screen == Screen::Home).then(|| show(place, format!("{stars:?}")))?
+            }
+            Root::Version => {
+                let cell = s.range.setup.resolution.cell_mm;
+                let text = format!("v{}   {cell} mm cells", env!("CARGO_PKG_VERSION"));
+                let at = Vec2::new(48.0, window.y - 34.0);
+                (a.screen == Screen::Home).then(|| show(free(at), text))?
+            }
+            Root::Levels | Root::Detail => {
+                let name = if r == Root::Levels {
+                    "levels"
+                } else {
+                    "detail"
+                };
+                let key = format!("{:?}", (&stars, window, a.levels.levels.len()));
+                let place = match r {
+                    Root::Detail => grow(place(name)),
+                    _ => place(name),
+                };
+                (a.screen == Screen::Levels).then(|| show(place, key))?
+            }
+            Root::Veil => ending.map(|_| show(whole, String::new()))?,
+            Root::Result => {
+                let end = ending?;
+                let (play, _) = level?;
+                let size = Vec2::new(RESULT_W, 360.0);
+                let corner = ((window - size) * 0.5).floor();
+                let cell = s.range.setup.resolution.cell_mm;
+                let key = format!("{:?}", (end, play.level, play.progress, cell));
+                show(grow(Rect::from_corners(corner, corner + size)), key)
+            }
+            Root::Title if a.screen == Screen::Home => None,
+            Root::Buttons if a.screen == Screen::Home => None,
+            Root::Title => show(
+                place("title"),
+                format!("{:?}", (editing, a.screen, level.map(|l| l.0.level))),
+            ),
+            Root::Buttons if a.screen == Screen::Levels => {
+                show(place("buttons"), format!("{:?}", (a.stars(), ui.popup)))
+            }
+            Root::Parts if level.is_some() => {
+                let (play, l) = level?;
+                let key = format!("{:?}", (play.progress, &play.attempt, l.par));
+                show(grow(place("objective")), key)
+            }
             Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
             Root::Buttons => show(place("buttons"), format!("{:?}", ui.popup)),
             Root::Parts => show(
@@ -647,7 +745,8 @@ pub fn refresh(
                         s.clock.paused,
                         s.clock.speed,
                         s.player.replay.is_some(),
-                        s.player.has_shot()
+                        s.player.has_shot(),
+                        level.map(|l| l.0.attempt.shots.len())
                     )
                 ),
             ),
@@ -656,10 +755,19 @@ pub fn refresh(
                 let g = &s.range.gun;
                 show(
                     place("gun"),
-                    format!("{:?}", (s.range.shell_idx, g.range_m, g.height_m, picking)),
+                    format!(
+                        "{:?}",
+                        (
+                            s.range.shell_idx,
+                            g.range_m,
+                            g.height_m,
+                            picking,
+                            level.map(|l| l.0.attempt.rounds(&s.range.shell().id))
+                        )
+                    ),
                 )
             }
-            Root::Odds if s.settings.hardcore => None,
+            Root::Odds if s.settings.hardcore || ending.is_some() => None,
             Root::Odds => {
                 let p = &s.prediction;
                 show(place("odds"), format!("{:?}", (p.possible, p.odds, p.done)))
@@ -743,6 +851,7 @@ pub fn refresh(
                             act::Flag::ALL.map(|f| f.of(&s.settings)),
                             (ui.popup == Some(Popup::Settings))
                                 .then(|| s.frames.note(s.range.setup.resolution)),
+                            (a.screen, level.map(|l| &l.0.attempt)),
                         )
                     ),
                 )
@@ -807,7 +916,10 @@ pub fn refresh(
             cols: &s.pal.file.ui,
             fonts: &s.fonts,
             art: &art,
-            layer: if root == Root::Popup { 2 } else { 1 },
+            layer: match root {
+                Root::Popup | Root::Veil | Root::Result => 2,
+                _ => 1,
+            },
         };
         let mut e = commands.entity(entity);
         e.despawn_related::<Children>();
@@ -816,10 +928,56 @@ pub fn refresh(
                 editpanels::fill(root, k, p, &s.editor, &s.range, &s.hover, ui);
             }
             Root::Tools | Root::Readout => {}
-            Root::Title => panels::title(k, p, editing),
+            Root::Shade | Root::Veil => {
+                let alpha = if root == Root::Veil { 0.6 } else { 0.5 };
+                let all = Node {
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    ..default()
+                };
+                let dark = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, alpha));
+                p.spawn((all, dark, Block(k.layer)));
+            }
+            Root::Home => {
+                let all = Node {
+                    width: percent(100.0),
+                    ..kit::column(8.0)
+                };
+                p.spawn(all)
+                    .with_children(|p| levels::home(k, p, a, &s.range.data));
+            }
+            Root::Version => {
+                p.spawn(k.text(text, Face::Mono, 11.0, k.cols.text_dim));
+            }
+            Root::Levels => {
+                let size = card_size(window, a.levels.levels.len());
+                p.spawn(kit::column(CARD_GAP))
+                    .with_children(|p| levels::cards(k, p, a, &s.range.data, size));
+            }
+            Root::Detail => levels::detail(k, p, a, &s.range.data, window),
+            Root::Result => {
+                let (play, l) = level.expect("shown only in a level");
+                let end = ending.expect("shown only at its end");
+                let cell = s.range.setup.resolution.cell_mm;
+                levels::result(k, p, (a, play, l), (&s.range.data, cell), end);
+            }
+            Root::Title => match level {
+                Some((play, l)) => {
+                    let name = levels::heading(&s.range.data, play.level, l);
+                    levels::level_title(k, p, &name);
+                }
+                None if a.screen == Screen::Levels => levels::levels_title(k, p),
+                None => panels::title(k, p, editing),
+            },
             Root::Tabs => panels::tabs(k, p, s.settings.view),
+            Root::Buttons if a.screen == Screen::Levels => {
+                levels::total(k, p, a.stars(), ui.popup == Some(Popup::Settings));
+            }
             Root::Buttons => panels::buttons(k, p, ui.popup),
-            Root::Parts => panels::parts(k, p, &s.range, ui),
+            Root::Parts => match level {
+                Some((play, l)) => levels::objective(k, p, play, l, &a.levels.rules),
+                None => panels::parts(k, p, &s.range, ui),
+            },
             Root::Inspector if dummy.is_some() => {
                 let menu = ui.popup == Some(Popup::Role);
                 let (i, f) = dummy.expect("just checked");
@@ -839,21 +997,42 @@ pub fn refresh(
                 panels::actions(k, p, &s.range, pick);
             }
             Root::Time => {
-                let replaying = s.player.replay.is_some();
-                panels::time(k, p, &s.clock, replaying, s.player.has_shot());
+                let shown = (s.player.replay.is_some(), s.player.has_shot());
+                let hint = level.map(|(play, _)| {
+                    let n = play.attempt.shots.len();
+                    match n {
+                        0 => "No shot fired yet. Damage stays from shot to shot.".to_string(),
+                        n => format!("Shot {n}. Damage stays from shot to shot."),
+                    }
+                });
+                panels::time(k, p, &s.clock, shown, hint);
             }
             Root::Timeline => panels::timeline(k, p, marks.as_deref().unwrap_or_default()),
-            Root::Gun => panels::gun(k, p, &s.range, picking),
-            Root::Odds => panels::odds(k, p, &s.prediction),
+            Root::Gun => {
+                let rounds = level.map(|l| l.0.attempt.rounds(&s.range.shell().id));
+                panels::gun(k, p, &s.range, picking, rounds);
+            }
+            Root::Odds => {
+                let goal = level.map(|l| l.1.objective.label());
+                panels::odds(k, p, &s.prediction, goal);
+            }
             Root::Summary => panels::summary(k, p, &text, &s.pal.file.marks),
             Root::Popup => match ui.popup {
-                Some(Popup::Menu) => panels::menu(k, p),
-                Some(Popup::Help) => panels::help(k, p, editing),
+                Some(Popup::Menu) => panels::menu(k, p, level.is_some()),
+                Some(Popup::Help) => panels::help(k, p, editing, level.is_some()),
                 Some(Popup::Settings) => {
                     let name = &s.pal.cur().name;
-                    panels::settings(k, p, (&s.range, &s.settings, &s.frames, name));
+                    let on_range = a.screen == Screen::Range;
+                    let of = (&*s.range, &*s.settings, &*s.frames, name.as_str());
+                    panels::settings(k, p, of, on_range);
                 }
-                Some(Popup::Shells) => panels::picker(k, p, &s.range),
+                Some(Popup::Shells) => match level {
+                    Some((play, l)) => {
+                        let row_h = shop_row(window, shells.len());
+                        levels::shop(k, p, &s.range, play, (l, &shells), row_h);
+                    }
+                    None => panels::picker(k, p, &s.range),
+                },
                 _ => {}
             },
             Root::Toast => panels::note(k, p, text, Face::Text),
@@ -959,10 +1138,11 @@ pub fn check_layout(
     nodes: Query<(Laid, Option<&Text>, Option<&Node>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
+    buttons: Query<(), Or<(With<Hit>, With<kit::IsButton>)>>,
 ) {
     let Some(mut check) = check else { return };
     const HIT: usize = 16;
-    const STATES: usize = 24;
+    const STATES: usize = 37;
     if check.state > STATES {
         return;
     }
@@ -985,11 +1165,15 @@ pub fn check_layout(
         let mut texts = 0;
         let mut seen: Vec<(Entity, Rect, String)> = Vec::new();
         for (panel, laid) in &blocks {
+            // (What only dims the rest has nothing in it.)
+            if children.get(panel).is_err() {
+                continue;
+            }
             let outer = rect(laid).inflate(1.5);
-            // No large empty area, from top to bottom.
+            // No large empty area, from top to bottom. (A button is not one, whatever is on it.)
             let mut spans: Vec<(f32, f32)> = children
                 .iter_descendants(panel)
-                .filter(|&e| children.get(e).is_err())
+                .filter(|&e| children.get(e).is_err() || buttons.contains(e))
                 .filter_map(|e| nodes.get(e).ok())
                 .map(|(laid, ..)| rect(laid))
                 .filter(|r| !r.is_empty())
@@ -1115,6 +1299,54 @@ pub fn check_layout(
             ctx.ui.popup = Some(Popup::Help);
             ctx.run(Act::Array);
         }
+        25 => {
+            let first = ctx.attacker.levels.levels.first().map(|l| l.id.clone());
+            ctx.attacker.last = first;
+            ctx.run(Act::Go(Screen::Home));
+        }
+        26 => ctx.ui.popup = Some(Popup::Settings),
+        27 => ctx.run(Act::Go(Screen::Levels)),
+        28 => {
+            let (stars, cell_mm, spent, shots) = (3, 4.0, 348, 1);
+            let level = ctx.attacker.levels.levels[0].id.clone();
+            ctx.attacker.best = vec![Best {
+                level,
+                stars,
+                cell_mm,
+                spent,
+                shots,
+            }];
+            let closed = |l: &overmatch_core::attack::Level| l.closed.is_some();
+            let closed = ctx.attacker.levels.levels.iter().position(closed);
+            ctx.attacker.chosen = closed.unwrap_or(0);
+        }
+        29 => ctx.run(Act::Play(0)),
+        30 => ctx.ui.popup = Some(Popup::Shells),
+        31 => {
+            ctx.run(Act::Buy("ap".into()));
+            ctx.ui.popup = Some(Popup::Shells);
+        }
+        32 => ctx.ui.popup = Some(Popup::Menu),
+        33 => ctx.ui.popup = Some(Popup::Help),
+        34 | 35 => {
+            let (won, stars) = (check.state == 34, if check.state == 34 { 2 } else { 0 });
+            if let Some(p) = &mut ctx.attacker.play {
+                p.ending = Some(Ending { won, stars });
+            }
+        }
+        36 => {
+            // (The one with the longest name, an ammo hunt if there is one.)
+            use overmatch_core::attack::Objective;
+            let mut all = ctx.attacker.levels.levels.iter();
+            let hunt = all.position(|l| l.objective == Objective::AmmoHunt);
+            ctx.run(Act::Play(hunt.unwrap_or(0)));
+        }
+        37 => {
+            if let Some(p) = &mut ctx.attacker.play {
+                let (won, stars) = (false, 0);
+                p.ending = Some(Ending { won, stars });
+            }
+        }
         _ => info!("ui check done: {} problems", check.found),
     }
 }
@@ -1159,6 +1391,7 @@ mod tests {
         w.init_resource::<FrameTimes>();
         w.init_resource::<UiState>();
         w.init_resource::<Editor>();
+        w.init_resource::<Attacker>();
         w.init_resource::<Hover>();
         w.init_resource::<ButtonInput<MouseButton>>();
         w.init_resource::<ButtonInput<KeyCode>>();

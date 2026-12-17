@@ -191,6 +191,13 @@ impl Editor {
         }
     }
 
+    /// Is this data from the files another than what is in use?
+    pub fn is_new(&self, data: &overmatch_core::GameData, range: &Range) -> bool {
+        let mut now = range.data.clone();
+        now.tanks.truncate(range.stock_tanks);
+        now != *data
+    }
+
     /// New data from the files, for the range as well as for the board. The player's own tanks
     /// are added again; those that do not fit it are kept aside. False if it is all the same.
     pub fn new_data(

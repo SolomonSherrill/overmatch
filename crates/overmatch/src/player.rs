@@ -359,6 +359,18 @@ impl Player {
         self.take.as_ref().map_or(0.0, end) - self.live
     }
 
+    /// There is a world to fire at, and nothing that was ordered is still to come.
+    pub fn ready(&self) -> bool {
+        self.take.is_some() && self.waiting.is_none()
+    }
+
+    /// Sim time since the last shot was fired, if nothing has been done to the range after it, s.
+    pub fn shot_age_s(&self) -> Option<f64> {
+        let t = self.take.as_ref().filter(|t| t.is_shot())?;
+        let now = t.rec.frames.get(t.rec.frame_at(self.live).0)?;
+        Some(now.time - t.rec.frames[0].time)
+    }
+
     pub fn data(&self) -> Arc<GameData> {
         self.data.clone()
     }

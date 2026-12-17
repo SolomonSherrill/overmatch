@@ -124,6 +124,7 @@ pub fn draw(
     canvas: Res<Canvas>,
     hover: Res<Hover>,
     editor: Res<crate::editor::Editor>,
+    attacker: Res<crate::attacker::Attacker>,
     line_mesh: Res<LineMesh>,
     prediction: Res<crate::predict::Prediction>,
     damage: Res<crate::damage::Damage>,
@@ -152,6 +153,8 @@ pub fn draw(
         _ if editor.is_open() => {
             crate::editor::draw::draw(&mut lines, &editor, &range, &hover, &pal, px, width);
         }
+        // (Nobody aims from the menus.)
+        _ if attacker.in_menus() => {}
         Some((entry, vel)) => {
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);
