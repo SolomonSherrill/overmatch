@@ -88,11 +88,24 @@ pub enum Depth {
 impl Depth {
     /// From 0 at the face to 1 at the back.
     pub fn share(&self, p: V2) -> f64 {
-        let (deep, mm) = match *self {
-            Depth::Flat { at, into, mm } => ((p - at).dot(into), mm),
-            Depth::Round { center, radius, mm } => (radius - (p - center).len(), mm),
-        };
-        (deep / mm.max(1e-9)).clamp(0.0, 1.0)
+        let (Depth::Flat { mm, .. } | Depth::Round { mm, .. }) = *self;
+        (self.mm(p) / mm.max(1e-9)).clamp(0.0, 1.0)
+    }
+
+    /// How far under the face `p` is, mm (less than 0: outside).
+    pub fn mm(&self, p: V2) -> f64 {
+        match *self {
+            Depth::Flat { at, into, .. } => (p - at).dot(into),
+            Depth::Round { center, radius, .. } => radius - (p - center).len(),
+        }
+    }
+
+    /// The way into the armor at `p`.
+    pub fn into(&self, p: V2) -> V2 {
+        match *self {
+            Depth::Flat { into, .. } => into,
+            Depth::Round { center, .. } => (center - p).norm(),
+        }
     }
 
     pub fn shifted(self, by: V2) -> Self {

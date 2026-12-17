@@ -231,13 +231,23 @@ impl Grid {
     }
 
     /// Give the cells of `owner` that are of `mat` the layers of it, going by how deep they are.
+    /// The cells at the face are of the first layer, however thin that is: a plate thinner than
+    /// a few cells would lose its face otherwise, which no cell's middle lies in.
     pub fn grade(&mut self, owner: u16, mat: MatId, depth: &Depth, layers: &[(f64, MatId)]) {
         let Some(last) = layers.last() else { return };
         let mine = |g: &Grid, k: &usize| g.owner[*k] == owner && g.mat[*k] == mat;
         let cells: Vec<usize> = self.solid_cells().filter(|k| mine(self, k)).collect();
         for k in cells {
-            let deep = depth.share(self.center_of(k));
+            let at = self.center_of(k);
+            let deep = depth.share(at);
             let layer = layers.iter().find(|l| deep < l.0).unwrap_or(last);
+            let cell = self.cell_mm as f64;
+            let front = at - depth.into(at) * cell;
+            let covered = self
+                .cell_at(front.x, front.y)
+                .is_some_and(|(i, j)| self.owner[self.idx(i, j)] == owner);
+            let face = depth.mm(at) <= 0.5 * cell + 1e-6 || (!covered && depth.mm(at) < 1.5 * cell);
+            let layer = if face { &layers[0] } else { layer };
             self.set_mat(k, layer.1);
         }
     }

@@ -362,8 +362,14 @@ impl Sim {
             self.bodies[i].pos = self.bodies[i].pos + n * (push * wa / (wa + wb));
             self.bodies[j].pos = self.bodies[j].pos - n * (push * wb / (wa + wb));
         }
-        self.bodies[i].touching = true;
-        self.bodies[j].touching = true;
+        for (q, away) in [(i, n), (j, -n)] {
+            let b = &mut self.bodies[q];
+            b.touching = true;
+            if b.primary {
+                b.knocked = Some(away);
+                self.report.first_contact_s.get_or_insert(self.time);
+            }
+        }
     }
 
     /// Largest step that cannot carry two bodies through each other, s.

@@ -584,6 +584,8 @@ pub struct Body {
     pub load_at: V2,
     /// The same of the hardest hit by another shell (on shells only).
     pub strike: (V2, V2),
+    /// The way out of the last body it ran into (on the fired shell only).
+    pub knocked: Option<V2>,
     /// Force of the plate on the body in its last step, N (zero when it touches none).
     /// Only read for display.
     pub push: V2,
@@ -690,6 +692,7 @@ impl Body {
             snap: 0.0,
             nose_crack: 0.0,
             snap_over: 0.0,
+            knocked: None,
             surface: Vec::new(),
             load_force: V2::ZERO,
             push: V2::ZERO,

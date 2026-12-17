@@ -89,6 +89,30 @@ fn graded_armor_has_its_hard_face_outside() {
             let m = sim.grid.mat[sim.grid.idx(i, j)];
             (m != AIR).then(|| data.mat(m).hardness_bhn)
         };
+        // A thin plate keeps its hardest layer, though it is thinner than one cell there.
+        for deg in [0.0, 25.0, 40.0] {
+            let mut thin = setup.clone();
+            thin.plates[0].thickness_mm = 30.0;
+            thin.plates[0].angle_deg = deg;
+            let sim = Sim::new(&data, SimParams::test_range(), &thin, 1);
+            let (plate, along) = (&thin.plates[0], thin.plates[0].front_normal().perp());
+            for y in (-10..=10).map(|y| y as f64 * 7.0) {
+                let mut at = plate.center + along * y + plate.front_normal() * 30.0;
+                let first = loop {
+                    let (i, j) = sim.grid.cell_at(at.x, at.y).unwrap();
+                    let k = sim.grid.idx(i, j);
+                    if sim.grid.mat[k] != AIR && sim.grid.cover[k] > 0.1 {
+                        break data.mat(sim.grid.mat[k]).hardness_bhn;
+                    }
+                    at = at - plate.front_normal();
+                };
+                assert_eq!(
+                    first,
+                    data.mat(layers[0].1).hardness_bhn,
+                    "{c} mm, {deg} deg, {y}"
+                );
+            }
+        }
         // In from the outside at the middle of every piece (where nothing else lies over it).
         let plate = &setup.plates[0];
         let half = 0.5 * plate.thickness_mm;
@@ -364,15 +388,11 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
     assert_eq!(again.sim.state_hash(), s.sim.state_hash());
 }
 
-/// Nothing in the game so far gets through the modern tank's front or does anyone behind it more
-/// harm than a scratch: every 80 mm from belly to roof at 8 mm cells, and at the finer ones where
-/// it is most likely (the slot under the turret, the edges of the blocks).
-///
-/// (A shell that grazes the belly and plows along under the floor can chip a fleck off its upper
-/// side, which nicks the driver's shin: 17 J. A pistol bullet has 500.)
+/// Nothing in the game so far gets through the modern tank's front or touches anyone behind it:
+/// every 80 mm from belly to roof at 8 mm cells, and at the finer ones where it is most likely (the
+/// slot under the turret, the edges of the blocks).
 #[test]
 fn the_modern_front_holds() {
-    const SCRATCH_J: f64 = 50.0;
     let data = GameData::embedded();
     let every_80: Vec<f64> = (0..27).map(|n| 440.0 + n as f64 * 80.0).collect();
     for (cell_mm, heights) in [
@@ -405,11 +425,10 @@ fn the_modern_front_holds() {
                     let outcome = sim.report.outcome.unwrap();
                     assert_ne!(outcome.label(), "penetrated", "{what}");
                     for d in &sim.crew.dummies {
-                        let down = d.state == overmatch_core::CrewState::Incapacitated;
-                        assert!(!down, "{what}");
+                        assert_eq!(d.state, overmatch_core::CrewState::Fine, "{what}");
                     }
                     let hit: f64 = sim.report.crew.iter().map(|c| c.energy_j).sum();
-                    assert!(hit < SCRATCH_J, "{what}: {hit:.0} J");
+                    assert_eq!(hit, 0.0, "{what}");
                 });
             }
         });

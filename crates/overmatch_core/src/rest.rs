@@ -550,26 +550,30 @@ mod tests {
     #[test]
     fn older_shells_do_not_crumble() {
         let heights = [450.0, 650.0, 250.0, 800.0];
-        for cell in CELLS {
-            // (Whether the core of APCR breaks on a second plate hangs by a hair.)
-            for (shell, thin, wait_s) in [
-                ("ap", true, 0.0),
-                ("ap", true, 0.02),
-                ("ap", false, 0.02),
-                ("apcr", false, 0.02),
-            ] {
-                if cell < 4.0 && (shell, thin) != ("ap", wait_s == 0.0) {
-                    continue; // (Two of the four cases will do at the size that takes longest.)
-                }
-                let all = volley(cell, shell, thin, &heights, wait_s);
-                for (y, kg) in heights.iter().zip(&all) {
-                    let alone = volley(cell, shell, thin, &[*y], wait_s)[0];
-                    let what = format!("{shell}, {cell} mm, thin plate {thin}, {wait_s} s, at {y}");
-                    assert!(alone > 0.0, "{what}");
-                    assert!(*kg > 0.95 * alone, "{what}: {kg:.2} kg of {alone:.2} left");
-                }
+        // (Whether the core of APCR breaks on a second plate hangs by a hair.)
+        let cases = [
+            ("ap", true, 0.0),
+            ("ap", true, 0.02),
+            ("ap", false, 0.02),
+            ("apcr", false, 0.02),
+        ];
+        std::thread::scope(|threads| {
+            for (cell, (shell, thin, wait_s)) in CELLS
+                .into_iter()
+                .flat_map(|cell| cases.map(|case| (cell, case)))
+            {
+                threads.spawn(move || {
+                    let all = volley(cell, shell, thin, &heights, wait_s);
+                    for (y, kg) in heights.iter().zip(&all) {
+                        let alone = volley(cell, shell, thin, &[*y], wait_s)[0];
+                        let what =
+                            format!("{shell}, {cell} mm, thin plate {thin}, {wait_s} s, at {y}");
+                        assert!(alone > 0.0, "{what}");
+                        assert!(*kg > 0.95 * alone, "{what}: {kg:.2} kg of {alone:.2} left");
+                    }
+                });
             }
-        }
+        });
     }
 
     /// Struck by the next one, a lodged shell does break.
@@ -583,6 +587,49 @@ mod tests {
                 "{cell} mm: {hit:.2} kg of {alone:.2} left"
             );
         }
+    }
+
+    /// A shell that meets nothing but one lodged in the plate has not missed, and is judged as
+    /// soon as it has come off it.
+    #[test]
+    fn a_shell_that_hits_only_a_lodged_one_is_judged_at_once() {
+        let mut only = 0;
+        for cell in CELLS {
+            for (shell, y) in [
+                ("ap", 450.0),
+                ("ap", 470.0),
+                ("apcr", 450.0),
+                ("apcr", 480.0),
+            ] {
+                let mut sim = world(cell, vec![plate(220.0, 900.0, V2::new(1300.0, 450.0))]);
+                for (shell, y) in [("ap", 450.0), (shell, y)] {
+                    sim.fire(&FireCommand {
+                        shell: shell.into(),
+                        pos_mm: V2::new(300.0, y),
+                        vel: V2::new(sim.data.shell(shell).unwrap().muzzle_velocity, 0.0),
+                        yaw_deg: 0.0,
+                    });
+                    run_until(&mut sim, 0.03, |s| s.report.outcome.is_some());
+                    if y == 450.0 && shell == "ap" {
+                        run_until(&mut sim, 5e-3, |_| false);
+                    }
+                }
+                let own = sim.bodies.iter().find(|b| b.primary).unwrap();
+                let met = own.ever_contact;
+                only += !met as u32;
+                let (r, what) = (&sim.report, format!("{shell} at {y}, {cell} mm"));
+                let took = r.decided_at_s.unwrap() - r.first_contact_s.expect(&what);
+                println!(
+                    "{what}: {:?} {:.0} us after it hit, at {:.0} m/s, armor met {met}",
+                    r.outcome,
+                    took * 1e6,
+                    own.speed()
+                );
+                assert_ne!(r.outcome, Some(crate::Outcome::Miss), "{what}");
+                assert!(took < 5e-3, "{what}: {took}");
+            }
+        }
+        assert!(only > 0, "every shell got past the lodged one to the plate");
     }
 
     #[test]

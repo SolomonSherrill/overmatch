@@ -84,6 +84,9 @@ pub enum SimPhase {
 const DEBRIS_MIN_DT: f64 = 2e-6;
 const THERMAL_MIN_DT: f64 = 50e-6;
 
+/// A shell that has only run into another body and is slower than this has been stopped, m/s.
+const SPENT_M_S: f64 = 20.0;
+
 /// Integrity left in crushed brittle material (comminuted but confined).
 pub const RUBBLE_INTEG: f32 = 0.15;
 
@@ -1526,8 +1529,12 @@ impl Sim {
         let _ = dt;
         self.look_inside(pi);
         let s = &self.bodies[pi];
+        // One that has met no armor, only another body (a shell lodged in the plate, say), is done
+        // when it has come off that, or hardly moves any more.
+        let knocked = s.knocked.filter(|_| !s.ever_contact && !s.touching);
+        let spent = knocked.is_some() && s.speed() < SPENT_M_S;
         let decided_free = !s.in_contact
-            && s.ever_contact
+            && (s.ever_contact || knocked.is_some())
             && {
                 // Nothing solid ahead along the flight path?
                 let d = s.vel.norm();
@@ -1553,9 +1560,11 @@ impl Sim {
                 // ...and out of the plate: behind it, or heading back out of its face. A
                 // shell still flying forward inside its own hole has not finished.
                 let o = s.contact_owner;
-                self.through_plate(pi) || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
+                self.through_plate(pi)
+                    || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
+                    || knocked.is_some_and(|away| s.vel.dot(away) > 0.0)
             };
-        let finished = !s.alive || s.asleep || s.exited || decided_free;
+        let finished = !s.alive || s.asleep || s.exited || spent || decided_free;
         let timeout = self
             .report
             .first_contact_s
@@ -1563,11 +1572,12 @@ impl Sim {
         if !(finished || timeout) {
             return;
         }
-        if !s.ever_contact && s.alive && !s.exited && !s.asleep && !timeout {
+        let met = s.ever_contact || s.knocked.is_some();
+        if !met && s.alive && !s.exited && !s.asleep && !timeout {
             return;
         }
         let last = self.report.interactions.last().map(|i| i.kind);
-        let outcome = if !s.ever_contact {
+        let outcome = if !met {
             Outcome::Miss
         } else if s.inside.is_some() {
             // Whatever it glances off or sticks in once it is in there.
@@ -1580,7 +1590,7 @@ impl Sim {
             Outcome::Penetrated
         } else if self.report.shattered {
             Outcome::Shattered
-        } else if s.alive && !s.asleep {
+        } else if s.alive && !s.asleep && !spent {
             // Free and moving after contact without perforating: it glanced off.
             Outcome::Ricochet
         } else {
