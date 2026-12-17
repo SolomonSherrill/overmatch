@@ -207,7 +207,8 @@ impl Ctx<'_> {
         match self.player.scene.crew.get(k) {
             Some(f) if f.look.spec == *spec => {
                 let crew = &self.range.data.crew;
-                crew.foot(spec, &f.places, &crew.connected(&f.look.attached))
+                let on = crew.body(spec).connected(&f.look.attached);
+                crew.foot(spec, &f.places, &on)
             }
             _ => spec.at,
         }

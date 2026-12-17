@@ -34,6 +34,7 @@ fn main() {
                     s.setup.dummies.push(DummySpec {
                         role: "gunner".into(),
                         pose: pose.into(),
+                        cut: Default::default(),
                         at: V2::new(rear + x, y),
                     });
                 }

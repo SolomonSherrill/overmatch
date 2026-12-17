@@ -601,7 +601,7 @@ pub struct Body {
     /// anything caching the body's shape knows to redraw it.
     pub shape_version: u32,
     /// Where it is in a dummy it is passing through.
-    pub lane: crate::dummy::Lane,
+    pub passage: crate::dummy::Passage,
 }
 
 /// A plate a body has run into.
@@ -694,7 +694,7 @@ impl Body {
             nose_load: Default::default(),
             room_made: (V2::ZERO, V2::ZERO),
             shape_version: 0,
-            lane: Default::default(),
+            passage: Default::default(),
         }
     }
 

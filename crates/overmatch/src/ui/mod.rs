@@ -571,7 +571,7 @@ pub fn refresh(
             }
             Root::Actions => {
                 let (at, size, key) = if let Some((_, f)) = dummy {
-                    let (lo, hi) = s.range.data.crew.bounds(&f.places);
+                    let (lo, hi) = s.range.data.crew.bounds(&f.look.spec, &f.places);
                     let at = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
                     let key = format!("{:?}", (&f.look.spec.role, &f.look.spec.pose));
                     (at, panels::DUMMY_ACTIONS, key)
@@ -1328,7 +1328,7 @@ mod tests {
         point(&mut w, Vec2::new(800.0, 400.0), false);
         let seats = |r: &Range, t: usize| {
             let spec = &r.setup.tanks[t];
-            let want = r.section(t).unwrap().dummies(spec.at);
+            let want = r.section(t).unwrap().dummies(spec.facing, spec.at);
             let have: Vec<_> = spec
                 .crew
                 .iter()
@@ -1406,6 +1406,11 @@ mod tests {
         act(&mut w, Act::Change(Dim::Thickness, -200.0));
         w.run_system_once(|mut ctx: Ctx| ctx.place_dummy(Vec2::new(1300.0, 600.0)))
             .unwrap();
+        // How much of each cell is gone.
+        fn wear(look: &overmatch_core::dummy::Look) -> Vec<Option<Vec<u8>>> {
+            let parts = look.wear.iter();
+            parts.map(|w| w.as_ref().map(|w| w.gone())).collect()
+        }
         let shown = |w: &mut World, acts: &[Act]| {
             for a in acts {
                 act(w, a.clone());
@@ -1421,7 +1426,7 @@ mod tests {
                 }
                 (0..20).for_each(|_| p.advance(tick));
                 let look = &p.scene.crew[0].look;
-                (look.wounds.clone(), look.state, look.spec.clone())
+                (wear(look), look.state, look.spec.clone())
             })
             .unwrap()
         };
@@ -1438,14 +1443,14 @@ mod tests {
             let ctx = &mut ctx;
             ctx.range.setup.dummies[0].at.x += 300.0;
             let drawn = crate::dolls::figures(&ctx.range, &ctx.player);
-            assert_eq!(drawn[0].look.wounds, ctx.player.scene.crew[0].look.wounds);
+            assert_eq!(wear(&drawn[0].look), wear(&ctx.player.scene.crew[0].look));
             ctx.range.move_dummy(0, &mut ctx.player);
         })
         .unwrap();
         let (same, _, moved) = shown(&mut w, &[]);
         assert_eq!((same, moved.at.x), (wounds, spec.at.x + 300.0));
         let (none, state, spec) = shown(&mut w, &[Act::Repair]);
-        assert!(none.iter().all(|w| w.is_empty()));
+        assert!(none.iter().all(|w| w.is_none()));
         assert_eq!(state, overmatch_core::CrewState::Fine);
         assert_eq!(&*spec.pose, "seated");
     }

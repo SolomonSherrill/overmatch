@@ -78,15 +78,20 @@ pub struct SceneCols {
     pub debug_box: Rgb,
 }
 
-/// The crew dummies, and what is in them.
+/// The crew dummies: a plain shape and the edges of wounds without blood; blood and bare bone;
+/// and the true colours of the organs. (The greys of what they are made of are materials.)
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct CrewCols {
     pub body: Rgb,
     pub dark: Rgb,
-    pub light: Rgb,
     pub blood: Rgb,
     pub blood_dark: Rgb,
     pub bone: Rgb,
+    pub brain: Rgb,
+    pub spine: Rgb,
+    pub heart: Rgb,
+    pub lungs: Rgb,
+    pub artery: Rgb,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

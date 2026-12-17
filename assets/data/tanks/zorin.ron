@@ -57,8 +57,8 @@
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2100.0, y: 1565.0), (x: 2200.0, y: 1565.0), (x: 2200.0, y: 1640.0), (x: 2100.0, y: 1640.0)])),
         ],
         crew: [
-            (role: "gunner", pose: "seated", at: (x: 1350.0, y: 820.0)),
-            (role: "loader", pose: "standing", at: (x: 1850.0, y: 445.0)),
+            (role: "gunner", pose: "seated", at: (x: 1340.0, y: 790.0)),
+            (role: "loader", pose: "seated", at: (x: 1820.0, y: 760.0)),
         ],
     ),
 )

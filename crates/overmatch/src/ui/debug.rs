@@ -134,7 +134,7 @@ fn report(range: &Range, player: &Player) -> String {
         let parts = c
             .parts
             .iter()
-            .map(|(p, c)| format!("{} {}", p.name(crew), c.label()));
+            .filter_map(|(p, c)| Some(format!("{} {}", crew.part_name(spec?, *p), c.label())));
         let parts: Vec<String> = parts.collect();
         if !parts.is_empty() {
             s += &format!("\n    {}", parts.join(", "));
@@ -269,8 +269,8 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
             "dummy {}: {role}, {}\n{}: {}",
             k + 1,
             f.look.state.label(),
-            part.name(crew),
-            f.look.conditions[i].label()
+            crew.part_name(&f.look.spec, part),
+            f.look.conditions[i].map_or("?", |c| c.label())
         );
     }
     let mut ht = String::new();

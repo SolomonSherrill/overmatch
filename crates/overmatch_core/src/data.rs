@@ -166,6 +166,7 @@ pub struct Texts<'a> {
     pub materials: &'a str,
     pub shells: &'a str,
     pub crew: &'a str,
+    pub bodies: &'a str,
     pub recipes: &'a str,
     /// File name and text of each tank.
     pub tanks: &'a [(&'a str, &'a str)],
@@ -174,6 +175,7 @@ pub struct Texts<'a> {
 pub const EMBEDDED_MATERIALS: &str = include_str!("../../../assets/data/materials.ron");
 pub const EMBEDDED_SHELLS: &str = include_str!("../../../assets/data/shells.ron");
 pub const EMBEDDED_CREW: &str = include_str!("../../../assets/data/crew.ron");
+pub const EMBEDDED_BODIES: &str = include_str!("../../../assets/data/bodies.ron");
 pub const EMBEDDED_RECIPES: &str = include_str!("../../../assets/data/recipes.ron");
 /// The tanks that come with the game, in the order they are offered.
 pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
@@ -214,7 +216,11 @@ impl GameData {
         materials.extend(tissues);
         let shells: Vec<ShellDef> =
             ron::from_str(t.shells).map_err(|e| format!("shells.ron: {e}"))?;
-        let crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;
+        let mut crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;
+        crew.bodies = ron::from_str(t.bodies).map_err(|e| format!("bodies.ron: {e}"))?;
+        let number = |id: &str| materials.iter().position(|m| m.id == id);
+        crew.bodies
+            .link(|id| number(id).map(|i| (i + 1) as MatId))?;
         crew.validate()?;
         let recipes: Vec<Recipe> =
             ron::from_str(t.recipes).map_err(|e| format!("recipes.ron: {e}"))?;
@@ -243,6 +249,7 @@ impl GameData {
             materials: EMBEDDED_MATERIALS,
             shells: EMBEDDED_SHELLS,
             crew: EMBEDDED_CREW,
+            bodies: EMBEDDED_BODIES,
             recipes: EMBEDDED_RECIPES,
             tanks: EMBEDDED_TANKS,
         }

@@ -14,7 +14,7 @@ const FACINGS: [Facing; 2] = [Facing::Front, Facing::Side];
 fn on_range(data: &GameData, tank: &str, facing: Facing, cell_mm: f32) -> RangeSetup {
     let at = V2::new(1500.0, 0.0);
     let section = data.tank(tank).unwrap().section(facing);
-    let dummies = section.dummies(at);
+    let dummies = section.dummies(facing, at);
     RangeSetup {
         resolution: Resolution { cell_mm },
         plates: Vec::new(),
@@ -169,16 +169,16 @@ fn the_crew_has_room() {
             let solids = s.solids(&data);
             let (lo, hi) = s.bounds().unwrap();
             assert!(!s.crew.is_empty(), "{} {f:?} has no crew", t.id);
-            for (seat, d) in s.crew.iter().zip(s.dummies(V2::ZERO)) {
+            for (seat, d) in s.crew.iter().zip(s.dummies(f, V2::ZERO)) {
                 let places = crew.posture(&d);
-                let (a, b) = crew.bounds(&places);
+                let (a, b) = crew.bounds(&d, &places);
                 let inside = a.x > lo.x && a.y > lo.y && b.x < hi.x && b.y < hi.y;
                 assert!(inside, "{} {f:?}: the {} sticks out", t.id, seat.role);
                 let mut p = a;
                 while p.y < b.y {
                     p.x = a.x;
                     while p.x < b.x {
-                        let body = crew.part_at(&places, p).is_some();
+                        let body = crew.body(&d).part_at(&places, p).is_some();
                         if body && solids.iter().any(|s| s.shape.contains(p)) {
                             panic!("{} {f:?}: the {} is in the way at {p:?}", t.id, seat.role);
                         }

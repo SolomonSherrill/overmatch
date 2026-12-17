@@ -6,7 +6,7 @@
 //! [`Solid`]s, plain shapes of one material, and those are rasterized at whatever cell size
 //! the range has.
 
-use crate::crew::DummySpec;
+use crate::crew::{Cut, DummySpec};
 use crate::data::{GameData, MatId};
 use crate::geom::{Depth, Shape, V2};
 use crate::grid::Grid;
@@ -584,11 +584,12 @@ impl Section {
         met
     }
 
-    /// The dummies that sit in it when its origin is at `at`.
-    pub fn dummies(&self, at: V2) -> Vec<DummySpec> {
+    /// The dummies that sit in it when its origin is at `at` and `facing` is the side it is cut for.
+    pub fn dummies(&self, facing: Facing, at: V2) -> Vec<DummySpec> {
         let seat = |s: &Seat| DummySpec {
             role: s.role.clone(),
             pose: s.pose.clone(),
+            cut: Cut::of(facing),
             at: s.at + at,
         };
         self.crew.iter().map(seat).collect()

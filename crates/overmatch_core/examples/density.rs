@@ -59,6 +59,7 @@ fn range(data: &GameData, dist: f64, seed: u64) -> Sim {
         dummies: vec![DummySpec {
             role: "none".into(),
             pose: "standing".into(),
+            cut: Default::default(),
             at: V2::new(EXIT.x + dist, 0.0),
         }],
         tanks: Vec::new(),
@@ -86,13 +87,14 @@ fn main() {
         );
         for dist in [500.0, 1000.0, 2000.0] {
             let sim = range(&data, dist, 1);
+            let who = &sim.crew.dummies[0].spec;
             // Its area as the gun sees it.
             let step = 10.0;
             let (mut area, mut y) = (0.0, 5.0);
             while y < 2000.0 {
                 let mut z = -495.0;
                 while z < 500.0 {
-                    let seen = sim.crew.on_the_line(0, V2::new(-1e9, y), 0.0, z / 1e9);
+                    let seen = data.crew.on_the_line(who, V2::new(-1e9, y), 0.0, z / 1e9);
                     area += seen as u8 as f64 * step * step * 1e-6;
                     z += step;
                 }
@@ -105,7 +107,7 @@ fn main() {
                 let at = |n: usize| (n as f64 + 0.5) / TURNS as f64 * TAU;
                 let hit = |n: &usize| {
                     let (s, c) = at(*n).sin_cos();
-                    sim.crew.on_the_line(0, EXIT, t * c, t * s)
+                    data.crew.on_the_line(who, EXIT, t * c, t * s)
                 };
                 solid += (0..TURNS).filter(hit).count() as f64 / TURNS as f64;
             }

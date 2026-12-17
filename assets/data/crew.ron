@@ -1,113 +1,61 @@
-// The crew dummy: body parts, tissue, poses and roles. Placeholder values in the right ballpark
-// for a man of 1.8 m and 80 kg; they are tuning inputs, not reference values.
-//
-// Geometry is a side view of a dummy facing the gun (toward -x), in mm. Each part has its own
-// frame: the origin is the joint it hangs from (the torso's is the hips), y is up when the part
-// is upright. "shape" lists tapered rods (from, to, radius at each end). "depth_mm" is the
-// part's size out of the picture, "offset_mm" how far left and right limbs are from the middle.
-//
-// Damage is energy, in joules: what a fragment or shell loses on its way through a layer, that
-// layer takes. "hp_j" is what each layer takes before it is destroyed, and for a joint what
-// tears it apart. As a yardstick, 80 J is the classic figure for a fragment that puts a man out
-// of action; a 12 g piece of spall carries 540 J at 300 m/s.
-//
-// "bone_mm" is where the bone lies, measured inward from the surface; "bone_share" the chance
-// that something passing that depth meets it (ribs have gaps, a limb can be hit beside the bone).
+// The crew dummies: names of their parts, poses and roles. What they consist of is in bodies.ron.
+// Placeholder values for a man of 1.8 m and 80 kg; they are tuning inputs, not reference values.
 (
-    // What each tissue does to something passing through: static strength, MPa, and density,
-    // kg/m^3 (which brakes fast things far more than strength does).
-    tissue: (
-        skin: (strength_mpa: 50.0, density: 1100.0),
-        flesh: (strength_mpa: 1.0, density: 1050.0),
-        bone: (strength_mpa: 170.0, density: 1900.0),
-    ),
-    // Damage counts toward a joint in full right at it, and fades to nothing this far away, mm.
-    joint_reach_mm: 70.0,
     parts: [
-        (
-            kind: Torso, name: "Torso",
-            description: "The biggest target. Takes the most, but losing it ends the crewman.",
-            mass_kg: 38.0, depth_mm: 380.0, offset_mm: 0.0,
-            shape: [((0, 45), (0, 465), 108, 118)],
-            skin_mm: 3.0, bone_mm: (18.0, 30.0), bone_share: 0.55,
-            hp_j: (skin: 150, flesh: 700, bone: 400),
-            joint: None,
-        ),
-        (
-            kind: Head, name: "Head",
-            description: "Small, with a hard skull, and one good fragment is enough.",
-            mass_kg: 5.5, depth_mm: 150.0, offset_mm: 0.0,
-            shape: [((0, 0), (0, 80), 52, 52), ((-8, 165), (-8, 205), 92, 95)],
-            skin_mm: 3.0, bone_mm: (3.0, 10.0), bone_share: 0.9,
-            hp_j: (skin: 40, flesh: 90, bone: 160),
-            joint: Some((parent: Torso, at: (0, 585), min_deg: -40, max_deg: 45, hp_j: 900)),
-        ),
-        (
-            kind: UpperArm, name: "Upper arm",
-            description: "Often shielded by the torso. A broken one still hangs on.",
-            mass_kg: 2.2, depth_mm: 95.0, offset_mm: 230.0,
-            shape: [((0, 0), (0, -290), 50, 42)],
-            skin_mm: 2.0, bone_mm: (28.0, 100.0), bone_share: 0.5,
-            hp_j: (skin: 40, flesh: 220, bone: 160),
-            joint: Some((parent: Torso, at: (0, 500), min_deg: -170, max_deg: 50, hp_j: 1500)),
-        ),
-        (
-            kind: LowerArm, name: "Lower arm",
-            description: "Forearm and hand: out in front, so hit early, and the easiest to lose.",
-            mass_kg: 1.8, depth_mm: 75.0, offset_mm: 230.0,
-            shape: [((0, 0), (0, -260), 42, 30), ((0, -290), (0, -335), 32, 30)],
-            skin_mm: 2.0, bone_mm: (20.0, 100.0), bone_share: 0.55,
-            hp_j: (skin: 30, flesh: 150, bone: 110),
-            joint: Some((parent: UpperArm, at: (0, -290), min_deg: -145, max_deg: 2, hp_j: 1000)),
-        ),
-        (
-            kind: UpperLeg, name: "Upper leg",
-            description: "The toughest limb: thick muscle round the strongest bone.",
-            mass_kg: 10.0, depth_mm: 150.0, offset_mm: 90.0,
-            shape: [((0, 0), (0, -420), 80, 58)],
-            skin_mm: 2.0, bone_mm: (48.0, 120.0), bone_share: 0.4,
-            hp_j: (skin: 70, flesh: 420, bone: 280),
-            joint: Some((parent: Torso, at: (0, 0), min_deg: -120, max_deg: 25, hp_j: 3000)),
-        ),
-        (
-            kind: LowerLeg, name: "Lower leg",
-            description: "Shin and foot. Low down, so shots through the lower plate find it.",
-            mass_kg: 4.5, depth_mm: 110.0, offset_mm: 90.0,
-            shape: [((0, 0), (0, -400), 58, 38), ((10, -452), (-145, -460), 34, 28)],
-            skin_mm: 2.0, bone_mm: (14.0, 120.0), bone_share: 0.5,
-            hp_j: (skin: 50, flesh: 260, bone: 200),
-            joint: Some((parent: UpperLeg, at: (0, -420), min_deg: -2, max_deg: 140, hp_j: 1800)),
-        ),
+        (kind: Torso, name: "Torso"),
+        (kind: Head, name: "Head"),
+        (kind: UpperArm, name: "Upper arm"),
+        (kind: LowerArm, name: "Lower arm"),
+        (kind: UpperLeg, name: "Upper leg"),
+        (kind: LowerLeg, name: "Lower leg"),
     ],
-    // Angle of each part from upright, degrees (limbs: negative = swung toward the gun), left
-    // and right.
+    // For each cut the body it is drawn with (bodies.ron), and the angle of each part from
+    // upright, degrees. Seen from the side they face the gun (toward -x), and limbs with a negative
+    // angle are swung toward it. Seen from the front a positive angle is toward the dummy's left,
+    // which is on the right of the picture. Limbs: left, then right if the cut has one.
     poses: [
         (
             id: "standing", name: "Standing",
-            torso: 0, head: 0,
-            upper_arm: (-14, 8), lower_arm: (-62, -38),
-            upper_leg: (-6, 5), lower_leg: (-1, 8),
+            side_on: (
+                body: "side_on", torso: 0, head: 0,
+                upper_arm: [-14], lower_arm: [-62], upper_leg: [-2], lower_leg: [3],
+            ),
+            front_on: (
+                body: "front_on", torso: 0, head: 0,
+                upper_arm: [4, -4], lower_arm: [0, 0], upper_leg: [2, -2], lower_leg: [1, -1],
+            ),
         ),
         (
             id: "seated", name: "Seated",
-            torso: -6, head: 4,
-            upper_arm: (-38, -28), lower_arm: (-84, -72),
-            upper_leg: (-84, -78), lower_leg: (-8, -2),
+            side_on: (
+                body: "side_on", torso: -6, head: 4,
+                upper_arm: [-38], lower_arm: [-84], upper_leg: [-84], lower_leg: [-8],
+            ),
+            front_on: (
+                body: "front_on_seated", torso: 0, head: 0,
+                upper_arm: [10, -10], lower_arm: [0, 0], upper_leg: [0, 0], lower_leg: [2, -2],
+            ),
         ),
         (
             // Leaning back with the legs out in front: fits under a low hull roof.
             id: "reclined", name: "Reclined",
-            torso: -40, head: -12,
-            upper_arm: (-62, -50), lower_arm: (-98, -86),
-            upper_leg: (-92, -86), lower_leg: (-70, -64),
+            side_on: (
+                body: "side_on", torso: -40, head: -12,
+                upper_arm: [-62], lower_arm: [-98], upper_leg: [-92], lower_leg: [-70],
+            ),
+            front_on: (
+                body: "front_on_reclined", torso: 0, head: 0,
+                upper_arm: [12, -12], lower_arm: [0, 0], upper_leg: [0, 0], lower_leg: [3, -3],
+            ),
         ),
     ],
-    // What a role needs to do its job, besides a working head and torso.
+    // What a role needs to do its job, besides a working head and torso. From the side there is
+    // one arm and one leg to see: they stand for both.
     roles: [
         (id: "none", name: "No role", description: "Counts as out of action when head or torso goes.", arms: 0, legs: 0),
         (id: "commander", name: "Commander", description: "Has to see and give orders: head and torso are enough.", arms: 0, legs: 0),
         (id: "gunner", name: "Gunner", description: "Lays and fires the gun: one arm will do.", arms: 1, legs: 0),
-        (id: "loader", name: "Loader", description: "Lifts the rounds: both arms and at least one leg.", arms: 2, legs: 1),
-        (id: "driver", name: "Driver", description: "Works levers and pedals: one arm and one leg.", arms: 1, legs: 1),
+        (id: "loader", name: "Loader", description: "Lifts the rounds: an arm and a leg.", arms: 1, legs: 1),
+        (id: "driver", name: "Driver", description: "Works levers and pedals: an arm and a leg.", arms: 1, legs: 1),
     ],
 )

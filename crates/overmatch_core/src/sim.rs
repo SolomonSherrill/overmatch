@@ -260,7 +260,7 @@ impl Sim {
             spall_this_step: (0, V2::ZERO),
             shed: Vec::new(),
             next_body: 1,
-            crew: Crew::new(&data.crew, seed, window_mm),
+            crew: Crew::new(&data.crew, window_mm, cell as f64),
         };
         sim.set_armor(&setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
@@ -323,8 +323,8 @@ impl Sim {
         let modules = section.modules.iter();
         let modules = modules.map(|m| middle(m.shape.bbox()) + spec.at);
         let crew = &self.data.crew;
-        let seats = section.dummies(spec.at).into_iter();
-        let seats = seats.map(|d| middle(crew.bounds(&crew.posture(&d))));
+        let seats = section.dummies(spec.facing, spec.at).into_iter();
+        let seats = seats.map(|d| middle(crew.bounds(&d, &crew.posture(&d))));
         Interior {
             armor: outlines.map(|s| tank::shifted(&s, spec.at)).collect(),
             contents: seats.chain(modules).collect(),
@@ -829,7 +829,7 @@ impl Sim {
             fade: 1.0,
             age: 0.0,
             source_speed: source as f32,
-            lane: Default::default(),
+            passage: Default::default(),
         };
         match slot {
             Some(i) => self.debris[i] = new,
@@ -1193,7 +1193,7 @@ impl Sim {
             let ddy = d.y - d.oy;
             if !d.out_of_slice
                 && !d.resting
-                && !d.lane.inside()
+                && !d.passage.inside()
                 && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
             {
                 d.out_of_slice = true;
@@ -1840,8 +1840,8 @@ mod tests {
                 let s = t.section(f);
                 let inside = interior(&t.id, f);
                 let (lo, hi) = s.bounds().unwrap();
-                for d in s.dummies(V2::ZERO) {
-                    let (a, b) = data.crew.bounds(&data.crew.posture(&d));
+                for d in s.dummies(f, V2::ZERO) {
+                    let (a, b) = data.crew.bounds(&d, &data.crew.posture(&d));
                     assert!(inside.holds((a + b) * 0.5), "{} {f:?} {d:?}", t.id);
                 }
                 let y = 0.5 * (lo.y + hi.y);

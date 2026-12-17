@@ -1,30 +1,36 @@
 //! Crew dummies: what hits them, what it does to them, and how they fall.
 //!
 //! A dummy holds its pose where it was placed until something hits it; then it goes limp and
-//! falls (`ragdoll`). What passes through a part (a fragment, a chunk or a shell) loses energy
-//! to skin, flesh and bone by the pressure they put on its 3D frontal area, and what it loses is
-//! the damage. A joint takes the damage done close to it, and whatever a part that is already
-//! destroyed cannot take any more; when it has taken all it can, the limb comes off. Nothing
-//! else severs anything.
+//! falls (`ragdoll`). Its parts are lattices of cells (`crew::Anatomy`), and what passes through one
+//! does to them what it does to the cells of a plate: each resists with the same pressure (the
+//! material's strength, and its inertia at that speed; see `contact::punch`) on the 3D frontal area
+//! that meets it, and is destroyed where that area has passed. So everything leaves a channel as wide
+//! as it is, pays for exactly what it has destroyed, and flies on with the rest, into whoever or
+//! whatever is behind.
 //!
-//! The range is a slice, but a body is not: left arm, torso and right arm lie behind each other.
-//! Whatever reaches a dummy gets a `Lane`, a place out of the picture, drawn evenly over the
-//! parts ahead of it, and meets only the parts there. Fragments that have left the slice (see
-//! `Debris::leave_dist`) meet nobody.
+//! There are no hit points. A part, and with it the dummy, is as its cells are: an organ fails once
+//! enough of it is gone; a limb is broken where its bone is through, and comes off where the bone
+//! of its joint is gone. Cells do not heal, so nothing of that is taken back.
+//!
+//! Where two parts overlap in the cut (an arm hangs in front of the chest) both are there and both
+//! are hit. Fragments that have left the slice (see `Debris::leave_dist`) meet nobody.
 //!
 //! Things slower than `SLOWEST_M_S` fall past a dummy instead of piling up on it.
 
+use crate::contact::punch;
 use crate::crew::{
-    BodyPart, CrewDef, DRAG_BODY, DRAG_FRAGMENT, DummySpec, Layer, Layers, PARTS, Place, Side,
-    TORSO,
+    Anatomy, BodyDef, BodyPart, CrewDef, DummySpec, JOINTS, ORGANS, Organ, PARTS, PartCells,
+    PartKind, Place, Side, TORSO,
 };
+use crate::data::{AIR, MatId};
 use crate::debris::Debris;
 use crate::events::EventKind;
 use crate::geom::V2;
 use crate::grid::Grid;
+use crate::hash::Fnv;
 use crate::outcome::ShotReport;
+use crate::pack::{pack_sparse, unpack};
 use crate::ragdoll::{Motion, Ragdolls, STEP_S};
-use crate::rng::SimRng;
 use crate::shell::Body;
 use crate::sim::Sim;
 use serde::{Deserialize, Serialize};
@@ -34,8 +40,6 @@ use std::sync::Arc;
 const SLOWEST_M_S: f64 = 15.0;
 /// Less than this is no hit, J.
 const LEAST_HIT_J: f64 = 1.0;
-/// Farthest apart two looks at the tissue along a path are, mm (a skin is 2 to 3 mm thick).
-const LOOK_MM: f64 = 1.0;
 /// Width of the strips the front of a shell or chunk is cut into, mm.
 const STRIP_MM: f64 = 8.0;
 /// A limp dummy lies still once nothing on it moves faster than this, m/s, for this long, s.
@@ -43,15 +47,16 @@ const STILL_M_S: f64 = 0.12;
 const STILL_S: f64 = 0.2;
 /// ...and is stopped after this long in any case, s.
 const FALL_S: f64 = 5.0;
-/// Wounds closer together than this are one, mm; and how many are kept per part.
-const SAME_WOUND_MM: f64 = 10.0;
-const MAX_WOUNDS: usize = 24;
+/// Losing less than this of a part is not worth mentioning, mm^2.
+const SCRATCH_MM2: f64 = 30.0;
+/// A slice of a limb with less bone than this is the end of one, not its shaft, mm^2.
+const SHAFT_MM2: f32 = 80.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Condition {
     Fine,
     Wounded,
-    /// The bone is through: it no longer works.
+    /// The bone is through, or an organ in it has failed: it no longer works.
     Broken,
     /// Off the body.
     Severed,
@@ -99,29 +104,85 @@ pub struct CrewResult {
     pub state: CrewState,
 }
 
-/// A mark on a part, in its own frame. Only for drawing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wound {
-    pub x: f32,
-    pub y: f32,
-    pub r: f32,
+/// How much is left of each cell of a part, 0 to 1. Shared until it changes, as most copies of a
+/// dummy are only looked at.
+#[derive(Clone, PartialEq)]
+pub struct Cells(Arc<Vec<f32>>);
+
+impl Cells {
+    pub fn get(&self, q: usize) -> f32 {
+        self.0[q]
+    }
+}
+
+/// What the state hash sees of them.
+impl std::fmt::Debug for Cells {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut h = Fnv::default();
+        self.0.iter().for_each(|v| h.f32(*v));
+        write!(f, "{:016x}", h.finish())
+    }
+}
+
+/// What a part has lost, mm^2, summed up as it happens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lost {
+    pub all: f64,
+    pub organs: [f64; ORGANS],
+    joints: [f64; JOINTS],
+    slices: Vec<f32>,
+}
+
+impl Lost {
+    fn add(&mut self, c: &PartCells, q: usize, share: f32) {
+        let area = share as f64 * c.area(q);
+        self.all += area;
+        if c.organ[q] > 0 {
+            self.organs[c.organ[q] as usize - 1] += area;
+        }
+        for (n, lost) in self.joints.iter_mut().enumerate().take(c.hang.len()) {
+            if c.joints[q] & 1 << n != 0 {
+                *lost += area;
+            }
+        }
+        if c.bone[q] {
+            self.slices[c.slice(q)] += area as f32;
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Part {
     pub motion: Motion,
-    /// Damage each layer can still take, J.
-    pub left: Layers<f64>,
-    /// ...and the joint it hangs from.
-    pub joint_left: f64,
-    /// Still on that joint.
+    pub left: Cells,
+    pub lost: Lost,
+    /// Still on the joint it hangs from.
     pub attached: bool,
-    pub wounds: Vec<Wound>,
+    /// Its bone is through, or an organ in it has failed.
+    pub broken: bool,
+    /// Goes up with every cell that is hurt.
+    version: u32,
+}
+
+impl Part {
+    /// Destroy `share` of cell `q`, as far as there is that much. Returns what went, mm^2.
+    fn take(&mut self, c: &PartCells, q: usize, share: f32) -> f64 {
+        let left = &mut Arc::make_mut(&mut self.left.0)[q];
+        // (The last crumbs go with the rest.)
+        let share = if *left - share < 0.02 { *left } else { share };
+        *left -= share;
+        self.lost.add(c, q, share);
+        share as f64 * c.area(q)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Dummy {
     pub spec: DummySpec,
+    /// What its parts are made of, and the number of its body in `Bodies::bodies`.
+    pub cells: Arc<Anatomy>,
+    body: usize,
+    /// (Those that the cut does not have are empty.)
     pub parts: [Part; PARTS],
     /// Hit, so no longer holding its pose.
     pub limp: bool,
@@ -136,15 +197,12 @@ pub struct Dummy {
     falling_s: f64,
 }
 
-/// Where something is, out of the picture, on its way through a dummy.
+/// Something on its way through a dummy: one hit is all it does from going into a part to coming
+/// out of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Lane {
+pub struct Passage {
     /// Dummy it is in, 1-based; 0 = none.
     dummy: u16,
-    /// Distance from the middle of the body, mm (positive: toward the viewer).
-    z: f64,
-    /// In line with the bone if below a part's share of bone.
-    bone: f64,
     /// Part it is in, 1-based, and what it has lost there, J; and how fast it came in.
     part: u8,
     joules: f64,
@@ -153,10 +211,29 @@ pub struct Lane {
     counted: bool,
 }
 
-impl Lane {
+impl Passage {
     /// In a part right now?
     pub(crate) fn inside(&self) -> bool {
         self.part > 0
+    }
+}
+
+/// How much is gone of each cell of a part, for the display.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wear {
+    version: u32,
+    len: usize,
+    packed: Box<[u8]>,
+}
+
+impl Wear {
+    /// Of each cell, row by row as in `PartCells`: 0 is whole, 255 gone.
+    pub fn gone(&self) -> Vec<u8> {
+        unpack(&self.packed, self.len, None)
+    }
+
+    fn bytes(&self) -> usize {
+        size_of::<Wear>() + self.packed.len()
     }
 }
 
@@ -165,22 +242,35 @@ impl Lane {
 pub struct Look {
     pub spec: DummySpec,
     pub state: CrewState,
-    pub conditions: [Condition; PARTS],
+    /// None for the parts that the cut does not have.
+    pub conditions: [Option<Condition>; PARTS],
     /// Still on the joint it hangs from.
     pub attached: [bool; PARTS],
-    pub wounds: [Vec<Wound>; PARTS],
+    /// None for the parts that are whole.
+    pub wear: [Option<Arc<Wear>>; PARTS],
 }
 
 impl Look {
     /// Of a dummy nothing has happened to.
-    pub fn untouched(spec: DummySpec) -> Self {
+    pub fn untouched(def: &CrewDef, spec: DummySpec) -> Self {
+        let body = def.body(&spec);
         Look {
-            spec,
             state: CrewState::Fine,
-            conditions: [Condition::Fine; PARTS],
+            conditions: std::array::from_fn(|i| body.part(i).map(|_| Condition::Fine)),
             attached: [true; PARTS],
-            wounds: Default::default(),
+            wear: Default::default(),
+            spec,
         }
+    }
+
+    /// What it takes to keep, next to `last`.
+    pub(crate) fn bytes(&self, last: Option<&Look>) -> usize {
+        let new = |(i, w): (usize, &Option<Arc<Wear>>)| {
+            let w = w.as_ref()?;
+            let same = last.and_then(|l| l.wear[i].as_ref());
+            (!same.is_some_and(|s| Arc::ptr_eq(s, w))).then(|| w.bytes())
+        };
+        size_of::<Look>() + self.wear.iter().enumerate().filter_map(new).sum::<usize>()
     }
 }
 
@@ -189,8 +279,9 @@ pub struct Crew {
     pub def: Arc<CrewDef>,
     pub dummies: Vec<Dummy>,
     pub(crate) dolls: Ragdolls,
-    /// Its own random numbers, so that a dummy behind a plate does not change how it breaks.
-    pub(crate) rng: SimRng,
+    /// Size of the cells, mm, and the bodies in such cells, as far as they have been needed.
+    pub(crate) cell_mm: f64,
+    pub(crate) anatomies: Vec<Option<Arc<Anatomy>>>,
     /// Time since the ragdolls were last stepped, s.
     pub(crate) acc: f64,
     /// Pushes to be given at the next step: dummy, part, where, how much.
@@ -221,36 +312,31 @@ impl Stance {
     }
 }
 
-/// Where a part's middle is out of the picture, mm.
-fn offset(def: &CrewDef, i: usize) -> f64 {
-    let p = BodyPart::ALL[i];
-    let off = def.part(p).offset_mm;
-    match p.side {
-        Side::Middle => 0.0,
-        Side::Left => off,
-        Side::Right => -off,
-    }
-}
-
 impl Dummy {
-    fn new(def: &CrewDef, spec: DummySpec) -> Self {
+    fn new(def: &CrewDef, cells: Arc<Anatomy>, spec: DummySpec) -> Self {
         let places = def.posture(&spec);
         let part = |i: usize| {
-            let d = def.part(BodyPart::ALL[i]);
+            let c = cells.parts[i].as_ref();
             Part {
                 motion: Motion {
                     place: places[i],
                     ..Default::default()
                 },
-                left: d.hp_j,
-                joint_left: d.joint.as_ref().map_or(0.0, |j| j.hp_j),
+                left: Cells(Arc::new(vec![1.0; c.map_or(0, |c| c.mat.len())])),
+                lost: Lost {
+                    slices: vec![0.0; c.map_or(0, |c| c.slices.len())],
+                    ..Default::default()
+                },
                 attached: true,
-                wounds: Vec::new(),
+                broken: false,
+                version: 0,
             }
         };
         Dummy {
-            spec,
+            body: def.body_index(&spec),
             parts: std::array::from_fn(part),
+            cells,
+            spec,
             limp: false,
             loose: false,
             still: false,
@@ -261,44 +347,51 @@ impl Dummy {
         }
     }
 
-    /// Still connected to the torso.
-    pub fn connected(&self, def: &CrewDef, i: usize) -> bool {
-        self.parts[i].attached && def.parent(i).is_none_or(|on| self.connected(def, on))
+    pub fn body<'a>(&self, def: &'a CrewDef) -> &'a BodyDef {
+        &def.bodies.bodies[self.body]
     }
 
-    pub fn condition(&self, def: &CrewDef, i: usize) -> Condition {
-        let full = &def.part(BodyPart::ALL[i]).hp_j;
-        let left = &self.parts[i].left;
-        if !self.connected(def, i) {
+    fn attached(&self) -> [bool; PARTS] {
+        std::array::from_fn(|i| self.parts[i].attached)
+    }
+
+    /// Which parts are still connected to the torso.
+    pub fn connected(&self, def: &CrewDef) -> [bool; PARTS] {
+        self.body(def).connected(&self.attached())
+    }
+
+    /// How part `i` is, if the cut has it.
+    pub fn condition(&self, def: &CrewDef, i: usize) -> Option<Condition> {
+        self.body(def).part(i)?;
+        let p = &self.parts[i];
+        Some(if !self.connected(def)[i] {
             Condition::Severed
-        } else if left.bone <= 0.0 {
+        } else if p.broken {
             Condition::Broken
-        } else if left.skin < 0.95 * full.skin
-            || left.flesh < 0.98 * full.flesh
-            || left.bone < 0.98 * full.bone
-        {
+        } else if p.lost.all > SCRATCH_MM2 {
             Condition::Wounded
         } else {
             Condition::Fine
-        }
-    }
-
-    fn works(&self, def: &CrewDef, i: usize) -> bool {
-        let left = &self.parts[i].left;
-        left.bone > 0.0 && left.flesh > 0.0 && self.connected(def, i)
+        })
     }
 
     /// Can it still do its job? Nobody can with two limbs gone, wherever those came off.
     pub fn overall(&self, def: &CrewDef) -> CrewState {
-        use crate::crew::PartKind::*;
-        let on = |kind, side| self.connected(def, BodyPart { kind, side }.index());
-        let gone = |side| [LowerArm, LowerLeg].map(|end| !on(end, side) as usize);
-        let lost: usize = [Side::Left, Side::Right].into_iter().flat_map(gone).sum();
-        let works = |kind, side| self.works(def, BodyPart { kind, side }.index());
-        let limbs = |a, b| {
-            let sides = [Side::Left, Side::Right].into_iter();
-            sides.filter(|&s| works(a, s) && works(b, s)).count()
+        use PartKind::*;
+        let (body, on) = (self.body(def), self.connected(def));
+        let works = |kind, side| {
+            let i = BodyPart { kind, side }.index();
+            on[i] && !self.parts[i].broken
         };
+        let sides = || [Side::Left, Side::Right].into_iter();
+        let gone = |side| {
+            let ends = [LowerArm, LowerLeg].map(|kind| BodyPart { kind, side }.index());
+            ends.into_iter()
+                .filter(|&i| body.part(i).is_some() && !on[i])
+                .count()
+        };
+        let lost: usize = sides().map(gone).sum();
+        let limbs = |a, b| sides().filter(|&s| works(a, s) && works(b, s)).count();
         let role = def.role(&self.spec.role);
         let (arms, legs) = role.map_or((0, 0), |r| (r.arms, r.legs));
         if !works(Head, Side::Middle)
@@ -308,10 +401,101 @@ impl Dummy {
             || lost >= 2
         {
             CrewState::Incapacitated
-        } else if (0..PARTS).any(|i| self.condition(def, i) != Condition::Fine) {
+        } else if (0..PARTS).any(|i| self.condition(def, i).is_some_and(|c| c != Condition::Fine)) {
             CrewState::Wounded
         } else {
             CrewState::Fine
+        }
+    }
+
+    /// See what the cells that part `i` has lost mean. Returns the parts that have come off.
+    fn judge(&mut self, def: &CrewDef, i: usize) -> Vec<usize> {
+        let cells = self.cells.clone();
+        let (Some(c), Some(part)) = (&cells.parts[i], self.body(def).part(i)) else {
+            return Vec::new();
+        };
+        let may_lose = 1.0 - def.bodies.joint_holds;
+        let p = &mut self.parts[i];
+        // (Seen at a slant an organ is smaller.)
+        let fails = |(o, lost): (Organ, &f64)| *lost >= def.bodies.fails_mm2(o) * part.squash;
+        p.broken |= match part.kind {
+            PartKind::Torso | PartKind::Head => {
+                Organ::ALL.into_iter().zip(&p.lost.organs).any(fails)
+            }
+            _ => (c.slices.iter().zip(&p.lost.slices))
+                .any(|(&had, &lost)| had > SHAFT_MM2 && lost > may_lose as f32 * had),
+        };
+        let mut off = Vec::new();
+        for (n, &at) in c.hang.iter().enumerate() {
+            let (had, lost) = (c.joint_mm2[n], self.parts[i].lost.joints[n]);
+            if had > 0.0 && lost > may_lose * had && self.parts[at].attached {
+                self.parts[at].attached = false;
+                off.push(at);
+            }
+        }
+        off
+    }
+
+    /// Destroy the cells of part `i` that are `within` (asked about places in the part's frame), as
+    /// something passing through would. Returns the parts that came off. For tests and tools.
+    pub fn destroy(&mut self, def: &CrewDef, i: usize, within: impl Fn(V2) -> bool) -> Vec<usize> {
+        let cells = self.cells.clone();
+        let Some(c) = &cells.parts[i] else {
+            return Vec::new();
+        };
+        for q in (0..c.mat.len()).filter(|&q| c.mat[q] != AIR && within(c.center(q))) {
+            self.parts[i].take(c, q, 1.0);
+        }
+        self.parts[i].version += 1;
+        self.version += 1;
+        let off = self.judge(def, i);
+        self.state = self.overall(def);
+        off
+    }
+
+    /// Take the body for another pose, in which parts of it may be seen otherwise. The wounds go
+    /// along: each cell is as whole as what was in the same place of the part.
+    fn wear_body(&mut self, def: &CrewDef, b: usize, cells: Arc<Anatomy>) {
+        self.body = b;
+        let old = std::mem::replace(&mut self.cells, cells);
+        for (p, (old, new)) in (self.parts.iter_mut()).zip(old.parts.iter().zip(&self.cells.parts))
+        {
+            let (Some(old), Some(new)) = (old, new) else {
+                continue;
+            };
+            if old == new {
+                continue;
+            }
+            let was = std::mem::replace(&mut p.left, Cells(Arc::new(vec![1.0; new.mat.len()])));
+            p.lost = Lost {
+                slices: vec![0.0; new.slices.len()],
+                ..Default::default()
+            };
+            p.version += 1;
+            // (Each new cell takes what the old ones under it have lost, on average.)
+            let under = |n: usize, of: usize, all: usize| {
+                let scale = all as f32 / of as f32;
+                let (a, b) = (n as f32 * scale, (n + 1) as f32 * scale);
+                let share = move |k: usize| b.min((k + 1) as f32) - a.max(k as f32);
+                (a as usize..all.min(b.ceil() as usize)).map(move |k| (k, share(k).max(0.0)))
+            };
+            for q in (0..new.mat.len()).filter(|&q| new.mat[q] != AIR) {
+                let (mut gone, mut all) = (0.0, 0.0);
+                for (j, high) in under(q / new.w, new.h, old.h) {
+                    for (i, wide) in under(q % new.w, new.w, old.w) {
+                        let from = j * old.w + i;
+                        let area = high * wide * old.cover[from];
+                        gone += area * (1.0 - was.get(from));
+                        all += area;
+                    }
+                }
+                if gone > 0.0 {
+                    p.take(new, q, gone / all);
+                }
+            }
+        }
+        for i in 0..PARTS {
+            self.judge(def, i);
         }
     }
 
@@ -326,29 +510,56 @@ impl Dummy {
         self.falling_s = 0.0;
     }
 
-    pub fn look(&self, def: &CrewDef) -> Look {
+    /// How it looks now; what is still as it was in `last` is shared with that.
+    pub fn look(&self, def: &CrewDef, last: Option<&Look>) -> Look {
+        let wear = |i: usize| {
+            let (p, c) = (&self.parts[i], self.cells.parts[i].as_ref()?);
+            if p.lost.all <= 0.0 {
+                return None;
+            }
+            if let Some(w) = last.and_then(|l| l.wear[i].as_ref())
+                && w.version == p.version
+                && w.len == c.mat.len()
+            {
+                return Some(w.clone());
+            }
+            let gone = |v: &f32| ((1.0 - v) * 255.0).round() as u8;
+            let gone: Vec<u8> = p.left.0.iter().map(gone).collect();
+            Some(Arc::new(Wear {
+                version: p.version,
+                len: gone.len(),
+                packed: pack_sparse(&gone),
+            }))
+        };
         Look {
             spec: self.spec.clone(),
             state: self.state,
             conditions: std::array::from_fn(|i| self.condition(def, i)),
-            attached: std::array::from_fn(|i| self.parts[i].attached),
-            wounds: std::array::from_fn(|i| self.parts[i].wounds.clone()),
+            attached: self.attached(),
+            wear: std::array::from_fn(wear),
         }
     }
 }
 
 impl Crew {
-    /// For a range `width_mm` wide.
-    pub fn new(def: &CrewDef, seed: u64, width_mm: f64) -> Self {
+    /// For a range `width_mm` wide with cells of `cell_mm`.
+    pub fn new(def: &CrewDef, width_mm: f64, cell_mm: f64) -> Self {
         Crew {
             def: Arc::new(def.clone()),
             dummies: Vec::new(),
             dolls: Ragdolls::new(width_mm),
-            rng: SimRng::new(seed ^ 0xC2E3_D011),
+            cell_mm,
+            anatomies: vec![None; def.bodies.bodies.len()],
             acc: 0.0,
             pushes: Vec::new(),
             touched: 0,
         }
+    }
+
+    fn anatomy(&mut self, b: usize) -> Arc<Anatomy> {
+        let (def, cell) = (&self.def, self.cell_mm);
+        let new = || Arc::new(def.bodies.anatomy(b, cell));
+        self.anatomies[b].get_or_insert_with(new).clone()
     }
 
     /// Put a dummy in place of number `k` (or at the end), untouched; or take it away.
@@ -356,7 +567,8 @@ impl Crew {
         self.pushes.retain(|p| p.0 != k);
         match spec {
             Some(spec) => {
-                let d = Dummy::new(&self.def, spec);
+                let cells = self.anatomy(self.def.body_index(&spec));
+                let d = Dummy::new(&self.def, cells, spec);
                 if k < self.dummies.len() {
                     self.dolls.remove(k);
                     self.dummies[k] = d;
@@ -384,6 +596,12 @@ impl Crew {
         };
         let posed = d.spec.pose != pose;
         (d.spec.role, d.spec.pose) = (role, pose);
+        let (was, b) = (d.body, def.body_index(&d.spec));
+        if b != was {
+            let cells = self.anatomy(b);
+            self.dummies[k].wear_body(&def, b, cells);
+        }
+        let d = &mut self.dummies[k];
         d.version += 1;
         d.state = d.overall(&def);
         if !posed {
@@ -401,7 +619,7 @@ impl Crew {
             return;
         };
         let places: [Place; PARTS] = std::array::from_fn(|i| d.parts[i].motion.place);
-        let on = std::array::from_fn(|i| d.connected(&def, i));
+        let on = d.connected(&def);
         let new = def.moved(&d.spec, &places, &on, to);
         d.spec.at = to;
         d.version += 1;
@@ -414,7 +632,7 @@ impl Crew {
         let def = self.def.clone();
         let d = &mut self.dummies[k];
         self.pushes.retain(|p| p.0 != k);
-        let on: [bool; PARTS] = std::array::from_fn(|i| d.connected(&def, i));
+        let (on, has) = (d.connected(&def), d.body(&def));
         for i in (0..PARTS).filter(|&i| on[i]) {
             d.parts[i].motion = Motion {
                 place: places[i],
@@ -423,14 +641,14 @@ impl Crew {
         }
         d.stir();
         d.limp = limp;
-        d.loose = !limp && on.contains(&false);
+        d.loose = !limp && has.parts().any(|(i, _)| !on[i]);
         if !d.limp && !d.loose {
             self.dolls.remove(k);
             return;
         }
         let now = std::array::from_fn(|i| d.parts[i].motion.place);
-        let attached = std::array::from_fn(|i| d.parts[i].attached);
-        self.dolls.add(k, &def, &now, &attached);
+        let attached = d.attached();
+        self.dolls.add(k, has, &now, &attached);
         for i in (0..PARTS).filter(|&i| on[i]) {
             match limp {
                 true => self.dolls.stop(k, i),
@@ -450,7 +668,8 @@ impl Crew {
                 if !self.dummies[k].still {
                     continue;
                 }
-                let (a, b) = self.def.bounds(&self.places(k));
+                let body = self.dummies[k].body(&self.def);
+                let (a, b) = body.bounds(&self.places(k));
                 if a.x - near < hi.x && b.x + near > lo.x && a.y - near < hi.y && b.y + near > lo.y
                 {
                     self.dummies[k].stir();
@@ -468,27 +687,11 @@ impl Crew {
         std::array::from_fn(|i| self.dummies[k].parts[i].motion.after(self.acc))
     }
 
-    /// In 3D: does a straight line through `from`, in the plane of the picture, meet dummy `k`?
-    /// For every mm ahead (+x) it goes `up` and `out` (toward the viewer) by so much.
-    pub fn on_the_line(&self, k: usize, from: V2, up: f64, out: f64) -> bool {
-        let st = &self.stances()[k];
-        let steps = ((st.hi.x - st.lo.x) / 8.0).ceil() as usize;
-        (0..steps).any(|n| {
-            let ahead = st.lo.x + (n as f64 + 0.5) * 8.0 - from.x;
-            let p = from + V2::new(1.0, up) * ahead;
-            (0..PARTS).any(|i| {
-                let d = self.def.part(BodyPart::ALL[i]);
-                let beside = (ahead * out - offset(&self.def, i)).abs();
-                beside <= 0.5 * d.depth_mm && d.depth(st.local(i, p)) > 0.0
-            })
-        })
-    }
-
     pub(crate) fn stances(&self) -> Vec<Stance> {
         (0..self.dummies.len())
             .map(|k| {
                 let now = self.places(k);
-                let (lo, hi) = self.def.bounds(&now);
+                let (lo, hi) = self.dummies[k].body(&self.def).bounds(&now);
                 Stance {
                     places: now.map(|p| (p.pos, V2::from_angle(p.angle))),
                     lo,
@@ -497,60 +700,35 @@ impl Crew {
             })
             .collect()
     }
-
-    /// A place out of the picture for something at `p` going along `dir`: anywhere some part
-    /// lies in its way, each as likely as it is deep.
-    fn lane(&mut self, k: usize, st: &Stance, p: V2, dir: V2, speed: f64) -> Lane {
-        let def = &self.def;
-        let mut spans: Vec<(f64, f64)> = Vec::new();
-        for i in 0..PARTS {
-            let d = def.part(BodyPart::ALL[i]);
-            let ahead = (0..50).map(|n| p + dir * (n as f64 * 8.0));
-            if ahead.into_iter().any(|q| d.depth(st.local(i, q)) > 0.0) {
-                let (mid, half) = (offset(def, i), 0.5 * d.depth_mm);
-                spans.push((mid - half, mid + half));
-            }
-        }
-        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut apart: Vec<(f64, f64)> = Vec::new();
-        for s in spans {
-            match apart.last_mut() {
-                Some(l) if s.0 <= l.1 => l.1 = l.1.max(s.1),
-                _ => apart.push(s),
-            }
-        }
-        let all: f64 = apart.iter().map(|s| s.1 - s.0).sum();
-        let mut at = self.rng.f64() * all;
-        let mut z = 0.0;
-        for (a, b) in apart {
-            z = a + at.min(b - a);
-            if at <= b - a {
-                break;
-            }
-            at -= b - a;
-        }
-        Lane {
-            dummy: k as u16 + 1,
-            z,
-            bone: self.rng.f64(),
-            part: 0,
-            joules: 0.0,
-            speed,
-            counted: false,
-        }
-    }
 }
 
-/// One look at what something does to a part.
-struct Blow {
-    part: usize,
-    layer: Layer,
-    /// Where, in the part's frame, and out of the picture; mm.
-    at: V2,
-    z: f64,
-    joules: f64,
-    /// Half the size of what goes through, mm.
-    r: f64,
+/// A straight piece of the way of something, and what it is.
+struct Swath {
+    from: V2,
+    dir: V2,
+    /// How long and how wide the channel is that it cuts, mm.
+    path: f64,
+    width: f64,
+    /// What pushes through there in 3D, m^2, and the speed at which its surface sinks in over its
+    /// own (1 if it is blunt).
+    area: f64,
+    face: f64,
+    mat: MatId,
+    mass: f64,
+    /// How much stronger material is against something this small.
+    size: f32,
+}
+
+/// What a swath did: energy left in each part, J, and the speed left.
+struct Cutting {
+    joules: [f64; PARTS],
+    speed: f64,
+}
+
+impl Cutting {
+    fn total(&self) -> f64 {
+        self.joules.iter().sum()
+    }
 }
 
 impl Sim {
@@ -559,15 +737,15 @@ impl Sim {
         let gone = k as u16 + 1;
         let shift = spec.is_none() && k < self.crew.dummies.len();
         self.crew.set(k, spec);
-        let fix = |lane: &mut Lane| {
-            if lane.dummy == gone {
-                *lane = Lane::default();
-            } else if shift && lane.dummy > gone {
-                lane.dummy -= 1;
+        let fix = |p: &mut Passage| {
+            if p.dummy == gone {
+                *p = Passage::default();
+            } else if shift && p.dummy > gone {
+                p.dummy -= 1;
             }
         };
-        self.debris.iter_mut().for_each(|d| fix(&mut d.lane));
-        self.bodies.iter_mut().for_each(|b| fix(&mut b.lane));
+        self.debris.iter_mut().for_each(|d| fix(&mut d.passage));
+        self.bodies.iter_mut().for_each(|b| fix(&mut b.passage));
     }
 
     /// Give dummy `k` another role and pose; unlike `set_dummy` this heals nothing.
@@ -586,93 +764,113 @@ impl Sim {
             r.state = state;
         }
         if posed {
-            self.clear_lanes(dummy);
+            self.end_passages(dummy);
         }
     }
 
     /// Move dummy `k` to `to` (where its setup would have it), wounds and all.
     pub fn move_dummy(&mut self, k: usize, to: V2) {
         self.crew.carry(k, to);
-        self.clear_lanes(k as u16 + 1);
+        self.end_passages(k as u16 + 1);
     }
 
     /// Nothing is inside `dummy` any more.
-    fn clear_lanes(&mut self, dummy: u16) {
-        let out = |lane: &mut Lane| {
-            if lane.dummy == dummy {
-                *lane = Lane::default();
+    fn end_passages(&mut self, dummy: u16) {
+        let out = |p: &mut Passage| {
+            if p.dummy == dummy {
+                *p = Passage::default();
             }
         };
-        self.debris.iter_mut().for_each(|d| out(&mut d.lane));
-        self.bodies.iter_mut().for_each(|b| out(&mut b.lane));
+        self.debris.iter_mut().for_each(|d| out(&mut d.passage));
+        self.bodies.iter_mut().for_each(|b| out(&mut b.passage));
     }
 
-    /// The damage of one blow.
-    fn hurt(&mut self, k: usize, b: &Blow) {
-        let def = self.crew.def.clone();
+    /// Cut a channel through dummy `k`, coming in at `speed`. Destroys every cell as far as the
+    /// channel covers it, and takes what that costs from the energy of what cuts it.
+    fn cut(&mut self, k: usize, st: &Stance, s: &Swath, speed: f64) -> Cutting {
+        let cell = self.cell_mm;
+        let mut out = Cutting {
+            joules: [0.0; PARTS],
+            speed,
+        };
+        // The channel in little squares, each of which takes its area from the cell it lies in.
+        let grain = (0.5 * cell).clamp(1.0, 3.0);
+        let [n, m] = [s.path, s.width].map(|x| (x / grain).ceil().max(1.0));
+        let (ds, dw) = (s.path / n, s.width / m);
+        let share = (ds * dw / (cell * cell)) as f32;
         let d = &mut self.crew.dummies[k];
-        self.report.crew_result(k as u16 + 1).energy_j += b.joules;
-        let part = &mut d.parts[b.part];
-        let left = part.left.get_mut(b.layer);
-        let taken = b.joules.min(*left);
-        *left -= taken;
-        // What a destroyed layer cannot take tears at the part as a whole.
-        let spill = if b.layer == Layer::Skin {
-            0.0
-        } else {
-            b.joules - taken
+        let anatomy = d.cells.clone();
+        // The parts it may meet, with where it starts and which way it goes in their frames.
+        let reach = 0.5 * (s.path + s.width) + cell;
+        let near = |i: usize| {
+            let c = anatomy.parts[i].as_ref()?;
+            let from = st.local(i, s.from);
+            let dir = st.local(i, s.from + s.dir) - from;
+            let half = V2::new(c.w as f64, c.h as f64) * (0.5 * cell);
+            let off = from + dir * (0.5 * s.path) - (c.lo + half);
+            let close = off.x.abs() < half.x + reach && off.y.abs() < half.y + reach;
+            close.then_some((i, c, from, dir))
         };
-        let near = |p: V2, off: f64, half: f64| {
-            let aside = ((b.z - off).abs() - half).max(0.0);
-            let dist = ((b.at - p).len() - b.r).max(0.0).hypot(aside);
-            (1.0 - dist / def.joint_reach_mm).max(0.0)
-        };
-        let mut torn = Vec::new();
-        #[allow(clippy::needless_range_loop)]
-        for i in 0..PARTS {
-            let own = def.part(BodyPart::ALL[i]);
-            let Some(j) = &own.joint else { continue };
-            let load = if i == b.part {
-                (b.joules * near(V2::ZERO, 0.0, f64::MAX)).max(spill)
-            } else if def.parent(i) == Some(b.part) {
-                let at = V2::new(j.at.0, j.at.1);
-                b.joules * near(at, offset(&def, i), 0.5 * own.depth_mm)
-            } else {
-                0.0
-            };
-            let p = &mut d.parts[i];
-            if load > 0.0 && p.attached {
-                p.joint_left -= load;
-                if p.joint_left <= 0.0 {
-                    p.joint_left = 0.0;
-                    p.attached = false;
-                    torn.push(i);
+        let near: Vec<_> = (0..PARTS).filter_map(near).collect();
+        if near.is_empty() {
+            return out;
+        }
+        let own = self.props[s.mat as usize];
+        let mut met: Vec<(MatId, f64)> = Vec::new();
+        for q in 0..n as usize {
+            let v = out.speed;
+            let ke = 0.5 * s.mass * v * v;
+            met.clear();
+            let mut joules = [0.0; PARTS];
+            for &(i, c, from, dir) in &near {
+                let mid = from + dir * ((q as f64 + 0.5) * ds);
+                for u in 0..m as usize {
+                    let p = mid + dir.perp() * ((u as f64 + 0.5) * dw - 0.5 * s.width);
+                    let Some(x) = c.at(p).filter(|&x| c.mat[x] != AIR) else {
+                        continue;
+                    };
+                    if d.parts[i].left.get(x) <= 0.0 {
+                        continue;
+                    }
+                    // What it costs to go 1 mm through solid tissue of this kind, J.
+                    let mat = c.mat[x];
+                    let cost = match met.iter().find(|w| w.0 == mat) {
+                        Some(w) => w.1,
+                        None => {
+                            let mut tissue = self.props[mat as usize];
+                            tissue.resist_pa *= s.size;
+                            let (mass, v) = (s.mass as f32, (v * s.face) as f32);
+                            let dyn_coeff = self.params.dyn_coeff;
+                            let p = punch(dyn_coeff, &own, &tissue, mass, v, 1.0, 1.0);
+                            let cost = p.press as f64 * s.area * 1e-3 / p.eff.max(1e-3) as f64;
+                            met.push((mat, cost));
+                            cost
+                        }
+                    };
+                    joules[i] += cost * d.parts[i].take(c, x, share) / s.width;
                 }
             }
+            let all: f64 = joules.iter().sum();
+            // (What it can no longer pay for, it does not get: it stops.)
+            let paid = if all > ke { ke / all } else { 1.0 };
+            for (sum, j) in out.joules.iter_mut().zip(joules) {
+                *sum += j * paid;
+            }
+            out.speed = v * (1.0 - all * paid / ke.max(1e-12)).max(0.0).sqrt();
+            if out.speed < 1.0 {
+                break;
+            }
         }
-        // A mark where it happened.
-        let part = &mut d.parts[b.part];
-        let close = |w: &&mut Wound| {
-            (w.x as f64 - b.at.x).hypot(w.y as f64 - b.at.y) < SAME_WOUND_MM.max(w.r as f64)
-        };
-        let r = b.r.clamp(3.0, 40.0) as f32;
-        if let Some(w) = part.wounds.iter_mut().find(close) {
-            w.r = w.r.max(r);
-        } else if part.wounds.len() < MAX_WOUNDS {
-            part.wounds.push(Wound {
-                x: b.at.x as f32,
-                y: b.at.y as f32,
-                r,
-            });
+        for i in (0..PARTS).filter(|&i| out.joules[i] > 0.0) {
+            d.parts[i].version += 1;
+            d.version += 1;
+            self.crew.touched |= 1 << i;
+            // It is pushed by what it took.
+            let push = s.mass * (speed - out.speed) * out.joules[i] / out.total();
+            let at = s.from + s.dir * (0.5 * s.path);
+            self.crew.pushes.push((k, i, at, s.dir * push));
         }
-        d.version += 1;
-        self.crew.touched |= 1 << b.part;
-        for i in torn {
-            self.crew.dolls.sever(k, i);
-            let at = self.crew.places(k)[i].pos;
-            let (dummy, part) = (k as u16 + 1, BodyPart::ALL[i]);
-            self.emit(at, EventKind::CrewSevered { dummy, part });
-        }
+        out
     }
 
     /// Hits on dummy `k` are over for this step: it goes limp, and its state may change.
@@ -682,9 +880,17 @@ impl Sim {
         let d = &mut self.crew.dummies[k];
         if !d.limp {
             (d.limp, d.loose) = (true, false);
-            let attached = std::array::from_fn(|i| d.parts[i].attached);
             let held: [Place; PARTS] = std::array::from_fn(|i| d.parts[i].motion.place);
-            self.crew.dolls.add(k, &def, &held, &attached);
+            self.crew.dolls.add(k, d.body(&def), &held, &d.attached());
+        }
+        let touched = std::mem::take(&mut self.crew.touched);
+        for i in (0..PARTS).filter(|i| touched & 1 << i != 0) {
+            for off in self.crew.dummies[k].judge(&def, i) {
+                self.crew.dolls.sever(k, off);
+                let at = self.crew.places(k)[off].pos;
+                let (dummy, part) = (k as u16 + 1, BodyPart::ALL[off]);
+                self.emit(at, EventKind::CrewSevered { dummy, part });
+            }
         }
         let d = &mut self.crew.dummies[k];
         d.stir();
@@ -695,7 +901,6 @@ impl Sim {
             self.emit(middle, EventKind::CrewState { dummy, state });
         }
         // The report lists what this shot hit; conditions are those now.
-        let touched = std::mem::take(&mut self.crew.touched);
         let d = &self.crew.dummies[k];
         let r = self.report.crew_result(k as u16 + 1);
         r.state = state;
@@ -706,25 +911,25 @@ impl Sim {
         }
         r.parts.sort_by_key(|p| p.0.index());
         for (p, c) in &mut r.parts {
-            *c = d.condition(&def, p.index());
+            *c = d.condition(&def, p.index()).expect("it was hit there");
         }
     }
 
     /// Something has left a part (or got stuck in it): that was one hit.
-    fn end_hit(&mut self, lane: &mut Lane, at: V2, dir: V2) {
-        let (part, joules) = (lane.part, lane.joules);
-        lane.part = 0;
-        lane.joules = 0.0;
+    fn end_hit(&mut self, p: &mut Passage, at: V2, dir: V2) {
+        let (part, joules) = (p.part, p.joules);
+        p.part = 0;
+        p.joules = 0.0;
         if part == 0 || joules < LEAST_HIT_J {
             return;
         }
-        let (dummy, part) = (lane.dummy, BodyPart::ALL[part as usize - 1]);
+        let (dummy, part) = (p.dummy, BodyPart::ALL[part as usize - 1]);
         let state = self.crew.dummies[dummy as usize - 1].state;
-        let first = !std::mem::replace(&mut lane.counted, true);
+        let first = !std::mem::replace(&mut p.counted, true);
         let r = self.report.crew_result(dummy);
         r.hits += first as u32;
         r.state = state;
-        let speed = lane.speed;
+        let speed = p.speed;
         self.emit(
             at,
             EventKind::CrewHit {
@@ -737,96 +942,89 @@ impl Sim {
         );
     }
 
-    /// A fragment that moved from `from` to where it is now: whatever of a dummy lies on the
-    /// way brakes it and is hurt by it. One that is stopped stays in the body.
+    /// Something that came in at `speed` has left `joules` in the parts of dummy `k`, on a piece of
+    /// its way that begins at `at`.
+    fn pass(
+        &mut self,
+        k: usize,
+        p: &mut Passage,
+        joules: &[f64; PARTS],
+        speed: f64,
+        (at, dir): (V2, V2),
+    ) {
+        let total: f64 = joules.iter().sum();
+        if p.dummy != k as u16 + 1 {
+            if total <= 0.0 {
+                return;
+            }
+            self.end_hit(p, at, dir);
+            *p = Passage {
+                dummy: k as u16 + 1,
+                ..Default::default()
+            };
+        }
+        // (Where parts overlap it is in the one it came into first.)
+        if p.part == 0 || joules[p.part as usize - 1] <= 0.0 {
+            self.end_hit(p, at, dir);
+            if total <= 0.0 {
+                return;
+            }
+            let most = (0..PARTS).max_by(|&a, &b| joules[a].total_cmp(&joules[b]).then(b.cmp(&a)));
+            p.part = most.expect("there are parts") as u8 + 1;
+            p.speed = speed;
+        }
+        p.joules += total;
+        self.report.crew_result(k as u16 + 1).energy_j += total;
+    }
+
+    /// A fragment that moved from `from` to where it is now: it cuts through whatever of a dummy
+    /// lies on the way. One that is stopped stays in the body.
     pub(crate) fn fragment_meets_crew(&mut self, d: &mut Debris, from: V2, stances: &[Stance]) {
         let to = V2::new(d.x as f64, d.y as f64);
-        let mut v = V2::new(d.vx as f64, d.vy as f64);
-        let dir = (to - from).norm();
-        let path = (to - from).len();
-        if path <= 0.0 || (v.len() < SLOWEST_M_S && d.lane.part == 0) {
+        let v = V2::new(d.vx as f64, d.vy as f64);
+        let mut speed = v.len();
+        let way = to - from;
+        let (dir, path) = (way.norm(), way.len());
+        if path <= 0.0 || (speed < SLOWEST_M_S && !d.passage.inside()) {
             return;
         }
-        let def = self.crew.def.clone();
+        // (As wide as it is in 3D, whatever way it tumbles.)
+        let area = (d.mass / self.props[d.mat as usize].rho).powf(2.0 / 3.0) as f64;
+        let width = 1e3 * area.sqrt();
         for (k, st) in stances.iter().enumerate() {
-            let mine = d.lane.dummy == k as u16 + 1;
-            if !st.near(from, to, 0.0) {
-                if mine {
-                    let mut lane = d.lane;
-                    self.end_hit(&mut lane, from, dir);
-                    d.lane = Lane::default();
+            let mut passage = d.passage;
+            if !st.near(from, to, 0.5 * width + self.cell_mm) {
+                if passage.dummy == k as u16 + 1 {
+                    self.end_hit(&mut passage, from, dir);
+                    d.passage = Passage::default();
                 }
                 continue;
             }
-            let rho = self.props[d.mat as usize].rho;
-            let area = (d.mass / rho).powf(2.0 / 3.0) as f64;
-            let r = 0.5e3 * area.sqrt();
-            let n = (path / LOOK_MM).ceil().max(1.0);
-            let ds = path / n;
-            let mut hurt = false;
-            let mut lane = d.lane;
-            for q in 0..n as usize {
-                let p = from + dir * ((q as f64 + 0.5) * ds);
-                let inside = |i: usize| def.part(BodyPart::ALL[i]).depth(st.local(i, p));
-                if lane.dummy != k as u16 + 1 {
-                    if (0..PARTS).all(|i| inside(i) <= 0.0) {
-                        continue;
-                    }
-                    let mut old = std::mem::take(&mut lane);
-                    self.end_hit(&mut old, p, dir);
-                    lane = self.crew.lane(k, st, p, dir, v.len());
-                }
-                let here = (0..PARTS)
-                    .filter(|&i| {
-                        let half = 0.5 * def.part(BodyPart::ALL[i]).depth_mm;
-                        (lane.z - offset(&def, i)).abs() <= half
-                    })
-                    .map(|i| (i, inside(i)))
-                    .filter(|x| x.1 > 0.0)
-                    .max_by(|a, b| a.1.total_cmp(&b.1));
-                let Some((i, depth)) = here else {
-                    self.end_hit(&mut lane, p, dir);
-                    continue;
-                };
-                if lane.part as usize != i + 1 {
-                    self.end_hit(&mut lane, p, dir);
-                    lane.part = i as u8 + 1;
-                    lane.speed = v.len();
-                }
-                let layer = def.part(BodyPart::ALL[i]).layer(depth, lane.bone);
-                let sp = v.len();
-                let ke = 0.5 * d.mass as f64 * sp * sp;
-                let press = def.tissue.get(layer).pressure(sp, DRAG_FRAGMENT);
-                let lost = (press * area * ds * 1e-3).min(ke);
-                let after = v * (1.0 - lost / ke.max(1e-12)).max(0.0).sqrt();
-                let push = (v - after) * d.mass as f64;
-                self.crew.pushes.push((k, i, p, push));
-                v = after;
-                lane.joules += lost;
-                hurt = true;
-                self.hurt(
-                    k,
-                    &Blow {
-                        part: i,
-                        layer,
-                        at: st.local(i, p),
-                        z: lane.z,
-                        joules: lost,
-                        r,
-                    },
-                );
-                if v.len() < 1.0 {
-                    self.end_hit(&mut lane, p, dir);
+            let swath = Swath {
+                from,
+                dir,
+                path,
+                width,
+                area,
+                face: 1.0,
+                mat: d.mat,
+                mass: d.mass as f64,
+                size: 1.0,
+            };
+            let cut = self.cut(k, st, &swath, speed);
+            self.pass(k, &mut passage, &cut.joules, speed, (from, dir));
+            if cut.total() > 0.0 {
+                if cut.speed < 1.0 {
+                    self.end_hit(&mut passage, to, dir);
                     d.alive = false;
-                    break;
                 }
-            }
-            d.lane = lane;
-            d.vx = v.x as f32;
-            d.vy = v.y as f32;
-            if hurt {
+                let slower = (cut.speed / speed) as f32;
+                d.vx *= slower;
+                d.vy *= slower;
+                speed = cut.speed;
                 self.after_hits(k);
             }
+            d.passage = passage;
             if !d.alive {
                 return;
             }
@@ -834,7 +1032,7 @@ impl Sim {
     }
 
     /// Shells and chunks that have just moved by `dt`: their fronts cut through the dummies in
-    /// their way. (They are not worn by it.)
+    /// their way. (They are not worn by it: no tissue is as strong as what they are made of.)
     pub(crate) fn bodies_meet_crew(&mut self, dt: f64) {
         let fast = |b: &Body| b.alive && !b.exited && !b.asleep && b.speed() >= SLOWEST_M_S;
         if self.crew.dummies.is_empty() || !self.bodies.iter().any(fast) {
@@ -852,16 +1050,15 @@ impl Sim {
             for (k, st) in stances.iter().enumerate() {
                 if st.near(back, com, r) {
                     self.body_meets_dummy(si, k, st, dir, path);
-                } else if self.bodies[si].lane.dummy == k as u16 + 1 {
-                    let mut lane = std::mem::take(&mut self.bodies[si].lane);
-                    self.end_hit(&mut lane, com, dir);
+                } else if self.bodies[si].passage.dummy == k as u16 + 1 {
+                    let mut passage = std::mem::take(&mut self.bodies[si].passage);
+                    self.end_hit(&mut passage, com, dir);
                 }
             }
         }
     }
 
     fn body_meets_dummy(&mut self, si: usize, k: usize, st: &Stance, dir: V2, path: f64) {
-        let def = self.crew.def.clone();
         self.bodies[si].fresh_shape();
         let b = &self.bodies[si];
         let fr = b.frame();
@@ -881,77 +1078,55 @@ impl Sim {
                 *f = f.max(a);
             }
         }
-        let depth = b.depth_mm();
-        let area = std::f64::consts::FRAC_PI_4 * STRIP_MM * depth * 1e-6;
-        let mass = b.mass;
-        let (mut v, mut lane) = (b.vel.len(), b.lane);
-        let n = (path / (2.0 * LOOK_MM)).ceil().max(1.0);
-        let ds = path / n;
+        let area = std::f64::consts::FRAC_PI_4 * STRIP_MM * b.depth_mm() * 1e-6;
+        let caliber = 2.0 * b.penetrator_radius();
+        let size = self.params.size_ref_mm as f64 / caliber.max(1.0);
+        let size = size.powf(self.params.size_exponent as f64) as f32;
+        let (mass, mat) = (b.mass, b.extent.pen_mat.unwrap_or(b.extent.mat));
+        let (speed, mut passage) = (b.vel.len(), b.passage);
+        let mut v = speed;
+        let mut joules = [0.0; PARTS];
         let (mut mid, mut given) = (V2::ZERO, 0.0);
-        'way: for q in 0..n as usize {
-            for (s, &f) in front.iter().enumerate() {
-                if f == f64::MIN {
-                    continue;
-                }
-                let across = (s as f64 + 0.5) * STRIP_MM - reach;
-                let p = fr.com + side * across + dir * (f - path + (q as f64 + 0.5) * ds);
-                for i in 0..PARTS {
-                    let part = def.part(BodyPart::ALL[i]);
-                    let at = st.local(i, p);
-                    let deep = part.depth(at);
-                    if deep <= 0.0 {
-                        continue;
-                    }
-                    if lane.dummy != k as u16 + 1 {
-                        let mut old = std::mem::take(&mut lane);
-                        self.end_hit(&mut old, p, dir);
-                        lane = self.crew.lane(k, st, p, dir, v);
-                    }
-                    // The share of its depth that meets this part.
-                    let (c, h) = (offset(&def, i), 0.5 * part.depth_mm);
-                    let (a, b) = (lane.z - 0.5 * depth, lane.z + 0.5 * depth);
-                    let share = ((b.min(c + h) - a.max(c - h)) / depth).clamp(0.0, 1.0);
-                    if share <= 0.0 {
-                        continue;
-                    }
-                    if lane.part == 0 {
-                        lane.part = i as u8 + 1;
-                        lane.speed = v;
-                    }
-                    let layer = part.layer(deep, lane.bone);
-                    let ke = 0.5 * mass * v * v;
-                    let press = def.tissue.get(layer).pressure(v, DRAG_BODY);
-                    let lost = (press * area * share * ds * 1e-3).min(ke);
-                    let after = (v * v - 2.0 * lost / mass).max(0.0).sqrt();
-                    let push = mass * (v - after);
-                    self.crew.pushes.push((k, i, p, dir * push));
-                    mid = mid + p * push;
-                    given += push;
-                    v = after;
-                    lane.joules += lost;
-                    let blow = Blow {
-                        part: i,
-                        layer,
-                        at,
-                        z: lane.z,
-                        joules: lost,
-                        r: 0.5 * STRIP_MM,
-                    };
-                    self.hurt(k, &blow);
-                    if v < 1.0 {
-                        break 'way;
-                    }
-                }
+        for (s, &f) in front.iter().enumerate() {
+            if f == f64::MIN || v < 1.0 {
+                continue;
+            }
+            // How steep it is there: a slanting front parts what it meets at less than its own
+            // speed.
+            let next = |n: Option<usize>| {
+                let f = n.and_then(|n| front.get(n)).copied();
+                f.filter(|f| *f != f64::MIN)
+            };
+            let (a, b) = (next(s.checked_sub(1)), next(Some(s + 1)));
+            let wide = (a.is_some() as u8 + b.is_some() as u8) as f64 * STRIP_MM;
+            let slope = (b.unwrap_or(f) - a.unwrap_or(f)) / wide.max(STRIP_MM);
+            let across = (s as f64 + 0.5) * STRIP_MM - reach;
+            let swath = Swath {
+                from: fr.com + side * across + dir * (f - path),
+                dir,
+                path,
+                width: STRIP_MM,
+                area,
+                face: 1.0 / (1.0 + slope * slope).sqrt(),
+                mat,
+                mass,
+                size,
+            };
+            let cut = self.cut(k, st, &swath, v);
+            let push = mass * (v - cut.speed);
+            mid = mid + (swath.from + dir * (0.5 * path)) * push;
+            given += push;
+            v = cut.speed;
+            for (sum, j) in joules.iter_mut().zip(cut.joules) {
+                *sum += j;
             }
         }
+        self.pass(k, &mut passage, &joules, speed, (fr.com, dir));
+        self.bodies[si].passage = passage;
         if given > 0.0 {
-            let b = &mut self.bodies[si];
-            b.apply_impulse(mid * (1.0 / given), dir * -given);
+            self.bodies[si].apply_impulse(mid * (1.0 / given), dir * -given);
             self.after_hits(k);
-        } else if lane.dummy == k as u16 + 1 {
-            self.end_hit(&mut lane, fr.com, dir);
         }
-        self.bodies[si].lane = lane;
     }
 
     /// Move the limp dummies on.
@@ -978,8 +1153,8 @@ impl Sim {
             let falls = |d: &(usize, &mut Dummy)| d.1.limp || d.1.loose;
             for (k, d) in crew.dummies.iter_mut().enumerate().filter(falls) {
                 let mut top = 0.0f64;
-                let falls: [bool; PARTS] =
-                    std::array::from_fn(|i| d.limp || !d.connected(&crew.def, i));
+                let on = d.connected(&crew.def);
+                let falls: [bool; PARTS] = std::array::from_fn(|i| d.limp || !on[i]);
                 for (i, p) in d.parts.iter_mut().enumerate() {
                     if let Some(m) = crew.dolls.motion(k, i).filter(|_| falls[i]) {
                         p.motion = m;

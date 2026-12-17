@@ -14,7 +14,7 @@ use overmatch_core::dummy::{Condition, CrewResult, Look};
 use overmatch_core::outcome::{Interaction, InteractionKind, Outcome};
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
 use overmatch_core::tank::{Group, Origin, owner};
-use overmatch_core::{Facing, Resolution, TankDef, V2, ratings};
+use overmatch_core::{Cut, Facing, Resolution, TankDef, V2, ratings};
 
 pub fn scale(dim: Dim) -> Scale {
     let ((min, max), step) = match dim {
@@ -172,7 +172,8 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                             });
                     });
                     let crew = &range.data.crew;
-                    let kg: f64 = BodyPart::ALL.iter().map(|&b| crew.part(b).mass_kg).sum();
+                    let body = crew.bodies.bodies.iter().find(|b| b.id == crew.poses[0].front_on.body);
+                    let kg: f64 = body.map_or(0.0, |b| b.parts().map(|p| p.1.mass_kg).sum());
                     p.spawn(k.rule());
                     p.spawn(k.text("Crew dummy", Face::Strong, 14.0, k.cols.text));
                     let text = format!(
@@ -662,7 +663,8 @@ pub const PATCHES: [(usize, usize); 7] = [
 ];
 const KEY: (usize, usize) = PATCHES[6];
 
-/// The dummy from the front, each part by its condition.
+/// The dummy as its cut shows it, each part by its condition: from the front, or with the one arm
+/// and the one leg that there are from the side.
 fn body(k: Kit, p: &mut Spawner, look: &Look) {
     p.spawn(Node {
         width: px(BODY.x),
@@ -671,13 +673,17 @@ fn body(k: Kit, p: &mut Spawner, look: &Look) {
         ..default()
     })
     .with_children(|p| {
+        let from_the_side = look.spec.cut == Cut::SideOn;
         for (part, condition) in BodyPart::ALL.into_iter().zip(look.conditions) {
+            let Some(condition) = condition else { continue };
             // Left edge of the one on the right half, and top.
             let (x, y) = match part.kind {
                 PartKind::Head => (33.0, 0.0),
                 PartKind::Torso => (25.0, 24.0),
                 PartKind::UpperArm => (63.0, 26.0),
                 PartKind::LowerArm => (65.0, 56.0),
+                PartKind::UpperLeg if from_the_side => (35.0, 78.0),
+                PartKind::LowerLeg if from_the_side => (36.0, 112.0),
                 PartKind::UpperLeg => (44.0, 78.0),
                 PartKind::LowerLeg => (45.0, 112.0),
             };
@@ -784,7 +790,7 @@ pub fn dummy(
                         Condition::Severed,
                     ] {
                         p.spawn(row(7.0)).with_children(|p| {
-                            let n = look.conditions.iter().filter(|&&x| x == c).count();
+                            let n = look.conditions.iter().filter(|&&x| x == Some(c)).count();
                             debug_assert!(n <= PARTS);
                             mark(k, p, Node::default(), KEY, c);
                             let text = format!("{n} {}", c.label());

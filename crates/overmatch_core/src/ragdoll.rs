@@ -5,7 +5,7 @@
 //! its cells still are, so a limb can hang through a hole. (Loose rubble on the floor does not
 //! carry a dummy.) The floor and the side edges of the range are walls.
 
-use crate::crew::{BodyPart, CrewDef, PARTS, Place};
+use crate::crew::{BodyDef, PARTS, Place};
 use crate::data::AIR;
 use crate::geom::V2;
 use crate::grid::{CHUNK, Grid};
@@ -17,6 +17,8 @@ pub const STEP_S: f64 = 1e-3;
 /// Friction of cloth on steel, and how quickly limbs stop swinging, 1/s.
 const FRICTION: f32 = 0.7;
 const SWING_DAMPING: f32 = 2.0;
+/// How far anything may move in one step of the solver, m: about the thickness of an arm.
+const FARTHEST_M: f32 = 0.025;
 /// Overlapping things are pushed apart no faster than this, m/s.
 const EASE_M_S: f32 = 1.0;
 
@@ -39,7 +41,8 @@ impl Motion {
 
 #[derive(Clone)]
 struct Doll {
-    parts: [RigidBodyHandle; PARTS],
+    /// (None for those that its body does not have.)
+    parts: [Option<RigidBodyHandle>; PARTS],
     /// The hinge each part hangs from.
     hinges: [Option<ImpulseJointHandle>; PARTS],
 }
@@ -121,7 +124,8 @@ impl std::fmt::Debug for Ragdolls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (k, doll) in self.dolls.iter().enumerate() {
             let Some(doll) = doll else { continue };
-            for (i, &h) in doll.parts.iter().enumerate() {
+            for (i, h) in doll.parts.iter().enumerate() {
+                let Some(h) = *h else { continue };
                 let b = &self.bodies[h];
                 let load = doll.hinges[i].and_then(|h| self.hinges.get(h));
                 write!(
@@ -251,25 +255,24 @@ impl Ragdolls {
     pub fn add(
         &mut self,
         k: usize,
-        def: &CrewDef,
+        body: &BodyDef,
         places: &[Place; PARTS],
         attached: &[bool; PARTS],
     ) {
         // (What was falling already falls on.)
         let speeds: [_; PARTS] = std::array::from_fn(|i| {
             let doll = self.dolls.get(k)?.as_ref()?;
-            let b = self.bodies.get(doll.parts[i])?;
+            let b = self.bodies.get(doll.parts[i]?)?;
             Some((b.linvel(), b.angvel()))
         });
         self.remove(k);
         if self.dolls.len() <= k {
             self.dolls.resize(k + 1, None);
         }
-        // A body does not collide with itself: left and right limbs and the torso lie beside
-        // each other, out of the picture.
+        // A body does not collide with itself: its limbs hang beside it, out of the picture.
         let own = Group::from_bits_truncate(1 << (1 + k % 31));
-        let parts: [RigidBodyHandle; PARTS] = std::array::from_fn(|i| {
-            let d = def.part(BodyPart::ALL[i]);
+        let parts: [Option<RigidBodyHandle>; PARTS] = std::array::from_fn(|i| {
+            let d = body.part(i)?;
             let body = RigidBodyBuilder::dynamic()
                 .translation(metres(places[i].pos))
                 .rotation(places[i].angle as f32)
@@ -285,8 +288,8 @@ impl Ragdolls {
                 let wide = r.2 + r.3;
                 wide * ((b - a).len() + 0.5 * wide)
             };
-            let all: f64 = d.shape.iter().map(bulk).sum();
-            for rod in &d.shape {
+            let all: f64 = d.rods.iter().map(bulk).sum();
+            for rod in &d.rods {
                 let (a, b) = rod.ends();
                 let r = (0.5e-3 * (rod.2 + rod.3)) as f32;
                 let c = ColliderBuilder::capsule_from_endpoints(metres(a), metres(b), r)
@@ -295,19 +298,20 @@ impl Ragdolls {
                     .collision_groups(groups(own, own));
                 self.colliders.insert_with_parent(c, h, &mut self.bodies);
             }
-            h
+            Some(h)
         });
         let hinges = std::array::from_fn(|i| {
-            let on = def.parent(i).filter(|_| attached[i])?;
-            let j = def.part(BodyPart::ALL[i]).joint.as_ref()?;
+            let on = body.parent(i).filter(|_| attached[i])?;
+            let d = body.part(i)?;
+            let j = d.joint.as_ref()?;
             let limits = [j.min_deg, j.max_deg].map(|d| d.to_radians() as f32);
             let hinge = RevoluteJointBuilder::new()
-                .local_anchor1(metres(V2::new(j.at.0, j.at.1)))
+                .local_anchor1(metres(d.hinge))
                 .local_anchor2(Vector::ZERO)
                 .limits(limits)
                 .contacts_enabled(false)
                 .build();
-            Some(self.hinges.insert(parts[on], parts[i], hinge, true))
+            Some(self.hinges.insert(parts[on]?, parts[i]?, hinge, true))
         });
         self.dolls[k] = Some(Doll { parts, hinges });
     }
@@ -317,7 +321,7 @@ impl Ragdolls {
         let Some(doll) = self.dolls.get_mut(k).and_then(|d| d.take()) else {
             return;
         };
-        for h in doll.parts {
+        for h in doll.parts.into_iter().flatten() {
             self.bodies.remove(
                 h,
                 &mut self.islands,
@@ -341,7 +345,7 @@ impl Ragdolls {
     /// Part `i` of dummy `k` stays where it is, whatever pulls at it.
     pub fn hold(&mut self, k: usize, i: usize) {
         if let Some(Some(doll)) = self.dolls.get(k)
-            && let Some(b) = self.bodies.get_mut(doll.parts[i])
+            && let Some(b) = doll.parts[i].and_then(|h| self.bodies.get_mut(h))
         {
             b.set_body_type(RigidBodyType::Fixed, true);
         }
@@ -359,7 +363,7 @@ impl Ragdolls {
     /// Push a part with `impulse` (N s) at `at` (mm).
     pub fn push(&mut self, k: usize, i: usize, at: V2, impulse: V2) {
         if let Some(Some(doll)) = self.dolls.get(k)
-            && let Some(b) = self.bodies.get_mut(doll.parts[i])
+            && let Some(b) = doll.parts[i].and_then(|h| self.bodies.get_mut(h))
         {
             let j = Vector::new(impulse.x as f32, impulse.y as f32);
             b.apply_impulse_at_point(j, metres(at), true);
@@ -374,7 +378,7 @@ impl Ragdolls {
     /// Stop part `i` of dummy `k`.
     pub fn stop(&mut self, k: usize, i: usize) {
         if let Some(Some(doll)) = self.dolls.get(k)
-            && let Some(b) = self.bodies.get_mut(doll.parts[i])
+            && let Some(b) = doll.parts[i].and_then(|h| self.bodies.get_mut(h))
         {
             b.set_linvel(Vector::ZERO, true);
             b.set_angvel(0.0, true);
@@ -383,7 +387,7 @@ impl Ragdolls {
 
     pub fn motion(&self, k: usize, i: usize) -> Option<Motion> {
         let doll = self.dolls.get(k)?.as_ref()?;
-        let b = self.bodies.get(doll.parts[i])?;
+        let b = self.bodies.get(doll.parts[i]?)?;
         Some(Motion {
             place: Place {
                 pos: v2(b.translation()) * 1e3,
@@ -394,23 +398,34 @@ impl Ragdolls {
         })
     }
 
-    /// Advance by `STEP_S`.
+    /// Advance by `STEP_S`: in several steps while a limb is thrown so fast that it would get deep
+    /// into a wall in one.
     pub fn step(&mut self) {
-        // (The pipeline itself is only working space.)
-        PhysicsPipeline::new().step(
-            Vector::new(0.0, -9.81),
-            &self.settings,
-            &mut self.islands,
-            &mut self.broad,
-            &mut self.narrow,
-            &mut self.bodies,
-            &mut self.colliders,
-            &mut self.hinges,
-            &mut self.multibodies,
-            &mut self.soft,
-            &mut self.ccd,
-            &(),
-            &(),
-        );
+        let dolls = self.dolls.iter().flatten().flat_map(|d| d.parts);
+        let parts = dolls.flatten().filter_map(|h| self.bodies.get(h));
+        let top = parts.map(|b| b.linvel().length()).fold(0.0, f32::max);
+        let steps = (top * STEP_S as f32 / FARTHEST_M).ceil().clamp(1.0, 8.0);
+        let settings = IntegrationParameters {
+            dt: STEP_S as f32 / steps,
+            ..self.settings
+        };
+        for _ in 0..steps as usize {
+            // (The pipeline itself is only working space.)
+            PhysicsPipeline::new().step(
+                Vector::new(0.0, -9.81),
+                &settings,
+                &mut self.islands,
+                &mut self.broad,
+                &mut self.narrow,
+                &mut self.bodies,
+                &mut self.colliders,
+                &mut self.hinges,
+                &mut self.multibodies,
+                &mut self.soft,
+                &mut self.ccd,
+                &(),
+                &(),
+            );
+        }
     }
 }

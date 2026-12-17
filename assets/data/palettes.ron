@@ -60,14 +60,20 @@
         debug_box: (1.00, 0.80, 0.20),
     ),
 
-    // Crew dummies: plain grey mannequins, and what shows when they are hit (by gore setting).
+    // Crew dummies. They are grey mannequins, inside too (see the materials of each palette, the
+    // same in all of them). Here: their plain shape in the data views and the edge of a wound with
+    // gore off; blood and bare bone with it on; and the organs at its highest setting.
     crew: (
         body: (0.50, 0.51, 0.52),
-        dark: (0.31, 0.32, 0.34),
-        light: (0.62, 0.63, 0.64),
+        dark: (0.22, 0.23, 0.25),
         blood: (0.50, 0.07, 0.06),
         blood_dark: (0.29, 0.04, 0.04),
         bone: (0.80, 0.76, 0.66),
+        brain: (0.78, 0.60, 0.58),
+        spine: (0.80, 0.76, 0.66),
+        heart: (0.55, 0.14, 0.13),
+        lungs: (0.72, 0.42, 0.42),
+        artery: (0.66, 0.10, 0.10),
     ),
 
     // Panels and buttons.

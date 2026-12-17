@@ -1,10 +1,10 @@
-//! Draws the crew dummies: each part is a small picture, one texel per world pixel, turned with
-//! the part. It is painted anew only when something happens to it. Everything here is for the
+//! Draws the crew dummies from their cells: each part is a small picture, one texel per world
+//! pixel, turned with the part. It is painted anew only when something happens to it. Everything here is for the
 //! eye: how much blood is shown never reaches the simulation.
 
 use crate::canvas::Canvas;
 use crate::overlay::Hover;
-use crate::palette::{CrewCols, Palettes};
+use crate::palette::{MatCols, Palettes};
 use crate::player::Player;
 use crate::render::{C3, DOLLS_Z, Shapes, hash, mix};
 use crate::state::*;
@@ -13,10 +13,12 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
-use overmatch_core::crew::{BodyPart, CrewDef, PARTS, PartKind, Side};
+use overmatch_core::crew::{
+    Anatomy, BodyDef, BodyPart, CrewDef, ORGANS, Organ, PARTS, PartCells, PartKind, Side,
+};
 use overmatch_core::dummy::Look;
 use overmatch_core::recording::{Figure, Scene};
-use overmatch_core::{EventKind, V2};
+use overmatch_core::{DummySpec, EventKind, GameData, V2};
 use std::sync::Arc;
 
 /// The dummies as they are to be drawn: as on screen, or where an edit that has not reached
@@ -26,12 +28,18 @@ pub fn figures(range: &Range, player: &Player) -> Vec<Figure> {
     if player.replay.as_ref().is_some_and(|r| r.past) {
         return scene.clone();
     }
-    let figure = |(k, spec): (usize, &overmatch_core::DummySpec)| match scene.get(k) {
+    let figure = |(k, spec): (usize, &DummySpec)| match scene.get(k) {
         Some(f) if f.look.spec == *spec => f.clone(),
         // (Being dragged: as it is, wounds and all.)
-        Some(f) if (&f.look.spec.role, &f.look.spec.pose) == (&spec.role, &spec.pose) => {
+        Some(f)
+            if f.look.spec
+                == (DummySpec {
+                    at: f.look.spec.at,
+                    ..spec.clone()
+                }) =>
+        {
             let (crew, look) = (&range.data.crew, &f.look);
-            let on = crew.connected(&look.attached);
+            let on = crew.body(spec).connected(&look.attached);
             Figure {
                 places: crew.moved(&look.spec, &f.places, &on, spec.at),
                 look: look.clone(),
@@ -39,7 +47,7 @@ pub fn figures(range: &Range, player: &Player) -> Vec<Figure> {
         }
         _ => Figure {
             places: range.data.crew.posture(spec),
-            look: Arc::new(Look::untouched(spec.clone())),
+            look: Arc::new(Look::untouched(&range.data.crew, spec.clone())),
         },
     };
     range.setup.dummies.iter().enumerate().map(figure).collect()
@@ -48,18 +56,22 @@ pub fn figures(range: &Range, player: &Player) -> Vec<Figure> {
 /// The dummy at a point, and which part of it.
 pub fn at(range: &Range, player: &Player, p: V2) -> Option<(usize, usize)> {
     let all = figures(range, player);
-    let hit = |(k, f): (usize, &Figure)| Some((k, range.data.crew.part_at(&f.places, p)?));
+    let crew = &range.data.crew;
+    let hit = |(k, f): (usize, &Figure)| {
+        let body = crew.body(&f.look.spec);
+        Some((k, body.part_at(&f.places, p)?))
+    };
     all.iter().enumerate().rev().find_map(hit)
 }
 
-/// From back to front: the far limbs, the body, the near ones.
+/// From back to front: the body, then the limbs. (No cut shows two that lie behind each other.)
 const ORDER: [(PartKind, Side); PARTS] = [
-    (PartKind::LowerArm, Side::Right),
-    (PartKind::UpperArm, Side::Right),
-    (PartKind::LowerLeg, Side::Right),
-    (PartKind::UpperLeg, Side::Right),
     (PartKind::Head, Side::Middle),
     (PartKind::Torso, Side::Middle),
+    (PartKind::LowerLeg, Side::Right),
+    (PartKind::UpperLeg, Side::Right),
+    (PartKind::LowerArm, Side::Right),
+    (PartKind::UpperArm, Side::Right),
     (PartKind::LowerLeg, Side::Left),
     (PartKind::UpperLeg, Side::Left),
     (PartKind::LowerArm, Side::Left),
@@ -70,11 +82,82 @@ const ORDER: [(PartKind, Side); PARTS] = [
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Style {
     gore: Gore,
-    /// Size of a world pixel, mm.
-    px: f32,
+    /// Cells to a world pixel, each way, and their size, mm.
+    block: usize,
+    cell: f32,
     palette: u64,
     /// Data views show a plain shape.
     plain: bool,
+}
+
+impl Style {
+    fn px(&self) -> f32 {
+        self.cell * self.block as f32
+    }
+}
+
+/// The bodies in the cells of what is shown, as far as they have been needed.
+#[derive(Default)]
+pub struct Bodies {
+    def: Option<CrewDef>,
+    cell: f32,
+    made: Vec<Option<Anatomy>>,
+}
+
+impl Bodies {
+    /// Returns whether what has been drawn so far still holds.
+    fn suit(&mut self, def: &CrewDef, cell: f32) -> bool {
+        let same = self.cell == cell && self.def.as_ref() == Some(def);
+        if !same {
+            let made = def.bodies.bodies.iter().map(|_| None).collect();
+            *self = Bodies {
+                def: Some(def.clone()),
+                cell,
+                made,
+            };
+        }
+        same
+    }
+
+    fn cells(&mut self, def: &CrewDef, spec: &DummySpec, i: usize) -> Option<&PartCells> {
+        let b = def.body_index(spec);
+        let cell = self.cell as f64;
+        let made = self.made[b].get_or_insert_with(|| def.bodies.anatomy(b, cell));
+        made.parts[i].as_ref()
+    }
+}
+
+/// What to paint with (linear).
+struct Paints {
+    mats: Vec<MatCols>,
+    organs: [C3; ORGANS],
+    body: C3,
+    dark: C3,
+    blood: C3,
+    blood_dark: C3,
+    bone: C3,
+}
+
+impl Paints {
+    fn new(pal: &Palettes, data: &GameData) -> Paints {
+        let c = &pal.file.crew;
+        let organs = Organ::ALL.map(|o| match o {
+            Organ::Brain => c.brain,
+            Organ::Spine => c.spine,
+            Organ::Heart => c.heart,
+            Organ::Lungs => c.lungs,
+            Organ::Artery => c.artery,
+        });
+        Paints {
+            mats: pal.mat_cols(data),
+            organs: organs.map(|c| c.lin()),
+            body: c.body.lin(),
+            dark: c.dark.lin(),
+            blood: c.blood.lin(),
+            blood_dark: c.blood_dark.lin(),
+            bone: c.bone.lin(),
+        }
+    }
 }
 
 #[derive(Component)]
@@ -99,94 +182,138 @@ fn srgb8(c: C3) -> [u8; 4] {
     [f(c[0]), f(c[1]), f(c[2]), 255]
 }
 
-fn paint(def: &CrewDef, cols: &CrewCols, look: &Look, i: usize, style: Style) -> Picture {
-    let d = def.part(BodyPart::ALL[i]);
-    let px = style.px as f64;
-    let (lo, hi) = d.bbox();
-    let (x0, y0) = ((lo.x / px).floor(), (lo.y / px).floor());
-    let w = ((hi.x / px).ceil() - x0).max(1.0) as usize;
-    let h = ((hi.y / px).ceil() - y0).max(1.0) as usize;
-    let [body, dark, light] = [cols.body, cols.dark, cols.light].map(|c| c.lin());
-    let [blood, deep_red, bone] = [cols.blood, cols.blood_dark, cols.bone].map(|c| c.lin());
-    // Where it is joined to others, and where something has come off: place, size, torn.
-    let mut joints: Vec<(V2, f64, bool)> = Vec::new();
-    if i > 0 {
-        joints.push((V2::ZERO, d.shape[0].2, !look.attached[i]));
+/// For every texel how far the nearest of those at 0 is, in texels (about).
+fn spread(far: &mut [f32], w: usize) {
+    const NEAR: [(i32, i32, f32); 4] = [(-1, 0, 1.0), (0, -1, 1.0), (-1, -1, 1.41), (1, -1, 1.41)];
+    let h = far.len() / w;
+    for back in [false, true] {
+        for n in 0..far.len() {
+            let q = if back { far.len() - 1 - n } else { n };
+            for (dx, dy, d) in NEAR {
+                let (dx, dy) = if back { (-dx, -dy) } else { (dx, dy) };
+                let (x, y) = ((q % w) as i32 + dx, (q / w) as i32 + dy);
+                if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                    far[q] = far[q].min(far[y as usize * w + x as usize] + d);
+                }
+            }
+        }
     }
-    for c in (0..PARTS).filter(|&c| def.parent(c) == Some(i)) {
-        let child = def.part(BodyPart::ALL[c]);
-        if let Some(j) = &child.joint {
-            let at = V2::new(j.at.0, j.at.1);
-            joints.push((at, child.shape[0].2, !look.attached[c]));
+}
+
+/// Part `i` of a dummy, made of the cells `c`.
+fn paint(
+    body: &BodyDef,
+    c: &PartCells,
+    paints: &Paints,
+    look: &Look,
+    i: usize,
+    style: Style,
+) -> Picture {
+    let k = style.block;
+    let px = style.px() as f64;
+    let (w, h) = (c.w.div_ceil(k), c.h.div_ceil(k));
+    let gone = look.wear[i].as_ref().map(|w| w.gone());
+    // (Of other cells right after the data files have changed.)
+    let gone = gone.filter(|g| g.len() == c.mat.len());
+    // Of each texel: the cell that stands for it, and how much of it is there and was.
+    let mut texels = vec![(0, 0.0, 0.0); w * h];
+    let mut most = vec![0.0; w * h];
+    for q in (0..c.mat.len()).filter(|&q| c.cover[q] > 0.0) {
+        let t = q / c.w / k * w + q % c.w / k;
+        let lost = gone.as_ref().map_or(0.0, |g| g[q] as f32 / 255.0);
+        let (share, whole) = (c.cover[q] * (1.0 - lost), c.cover[q]);
+        texels[t].1 += share;
+        texels[t].2 += whole;
+        // (Organs and bone show even where they are thin.)
+        let shows = whole * if c.organ[q] > 0 { 2.0 } else { 1.0 };
+        if shows > most[t] {
+            most[t] = shows;
+            texels[t].0 = q;
+        }
+    }
+    let all = (k * k) as f32;
+    let there = |t: usize| texels[t].1 >= 0.5 * all;
+    let hurt = |t: usize| texels[t].2 >= 0.5 * all && texels[t].1 < 0.88 * texels[t].2;
+    let mut far: Vec<f32> = (0..w * h)
+        .map(|t| if hurt(t) { 0.0 } else { f32::MAX })
+        .collect();
+    spread(&mut far, w);
+    // Where something has come off: place and size.
+    let mut torn: Vec<(V2, f64)> = Vec::new();
+    for (n, p) in body.parts().skip(1) {
+        let r = p.rods[0].2;
+        if n == i && !look.attached[n] {
+            torn.push((V2::ZERO, r));
+        } else if body.parent(n) == Some(i) && !look.attached[n] {
+            torn.push((p.hinge, r));
         }
     }
     let gory = style.gore != Gore::Off;
-    let colour = |p: V2, under: f64, a: usize, b: usize| -> C3 {
+    let colour = |t: usize| -> C3 {
         if style.plain {
-            return body;
+            return paints.body;
         }
-        let n = hash(a, b);
-        let mut c = mix(body, if n < 0.0 { dark } else { light }, 0.3 * n.abs());
-        if under < 1.1 * px {
-            c = mix(c, dark, 0.75);
-        }
-        for &(at, r, torn) in &joints {
+        let (x, y) = (t % w, t / w);
+        let n = hash(x, y + 977 * i);
+        let q = texels[t].0;
+        let m = &paints.mats[c.mat[q] as usize];
+        let own = match c.organ[q] {
+            o if o > 0 && style.gore == Gore::Full => paints.organs[o as usize - 1],
+            _ => m.base,
+        };
+        let shade = if n < 0.0 { [0.0; 3] } else { [1.0; 3] };
+        let own = mix(own, shade, 0.12 * m.amount * n.abs());
+        let p = c.lo + V2::new(x as f64 + 0.5, y as f64 + 0.5) * px;
+        for &(at, r) in &torn {
             let off = (p - at).len();
-            if torn && off < 0.95 * r {
+            if off < 0.95 * r {
                 return match gory {
-                    true if off < 0.3 * r => bone,
-                    true => mix(deep_red, blood, 0.5 + 0.5 * n),
-                    false => mix(dark, [0.0; 3], 0.35),
+                    true if off < 0.3 * r => paints.bone,
+                    true => mix(paints.blood_dark, paints.blood, 0.5 + 0.5 * n),
+                    false => mix(paints.dark, [0.0; 3], 0.35),
                 };
             }
-            if !torn && off < (0.22 * r).max(0.6 * px) {
-                c = dark;
-            }
         }
-        let mut near = f64::MAX;
-        for m in &look.wounds[i] {
-            let off = (p - V2::new(m.x as f64, m.y as f64)).len();
-            near = near.min(off - (m.r as f64).max(0.6 * px));
-        }
-        // A few pixels of blood round a wound, or a good deal of it.
+        // The edge of a wound, and a few pixels of blood round it, or a good deal of it.
         let (wide, thick) = match style.gore {
             Gore::Full => (28.0, -0.1),
             _ => (10.0, 0.45),
         };
-        if near < 0.0 {
-            c = if gory { deep_red } else { mix(dark, c, 0.3) };
-        } else if gory && near < wide + px && n > thick {
-            c = blood;
+        let off = far[t] as f64 * px;
+        if far[t] < 1.2 {
+            if gory { paints.blood_dark } else { paints.dark }
+        } else if gory && off < wide + px && n > thick {
+            paints.blood
+        } else {
+            own
         }
-        c
     };
     let mut rgba = Vec::with_capacity(w * h * 4);
     for row in (0..h).rev() {
-        for col in 0..w {
-            let (gx, gy) = (x0 + col as f64, y0 + row as f64);
-            let p = V2::new(gx + 0.5, gy + 0.5) * px;
-            let under = d.depth(p);
-            if under <= 0.0 {
-                rgba.extend([0; 4]);
-            } else {
-                let key = |v: f64, salt: i64| ((v as i64 + salt) & 0xFFFF) as usize;
-                let c = colour(p, under, key(gx, 977 * i as i64), key(gy, 4096));
-                rgba.extend(srgb8(c));
+        for t in row * w..(row + 1) * w {
+            match there(t) {
+                true => rgba.extend(srgb8(colour(t))),
+                false => rgba.extend([0; 4]),
             }
         }
     }
     Picture {
         w,
         h,
-        corner: V2::new(x0, y0) * px,
+        corner: c.lo,
         rgba,
     }
 }
 
 /// Would this part be drawn the same?
 fn same(def: &CrewDef, a: &Look, b: &Look, i: usize) -> bool {
-    let own = |c: usize| c == i || def.parent(c) == Some(i);
-    a.wounds[i] == b.wounds[i]
+    let body = def.body(&a.spec);
+    let wear = match (&a.wear[i], &b.wear[i]) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    let own = |c: usize| c == i || body.parent(c) == Some(i);
+    wear && def.body_index(&a.spec) == def.body_index(&b.spec)
         && (0..PARTS)
             .filter(|&c| own(c))
             .all(|c| a.attached[c] == b.attached[c])
@@ -199,6 +326,7 @@ pub fn draw(
     settings: Res<Settings>,
     pal: Res<Palettes>,
     canvas: Res<Canvas>,
+    mut bodies: Local<Bodies>,
     mut images: ResMut<Assets<Image>>,
     mut limbs: Query<(
         Entity,
@@ -213,10 +341,13 @@ pub fn draw(
     let plain = settings.view != View::Normal;
     let style = Style {
         gore: settings.gore,
-        px: player.scene.cell_mm.max(0.5) * canvas.block.max(1) as f32,
+        block: canvas.block.max(1) as usize,
+        cell: player.scene.cell_mm.max(0.5),
         palette: pal.generation,
         plain,
     };
+    let mut paints = None;
+    let fits = bodies.suit(def, style.cell);
     let mut there = 0;
     for (e, mut limb, mut sprite, mut tf, mut shown) in &mut limbs {
         let Some(f) = figures.get(limb.dummy) else {
@@ -225,13 +356,20 @@ pub fn draw(
         };
         there = there.max(limb.dummy + 1);
         let i = limb.part;
+        let Some(cells) = bodies.cells(def, &f.look.spec, i) else {
+            shown.set_if_neq(Visibility::Hidden);
+            continue;
+        };
         let known = match &limb.made_for {
-            Some((s, l)) => *s == style && (Arc::ptr_eq(l, &f.look) || same(def, l, &f.look, i)),
-            None => false,
+            Some((s, l)) if fits => {
+                *s == style && (Arc::ptr_eq(l, &f.look) || same(def, l, &f.look, i))
+            }
+            _ => false,
         };
         if !known {
-            let p = paint(def, &pal.file.crew, &f.look, i, style);
-            let (w, h) = (p.w as f32 * style.px, p.h as f32 * style.px);
+            let paints = paints.get_or_insert_with(|| Paints::new(&pal, &range.data));
+            let p = paint(def.body(&f.look.spec), cells, paints, &f.look, i, style);
+            let (w, h) = (p.w as f32 * style.px(), p.h as f32 * style.px());
             limb.corner = p.corner;
             let mut img = Image::new(
                 Extent3d {
@@ -268,16 +406,14 @@ pub fn draw(
             rotation: Quat::from_rotation_z(place.angle as f32),
             ..default()
         };
-        let far = if part.side == Side::Right { 0.72 } else { 1.0 };
-        let (lo, hi) = def.part(part).bbox();
+        let size = V2::new(cells.w as f64, cells.h as f64) * cells.cell_mm;
+        let middle = cells.lo + size * 0.5;
         let light = match plain {
             true => [0.35; 3],
             // (At most full colour, so that nothing on a dummy blooms.)
-            false => canvas
-                .light_on(v2(place.world((lo + hi) * 0.5)))
-                .map(|l| l.min(1.0)),
+            false => canvas.light_on(v2(place.world(middle))).map(|l| l.min(1.0)),
         };
-        let [r, g, b] = light.map(|l| l * far);
+        let [r, g, b] = light;
         sprite.color = Color::linear_rgb(r, g, b);
     }
     for dummy in there..figures.len() {
@@ -301,8 +437,9 @@ pub fn draw(
 
 /// The shape of a dummy a little larger than it is: drawn under it, it shows as an outline.
 fn rim(shapes: &mut Shapes, def: &CrewDef, f: &Figure, width: f32, color: Color) {
-    for (i, place) in f.places.iter().enumerate() {
-        for rod in &def.part(BodyPart::ALL[i]).shape {
+    for (i, p) in def.body(&f.look.spec).parts() {
+        let place = &f.places[i];
+        for rod in &p.rods {
             let (a, b) = rod.ends();
             let (a, b) = (v2(place.world(a)), v2(place.world(b)));
             let (ra, rb) = (rod.2 as f32 + width, rod.3 as f32 + width);
@@ -492,26 +629,44 @@ pub fn blood(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use overmatch_core::dummy::Wound;
-    use overmatch_core::{DummySpec, GameData};
+    use overmatch_core::{Cut, RangeSetup, Resolution, Sim, SimParams};
 
-    fn look() -> Look {
-        Look::untouched(DummySpec {
-            role: "none".into(),
-            pose: "standing".into(),
-            at: V2::ZERO,
-        })
+    /// A dummy in a cut, and what is done to it.
+    fn hurt(
+        cut: Cut,
+        cell: f32,
+        harm: impl Fn(&mut overmatch_core::dummy::Dummy, &CrewDef),
+    ) -> Look {
+        let data = GameData::embedded();
+        let setup = RangeSetup {
+            dummies: vec![DummySpec {
+                role: "none".into(),
+                pose: "standing".into(),
+                cut,
+                at: V2::new(800.0, 0.0),
+            }],
+            plates: Vec::new(),
+            ..RangeSetup::single_plate(Resolution { cell_mm: cell }, "rha", 80.0, 0.0)
+        };
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        harm(&mut sim.crew.dummies[0], &data.crew);
+        sim.crew.dummies[0].look(&data.crew, None)
     }
 
-    fn picture(look: &Look, i: usize, gore: Gore) -> Picture {
+    fn picture(look: &Look, i: usize, gore: Gore, cell: f32, block: usize) -> Picture {
         let style = Style {
             gore,
-            px: 8.0,
+            block,
+            cell,
             palette: 0,
             plain: false,
         };
-        let cols = &Palettes::embedded().file.crew;
-        paint(&GameData::embedded().crew, cols, look, i, style)
+        let data = GameData::embedded();
+        let mut bodies = Bodies::default();
+        bodies.suit(&data.crew, cell);
+        let cells = bodies.cells(&data.crew, &look.spec, i).unwrap();
+        let paints = Paints::new(&Palettes::embedded(), &data);
+        paint(data.crew.body(&look.spec), cells, &paints, look, i, style)
     }
 
     fn reds(p: &Picture) -> usize {
@@ -519,23 +674,66 @@ mod tests {
         p.rgba.chunks(4).filter(red).count()
     }
 
+    fn solid(p: &Picture) -> f64 {
+        let n = p.rgba.chunks(4).filter(|c| c[3] > 0).count();
+        n as f64 * 1e6 / (p.w * p.h) as f64
+    }
+
     /// Red is seen only where there is a wound, more of it the higher the setting, and none at
-    /// all when it is off.
+    /// all when it is off: then everything is grey, inside and out.
     #[test]
     fn the_gore_setting_decides_how_much_blood_is_drawn() {
-        for i in 0..PARTS {
-            assert_eq!(reds(&picture(&look(), i, Gore::Full)), 0);
+        for cut in [Cut::SideOn, Cut::FrontOn] {
+            let whole = hurt(cut, 4.0, |_, _| ());
+            let wounded = hurt(cut, 4.0, |d, crew| {
+                d.destroy(crew, 0, |p| (p.y - 150.0).abs() < 8.0);
+                d.destroy(crew, 1, |p| p.len() < 45.0);
+            });
+            assert!(!wounded.attached[1]);
+            for i in (0..PARTS).filter(|&i| whole.conditions[i].is_some()) {
+                for (look, gore) in [
+                    (&whole, Gore::Off),
+                    (&whole, Gore::Pixel),
+                    (&wounded, Gore::Off),
+                ] {
+                    let p = picture(look, i, gore, 4.0, 1);
+                    let grey = |c: &[u8]| c[0].abs_diff(c[1]).max(c[1].abs_diff(c[2])) < 24;
+                    assert!(p.rgba.chunks(4).all(grey), "{cut:?} {i} {gore:?}");
+                }
+            }
+            let [off, pixel, full] = Gore::ALL.map(|g| reds(&picture(&wounded, 0, g, 4.0, 1)));
+            assert_eq!(off, 0);
+            assert!(pixel > 4 && full > 2 * pixel, "{pixel}, {full}");
+            // Organs are in colour at the highest setting only.
+            let organs = Gore::ALL.map(|g| reds(&picture(&whole, 0, g, 4.0, 1)));
+            assert!(
+                organs[0] == 0 && organs[1] == 0 && organs[2] > 20,
+                "{organs:?}"
+            );
+            // The wound and the stump show in every setting.
+            for i in [0, 1] {
+                let was = picture(&whole, i, Gore::Off, 4.0, 1);
+                assert_ne!(was.rgba, picture(&wounded, i, Gore::Off, 4.0, 1).rgba);
+            }
         }
-        let mut hurt = look();
-        let wound = |y: f32| Wound { x: 0.0, y, r: 8.0 };
-        hurt.wounds[0] = vec![wound(120.0), wound(300.0)];
-        hurt.attached[1] = false;
-        let [off, pixel, full] = Gore::ALL.map(|g| reds(&picture(&hurt, 0, g)));
-        assert_eq!(off, 0);
-        assert!(pixel > 4 && full > 2 * pixel, "{pixel}, {full}");
-        // The stump shows in every setting.
-        let whole = picture(&look(), 1, Gore::Off);
-        assert_ne!(whole.rgba, picture(&hurt, 1, Gore::Off).rgba);
+    }
+
+    /// What is destroyed is not drawn; and the picture is that of the cells whatever the size of
+    /// a world pixel.
+    #[test]
+    fn pictures_show_the_cells_that_are_left() {
+        for cell in [2.0, 4.0, 8.0] {
+            let whole = hurt(Cut::SideOn, cell, |_, _| ());
+            let cut = hurt(Cut::SideOn, cell, |d, crew| {
+                d.destroy(crew, 0, |p| (p.y - 300.0).abs() < 40.0);
+            });
+            for block in [1, 2] {
+                let [a, b] = [&whole, &cut].map(|l| solid(&picture(l, 0, Gore::Off, cell, block)));
+                // (A part 645 mm high, and the torso is widest there.)
+                let lost = (a - b) / a;
+                assert!((0.1..0.2).contains(&lost), "{cell} mm, {block}: {lost}");
+            }
+        }
     }
 
     /// Blood ends up on the plate it is thrown at, or on the floor; what never comes down on
@@ -543,7 +741,6 @@ mod tests {
     #[test]
     fn drops_land_on_plates_and_floor() {
         use overmatch_core::recording::Recording;
-        use overmatch_core::{RangeSetup, Resolution, Sim, SimParams};
         let setup = RangeSetup::single_plate(Resolution { cell_mm: 8.0 }, "rha", 80.0, 0.0);
         let data = GameData::embedded();
         let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);

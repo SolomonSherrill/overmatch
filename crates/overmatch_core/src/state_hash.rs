@@ -100,14 +100,15 @@ impl Sim {
         let Crew {
             // Comes from the data files.
             def: _,
+            cell_mm: _,
+            anatomies: _,
             dummies,
             dolls,
-            rng,
             acc,
             pushes,
             touched,
         } = crew;
-        text(&(dummies, dolls, rng, acc, pushes, touched));
+        text(&(dummies, dolls, acc, pushes, touched));
         h.finish()
     }
 }

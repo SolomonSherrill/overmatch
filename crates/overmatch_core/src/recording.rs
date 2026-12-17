@@ -947,8 +947,10 @@ impl Recorder {
         self.looks.truncate(crew.dummies.len());
         let figure = |(k, d): (usize, &crate::dummy::Dummy)| {
             if self.looks.get(k).is_none_or(|l| l.0 != d.version) {
-                let new = (d.version, Arc::new(d.look(&crew.def)));
-                out.bytes += size_of::<Look>();
+                let last = self.looks.get(k).map(|l| &*l.1);
+                let look = d.look(&crew.def, last);
+                out.bytes += look.bytes(last);
+                let new = (d.version, Arc::new(look));
                 match self.looks.get_mut(k) {
                     Some(l) => *l = new,
                     None => self.looks.push(new),
@@ -1605,6 +1607,7 @@ mod tests {
             setup.dummies.push(DummySpec {
                 role: "loader".into(),
                 pose: "standing".into(),
+                cut: Default::default(),
                 at: V2::new(x, 0.0),
             });
         }
@@ -1749,7 +1752,7 @@ mod tests {
             assert_eq!(scene.crew.len(), sim.crew.dummies.len());
             for (k, f) in scene.crew.iter().enumerate() {
                 assert_eq!(f.places, sim.crew.places(k));
-                assert_eq!(*f.look, sim.crew.dummies[k].look(&sim.crew.def));
+                assert_eq!(*f.look, sim.crew.dummies[k].look(&sim.crew.def, None));
             }
         };
         let mut scene = Scene::default();

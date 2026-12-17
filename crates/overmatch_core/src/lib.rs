@@ -62,7 +62,7 @@ mod fields;
 mod fields_test;
 pub mod share;
 
-pub use crew::{BodyPart, DummySpec};
+pub use crew::{BodyPart, Cut, DummySpec};
 pub use data::{AIR, GameData, MatId, MaterialDef, ShellDef};
 pub use dummy::{Condition, CrewState};
 pub use events::{EventKind, SimEvent};

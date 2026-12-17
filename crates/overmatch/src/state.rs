@@ -350,9 +350,10 @@ impl Range {
         let mut spec = DummySpec {
             role: crew.roles[0].id.clone(),
             pose: crew.poses[0].id.clone(),
+            cut: Default::default(),
             at: V2::default(),
         };
-        let high = crew.bounds(&crew.posture(&spec)).1.y;
+        let high = crew.bounds(&spec, &crew.posture(&spec)).1.y;
         spec.at = self.footing(at - V2::new(0.0, 0.5 * high), 300.0);
         self.setup.dummies.push(spec);
         let k = self.setup.dummies.len() - 1;
@@ -418,7 +419,8 @@ impl Range {
         let Some(section) = self.section(t) else {
             return;
         };
-        let crew = section.dummies(self.setup.tanks[t].at);
+        let spec = &self.setup.tanks[t];
+        let crew = section.dummies(spec.facing, spec.at);
         let first = self.setup.dummies.len();
         self.setup.tanks[t].crew = (first..first + crew.len()).collect();
         self.setup.dummies.extend(crew);
