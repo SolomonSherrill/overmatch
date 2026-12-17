@@ -78,4 +78,10 @@
     (setup:"sherman_side",cell_mm:2.0,outcome:"penetrated",exit_speed:488.2869502057702,path_mm:416.93336824346375,cells_destroyed:20797,debris:2967,crew:"1:Wounded:538 2:Incapacitated:67",state:"8fa1bbfca83b3975"),
     (setup:"sherman_side",cell_mm:4.0,outcome:"penetrated",exit_speed:454.2240705333923,path_mm:43.63166341055637,cells_destroyed:4407,debris:948,crew:"1:Wounded:154 2:Incapacitated:10",state:"6fe3732ce23a5a36"),
     (setup:"sherman_side",cell_mm:8.0,outcome:"penetrated",exit_speed:457.6939038566635,path_mm:53.28912693082285,cells_destroyed:877,debris:391,crew:"1:Wounded:82 2:Incapacitated:16",state:"b3952bc38f6fe5fa"),
+    (setup:"tiger_front",cell_mm:2.0,outcome:"stopped",exit_speed:0.0,path_mm:133.34725846057592,cells_destroyed:2231,debris:395,crew:"",state:"0e97cf99b97b2baa"),
+    (setup:"tiger_front",cell_mm:4.0,outcome:"stopped",exit_speed:0.0,path_mm:130.381934985406,cells_destroyed:505,debris:192,crew:"",state:"931bb177d2c22b59"),
+    (setup:"tiger_front",cell_mm:8.0,outcome:"stopped",exit_speed:0.0,path_mm:127.10427426945863,cells_destroyed:146,debris:123,crew:"",state:"c79f59d277ee2365"),
+    (setup:"tiger_side",cell_mm:2.0,outcome:"penetrated",exit_speed:58.981204384472456,path_mm:102.5292041837338,cells_destroyed:15399,debris:2259,crew:"1:Wounded:22",state:"9e50bb43a5b3eb00"),
+    (setup:"tiger_side",cell_mm:4.0,outcome:"penetrated",exit_speed:102.41977637246308,path_mm:101.10052059308427,cells_destroyed:4321,debris:1163,crew:"1:Incapacitated:46",state:"450a25e64b14bd57"),
+    (setup:"tiger_side",cell_mm:8.0,outcome:"penetrated",exit_speed:172.68038355887452,path_mm:243.52722236262912,cells_destroyed:1127,debris:672,crew:"1:Wounded:54",state:"5e230a761eea3821"),
 ]

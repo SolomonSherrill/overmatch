@@ -1,0 +1,18 @@
+// Tiger I, hull side with its crew.
+(
+    name: "Tiger I, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2780.0, y: 1130.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3770.0, y: 500.0)),
+        ],
+        tanks: [
+            (tank: "tiger", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1710.0, y: 1450.0))),
+    seed: 1,
+)
