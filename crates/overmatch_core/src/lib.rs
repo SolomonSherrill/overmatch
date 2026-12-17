@@ -44,6 +44,7 @@ pub mod range;
 pub mod raster;
 pub mod ratings;
 pub mod recording;
+pub mod references;
 pub mod rest;
 pub mod rng;
 pub mod scenario;
