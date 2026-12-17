@@ -65,6 +65,9 @@ pub struct MaterialDef {
     pub melt_k: f32,
     /// Heat of fusion, kJ/kg.
     pub fusion_kj_kg: f32,
+    /// A cloth: what is cut out of it hangs on by its threads, so no rubble of it flies about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub woven: bool,
     /// For armor that is harder outside than inside: its layers from the face to the back. The
     /// values above are then their mean, which is what ratings and prices go by, and polygons
     /// (which have no outside) consist of.

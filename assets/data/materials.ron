@@ -61,7 +61,7 @@
         description: "Light fibre mat for the inside of armor. Meant to catch fragments, not shells.",
         density: 1400.0, hardness_bhn: 30.0, yield_mpa: 400.0, uts_mpa: 2000.0, elongation: 0.035,
         wave_speed: 3000.0, heat_capacity: 1400.0, conductivity: 0.04, damping: 0.02,
-        melt_k: 800.0, fusion_kj_kg: 300.0,
+        melt_k: 800.0, fusion_kj_kg: 300.0, woven: true,
     ),
     (
         id: "ap_steel", name: "Hardened AP steel", short: "APS", category: Projectile,

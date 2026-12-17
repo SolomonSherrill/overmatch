@@ -22,7 +22,7 @@ use crate::debris::{Debris, DebrisKind, scatter};
 use crate::geom::V2;
 use crate::params::fragment_mm;
 use crate::shell::{Body, Frame};
-use crate::sim::Sim;
+use crate::sim::{MatProps, Sim};
 
 /// A piece of rubble riding on the leading surface of a body.
 #[derive(Clone, Debug)]
@@ -131,6 +131,16 @@ impl Body {
             self.pool_owner = owner;
         }
         self.pool_mass = all;
+    }
+
+    /// The nose cuts plate `owner`, pressing on it this hard, Pa. Rubble of other plates that it
+    /// still carries is squeezed no harder than that now: a liner bears less than armor, and that is
+    /// all there is left to let go of where the rubble gets out.
+    pub(crate) fn ease_pushed(&mut self, owner: u16, pressure: f64, props: &[MatProps]) {
+        for p in self.pushed.iter_mut().filter(|p| p.owner != owner) {
+            let m = &props[p.mat as usize];
+            p.release = p.release.min(pressure / (m.rho as f64 * m.c as f64));
+        }
     }
 
     /// Forget the rubble (it stays behind in the crater).

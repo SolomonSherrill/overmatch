@@ -41,6 +41,8 @@ pub struct MatProps {
     /// Spall threshold, MPa.
     pub spall_mpa: f32,
     pub strain_fail: f32,
+    /// See `MaterialDef::woven`.
+    pub woven: bool,
     /// Bulk modulus rho c^2, MPa.
     pub bulk_mpa: f32,
     pub c: f32,
@@ -207,6 +209,7 @@ impl Sim {
                 hardness: m.hardness_bhn,
                 uts_pa: m.uts_mpa * 1e6,
                 spall_mpa: params.spall_factor * m.uts_mpa,
+                woven: m.woven,
                 strain_fail: m.elongation * params.strain_factor,
                 bulk_mpa: rho * m.wave_speed * m.wave_speed / 1e6,
                 c: m.wave_speed,

@@ -728,6 +728,14 @@ impl Sim {
         // ---- consumed target cells ----
         let push = params.push_ahead_fraction as f64;
         let mut removed_any = false;
+        let hardest = |q: &(usize, usize, f64)| (self.grid.owner[self.grid.idx(q.0, q.1)], q.2);
+        let pressed = consumed
+            .iter()
+            .map(hardest)
+            .max_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((owner, pressure)) = pressed {
+            self.bodies[si].ease_pushed(owner, pressure, &self.props);
+        }
         for (i, j, p_cut) in consumed {
             let k = self.grid.idx(i, j);
             let m = self.grid.mat[k];
@@ -751,6 +759,9 @@ impl Sim {
                 let from = s.pool_owner;
                 let heading = s.vel.norm();
                 self.break_up_pool(si, from, heading);
+            }
+            if tp.woven {
+                continue;
             }
             let release = p_cut / (tp.rho as f64 * tp.c as f64);
             self.bodies[si].push_ahead(mass * push, temp, m, owner, release);
