@@ -20,9 +20,9 @@ jobs:
           - name: physics
             tests: --test physics
           - name: tanks
-            tests: --test tanks --test crew
+            tests: --test tanks --test crew --test solid
           - name: the rest
-            tests: --lib --test golden --test debris --test world
+            tests: --lib --test golden --test debris --test world --test prediction
           - name: threads
             tests: --features native --lib --test golden
     name: core (${{ matrix.name }})

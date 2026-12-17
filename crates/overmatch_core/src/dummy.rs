@@ -336,8 +336,11 @@ impl Part {
             let there = round.map(|(i, j)| {
                 let (x, y) = (x + i, y + j);
                 let in_ = x >= 0 && y >= 0 && x < c.w as i64 && y < c.h as i64;
-                let q = y as usize * c.w + x as usize;
-                in_ && (self.has(q) || gone[n + 1..].contains(&(q as u32)))
+                // (In a debug build a place off the edge cannot even be given a number.)
+                in_ && {
+                    let q = y as usize * c.w + x as usize;
+                    self.has(q) || gone[n + 1..].contains(&(q as u32))
+                }
             });
             // Going round it, those beside it are all in one row.
             let Some(gap) = there.iter().position(|t| !t) else {
