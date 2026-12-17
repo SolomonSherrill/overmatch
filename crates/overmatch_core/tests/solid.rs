@@ -118,6 +118,86 @@ fn nothing_is_ever_where_a_dummy_is() {
     });
 }
 
+/// A plate that bulges or breaks out against somebody leaning on it crushes what is in its way,
+/// whether or not they still hold their pose.
+#[test]
+fn a_bulging_plate_gets_into_nobody() {
+    let data = GameData::embedded();
+    let cases = CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut)));
+    each(cases.collect(), |(cell, cut)| {
+        for mm in [90.0, 100.0, 110.0, 120.0] {
+            // Put a little way into the plate, they move over until they touch it.
+            let mut d = dummy("none", "standing", cut, 0.0, 0.0);
+            let reach = data.crew.bounds(&d, &data.crew.posture(&d)).0.x;
+            d.at.x = 700.0 + 0.5 * mm - reach - 4.0;
+            let mut setup = range(
+                cell,
+                RangeSetup::single_plate(Resolution { cell_mm: cell }, "rha", mm, 0.0).plates,
+                vec![d],
+            );
+            setup.plates[0].center = V2::new(700.0, 1100.0);
+            setup.plates[0].height_mm = 880.0;
+            let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 5);
+            // At where they touch it.
+            let corners = sim.crew.dummies[0]
+                .look(&data.crew, None)
+                .pieces
+                .into_iter();
+            let corners = corners.zip(sim.crew.places(0));
+            let corners =
+                corners.flat_map(|(p, at)| p.hull.iter().map(|&q| at.world(q)).collect::<Vec<_>>());
+            let touch = corners.min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            sim.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(300.0, touch.y),
+                vel: V2::new(data.shell("ap").unwrap().muzzle_velocity, 0.0),
+                yaw_deg: 0.0,
+            });
+            let what = format!("{mm} mm at {cell} mm, {cut:?}");
+            let (mut moved, mut near) = (0, f64::MAX);
+            while sim.time < 4e-3 {
+                sim.step();
+                let (lo, _) = sim.crew.bounds(0);
+                near = near.min(lo.x - (700.0 + 0.5 * mm));
+                if sim.report.cells_moved > moved || sim.steps.is_multiple_of(500) {
+                    moved = sim.report.cells_moved + 20;
+                    check(&mut sim, &what);
+                }
+            }
+            println!(
+                "{what}: {near:.0} mm off, {moved} moved, crushed {:.0}",
+                crushed(&sim)
+            );
+            assert!(
+                near.abs() < 2.0 * cell as f64 + 2.0,
+                "{what}: {near} mm from the plate"
+            );
+        }
+    });
+}
+
+/// A limb split along its length hangs by both halves as long as both reach the joint.
+#[test]
+fn both_halves_of_a_split_limb_hang_on() {
+    let data = GameData::embedded();
+    for cell in CELLS {
+        let setup = range(
+            cell,
+            Vec::new(),
+            vec![dummy("none", "standing", Cut::SideOn, 1000.0, 0.0)],
+        );
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let leg = part(PartKind::UpperLeg, Side::Left);
+        let def = sim.crew.def.clone();
+        let d = &mut sim.crew.dummies[0];
+        d.destroy(&def, leg, |p| p.x.abs() < 0.6 * cell as f64);
+        let halves: Vec<_> = d.parts.iter().filter(|p| p.of == leg).collect();
+        assert_eq!(halves.len(), 2, "{cell} mm");
+        assert!(halves.iter().all(|p| p.on == Some(0)), "{cell} mm");
+        watch(&mut sim, &format!("split leg at {cell} mm"), 1.0);
+    }
+}
+
 /// Flecks too slow to hurt lie on a dummy, or fall off it, and leave no mark.
 #[test]
 fn slow_flecks_stay_outside() {

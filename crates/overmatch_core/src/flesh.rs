@@ -524,7 +524,7 @@ impl Sim {
     pub(crate) fn crush_all(&mut self, least: f64, ahead: bool) {
         for k in 0..self.crew.dummies.len() {
             let d = &self.crew.dummies[k];
-            if d.moving() && d.parts.iter().any(|p| p.strayed_mm >= least) {
+            if d.parts.iter().any(|p| p.strayed_mm >= least) {
                 if ahead {
                     self.crew.look_ahead(STEP_S);
                 }

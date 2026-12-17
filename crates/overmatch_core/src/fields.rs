@@ -545,6 +545,7 @@ impl Sim {
             self.grid.recompute_normals(fi, fj, 2);
             self.grid.recompute_normals(ti, tj, 1);
             self.report.cells_moved += 1;
+            self.crew.press(self.grid.center_of(to));
         }
         // Broken cells become debris; brittle materials crack their neighbours.
         for k in failed {

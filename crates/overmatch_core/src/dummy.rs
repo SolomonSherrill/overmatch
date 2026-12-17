@@ -733,6 +733,8 @@ pub struct Crew {
     /// Somebody or something has been put on the range since it was last looked whether everyone has
     /// room (see `Sim::seat_crew`).
     pub(crate) unseated: bool,
+    /// Plate has moved to where some of them are: those pieces have `strayed_mm` without end.
+    pub(crate) pressed: bool,
     /// Where everyone's pieces are now.
     pub(crate) stances: Arc<Vec<Stance>>,
 }
@@ -981,6 +983,11 @@ impl Dummy {
                 };
                 off.measure();
                 self.parts.push(off);
+                // (Split lengthwise, both halves can still be joined to what it hangs from.)
+                if let Some(on) = self.parts[n].on {
+                    let new = self.parts.len() - 1;
+                    self.parts[new].on = self.best_hold(new, &[on]);
+                }
             }
         }
         self.parts[n].measure();
@@ -1218,6 +1225,7 @@ impl Crew {
             acc: 0.0,
             pushes: Vec::new(),
             unseated: false,
+            pressed: false,
             stances: Default::default(),
         }
     }
@@ -1327,6 +1335,18 @@ impl Crew {
                 if d.still && at.near(by) {
                     d.stir();
                 }
+            }
+        }
+    }
+
+    /// A cell of plate has moved to `at`. Flesh does not hold it up: what is in its way is
+    /// crushed.
+    pub(crate) fn press(&mut self, at: V2) {
+        let by = around(at, at, self.cell_mm);
+        for (d, st) in self.dummies.iter_mut().zip(self.stances.iter()) {
+            for s in st.spots.iter().filter(|s| st.near(by) && s.near(by)) {
+                d.parts[s.n].strayed_mm = f64::MAX;
+                self.pressed = true;
             }
         }
     }
@@ -1553,6 +1573,16 @@ impl Sim {
         let gone = k as u16 + 1;
         let shift = spec.is_none() && k < self.crew.dummies.len();
         self.crew.set(k, spec);
+        // What the last shot did was done to who was there before.
+        self.report.crew.retain(|r| r.dummy != gone);
+        for r in self
+            .report
+            .crew
+            .iter_mut()
+            .filter(|r| shift && r.dummy > gone)
+        {
+            r.dummy -= 1;
+        }
         let fix = |p: &mut Passage| {
             if p.dummy == gone {
                 *p = Passage::default();
@@ -1580,6 +1610,8 @@ impl Sim {
         }
         if posed {
             self.end_passages(dummy);
+            // (In another pose other cells of a damaged joint lie against each other, or none.)
+            self.check_joints(k);
         }
     }
 
@@ -1660,7 +1692,7 @@ impl Sim {
             }
             r.parts.sort_by_key(|p| p.0.index());
             for (p, c) in &mut r.parts {
-                *c = d.condition(&def, p.index()).expect("it was hit there");
+                *c = d.condition(&def, p.index()).unwrap_or(*c);
             }
         }
         if any {
@@ -1670,6 +1702,10 @@ impl Sim {
 
     /// Move the limp dummies on.
     pub(crate) fn step_crew(&mut self, dt: f64) {
+        // Where a plate has bulged into somebody who holds their pose.
+        if std::mem::take(&mut self.crew.pressed) {
+            self.crush_all(f64::MAX, false);
+        }
         if !self.crew.dummies.iter().any(|d| d.limp || d.loose) {
             self.crew.acc = 0.0;
             self.crew.pushes.clear();
@@ -1714,21 +1750,24 @@ impl Sim {
     /// A damaged joint may turn until nothing holds it any more.
     fn hold_on(&mut self) {
         for k in 0..self.crew.dummies.len() {
-            let d = &mut self.crew.dummies[k];
-            if !d.moving() {
-                continue;
+            if self.crew.dummies[k].moving() {
+                self.check_joints(k);
             }
-            for n in 0..d.parts.len() {
-                let Some(on) = d.parts[n].on else { continue };
-                let hurt = d.parts[n].version > 0 || d.parts[on].version > 0;
-                if hurt && d.best_hold(n, &[on]).is_none() {
-                    d.parts[n].whole_at = None;
-                    d.hurt.push(n);
-                }
+        }
+    }
+
+    fn check_joints(&mut self, k: usize) {
+        let d = &mut self.crew.dummies[k];
+        for n in 0..d.parts.len() {
+            let Some(on) = d.parts[n].on else { continue };
+            let hurt = d.parts[n].version > 0 || d.parts[on].version > 0;
+            if hurt && d.best_hold(n, &[on]).is_none() {
+                d.parts[n].whole_at = None;
+                d.hurt.push(n);
             }
-            if !self.crew.dummies[k].hurt.is_empty() {
-                self.after_hits();
-            }
+        }
+        if !self.crew.dummies[k].hurt.is_empty() {
+            self.after_hits();
         }
     }
 

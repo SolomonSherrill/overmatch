@@ -327,13 +327,22 @@ fn steep(data: &GameData, res: Resolution) -> [[Vec<(overmatch_core::ShotReport,
 }
 
 /// On steep slopes APCR breaks up or glances off at least as often as AP does, and more often
-/// taken together.
+/// taken together; and at 70 degrees it gets through no more often than AP (for 20 mm in 8 mm cells
+/// see the next test).
 #[test]
 fn apcr_fails_more_often_on_steep_slopes() {
     let data = GameData::embedded();
     for res in presets() {
-        let failed = steep(&data, res)
-            .map(|of| of.map(|runs| count(&runs, |r| glanced_off(r) || broke_up(r))));
+        let runs = steep(&data, res);
+        let through = runs
+            .each_ref()
+            .map(|of| of.each_ref().map(|r| count(r, went_through)));
+        println!("{res:?}: AP and APCR through, of 12: {through:?} at {STEEP:?}");
+        assert!(through[1][0] >= through[1][1], "{res:?}: {through:?}");
+        if res.cell_mm < 8.0 {
+            assert!(through[2][0] >= through[2][1], "{res:?}: {through:?}");
+        }
+        let failed = runs.map(|of| of.map(|r| count(&r, |r| glanced_off(r) || broke_up(r))));
         println!("{res:?}: AP and APCR broken or off, of 12: {failed:?} at {STEEP:?}");
         assert!(failed.iter().all(|[ap, apcr]| apcr >= ap), "{failed:?}");
         let all = |q: usize| failed.iter().map(|f| f[q]).sum::<usize>();
@@ -343,9 +352,10 @@ fn apcr_fails_more_often_on_steep_slopes() {
 
 /// On steep slopes AP gets through at least as often as APCR. It does not, hence ignored. Shots
 /// through of 12, AP / APCR, at 2, 4 and 8 mm cells:
-///   40 mm at 60 degrees:  2/12   2/12   0/12  (before: 0/12, 0/12, 0/10)
+///   40 mm at 60 degrees:  3/12   3/12   0/12  (before: 0/12, 0/12, 0/10)
 ///   40 mm at 70 degrees:  0/0    0/0    0/0   (before: 0/2, 0/0, 0/0)
-///   20 mm at 70 degrees: 12/12  12/10   7/12  (before: 0/12, 0/3, 0/4)
+///   20 mm at 70 degrees: 12/12  12/11   8/12  (before: 0/12, 0/3, 0/4)
+/// (Where it does, `apcr_fails_more_often_on_steep_slopes` sees to it that it stays so.)
 /// At 60 degrees AP needs about 770 m/s for 40 mm and has 760. The core is twice as dense and
 /// comes at 1036 m/s: it breaks in two, but the halves follow each other through one hole, and
 /// together they have speed to spare. Making it lose there would take weakening broken cores

@@ -405,7 +405,8 @@ fn a_swarm_of_crumbs_does_not_kill() {
             let j: f64 = sim.report.crew.iter().map(|c| c.energy_j).sum();
             let had = 200.0 * 0.5 * kg as f64 * speed * speed;
             println!("{res:?} 200 of {kg} kg at {speed} m/s: {lost:.0} mm2, {j:.5} of {had:.5} J");
-            assert!(j <= 200.0 * 0.5 * kg as f64 * speed * speed * 1.01);
+            // (They fall a little on the way: the slow ones gain 0.6 %.)
+            assert!(j <= 1.01 * had);
             if speed < 50.0 {
                 assert!(d.state == CrewState::Fine && lost < 30.0, "{lost} mm2");
             } else {
@@ -456,7 +457,8 @@ fn what_goes_through_a_bone_breaks_it() {
     }
 }
 
-/// One thing is one hit on each dummy it goes through, also if it gets stuck there.
+/// One thing is one hit on each dummy it goes through, also if it gets stuck there. (Closer than
+/// 700 mm there is no room for the second.)
 #[test]
 fn one_thing_is_one_hit() {
     for res in presets() {
@@ -820,12 +822,15 @@ fn a_new_pose_keeps_the_wounds_of_a_dummy_seen_from_the_front() {
     }
 }
 
-/// Sitting down or getting up makes nobody better or worse, wherever the wounds are.
+/// Sitting down or getting up makes nobody better or worse, wherever the wounds are. Only a joint that
+/// is cut nearly through can part as it turns: in the new pose none of the cells that are left
+/// touch.
 #[test]
 fn no_pose_changes_what_is_wrong_with_anyone() {
     let data = GameData::embedded();
     let poses = ["standing", "seated", "reclined"];
     for res in presets() {
+        let mut parted = 0;
         for n in 0..24 {
             let front = DummySpec {
                 cut: Cut::FrontOn,
@@ -844,13 +849,23 @@ fn no_pose_changes_what_is_wrong_with_anyone() {
                 let each = std::array::from_fn::<_, PARTS, _>(|i| d.condition(&data.crew, i));
                 (d.state, each)
             };
-            let before = now(&sim);
+            let mut was = now(&sim);
             for k in 1..4 {
                 let pose = poses[(n + k) % 3];
                 sim.change_dummy(0, "driver".into(), pose.into());
-                assert_eq!(now(&sim), before, "{res:?} {n}: {pose}");
+                let is = now(&sim);
+                if is != was {
+                    parted += 1;
+                    let mut each = is.1.iter().zip(&was.1);
+                    let off = Some(Condition::Severed);
+                    let only_off = each.all(|(is, was)| is == was || *is == off);
+                    assert!(only_off, "{res:?} {n}: {was:?}, {pose} {is:?}");
+                }
+                was = is;
             }
         }
+        println!("{res:?}: a joint parted in {parted} of 72 changes of pose");
+        assert!(parted <= 8, "{res:?}: {parted}");
     }
 }
 
@@ -1050,8 +1065,36 @@ fn a_liner_protects_the_crew() {
             "{at}: {thick:?} with 40 mm, {thin:?} with 20"
         );
         assert!(
+            thick.0 < 0.5 * bare.0,
+            "{at}: {thick:?} with 40 mm, {bare:?} bare"
+        );
+        assert!(
             thick.1 < bare.1,
             "{at}: {thick:?} with 40 mm, {bare:?} bare"
         );
     }
+}
+
+/// Somebody else put in a dummy's place, in another cut, has nothing to do with what the last shot
+/// did there.
+#[test]
+fn a_new_dummy_has_not_been_hit() {
+    let front = DummySpec {
+        cut: Cut::FrontOn,
+        ..dummy("gunner", "standing", 800.0, 0.0)
+    };
+    let mut sim = alone(Resolution { cell_mm: 4.0 }, vec![front.clone()]);
+    throw_at(&mut sim, 1150.0, 0.012, 500.0);
+    settle(&mut sim, 0.003);
+    let parts = &sim.report.crew[0].parts;
+    assert!(parts.iter().any(|p| p.0.side == Side::Right), "{parts:?}");
+    let side = DummySpec {
+        cut: Cut::SideOn,
+        ..front
+    };
+    sim.set_dummy(0, Some(side));
+    assert!(sim.report.crew.is_empty());
+    throw_at(&mut sim, 1250.0, 0.012, 500.0);
+    settle(&mut sim, 0.01);
+    assert_eq!(sim.report.crew[0].hits, 1);
 }

@@ -42,13 +42,16 @@ pub fn material(m: &MaterialDef) -> [Rating; 4] {
     ]
 }
 
-/// Share of its head-on penetration that a shell has left at 60 degrees in the sim: 0.38 for AP and
-/// 0.44 for APCR (`examples/limits.rs`, mean of the cell sizes).
-const KEPT_AT_60: f64 = 0.41;
+/// Share of its head-on penetration that a shell has left at 60 degrees in the sim: 0.36 for AP,
+/// 76.2 mm wide, and 0.43 for the core of APCR, 38.5 mm (`examples/limits.rs`, mean of the cell
+/// sizes); in line with those for other widths.
+fn kept_at_60(width_mm: f64) -> f64 {
+    (0.43 - 0.07 * (width_mm - 38.5) / (76.2 - 38.5)).clamp(0.2, 0.5)
+}
 
 /// Penetration: De Marre estimate at the muzzle, square on. 5 = 250 mm of RHA.
 /// Speed: at the muzzle. 5 = 1200 m/s.
-/// At angles: the same on a plate at 60 degrees, where it has about `KEPT_AT_60` of it left in
+/// At angles: the same on a plate at 60 degrees, where it has about `kept_at_60` of it left in
 /// the sim. 5 = 100 mm of RHA, measured through the plate.
 /// Weight: of the whole shell, root scale. 5 = 25 kg.
 pub fn shell(data: &GameData, s: &ShellDef) -> [Rating; 4] {
@@ -57,7 +60,7 @@ pub fn shell(data: &GameData, s: &ShellDef) -> [Rating; 4] {
     [
         ("Penetration", share(mm, 250.0)),
         ("Speed", share(s.muzzle_velocity, 1200.0)),
-        ("At angles", share(KEPT_AT_60 * mm, 100.0)),
+        ("At angles", share(kept_at_60(width) * mm, 100.0)),
         ("Weight", share(s.mass_kg.sqrt(), 5.0)),
     ]
 }

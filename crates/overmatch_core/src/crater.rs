@@ -281,6 +281,7 @@ impl Sim {
             self.grid.recompute_normals(fi, fj, 2);
             self.grid.recompute_normals(ti, tj, 1);
             self.report.cells_moved += 1;
+            self.crew.press(self.grid.center_of(to));
         }
         // Spend the wall's share of the contact heat, in proportion to plastic work. Each
         // wall cell stands for a strip of the hole's lining: one cell long, a thin layer
