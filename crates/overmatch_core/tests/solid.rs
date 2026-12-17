@@ -9,7 +9,7 @@ use overmatch_core::{
 };
 
 const CUTS: [Cut; 2] = [Cut::SideOn, Cut::FrontOn];
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 
 fn dummy(role: &str, pose: &str, cut: Cut, x: f64, y: f64) -> DummySpec {
     DummySpec {

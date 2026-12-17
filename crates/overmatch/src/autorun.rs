@@ -1,6 +1,6 @@
 //! Unattended runs for measuring: `OM_AUTORUN=seconds` fires a shot every few seconds,
 //! logs frame and sim timings once per second, and quits. `OM_VIEW=2` picks a view,
-//! `OM_CELL=2|4|8` the sim resolution, `OM_GORE=full` the gore setting, `OM_SETUP=file.ron` a saved setup (plates and
+//! `OM_CELL=2|4` the sim resolution, `OM_GORE=full` the gore setting, `OM_SETUP=file.ron` a saved setup (plates and
 //! shell), `OM_UI=1` goes through the panels and logs what does not fit, `OM_SIZE=1120x680`
 //! sets the window size, `OM_PREDICT=1` moves the aim every second so that there is always a
 //! prediction to work on.
@@ -95,6 +95,10 @@ pub fn configure(
                 .and_then(|t| overmatch_core::SavedSetup::from_ron(&t))
             {
                 Ok(s) => {
+                    let (s, note) = s.opened();
+                    if let Some(note) = note {
+                        warn!("{path}: {note}");
+                    }
                     range.setup = s.range;
                     match s.fire {
                         overmatch_core::setup::Fire::Gun(gun) => range.gun = gun,

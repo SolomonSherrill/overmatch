@@ -73,7 +73,7 @@ fn graded_armor_has_its_hard_face_outside() {
     let fha = data.material_id("face_hardened").unwrap();
     let layers = data.grades(fha);
     assert!(layers.len() > 2 && layers.last().unwrap().0 > 0.999);
-    for c in [2.0, 4.0, 8.0] {
+    for c in [2.0, 4.0] {
         let solid = || Fill::Solid("face_hardened".into());
         let t = data.tanks.iter_mut().find(|t| t.id == "kupol").unwrap();
         t.front.armor.iter_mut().for_each(|p| p.fill = solid());
@@ -171,15 +171,12 @@ fn a_tank_weighs_the_same_at_every_cell_size() {
     for t in &data.tanks {
         for f in FACINGS {
             let s = t.section(f);
-            let [fine, mid, coarse] = [2.0, 4.0, 8.0].map(|c| s.mass_kg(&data, c));
-            for (c, kg) in [(4, mid), (8, coarse)] {
-                let off = (kg / fine - 1.0).abs();
-                assert!(
-                    off < 0.01,
-                    "{} {f:?}: {kg:.0} kg at {c} mm, {fine:.0} at 2 mm",
-                    t.id
-                );
-            }
+            let [fine, mid] = [2.0, 4.0].map(|c| s.mass_kg(&data, c));
+            assert!(
+                (mid / fine - 1.0).abs() < 0.01,
+                "{} {f:?}: {mid:.0} kg at 4 mm, {fine:.0} at 2 mm",
+                t.id
+            );
         }
     }
 }
@@ -293,7 +290,7 @@ fn the_later_tanks_fit_together() {
                 })
                 .collect();
             let built = Section::first_barrel(&solids);
-            for c in [2.0, 4.0, 8.0] {
+            for c in [2.0, 4.0] {
                 let setup = on_range(&data, id, f, c);
                 let at = setup.tanks[0].at;
                 let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
@@ -317,9 +314,9 @@ fn the_later_tanks_fit_together() {
                             }
                             p.y += 5.0;
                         }
-                        if both > 0 && c == 8.0 {
+                        if both > 0 && c == 4.0 {
                             let (a, b) = (&a.0.role, &b.0.role);
-                            wrong.push(format!("{id} {f:?} 8 mm: {a} and {b} share {both}"));
+                            wrong.push(format!("{id} {f:?}: {a} and {b} share {both}"));
                         }
                     }
                 }
@@ -505,7 +502,7 @@ fn owners_are_told_apart() {
 #[test]
 fn a_tank_comes_and_goes_as_a_whole() {
     let data = GameData::embedded();
-    let mut setup = RangeSetup::single_plate(Resolution { cell_mm: 8.0 }, "rha", 60.0, 0.0);
+    let mut setup = RangeSetup::single_plate(Resolution { cell_mm: 4.0 }, "rha", 60.0, 0.0);
     setup.plates[0].center = V2::new(500.0, 600.0);
     let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
     let count = |s: &Sim| s.grid.solid_cells().count();
@@ -557,7 +554,7 @@ fn a_shot_at_a_tank_runs_again_the_same() {
 }
 
 fn runs_again_the_same(data: &GameData, facing: Facing) {
-    let setup = on_range(data, "hartmann", facing, 8.0);
+    let setup = on_range(data, "hartmann", facing, 4.0);
     let mut s = Session::new(data, SimParams::test_range(), &setup, 11);
     s.fire(&shot(V2::new(1500.0, 900.0)));
     while s.sim.report.outcome.is_none() {
@@ -580,14 +577,14 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
 }
 
 /// Nothing in the game so far gets through the modern tank's front or touches anyone behind it:
-/// every 80 mm from belly to roof at 8 mm cells, and at the finer ones where it is most likely (the
-/// slot under the turret, the edges of the blocks).
+/// every 80 mm from belly to roof, and where it is most likely (the slot under the turret, the edges of
+/// the blocks).
 #[test]
 fn the_modern_front_holds() {
     let data = GameData::embedded();
     let every_80: Vec<f64> = (0..27).map(|n| 440.0 + n as f64 * 80.0).collect();
     for (cell_mm, heights) in [
-        (8.0, &every_80[..]),
+        (4.0, &every_80[..]),
         (
             4.0,
             &[
@@ -631,7 +628,7 @@ fn the_modern_front_holds() {
 #[test]
 fn a_shell_that_gets_in_has_penetrated() {
     let data = GameData::embedded();
-    for cell_mm in [2.0, 4.0, 8.0] {
+    for cell_mm in [2.0, 4.0] {
         for y in [1200.0, 1300.0] {
             let setup = on_range(&data, "hartmann", Facing::Side, cell_mm);
             let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
@@ -674,10 +671,7 @@ fn a_barrel_is_one_piece_with_its_gun() {
             "{}",
             t.id
         );
-        for (f, c) in FACINGS
-            .into_iter()
-            .flat_map(|f| [2.0, 4.0, 8.0].map(|c| (f, c)))
-        {
+        for (f, c) in FACINGS.into_iter().flat_map(|f| [2.0, 4.0].map(|c| (f, c))) {
             let setup = on_range(&data, &t.id, f, c);
             let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
             let g = &sim.grid;

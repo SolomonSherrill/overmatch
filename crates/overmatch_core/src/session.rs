@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn a_log_runs_again_to_the_same_state() {
         let data = GameData::embedded();
-        for cell_mm in [4.0, 8.0] {
+        for cell_mm in [2.0, 4.0] {
             let setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 50.0, 25.0);
             let mut s = Session::new(&data, SimParams::default(), &setup, 42);
             let cmd = FireCommand {

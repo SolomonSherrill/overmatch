@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn our_band_is_around_the_ballistic_limit() {
         let (data, params) = (GameData::embedded(), SimParams::default());
-        let res = Resolution { cell_mm: 8.0 };
+        let res = Resolution { cell_mm: 4.0 };
         let band = |v: f64| our_band(&data, &params, res, ("ap", "rha"), (v, 0.0, 5.0));
         let (slow, fast) = (band(570.0), band(760.0));
         for b in [slow, fast] {

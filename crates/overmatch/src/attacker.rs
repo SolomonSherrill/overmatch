@@ -829,6 +829,7 @@ mod tests {
             (best(2, 400, 4.0), best(2, 400, 4.0)),
             (best(1, 300, 4.0), best(2, 400, 4.0)),
             (best(2, 350, 2.0), best(2, 350, 2.0)),
+            // (From when there were 8 mm cells: such stars stay, and keep saying so.)
             (best(3, 350, 8.0), best(3, 350, 8.0)),
         ] {
             a.remember(new).unwrap();

@@ -12,7 +12,7 @@ use crate::shell::{Body, BodyKind};
 use crate::sim::Sim;
 
 /// Loose pieces with at least this slice area stay rigid bodies; smaller ones settle
-/// into the grid. About a 14 mm square: 50 cells at 2 mm, 12 at 4 mm, 3 at 8 mm.
+/// into the grid. About a 14 mm square: 50 cells at 2 mm, 12 at 4 mm.
 pub const LARGE_CHUNK_MM2: f64 = 200.0;
 
 /// A body counts as still below this speed of its fastest point, m/s.
@@ -268,7 +268,7 @@ mod tests {
     use crate::sim::FireCommand;
     use crate::{BodyKind, GameData, Sim};
 
-    const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+    const CELLS: [f32; 2] = [2.0, 4.0];
 
     fn plate(thick: f64, height: f64, center: V2) -> PlateSpec {
         PlateSpec {
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn small_chunk_settles_into_the_grid_with_its_mass() {
         for cell in CELLS {
-            // Two cells wide at the coarsest preset: 128 mm^2, below the threshold.
+            // 128 mm^2, below the threshold.
             let mut sim = world(cell, vec![plate(16.0, 8.0, V2::new(800.0, 60.0))]);
             let kg = grid_kg(&sim);
             let si = cut(&mut sim, 1, V2::ZERO);

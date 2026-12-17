@@ -247,7 +247,7 @@ mod tests {
     /// nothing is left after that.
     #[test]
     fn all_of_a_push_arrives() {
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             let mut b = ap(cell);
             let outline = Outline::of(&b);
             let one = |p: &Strip| (p.kb, 1, V2::new(-1.0, 0.0));

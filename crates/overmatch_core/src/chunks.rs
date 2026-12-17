@@ -745,7 +745,7 @@ mod tests {
     /// plate between steps, however fast; they only get behind it by breaking it.
     #[test]
     fn chunks_never_tunnel_through_plates() {
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             for speed in [150.0, 800.0, 2500.0, 6000.0] {
                 let (behind, destroyed) = throw_block(cell, speed);
                 println!(
@@ -764,7 +764,7 @@ mod tests {
 
     #[test]
     fn chunks_crack_on_hard_impacts_only() {
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             assert_eq!(
                 drop_block("rha", cell, 5.0).0,
                 0,
@@ -972,7 +972,7 @@ mod tests {
 
     #[test]
     fn settled_bodies_are_solid_and_keep_mass_and_shape() {
-        for cell in [2.0f32, 4.0, 8.0] {
+        for cell in [2.0f32, 4.0] {
             for deg in (0..=90).step_by(5) {
                 let deg = deg as f64;
                 let (sim, b) = settle_one(cell, shell_at(cell, deg, 0.0));

@@ -41,7 +41,7 @@ fn main() {
     for &mm in &mms {
         for &deg in &degs {
             let cols: Vec<String> = std::thread::scope(|s| {
-                let cells: Vec<f32> = std::env::var("CELLS").map_or(vec![2.0, 4.0, 8.0], |s| {
+                let cells: Vec<f32> = std::env::var("CELLS").map_or(vec![2.0, 4.0], |s| {
                     s.split(',').map(|x| x.parse().unwrap()).collect()
                 });
                 let hs: Vec<_> = cells

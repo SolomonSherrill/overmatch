@@ -505,10 +505,11 @@ impl Ctx<'_> {
             }
             Act::LoadSetup(i) => {
                 if let Some(s) = self.ui.setups.get(i).cloned() {
-                    self.feel.say(format!("loaded \"{}\"", s.name));
-                    if let Err(e) = self.range.load(&s, &mut self.player) {
-                        self.feel.say(format!("cannot load this setup: {e}"));
-                    }
+                    self.feel.say(match self.range.load(&s, &mut self.player) {
+                        Ok(None) => format!("loaded \"{}\"", s.name),
+                        Ok(Some(note)) => format!("loaded \"{}\": {note}", s.name),
+                        Err(e) => format!("cannot load this setup: {e}"),
+                    });
                 }
             }
             Act::Deselect => self.range.selected = None,

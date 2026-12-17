@@ -1963,7 +1963,7 @@ mod tests {
                 at: V2::ZERO,
                 crew: Vec::new(),
             };
-            let resolution = Resolution { cell_mm: 8.0 };
+            let resolution = Resolution { cell_mm: 4.0 };
             let range = RangeSetup {
                 resolution,
                 plates: Vec::new(),

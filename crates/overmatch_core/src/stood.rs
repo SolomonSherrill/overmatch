@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn whole_tanks_miss_nothing() {
         let data = GameData::embedded();
-        for cell_mm in [2.0, 4.0, 8.0] {
+        for cell_mm in [2.0, 4.0] {
             for tank in &data.tanks {
                 for facing in [Facing::Front, Facing::Side] {
                     let (lo, _) = tank.section(facing).bounds().unwrap();
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn a_plate_on_the_floor_misses_nothing() {
         let data = GameData::embedded();
-        for cell_mm in [2.0, 4.0, 8.0] {
+        for cell_mm in [2.0, 4.0] {
             let res = Resolution { cell_mm };
             let mut spec = ScenarioSpec::single_plate(res, "rha", 80.0, 0.0, "ap", 800.0);
             let plate = &mut spec.setup.plates[0];
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn a_hole_is_gone() {
         let data = GameData::embedded();
-        for cell_mm in [2.0, 4.0, 8.0] {
+        for cell_mm in [2.0, 4.0] {
             let res = Resolution { cell_mm };
             let spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "ap", 800.0);
             let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);

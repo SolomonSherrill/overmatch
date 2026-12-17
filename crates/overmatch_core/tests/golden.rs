@@ -1,4 +1,4 @@
-//! Golden runs: saved setups are run at every preset (tanks at the two finer ones) and what came of them has to be exactly
+//! Golden runs: saved setups are run at every preset and what came of them has to be exactly
 //! what it was before, down to the last bit of the state.
 //!
 //! A change that is meant to alter results updates the stored fingerprints with
@@ -19,7 +19,6 @@ struct Run {
     settle_s: f64,
     /// Size of the world, mm. Fixed here: it is part of the inputs.
     window_mm: (f32, f32),
-    cells: &'static [f32],
     /// How often the shot is fired, a little higher each time, at what the one before left.
     shots: usize,
 }
@@ -31,7 +30,6 @@ macro_rules! run {
             text: include_str!(concat!("../examples/setups/", $file)),
             settle_s: $settle,
             window_mm: $window,
-            cells: &PRESETS,
             shots: 1,
         }
     };
@@ -41,23 +39,10 @@ const PLATES: (f32, f32) = (1600.0, 900.0);
 const CREW: (f32, f32) = (2400.0, 2000.0);
 const TANKS: (f32, f32) = (12000.0, 4500.0);
 
-/// A tank with its crew, for long enough that what comes through reaches them. (At 8 mm thin plates are a cell or two: nothing to go by.)
+/// A tank with its crew, for long enough that what comes through reaches them.
 macro_rules! tank {
     ($file:literal) => {
-        Run {
-            cells: &[2.0, 4.0],
-            ..run!($file, 6e-3, TANKS)
-        }
-    };
-}
-
-/// The later tanks at 8 mm as well.
-macro_rules! later {
-    ($file:literal) => {
-        Run {
-            cells: &PRESETS,
-            ..tank!($file)
-        }
+        run!($file, 6e-3, TANKS)
     };
 }
 
@@ -99,14 +84,14 @@ const RUNS: [Run; 37] = [
     tank!("warden_front.ron"),
     tank!("warden_side.ron"),
     tank!("warden_turret.ron"),
-    later!("sherman_front.ron"),
-    later!("sherman_side.ron"),
-    later!("tiger_front.ron"),
-    later!("tiger_side.ron"),
-    later!("is2_front.ron"),
-    later!("is2_side.ron"),
-    later!("patton_front.ron"),
-    later!("patton_side.ron"),
+    tank!("sherman_front.ron"),
+    tank!("sherman_side.ron"),
+    tank!("tiger_front.ron"),
+    tank!("tiger_side.ron"),
+    tank!("is2_front.ron"),
+    tank!("is2_side.ron"),
+    tank!("patton_front.ron"),
+    tank!("patton_side.ron"),
 ];
 
 /// Shells beyond AP and APCR, on plates.
@@ -115,8 +100,6 @@ const SHELLS: &[Run] = &[
     run!("capped_slope.ron", 5e-4, PLATES),
     run!("ballistic_cap.ron", 5e-4, PLATES),
 ];
-
-const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];
 
 /// What came of a run. Speeds and lengths are stored exactly. The state hash catches everything,
 /// but says nothing about what moved, and has to be recorded again when a field is added to a
@@ -190,7 +173,7 @@ fn run_all() -> Vec<Fingerprint> {
     let jobs: Vec<(&Run, f32)> = RUNS
         .iter()
         .chain(SHELLS)
-        .flat_map(|r| r.cells.iter().map(move |&c| (r, c)))
+        .flat_map(|r| Resolution::PRESETS.map(|(_, c)| (r, c)))
         .collect();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get());

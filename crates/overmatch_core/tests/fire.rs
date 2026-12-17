@@ -9,7 +9,7 @@ use overmatch_core::setup::DirectShot;
 use overmatch_core::tank::{Facing, ModuleKind, TankSpec};
 use overmatch_core::{EventKind, Outcome, PlateSpec, RangeSetup, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 
 fn block(material: &str, x: f64, thickness_mm: f64) -> PlateSpec {
     PlateSpec {
@@ -139,10 +139,7 @@ fn a_fire_heats_a_wall_alike_at_every_cell_size() {
     };
     let all = CELLS.map(heat);
     println!("{all:.0?}");
-    let (lo, hi) = (
-        all[0].min(all[1]).min(all[2]),
-        all[0].max(all[1]).max(all[2]),
-    );
+    let (lo, hi) = (all[0].min(all[1]), all[0].max(all[1]));
     assert!(lo > 0.0 && hi / lo < 1.6, "{all:.0?}");
 }
 
@@ -488,7 +485,7 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
 
 #[test]
 fn a_cook_off_replays_exactly() {
-    for cell in [4.0, 8.0] {
+    for cell in [2.0, 4.0] {
         let go = |seed: u64| {
             let mut s = rack_shot(cell, seed);
             while s.sim.time < 0.2 {

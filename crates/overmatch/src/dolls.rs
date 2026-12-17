@@ -771,7 +771,7 @@ mod tests {
     /// a world pixel.
     #[test]
     fn pictures_show_the_cells_that_are_left() {
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             let whole = hurt(Cut::SideOn, cell, |_, _| ());
             let cut = hurt(Cut::SideOn, cell, |d, crew| {
                 d.destroy(crew, 0, |p| (p.y - 300.0).abs() < 40.0);
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn drops_land_on_plates_and_floor() {
         use overmatch_core::recording::Recording;
-        let setup = RangeSetup::single_plate(Resolution { cell_mm: 8.0 }, "rha", 80.0, 0.0);
+        let setup = RangeSetup::single_plate(Resolution { cell_mm: 4.0 }, "rha", 80.0, 0.0);
         let data = GameData::embedded();
         let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
         let rec = Recording::still(&sim);

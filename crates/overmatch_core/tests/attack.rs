@@ -216,7 +216,7 @@ fn every_stored_solution_wins() {
 #[test]
 fn an_attempt_replays_the_same() {
     let data = GameData::embedded();
-    let (params, res) = (SimParams::test_range(), Resolution { cell_mm: 8.0 });
+    let (params, res) = (SimParams::test_range(), Resolution { cell_mm: 4.0 });
     let l = level(2000, 400);
     let mut s = l.start(&data, res, rules().seed).unwrap();
     let mut rec = Recording::new(&s.sim);

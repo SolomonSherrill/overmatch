@@ -1200,7 +1200,7 @@ mod tests {
         const LOOKS: usize = 5;
         const MOST: f64 = 0.4;
         let crew = GameData::embedded().crew;
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             for pose in &crew.poses {
                 for cut in CUTS {
                     let spec = spec(&pose.id, cut);
@@ -1236,7 +1236,7 @@ mod tests {
         const LOOKS: usize = 5;
         let bodies = GameData::embedded().crew.bodies;
         let mut bad = Vec::new();
-        for (b, cell) in (0..bodies.bodies.len()).flat_map(|b| [2.0, 4.0, 8.0].map(|c| (b, c))) {
+        for (b, cell) in (0..bodies.bodies.len()).flat_map(|b| [2.0, 4.0].map(|c| (b, c))) {
             let a = bodies.anatomy(b, cell);
             for (i, p) in bodies.bodies[b].parts() {
                 let Some(j) = &p.joint else { continue };
@@ -1297,7 +1297,7 @@ mod tests {
         let bodies = &data.crew.bodies;
         for b in 0..bodies.bodies.len() {
             let fine = bodies.anatomy(b, 1.0);
-            for cell_mm in [2.0, 4.0, 8.0] {
+            for cell_mm in [2.0, 4.0] {
                 let a = bodies.anatomy(b, cell_mm);
                 for (i, p) in bodies.bodies[b].parts() {
                     let at = format!("{} {:?}, {cell_mm} mm", a.body, p.part());

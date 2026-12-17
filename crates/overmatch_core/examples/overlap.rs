@@ -15,7 +15,7 @@ fn main() {
     let v = data.shell(&shell).expect("shell").muzzle_velocity;
     for cell in a
         .get(4)
-        .map_or(vec![2.0, 4.0, 8.0], |s| vec![s.parse().unwrap()])
+        .map_or(vec![2.0, 4.0], |s| vec![s.parse().unwrap()])
     {
         let res = Resolution { cell_mm: cell };
         let spec = ScenarioSpec::single_plate(res, &mat, mm, deg, &shell, v);

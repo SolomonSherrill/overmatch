@@ -5,7 +5,7 @@ fn main() {
     let cell: f32 = std::env::args()
         .nth(1)
         .map(|s| s.parse().unwrap())
-        .unwrap_or(8.0);
+        .unwrap_or(4.0);
     for angle in [20.0, 60.0, 80.0] {
         for k in 0..4u64 {
             let mut spec = ScenarioSpec::single_plate(

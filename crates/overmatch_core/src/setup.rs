@@ -6,7 +6,7 @@
 use crate::data::GameData;
 use crate::geom::V2;
 use crate::gun::Gun;
-use crate::params::SimParams;
+use crate::params::{Resolution, SimParams};
 use crate::range::RangeSetup;
 use crate::session::Session;
 use crate::sim::{FireCommand, Sim};
@@ -69,6 +69,23 @@ impl SavedSetup {
             .expect("a setup is plain data")
     }
 
+    /// The setup as the game opens it. A cell size that is not offered (as 8 mm no longer is) becomes the
+    /// default one; then it is another shot than the one that was saved, and there is a note to say so.
+    pub fn opened(mut self) -> (Self, Option<String>) {
+        let (was, now) = (self.range.resolution, Resolution::DEFAULT);
+        let sane = was.cell_mm.is_finite() && was.cell_mm > 0.0;
+        // (What is no size at all is an error when it is started.)
+        if !sane || Resolution::PRESETS.iter().any(|p| p.1 == was.cell_mm) {
+            return (self, None);
+        }
+        self.range.resolution = now;
+        let note = format!(
+            "saved at {} mm cells, which are not offered: re-run at {} mm, so it may go differently",
+            was.cell_mm, now.cell_mm
+        );
+        (self, Some(note))
+    }
+
     /// Build the range and fire the shot. Errors if the setup does not fit the data
     /// (unknown material or shell) or the gun misses the window.
     pub fn start(&self, data: &GameData, params: SimParams) -> Result<Sim, String> {
@@ -117,13 +134,12 @@ impl SavedSetup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::Resolution;
     use crate::scenario::{ScenarioSpec, finish, run_with};
 
     fn setup(fire: Fire) -> SavedSetup {
         SavedSetup {
             name: "test".into(),
-            range: RangeSetup::single_plate(Resolution { cell_mm: 8.0 }, "rha", 60.0, 30.0),
+            range: RangeSetup::single_plate(Resolution { cell_mm: 4.0 }, "rha", 60.0, 30.0),
             shell: "ap".into(),
             fire,
             seed: 7,
@@ -166,6 +182,26 @@ mod tests {
         }
     }
 
+    /// A setup from when 8 mm cells were offered is fired at 4 mm, and says so. Others open as they are.
+    #[test]
+    fn a_setup_saved_at_8_mm_opens_at_4_mm_with_a_note() {
+        let data = GameData::embedded();
+        let saved = setup(Fire::Gun(gun(&data)));
+        let text = saved.to_ron();
+        let old = text.replace("cell_mm: 4.0", "cell_mm: 8.0");
+        assert_ne!(old, text);
+        let (now, note) = SavedSetup::from_ron(&old).unwrap().opened();
+        assert_eq!(now, saved);
+        let note = note.expect("it is not the shot that was saved");
+        assert!(note.contains("8 mm") && note.contains("4 mm"), "{note}");
+        assert!(now.start(&data, SimParams::default()).is_ok());
+        for (_, cell_mm) in Resolution::PRESETS {
+            let mut s = saved.clone();
+            s.range.resolution = Resolution { cell_mm };
+            assert_eq!(s.clone().opened(), (s, None));
+        }
+    }
+
     /// A crew is seen the way its tank is, also in files that do not say so.
     #[test]
     fn a_crew_is_cut_as_its_tank_is() {
@@ -184,7 +220,7 @@ mod tests {
     fn a_direct_setup_is_the_same_shot_as_a_scenario() {
         let data = GameData::embedded();
         let mut spec =
-            ScenarioSpec::single_plate(Resolution { cell_mm: 8.0 }, "rha", 60.0, 30.0, "ap", 760.0);
+            ScenarioSpec::single_plate(Resolution { cell_mm: 4.0 }, "rha", 60.0, 30.0, "ap", 760.0);
         spec.seed = 7;
         let saved = setup(Fire::Direct(DirectShot {
             velocity: 760.0,

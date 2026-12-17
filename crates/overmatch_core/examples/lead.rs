@@ -41,7 +41,7 @@ fn main() {
     );
     for f in files {
         let setup = SavedSetup::from_ron(&std::fs::read_to_string(&f).unwrap()).unwrap();
-        for cell in [2.0f32, 4.0, 8.0] {
+        for cell in [2.0f32, 4.0] {
             let mut setup = setup.clone();
             setup.range.resolution.cell_mm = cell;
             let s = setup.session(&data, SimParams::test_range()).unwrap();

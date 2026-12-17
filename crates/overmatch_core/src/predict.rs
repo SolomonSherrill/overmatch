@@ -248,7 +248,7 @@ mod tests {
     fn runs_spread_along_the_face() {
         let data = GameData::embedded();
         for angle in [0.0f64, 45.0, -60.0] {
-            let res = Resolution { cell_mm: 8.0 };
+            let res = Resolution { cell_mm: 4.0 };
             let spec = ScenarioSpec::single_plate(res, "rha", 40.0, angle, "ap", 760.0);
             let world = Sim::new(&data, SimParams::default(), &spec.setup, 1);
             let across = world.along_the_face(&spec.fire_command()).len();
@@ -256,7 +256,7 @@ mod tests {
             assert!((across - cos).abs() < 1e-6, "{angle}: {across} for {cos}");
         }
         // Right at the edge of something that stands in front of it.
-        let res = Resolution { cell_mm: 8.0 };
+        let res = Resolution { cell_mm: 4.0 };
         let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "ap", 760.0);
         let shot = spec.fire_command();
         let mut front = spec.setup.plates[0].clone();
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn strength_goes_for_everything_that_resists() {
         let data = GameData::embedded();
-        let res = Resolution { cell_mm: 8.0 };
+        let res = Resolution { cell_mm: 4.0 };
         let spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "ap", 760.0);
         let world = Sim::new(&data, SimParams::default(), &spec.setup, 1);
         let mut weak = world.clone();

@@ -1755,7 +1755,7 @@ mod tests {
     #[test]
     fn the_hashes_of_a_run_come_back_from_its_inputs() {
         let data = GameData::embedded();
-        let (rec, run) = record(shot(8.0));
+        let (rec, run) = record(shot(4.0));
         assert_eq!(rec.hashes.len(), 2, "decided, and at rest");
         for &(step, hash) in &rec.hashes {
             let mut again = run.session.log.rerun(&data, step);
@@ -1768,7 +1768,7 @@ mod tests {
     /// jumping back and forth.
     #[test]
     fn scenes_match_the_sim() {
-        let s = shot(8.0);
+        let s = shot(4.0);
         let mut rec = Recording::new(&s.sim);
         let mut sim = s.sim.clone();
         let mut recorder = Recorder::new(&sim, 0);
@@ -1873,7 +1873,7 @@ mod tests {
     #[test]
     fn the_display_speeds_up_once_a_shot() {
         for (mm, angle) in [(40.0, 0.0), (200.0, 0.0), (40.0, 75.0)] {
-            let mut s = shot(8.0);
+            let mut s = shot(4.0);
             let mut plate = s.sim.plates[0].clone();
             (plate.thickness_mm, plate.angle_deg) = (mm, angle);
             s.sim.set_plate(0, Some(plate));
@@ -1941,7 +1941,7 @@ mod tests {
         let (lo, hi) = rack.shape.bbox();
         let at = V2::new(3000.0, 8.0);
         let setup = RangeSetup {
-            resolution: Resolution { cell_mm: 8.0 },
+            resolution: Resolution { cell_mm: 4.0 },
             plates: Vec::new(),
             dummies: Vec::new(),
             tanks: vec![TankSpec {
@@ -1993,7 +1993,7 @@ mod tests {
     /// Frames come at a steady pace on the display's own clock.
     #[test]
     fn frames_are_close_enough_for_slow_motion() {
-        let (rec, _) = record(shot(8.0));
+        let (rec, _) = record(shot(4.0));
         let mut worst = 0.0f64;
         for w in rec.frames.windows(2) {
             assert!(w[1].screen_s >= w[0].screen_s);

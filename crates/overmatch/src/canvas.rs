@@ -914,7 +914,7 @@ mod tests {
     fn every_chunk_in_view_has_a_place_of_its_own() {
         let window = Vec2::new(2880.0, 1720.0);
         let (tw, th) = texture_size(window);
-        for cell in [2.0f32, 4.0, 8.0] {
+        for cell in [2.0f32, 4.0] {
             let world = ((12000.0 / cell) as usize, (4500.0 / cell) as usize);
             for ppc in [0.125f32, 0.25, 0.5, 1.0, 3.0, 40.0] {
                 let side = CHUNK / (1.0 / ppc).max(1.0) as usize;

@@ -172,8 +172,10 @@ impl Range {
         player.fresh(&self.setup, &self.params, seed, inputs);
     }
 
-    /// Set the range up like a saved setup. The next shot is the saved one.
-    pub fn load(&mut self, s: &SavedSetup, player: &mut Player) -> Result<(), String> {
+    /// Set the range up like a saved setup. The next shot is the saved one; if it cannot be quite that
+    /// (its cell size is no longer offered), there is a note for the player.
+    pub fn load(&mut self, s: &SavedSetup, player: &mut Player) -> Result<Option<String>, String> {
+        let (s, note) = s.clone().opened();
         let Fire::Gun(gun) = &s.fire else {
             return Err("it is not fired by a gun".into());
         };
@@ -187,7 +189,7 @@ impl Range {
         self.shots = 0;
         self.selected = None;
         self.rebuild(player);
-        Ok(())
+        Ok(note)
     }
 
     pub fn set_data(&mut self, data: GameData, player: &mut Player) {
@@ -844,7 +846,7 @@ mod tests {
             t.add(2.0, if i % 10 == 0 { 14.0 } else { 8.4 });
             t.add(4.0, 8.4);
         }
-        assert!(t.too_slow(2.0) && !t.too_slow(4.0) && !t.too_slow(8.0));
+        assert!(t.too_slow(2.0) && !t.too_slow(4.0));
         // On a 60 Hz display 16.7 ms is as fast as it gets.
         t.refresh_ms = Some(1000.0 / 60.0);
         assert!(!t.too_slow(2.0));

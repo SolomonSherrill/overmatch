@@ -701,7 +701,7 @@ mod tests {
     /// A setup saved from the range, loaded and run headless, is the shot the game fires.
     #[test]
     fn a_saved_setup_is_the_shot_the_range_fires() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         let saved = SavedSetup {
             name: "range".into(),
             range: r.setup.clone(),
@@ -728,7 +728,7 @@ mod tests {
     /// had settled.
     #[test]
     fn replays_are_re_simulated_and_identical() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
         r.fire(&mut p).unwrap();
         play(&mut p, |p| p.report().is_some_and(|r| r.outcome.is_some()));
@@ -763,7 +763,7 @@ mod tests {
     /// ahead to.
     #[test]
     fn inputs_apply_to_what_is_shown() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
         r.fire(&mut p).unwrap();
         finish(&mut p);
@@ -783,7 +783,7 @@ mod tests {
     /// Also when a tank that stood on the range at its start has been changed since.
     #[test]
     fn a_replay_knows_the_tanks_there_were() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
         let mut data = r.data.clone();
         let mut mine = data.tank("mule").unwrap().clone();
@@ -815,7 +815,7 @@ mod tests {
     /// picture stands.
     #[test]
     fn a_replay_keeps_the_pace_of_the_shot() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         r.fire(&mut p).unwrap();
         finish(&mut p);
         // (Display time and sim time in each tick, from contact on.)
@@ -862,7 +862,7 @@ mod tests {
     /// Scrubbing moves only the picture.
     #[test]
     fn scrubbing_shows_any_moment_and_returns() {
-        let (mut r, mut p) = range(8.0);
+        let (mut r, mut p) = range(4.0);
         r.fire(&mut p).unwrap();
         play(&mut p, |p| p.waiting.is_none() && p.replayable().is_some());
         let live = p.live;
@@ -894,7 +894,7 @@ mod tests {
     /// comes to the same world.
     #[test]
     fn firing_again_starts_at_once() {
-        let (mut r, mut p) = at_a_tank("hartmann", 8.0);
+        let (mut r, mut p) = at_a_tank("hartmann", 4.0);
         for shown in [20, 200, 600] {
             for _ in 0..shown {
                 p.advance(TICK);
@@ -920,7 +920,7 @@ mod tests {
     #[test]
     fn two_things_at_once_start_at_once() {
         let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
-        let (mut r, mut p) = at_a_tank("hartmann", 8.0);
+        let (mut r, mut p) = at_a_tank("hartmann", 4.0);
         for _ in 0..3 {
             play(&mut p, |p| p.waiting.is_none() && p.live > 0.5);
             while p.worker.shown().lag() > 0 {

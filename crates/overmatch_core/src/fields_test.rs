@@ -6,7 +6,7 @@ use crate::sim::Sim;
 #[test]
 fn stress_pulse_is_stable() {
     let data = GameData::embedded();
-    for cell in [2.0f32, 4.0, 8.0] {
+    for cell in [2.0f32, 4.0] {
         let setup = RangeSetup::single_plate(Resolution { cell_mm: cell }, "rha", 80.0, 30.0);
         let mut sim = Sim::new(&data, SimParams::default(), &setup, 1);
         let (i, j) = sim.grid.cell_at(800.0, 450.0).unwrap();

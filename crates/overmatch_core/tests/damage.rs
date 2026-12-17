@@ -11,7 +11,7 @@ use overmatch_core::{FireCommand, RangeSetup, Resolution, Sim, SimParams};
 /// engine is hardly higher than the shell: one shot does not destroy a real one.)
 #[test]
 fn a_shot_through_gunner_and_engine_is_put_into_words() {
-    for cell_mm in [2.0, 4.0, 8.0] {
+    for cell_mm in [2.0, 4.0] {
         let mut data = GameData::embedded();
         let points = [
             (1600.0, 1250.0),

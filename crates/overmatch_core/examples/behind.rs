@@ -1,5 +1,5 @@
 //! What gets to the crew behind 60 mm of RHA, bare and with a spall liner, and how much tissue a
-//! single fragment destroys. Mean per shot at 2, 4 and 8 mm cells.
+//! single fragment destroys. Mean per shot at 2 and 4 mm cells.
 //! `behind crew [shots]`, `behind rain [shots]` (what flies past, by material) or `behind fragment`.
 use overmatch_core::debris::DebrisKind;
 use overmatch_core::spall::{Layer, series_shot};
@@ -8,7 +8,7 @@ use overmatch_core::{
 };
 
 const LINERS: [f64; 6] = [0.0, 10.0, 20.0, 30.0, 40.0, 60.0];
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 /// The height of the shot line.
 const LINE: f64 = 1900.0;
 

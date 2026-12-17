@@ -6,7 +6,7 @@ use overmatch_core::modules::{ModuleCondition, TankState};
 use overmatch_core::tank::{Barrel, Facing, Module, ModuleKind, Section, TankDef, TankSpec};
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Shape {
     Shape::Polygon {
@@ -244,7 +244,7 @@ fn the_barrel_of_every_tank_can_be_cut() {
             }
         }
     }
-    assert!(guns >= 3 * 9, "{guns}");
+    assert!(guns >= CELLS.len() * 9, "{guns}");
 }
 
 #[test]

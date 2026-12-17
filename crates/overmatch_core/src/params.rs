@@ -20,9 +20,9 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// Presets offered to the player: (label, cell size mm). Values picked by benchmark.
-    pub const PRESETS: [(&'static str, f32); 3] =
-        [("Fine", 2.0), ("Standard", 4.0), ("Coarse", 8.0)];
+    /// Presets offered to the player: (label, cell size mm). Values picked by benchmark. (There was
+    /// one of 8 mm: a shell or a rod only a few cells wide did not behave as with finer ones.)
+    pub const PRESETS: [(&'static str, f32); 2] = [("Fine", 2.0), ("Standard", 4.0)];
     pub const DEFAULT: Resolution = Resolution { cell_mm: 4.0 };
 
     pub fn preset(i: usize) -> Resolution {

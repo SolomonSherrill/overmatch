@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn any_change_of_state_changes_the_hash() {
         let spec =
-            ScenarioSpec::single_plate(Resolution { cell_mm: 8.0 }, "rha", 60.0, 20.0, "ap", 760.0);
+            ScenarioSpec::single_plate(Resolution { cell_mm: 4.0 }, "rha", 60.0, 20.0, "ap", 760.0);
         let (_, sim) = run_with(&GameData::embedded(), &SimParams::default(), &spec);
         let k = sim.grid.solid_cells().find(|&k| sim.grid.mat[k] != 0);
         let k = k.unwrap();

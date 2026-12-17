@@ -9,7 +9,7 @@ fn main() {
         let deg: f64 = d.parse().unwrap();
         let sweep = LimitSweep::for_angle(deg, 6);
         let mm: Vec<f64> = std::thread::scope(|s| {
-            let h: Vec<_> = [2.0f32, 4.0, 8.0]
+            let h: Vec<_> = [2.0f32, 4.0]
                 .into_iter()
                 .map(|cell_mm| {
                     let (data, params, sweep, sh) = (&data, &params, &sweep, &a[0]);

@@ -120,7 +120,7 @@ impl Profile {
 }
 
 /// Where the front of each lateral strip of a new shell really is. The cells can only end at
-/// whole steps, and at 8 mm cells those make a 45 degree slope of a nearly flat nose.
+/// whole steps, and the coarser the cells, the steeper those make a nearly flat nose.
 #[derive(Clone, Default)]
 pub struct Tips {
     /// By strip, of the whole shell and of its penetrator: the lattice place of the foremost
@@ -1261,7 +1261,7 @@ mod tests {
     #[test]
     fn strip_areas_sum_to_disc() {
         let r = 38.1;
-        for &h in &[2.0, 4.0, 8.0, 7.3] {
+        for &h in &[2.0, 4.0, 7.3] {
             let n = (2.0f64 * r / h).ceil() as i32;
             let mut s = 0.0;
             for k in 0..n {
@@ -1278,7 +1278,7 @@ mod tests {
     #[test]
     fn a_ballistic_cap_sits_on_the_same_shot() {
         let data = GameData::embedded();
-        for cell in [2.0, 4.0, 8.0] {
+        for cell in [2.0, 4.0] {
             let build = |id: &str| build_cells(data.shell(id).unwrap(), &data, cell);
             let (apc, apcbc) = (build("apc"), build("apcbc"));
             // Over the middle half of the nose, where it meets the plate: how thick the cap is, mm.
@@ -1313,7 +1313,7 @@ mod tests {
         for id in ["ap", "apcr", "apc", "apcbc"] {
             let def = data.shell(id).unwrap();
             let mut pen_masses = vec![];
-            for &cell in &[2.0, 4.0, 8.0] {
+            for &cell in &[2.0, 4.0] {
                 let cells = build_cells(def, &data, cell);
                 let m: f64 = cells.iter().map(|c| c.mass).sum();
                 assert!((m - def.mass_kg).abs() < 1e-6, "{id} mass {m}");

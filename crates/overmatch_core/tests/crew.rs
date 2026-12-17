@@ -52,6 +52,28 @@ fn take_off(crew: &CrewDef, d: &mut Dummy, i: usize) -> Vec<usize> {
     d.destroy(crew, i, |p| p.len() <= 120.0)
 }
 
+/// Is there anything left of piece `n` of that dummy?
+fn there(d: &Dummy, n: usize) -> bool {
+    let p = &d.parts[n];
+    (0..p.cells.mat.len()).any(|q| p.left.get(q) > 0.0)
+}
+
+/// Where a dummy sits or stands that is put there anew, with nothing wrong with it.
+fn fresh_place(
+    data: &GameData,
+    setup: &RangeSetup,
+    spec: &DummySpec,
+) -> overmatch_core::crew::Place {
+    let alone = RangeSetup {
+        plates: Vec::new(),
+        dummies: vec![spec.clone()],
+        ..setup.clone()
+    };
+    Sim::new(data, SimParams::test_range(), &alone, 1)
+        .crew
+        .places(0)[0]
+}
+
 /// A 60 mm RHA plate at chest height with a full crew behind it, and a shot that goes through.
 fn crewed(res: Resolution) -> (RangeSetup, FireCommand) {
     let mut setup = RangeSetup::single_plate(res, "rha", 60.0, 0.0);
@@ -144,7 +166,7 @@ fn dummies_do_not_change_the_plate() {
 #[test]
 fn a_dummy_falls_only_when_hit_and_falling_is_harmless() {
     let data = GameData::embedded();
-    let mut setup = crewed(Resolution { cell_mm: 8.0 }).0;
+    let mut setup = crewed(Resolution { cell_mm: 4.0 }).0;
     setup.plates.clear();
     setup.dummies = vec![
         dummy("gunner", "standing", 800.0, 1500.0),
@@ -610,7 +632,7 @@ fn nobody_leaves_the_range() {
     let data = GameData::embedded();
     let width = SimParams::test_range().window_w_mm as f64;
     for (x, way) in [(width - 400.0, 1.0), (400.0, -1.0)] {
-        let mut setup = crewed(Resolution { cell_mm: 8.0 }).0;
+        let mut setup = crewed(Resolution { cell_mm: 4.0 }).0;
         setup.plates.clear();
         setup.dummies = vec![dummy("loader", "standing", x, 0.0)];
         let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 4);
@@ -645,144 +667,154 @@ fn nobody_leaves_the_range() {
 #[test]
 fn a_new_role_or_pose_heals_nothing() {
     let data = GameData::embedded();
-    let (mut setup, cmd) = crewed(Resolution { cell_mm: 8.0 });
-    setup.dummies.truncate(1);
-    let mut s = Session::new(&data, SimParams::test_range(), &setup, 5);
-    s.fire(&cmd);
-    settle(&mut s.sim, 0.2);
-    let arm = part(PartKind::LowerArm, Side::Left);
-    let hurt = |s: &Sim| -> Vec<_> {
-        let parts = s.crew.dummies.iter().flat_map(|d| &d.parts);
-        parts
-            .map(|p| (p.left.clone(), p.lost.clone(), p.on, p.broken))
-            .collect()
-    };
-    // (In mid-fall: a forearm comes off on top of what the shot did.)
-    let d = &mut s.sim.crew.dummies[0];
-    assert!(d.limp, "nobody was hit");
-    take_off(&data.crew, d, arm);
-    let before = hurt(&s.sim);
-    let change = |s: &mut Session, role: &str, pose: &str| {
-        s.input(Input::ChangeDummy {
-            index: 0,
-            role: role.into(),
-            pose: pose.into(),
-        });
+    for res in presets() {
+        let (mut setup, cmd) = crewed(res);
+        setup.dummies.truncate(1);
+        // (Thick enough that the forearm stays in one piece: behind 60 mm nothing is left of it.)
+        setup.plates = RangeSetup::single_plate(res, "rha", 95.0, 0.0).plates;
+        setup.plates[0].center = V2::new(700.0, 1250.0);
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 4);
+        s.fire(&cmd);
+        settle(&mut s.sim, 0.2);
+        let arm = part(PartKind::LowerArm, Side::Left);
+        let hurt = |s: &Sim| -> Vec<_> {
+            let parts = s.crew.dummies.iter().flat_map(|d| &d.parts);
+            parts
+                .map(|p| (p.left.clone(), p.lost.clone(), p.on, p.broken))
+                .collect()
+        };
+        // (In mid-fall: a forearm comes off on top of what the shot did.)
+        let d = &mut s.sim.crew.dummies[0];
+        assert!(d.limp, "nobody was hit");
+        take_off(&data.crew, d, arm);
+        let before = hurt(&s.sim);
+        let change = |s: &mut Session, role: &str, pose: &str| {
+            s.input(Input::ChangeDummy {
+                index: 0,
+                role: role.into(),
+                pose: pose.into(),
+            });
+            let d = &s.sim.crew.dummies[0];
+            assert_eq!((&*d.spec.role, &*d.spec.pose), (role, pose));
+            assert_eq!(d.state, d.overall(&data.crew));
+        };
+        change(&mut s, "loader", "standing");
+        assert!(hurt(&s.sim) == before);
+        assert!(s.sim.crew.dummies[0].limp, "a role does not lift it up");
+        assert_eq!(s.sim.crew.dummies[0].state, CrewState::Incapacitated);
+        let until = s.sim.time + 0.05;
+        settle(&mut s.sim, until);
+        let before = hurt(&s.sim);
+        let fell = s.sim.crew.places(0)[arm];
+        // (How its middle flies: the elbow end whirls round that.)
+        let flies = |s: &Sim| {
+            let m = s.crew.dummies[0].parts[arm].motion;
+            m.vel + m.place.turn(V2::new(0.0, -0.168)).perp() * m.spin
+        };
+        let falling = flies(&s.sim);
+        assert!(falling.len() > 0.3, "the arm is not falling: {falling:?}");
+        change(&mut s, "commander", "seated");
+        assert!(hurt(&s.sim) == before);
         let d = &s.sim.crew.dummies[0];
-        assert_eq!((&*d.spec.role, &*d.spec.pose), (role, pose));
-        assert_eq!(d.state, d.overall(&data.crew));
-    };
-    change(&mut s, "loader", "standing");
-    assert!(hurt(&s.sim) == before);
-    assert!(s.sim.crew.dummies[0].limp, "a role does not lift it up");
-    assert_eq!(s.sim.crew.dummies[0].state, CrewState::Incapacitated);
-    let until = s.sim.time + 0.05;
-    settle(&mut s.sim, until);
-    let before = hurt(&s.sim);
-    let fell = s.sim.crew.places(0)[arm];
-    // (How its middle flies: the elbow end whirls round that.)
-    let flies = |s: &Sim| {
-        let m = s.crew.dummies[0].parts[arm].motion;
-        m.vel + m.place.turn(V2::new(0.0, -0.168)).perp() * m.spin
-    };
-    let falling = flies(&s.sim);
-    assert!(falling.len() > 0.3, "the arm is not falling: {falling:?}");
-    change(&mut s, "commander", "seated");
-    assert!(hurt(&s.sim) == before);
-    let d = &s.sim.crew.dummies[0];
-    assert!(!d.limp && d.loose);
-    let posture = data.crew.posture(&d.spec);
-    let now = s.sim.crew.places(0);
-    assert_eq!(now[0], posture[0], "it sits");
-    assert_eq!(now[arm], fell, "the arm is not back on");
-    let until = s.sim.time + 2e-3;
-    settle(&mut s.sim, until);
-    let on = flies(&s.sim);
-    assert!((on - falling).len() < 0.1, "{falling:?}, then {on:?}");
-    let until = s.sim.time + 6.0;
-    settle(&mut s.sim, until);
-    let after = s.sim.crew.places(0);
-    assert_eq!(after[0], posture[0], "it still sits");
-    // (It may lean against the edge of the range, or lie on what else has come off.)
-    let hand = after[arm].world(V2::new(0.0, -335.0));
-    let low = after[arm].pos.y.min(hand.y);
-    let d = &s.sim.crew.dummies[0];
-    assert!(d.still, "{:?}", d.parts[arm].motion);
-    assert!(low < 250.0, "the arm hangs at {:?}", after[arm]);
-    // (What flew about may have been hit again since, but nothing is whole again.)
-    for (was, is) in before.iter().zip(hurt(&s.sim)) {
-        assert!(is.1.all >= was.1.all && is.3 >= was.3 && is.2 == was.2);
+        assert!(!d.limp && d.loose);
+        let now = s.sim.crew.places(0);
+        assert_eq!(now[0], fresh_place(&data, &setup, &d.spec), "it sits");
+        assert!(there(d, arm), "nothing is left of the arm");
+        assert_eq!(now[arm], fell, "the arm is not back on");
+        let until = s.sim.time + 2e-3;
+        settle(&mut s.sim, until);
+        let on = flies(&s.sim);
+        assert!((on - falling).len() < 0.1, "{falling:?}, then {on:?}");
+        let until = s.sim.time + 6.0;
+        settle(&mut s.sim, until);
+        let after = s.sim.crew.places(0);
+        assert_eq!(after[0], now[0], "it still sits");
+        assert!(
+            there(&s.sim.crew.dummies[0], arm),
+            "nothing is left of the arm"
+        );
+        // (It may lean against the edge of the range, or lie on what else has come off.)
+        let hand = after[arm].world(V2::new(0.0, -335.0));
+        let low = after[arm].pos.y.min(hand.y);
+        let d = &s.sim.crew.dummies[0];
+        assert!(d.still, "{:?}", d.parts[arm].motion);
+        assert!(low < 250.0, "the arm hangs at {:?}", after[arm]);
+        // (What flew about may have been hit again since, but nothing is whole again.)
+        for (was, is) in before.iter().zip(hurt(&s.sim)) {
+            assert!(is.1.all >= was.1.all && is.3 >= was.3 && is.2 == was.2);
+        }
+        // Putting it there anew is what heals it.
+        s.input(Input::SetDummy {
+            index: 0,
+            spec: Some(setup.dummies[0].clone()),
+        });
+        assert_eq!(s.sim.crew.dummies[0].state, CrewState::Fine);
     }
-    // Putting it there anew is what heals it.
-    s.input(Input::SetDummy {
-        index: 0,
-        spec: Some(setup.dummies[0].clone()),
-    });
-    assert_eq!(s.sim.crew.dummies[0].state, CrewState::Fine);
 }
 
 /// A dummy that is moved keeps its wounds, and one that was knocked out stays down.
 #[test]
 fn moving_a_dummy_heals_nothing() {
     let data = GameData::embedded();
-    let (mut setup, cmd) = crewed(Resolution { cell_mm: 8.0 });
-    setup.dummies.truncate(1);
-    // (Out of the line of fire.)
-    setup.dummies.push(dummy("loader", "seated", 600.0, 2900.0));
-    let mut s = Session::new(&data, SimParams::test_range(), &setup, 5);
-    s.fire(&cmd);
-    settle(&mut s.sim, 0.2);
-    let arm = part(PartKind::LowerArm, Side::Left);
-    for d in &mut s.sim.crew.dummies {
-        take_off(&data.crew, d, arm);
+    for res in presets() {
+        let (mut setup, cmd) = crewed(res);
+        setup.dummies.truncate(1);
+        // (Out of the line of fire; with this seed nothing that flies about hits it either.)
+        setup.dummies.push(dummy("loader", "seated", 600.0, 2900.0));
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 2);
+        s.fire(&cmd);
+        settle(&mut s.sim, 0.2);
+        let arm = part(PartKind::LowerArm, Side::Left);
+        for d in &mut s.sim.crew.dummies {
+            take_off(&data.crew, d, arm);
+        }
+        assert!(s.sim.crew.dummies[0].limp, "nobody was hit");
+        let until = s.sim.time + 4.0;
+        settle(&mut s.sim, until);
+        let hurt = |s: &Sim, k: usize| -> Vec<_> {
+            let parts = s.crew.dummies[k].parts.iter();
+            parts
+                .map(|p| (p.left.clone(), p.lost.clone(), p.on, p.broken))
+                .collect()
+        };
+        let before = [hurt(&s.sim, 0), hurt(&s.sim, 1)];
+        let (state, was) = (s.sim.crew.dummies[0].state, s.sim.crew.places(0));
+        assert_eq!(state, CrewState::Incapacitated);
+        // It lies on the floor, and comes to lie on it elsewhere.
+        s.input(Input::MoveDummy {
+            index: 0,
+            to: V2::new(1800.0, 0.0),
+        });
+        let now = s.sim.crew.places(0);
+        let by = now[0].pos - was[0].pos;
+        assert!(by.x.abs() > 100.0 && by.y.abs() < 30.0, "{by:?}");
+        assert_eq!(now[0].angle, was[0].angle);
+        assert_eq!(now[arm], was[arm], "the arm came along");
+        let until = s.sim.time + 3.0;
+        settle(&mut s.sim, until);
+        let d = &s.sim.crew.dummies[0];
+        assert!(d.limp && d.still && d.state == state && d.spec.at.x == 1800.0);
+        let moved = (s.sim.crew.places(0)[0].pos - now[0].pos).len();
+        assert!(
+            moved < 200.0,
+            "{moved} mm: {:?} to {:?}",
+            now[0],
+            s.sim.crew.places(0)[0]
+        );
+        // One that holds its pose goes on holding it.
+        s.input(Input::MoveDummy {
+            index: 1,
+            to: V2::new(4500.0, 0.0),
+        });
+        let d = &s.sim.crew.dummies[1];
+        assert_eq!(s.sim.crew.places(1)[0], fresh_place(&data, &setup, &d.spec));
+        assert!(!d.limp && d.spec.at.x == 4500.0);
+        assert!(before == [hurt(&s.sim, 0), hurt(&s.sim, 1)]);
+        let steps = s.sim.steps;
+        let mut again = s.log.rerun(&data, steps);
+        assert_eq!(again.sim.crew.dummies.len(), 2);
+        while !again.advance(1000) {}
     }
-    assert!(s.sim.crew.dummies[0].limp, "nobody was hit");
-    let until = s.sim.time + 4.0;
-    settle(&mut s.sim, until);
-    let hurt = |s: &Sim, k: usize| -> Vec<_> {
-        let parts = s.crew.dummies[k].parts.iter();
-        parts
-            .map(|p| (p.left.clone(), p.lost.clone(), p.on, p.broken))
-            .collect()
-    };
-    let before = [hurt(&s.sim, 0), hurt(&s.sim, 1)];
-    let (state, was) = (s.sim.crew.dummies[0].state, s.sim.crew.places(0));
-    assert_eq!(state, CrewState::Incapacitated);
-    // It lies on the floor, and comes to lie on it elsewhere.
-    s.input(Input::MoveDummy {
-        index: 0,
-        to: V2::new(1800.0, 0.0),
-    });
-    let now = s.sim.crew.places(0);
-    let by = now[0].pos - was[0].pos;
-    assert!(by.x.abs() > 100.0 && by.y.abs() < 30.0, "{by:?}");
-    assert_eq!(now[0].angle, was[0].angle);
-    assert_eq!(now[arm], was[arm], "the arm came along");
-    let until = s.sim.time + 3.0;
-    settle(&mut s.sim, until);
-    let d = &s.sim.crew.dummies[0];
-    assert!(d.limp && d.state == state && d.spec.at.x == 1800.0);
-    let moved = (s.sim.crew.places(0)[0].pos - now[0].pos).len();
-    assert!(
-        moved < 200.0,
-        "{moved} mm: {:?} to {:?}",
-        now[0],
-        s.sim.crew.places(0)[0]
-    );
-    // One that holds its pose goes on holding it.
-    s.input(Input::MoveDummy {
-        index: 1,
-        to: V2::new(4500.0, 0.0),
-    });
-    let d = &s.sim.crew.dummies[1];
-    let (is, was) = (s.sim.crew.places(1)[0], data.crew.posture(&d.spec)[0]);
-    assert!((is.pos - was.pos).len() < 1e-6 && is.angle == was.angle);
-    assert!(!d.limp && d.spec.at.x == 4500.0);
-    assert!(before == [hurt(&s.sim, 0), hurt(&s.sim, 1)]);
-    let steps = s.sim.steps;
-    let mut again = s.log.rerun(&data, steps);
-    assert_eq!(again.sim.crew.dummies.len(), 2);
-    while !again.advance(1000) {}
 }
 
 /// A front-on dummy loses nothing but what it has lost when it sits down, though its legs are then
@@ -876,7 +908,7 @@ fn with_broken(role: &str, cut: Cut, lost: &[usize]) -> CrewState {
         cut,
         ..dummy(role, "standing", 1000.0, 0.0)
     };
-    let mut sim = alone(Resolution { cell_mm: 8.0 }, vec![spec]);
+    let mut sim = alone(Resolution { cell_mm: 4.0 }, vec![spec]);
     let d = &mut sim.crew.dummies[0];
     for &i in lost {
         // (In the middle of it: the joints hold. The head has its brain there.)
@@ -936,7 +968,7 @@ fn two_severed_limbs_put_anyone_out() {
             cut,
             ..dummy(role, "standing", 1000.0, 0.0)
         };
-        let mut sim = alone(Resolution { cell_mm: 8.0 }, vec![spec]);
+        let mut sim = alone(Resolution { cell_mm: 4.0 }, vec![spec]);
         let d = &mut sim.crew.dummies[0];
         for &(kind, side) in off {
             let i = part(kind, side);

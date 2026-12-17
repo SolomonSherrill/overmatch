@@ -329,8 +329,7 @@ fn steep(data: &GameData, res: Resolution) -> [[Vec<(overmatch_core::ShotReport,
 }
 
 /// On steep slopes APCR breaks up or glances off at least as often as AP does, and more often
-/// taken together; and at 70 degrees it gets through no more often than AP (for 20 mm in 8 mm cells
-/// see the next test).
+/// taken together; and at 70 degrees it gets through no more often than AP.
 #[test]
 fn apcr_fails_more_often_on_steep_slopes() {
     let data = GameData::embedded();
@@ -341,9 +340,7 @@ fn apcr_fails_more_often_on_steep_slopes() {
             .map(|of| of.each_ref().map(|r| count(r, went_through)));
         println!("{res:?}: AP and APCR through, of 12: {through:?} at {STEEP:?}");
         assert!(through[1][0] >= through[1][1], "{res:?}: {through:?}");
-        if res.cell_mm < 8.0 {
-            assert!(through[2][0] >= through[2][1], "{res:?}: {through:?}");
-        }
+        assert!(through[2][0] >= through[2][1], "{res:?}: {through:?}");
         let failed = runs.map(|of| of.map(|r| count(&r, |r| glanced_off(r) || broke_up(r))));
         println!("{res:?}: AP and APCR broken or off, of 12: {failed:?} at {STEEP:?}");
         assert!(failed.iter().all(|[ap, apcr]| apcr >= ap), "{failed:?}");
@@ -353,10 +350,10 @@ fn apcr_fails_more_often_on_steep_slopes() {
 }
 
 /// On steep slopes AP gets through at least as often as APCR. It does not, hence ignored. Shots
-/// through of 12, AP / APCR, at 2, 4 and 8 mm cells:
-///   40 mm at 60 degrees:  3/12   3/12   0/12  (before: 0/12, 0/12, 0/10)
-///   40 mm at 70 degrees:  0/0    0/0    0/0   (before: 0/2, 0/0, 0/0)
-///   20 mm at 70 degrees: 12/12  12/11   8/12  (before: 0/12, 0/3, 0/4)
+/// through of 12, AP / APCR, at 2 and 4 mm cells:
+///   40 mm at 60 degrees:  3/12   3/12  (before: 0/12, 0/12)
+///   40 mm at 70 degrees:  0/0    0/0   (before: 0/2, 0/0)
+///   20 mm at 70 degrees: 12/12  12/11  (before: 0/12, 0/3)
 /// (Where it does, `apcr_fails_more_often_on_steep_slopes` sees to it that it stays so.)
 /// At 60 degrees AP needs about 770 m/s for 40 mm and has 760. The core is twice as dense and
 /// comes at 1036 m/s: it breaks in two, but the halves follow each other through one hole, and
@@ -493,9 +490,8 @@ fn spall_liner_narrows_the_cone() {
 ///
 /// The spray is two lumps: what the flat middle of the nose pushed (10 to 20 degrees, out
 /// round the plug) and what its shoulders did (40 to 70). Little flies in between, so the angle
-/// that holds half of it jumps when a few percent more come off the shoulders. With 8 mm cells
-/// the nose is ten strips wide and its edge is blurred by one of them: 31 degrees, where finer
-/// cells agree on 20 and 21. Hence the wider limit there, and only there.
+/// that holds half of it jumps when a few percent more come off the shoulders. (It is 20 and 21 degrees
+/// at 2 and 4 mm cells.)
 #[test]
 fn spall_spreads_and_keeps_going_forward() {
     use overmatch_core::spall::{catch, half_angle, series_shot};
@@ -521,8 +517,7 @@ fn spall_spreads_and_keeps_going_forward() {
         println!(
             "{res:?}: half {half:.1}, 90% {most:.1} deg, forward {forward:.0} of {exit:.0} m/s"
         );
-        let limit = if res.cell_mm > 4.0 { 35.0 } else { 30.0 };
-        assert!(most > 30.0 && half < limit, "{res:?}: {half:.1}, {most:.1}");
+        assert!(most > 30.0 && half < 30.0, "{res:?}: {half:.1}, {most:.1}");
         assert!(
             forward > 0.7 * exit,
             "{res:?}: {forward:.0} of {exit:.0} m/s"
@@ -598,7 +593,7 @@ fn apcr_on_slopes_agrees_at_every_resolution() {
             runs.into_iter().map(|r| r.join().unwrap()).collect()
         });
         let mean = mm.iter().sum::<f64>() / mm.len() as f64;
-        println!("apcr at {deg} deg: {mm:.1?} mm at 2/4/8 mm cells, mean {mean:.1}");
+        println!("apcr at {deg} deg: {mm:.1?} mm at 2/4 mm cells, mean {mean:.1}");
         if mm.iter().any(|x| (x / mean - 1.0).abs() > TOL) {
             failures.push(format!("{deg} deg: {mm:.1?}"));
         }

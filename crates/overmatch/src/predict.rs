@@ -567,7 +567,7 @@ mod tests {
     impl Game {
         fn new() -> Self {
             let mut range = Range::new(GameData::embedded());
-            range.setup.resolution = Resolution { cell_mm: 8.0 };
+            range.setup.resolution = Resolution { cell_mm: 4.0 };
             range.persist_damage = true;
             let mut player = Player::new(&range.data);
             range.rebuild(&mut player);

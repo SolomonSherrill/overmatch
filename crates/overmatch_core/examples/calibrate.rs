@@ -9,7 +9,7 @@ fn main() {
         .unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cells: Vec<f32> = if args.is_empty() {
-        vec![2.0, 4.0, 8.0]
+        vec![2.0, 4.0]
     } else {
         args.iter().map(|a| a.parse().unwrap()).collect()
     };

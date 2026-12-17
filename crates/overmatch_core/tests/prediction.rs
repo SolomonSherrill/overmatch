@@ -4,7 +4,7 @@ use overmatch_core::predict::predict;
 use overmatch_core::scenario::{ScenarioSpec, finish};
 use overmatch_core::{GameData, Odds, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 const SEED: u64 = 7;
 
 fn odds(data: &GameData, cell_mm: f32, thick: f64, angle: f64) -> Odds {

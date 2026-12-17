@@ -26,8 +26,8 @@ use crate::sim::Sim;
 const SLOWEST_M_S: f64 = 15.0;
 /// Less than this is no hit, J.
 const LEAST_HIT_J: f64 = 1.0;
-/// The channel something small tears is at least this wide, mm: a cell at the coarsest, so that it
-/// is as wide and as deep in finer ones.
+/// The channel something small tears is at least this wide, mm, so that it is as wide and as deep at
+/// every cell size.
 const CHANNEL_MM: f64 = 8.0;
 /// A fleck slower than this stays where it has come down, m/s.
 const LIES_M_S: f64 = 3.0;

@@ -1384,7 +1384,7 @@ mod tests {
     fn world(act: Act, layer: u8) -> World {
         let mut w = World::new();
         let mut range = Range::new(GameData::embedded());
-        range.setup.resolution = overmatch_core::Resolution { cell_mm: 8.0 };
+        range.setup.resolution = overmatch_core::Resolution { cell_mm: 4.0 };
         let mut player = Player::new(&range.data);
         range.rebuild(&mut player);
         w.insert_resource(range);
@@ -1437,6 +1437,52 @@ mod tests {
     fn act(w: &mut World, act: Act) {
         w.run_system_once(move |mut ctx: Ctx| ctx.run(act.clone()))
             .unwrap();
+    }
+
+    /// A setup kept from when there were 8 mm cells: it opens at 4 mm, the player is told, and the shot
+    /// is the one a setup saved at 4 mm gives. What is kept stays as it is.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_setup_kept_at_8_mm_opens_at_4_mm_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("overmatch-8mm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = || Store::in_folder(&dir);
+        let mut w = world(Act::Close, 1);
+        w.resource_mut::<UiState>().keep_setups_in(store()).unwrap();
+        act(&mut w, Act::SaveSetup);
+        let new = store().load(SAVED).unwrap().unwrap();
+        let old = new.replace("cell_mm: 4.0", "cell_mm: 8.0");
+        assert_ne!(new, old);
+        // Opened in the next run, and fired.
+        let fired = |text: &str| {
+            store().save(SAVED, text).unwrap();
+            let mut w = world(Act::Close, 1);
+            w.resource_mut::<Range>().setup.resolution = overmatch_core::Resolution::preset(0);
+            w.resource_mut::<UiState>().keep_setups_in(store()).unwrap();
+            act(&mut w, Act::LoadSetup(0));
+            let said = w.resource::<Feel>().toast.clone().unwrap().0;
+            assert_eq!(w.resource::<Range>().cell_mm(), 4.0);
+            act(&mut w, Act::Fire);
+            let mut player = w.resource_mut::<Player>();
+            while player.computing() {
+                player.advance(crate::player::Tick {
+                    dt: 0.0,
+                    speed: 0.0,
+                    step: false,
+                });
+            }
+            let end = format!("{:?}", player.report().unwrap());
+            assert_eq!(store().load(SAVED).unwrap().as_deref(), Some(text));
+            (said, end)
+        };
+        let ((plain, shot), (note, same)) = (fired(&new), fired(&old));
+        assert_eq!(shot, same);
+        assert_eq!(plain, "loaded \"Setup 1\"");
+        assert!(
+            note.contains("8 mm") && note.contains("re-run at 4 mm"),
+            "{note}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

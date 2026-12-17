@@ -113,7 +113,7 @@ mod tests {
     fn it_is_the_same_world_at_every_step() {
         let text = include_str!("../../overmatch_core/examples/setups/medium.ron");
         let mut setup = SavedSetup::from_ron(text).unwrap();
-        setup.range.resolution.cell_mm = 8.0;
+        setup.range.resolution.cell_mm = 4.0;
         let data = GameData::embedded();
         let base = Arc::new(setup.session(&data, SimParams::test_range()).unwrap());
         let mut run = (*base).clone();

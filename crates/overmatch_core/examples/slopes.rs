@@ -5,7 +5,7 @@ use overmatch_core::outcome::Outcome;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::{GameData, Resolution, ShotReport, SimParams};
 
-const CELLS: [f32; 3] = [2.0, 4.0, 8.0];
+const CELLS: [f32; 2] = [2.0, 4.0];
 const SHOTS: u64 = 12;
 
 /// One of a series of slightly different shots. Did the shell come back off the front?
@@ -94,7 +94,7 @@ fn main() {
     let w = (&data, &params);
     let mv = |s: &str| data.shell(s).unwrap().muzzle_velocity;
     println!(
-        "of {SHOTS}: through / off the front / shattered / lost 40% of the penetrator; at 2 | 4 | 8 mm"
+        "of {SHOTS}: through / off the front / shattered / lost 40% of the penetrator; at 2 | 4 mm"
     );
     if on("cases") {
         for (mm, deg) in [
