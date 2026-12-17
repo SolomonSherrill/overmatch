@@ -1056,7 +1056,12 @@ pub fn badge(k: Kit, p: &mut Spawner, code: &str) {
 /// what it is.
 pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option<u32>) {
     let shell = range.shell();
-    p.spawn(k.panel(pad(fill_row(10.0), 10.0)))
+    // (As wide as its place: a long shell name pushed FIRE off the screen.)
+    let panel = Node {
+        min_width: px(0.0),
+        ..pad(fill_row(10.0), 10.0)
+    };
+    p.spawn(k.panel(panel))
         .with_children(|p| {
             let (w, h) = super::guncard::SIZE;
             p.spawn(k.slot(
@@ -1078,6 +1083,7 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
             });
             p.spawn(Node {
                 flex_grow: 1.0,
+                min_width: px(0.0),
                 height: percent(100.0),
                 justify_content: JustifyContent::SpaceBetween,
                 ..column(8.0)
@@ -1086,6 +1092,7 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
                 let tone = if picking { Tone::White } else { Tone::Normal };
                 let node = Node {
                     height: px(34.0),
+                    min_width: px(0.0),
                     padding: UiRect::horizontal(px(7.0)),
                     column_gap: px(8.0),
                     justify_content: JustifyContent::FlexStart,
@@ -1093,7 +1100,15 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
                 };
                 k.button(p, Act::Open(Popup::Shells), tone, node, |p, c| {
                     badge(k, p, &shell.short);
-                    p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
+                    // (A long name is cut, not the rounds left or the arrow.)
+                    p.spawn(Node {
+                        min_width: px(0.0),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    })
+                    .with_children(|p| {
+                        p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
+                    });
                     p.spawn(spacer());
                     if let Some(n) = rounds {
                         p.spawn(k.text(format!("{n} left"), Face::Mono, 12.0, c));
@@ -1127,6 +1142,7 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
             });
             let node = Node {
                 width: px(84.0),
+                flex_shrink: 0.0,
                 height: percent(100.0),
                 flex_direction: FlexDirection::Column,
                 ..default()

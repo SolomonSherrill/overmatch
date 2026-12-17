@@ -461,7 +461,13 @@ pub fn shop(
     row_h: f32,
 ) {
     let a = &play.attempt;
-    p.spawn(k.panel(pad(column(0.0), 8.0))).with_children(|p| {
+    // (As wide as its place, not as its widest row: a long shell name pushed the buttons off.)
+    let panel = Node {
+        width: percent(100.0),
+        min_width: px(0.0),
+        ..pad(column(0.0), 8.0)
+    };
+    p.spawn(k.panel(panel)).with_children(|p| {
         p.spawn(Node {
             height: px(26.0),
             ..fill_row(8.0)
@@ -500,6 +506,8 @@ pub fn shop(
                 p.spawn(Node {
                     flex_grow: 1.0,
                     flex_basis: px(0.0),
+                    // (Clip alone keeps the longest name's width; this lets the column shrink.)
+                    min_width: px(0.0),
                     overflow: Overflow::clip(),
                     ..column(3.0)
                 })
