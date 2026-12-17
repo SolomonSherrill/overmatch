@@ -350,6 +350,8 @@ impl Sim {
         if lowest >= floor {
             return;
         }
+        self.arm_fuze(si);
+        let b = &self.bodies[si];
         let n = V2::new(0.0, 1.0);
         let vp = b.point_vel(lp);
         let vn = vp.dot(n);

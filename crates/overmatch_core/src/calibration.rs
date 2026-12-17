@@ -41,6 +41,21 @@ pub fn core_kg(data: &GameData, shell: &str) -> f64 {
     cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum()
 }
 
+/// The energy of the explosive in it, MJ.
+pub fn filler_mj(data: &GameData, shell: &str) -> f64 {
+    let def = data.shell(shell).expect("shell");
+    let energy = |id: &str| {
+        let m = data.material_id(id)?;
+        Some(data.mat(m).detonates.as_ref()?.energy_mj_kg as f64)
+    };
+    if def.legend.iter().all(|e| energy(&e.material).is_none()) {
+        return 0.0;
+    }
+    let cells = build_cells(def, data, 0.5);
+    let of = |m: crate::MatId| energy(&data.mat(m).id).unwrap_or(0.0);
+    cells.iter().map(|c| c.mass * of(c.mat)).sum()
+}
+
 /// De Marre penetration estimate (mm of RHA at 0 degrees).
 pub fn demarre_mm(diameter_mm: f64, mass_kg: f64, v: f64) -> f64 {
     let d = diameter_mm / 100.0;

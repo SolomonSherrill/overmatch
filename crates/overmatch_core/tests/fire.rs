@@ -436,6 +436,7 @@ fn a_case_flies_apart() {
             at: at + V2::from_angle(n as f64 * std::f64::consts::TAU / 40.0) * 35.0,
             mat: steel,
             kg: 0.05,
+            vel: V2::ZERO,
         })
         .collect();
     let blast = sim.explode(at, 0.2, explosive, &case);

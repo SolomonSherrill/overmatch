@@ -1,0 +1,139 @@
+//! Shells with a charge in them: the fuze that sets it off, and the case that flies apart.
+//!
+//! The fuze is in the base. It arms as the shell first touches something (a plate, the ground, someone,
+//! another body) and sets the charge off after a delay, wherever it is by then. What is left of the shell becomes the case round the charge:
+//! see `blast` for the rest.
+
+use crate::blast::Casing;
+use crate::data::{Fuze, MatId};
+use crate::geom::V2;
+use crate::sim::Sim;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The fuzes that have armed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fuzes {
+    /// When each goes off, by the number of its body. (Never: it has been, or the piece
+    /// does not have the base with the fuze.)
+    armed: BTreeMap<u32, f64>,
+    burst: BTreeSet<u32>,
+}
+
+impl Fuzes {
+    /// No fuze has ever armed.
+    pub(crate) fn is_none(&self) -> bool {
+        self.armed.is_empty() && self.burst.is_empty()
+    }
+
+    /// A piece has come off a shell: the fuze goes on running in the one that has the base of it, and
+    /// the other has none.
+    pub(crate) fn pass_on(&mut self, from: u32, to: u32, with_base: bool) {
+        if let Some(&when) = self.armed.get(&from) {
+            let (gone, left) = if with_base {
+                (when, f64::MAX)
+            } else {
+                (f64::MAX, when)
+            };
+            self.armed.insert(to, gone);
+            self.armed.insert(from, left);
+        }
+    }
+
+    /// Did this body go off (and not just break up)?
+    pub(crate) fn has_burst(&self, body: u32) -> bool {
+        self.burst.contains(&body)
+    }
+}
+
+impl Sim {
+    /// How long until the next fuze, s.
+    pub(crate) fn fuze_dt(&self) -> f64 {
+        let next = self.fuzes.armed.values().copied();
+        next.fold(f64::MAX, f64::min) - self.time
+    }
+
+    /// Body `si` has touched something: arm its fuze, if it has one that has not armed yet.
+    pub(crate) fn arm_fuze(&mut self, si: usize) {
+        let b = &self.bodies[si];
+        if !b.alive || b.shell_id.is_empty() {
+            return;
+        }
+        if let Some(f) = self.data.shell(&b.shell_id).and_then(|s| s.fuze) {
+            let when = self.time + f.delay_ms * 1e-3;
+            self.fuzes.armed.entry(b.id).or_insert(when);
+        }
+    }
+
+    /// Arm the fuzes of shells that have touched a plate, and set off what is due. (Those that touch
+    /// people, the ground or another body are armed as they do.)
+    pub(crate) fn step_fuzes(&mut self) {
+        for si in 0..self.bodies.len() {
+            if self.bodies[si].ever_contact {
+                self.arm_fuze(si);
+            }
+        }
+        let due = |(&id, &t): (&u32, &f64)| (t <= self.time).then_some(id);
+        let due: Vec<u32> = self.fuzes.armed.iter().filter_map(due).collect();
+        for id in due {
+            self.fuzes.armed.insert(id, f64::MAX);
+            let here = |b: &crate::shell::Body| b.id == id && b.alive && !b.exited;
+            if let Some(si) = self.bodies.iter().position(here) {
+                self.burst(si);
+            }
+        }
+    }
+
+    /// The charge in a shell goes off and takes the shell with it.
+    fn burst(&mut self, si: usize) {
+        let Some((at, kg, filler)) = self.body_filler(si) else {
+            return;
+        };
+        let least = self.data.mat(filler).detonates.as_ref();
+        if least.is_none_or(|d| kg < d.least_kg as f64) {
+            return;
+        }
+        let shell = self.data.shell(&self.bodies[si].shell_id);
+        let Some(Fuze { fragment_mm, .. }) = shell.and_then(|s| s.fuze) else {
+            return;
+        };
+        self.note_gone_through(si);
+        let b = &self.bodies[si];
+        let mut pieces: BTreeMap<(i32, i32, MatId), (f64, V2)> = BTreeMap::new();
+        for c in b.cells.iter().filter(|c| c.alive && c.mat != filler) {
+            let n = |x: f64| (x / fragment_mm).floor() as i32;
+            let p = pieces.entry((n(c.a), n(c.b), c.mat)).or_default();
+            *p = (p.0 + c.mass, p.1 + b.cell_world(c) * c.mass);
+        }
+        // (The gas flies apart from where it is: what the charge had of the shell's motion goes to the case.)
+        let case_kg: f64 = pieces.values().map(|p| p.0).sum();
+        let passed_on = b.point_vel(at) * (kg / case_kg.max(1e-12));
+        let case: Vec<Casing> = pieces
+            .into_iter()
+            .map(|((_, _, mat), (kg, sum))| {
+                let at = sum * (1.0 / kg);
+                let vel = b.point_vel(at) + passed_on;
+                Casing { at, mat, kg, vel }
+            })
+            .collect();
+        self.fuzes.burst.insert(b.id);
+        self.bodies[si].alive = false;
+        self.explode(at, kg, filler, &case);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shell that breaks has one fuze still, in the part with the base.
+    #[test]
+    fn the_fuze_stays_with_the_base() {
+        for (with_base, has_it) in [(true, 2), (false, 1)] {
+            let mut f = Fuzes::default();
+            f.armed.insert(1, 5e-3);
+            f.pass_on(1, 2, with_base);
+            let live: Vec<_> = f.armed.iter().filter(|a| *a.1 < f64::MAX).collect();
+            assert_eq!(live, [(&has_it, &5e-3)]);
+        }
+    }
+}

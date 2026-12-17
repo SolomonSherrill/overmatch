@@ -32,6 +32,7 @@ pub mod field;
 pub mod fire;
 pub mod flesh;
 pub mod flight;
+pub mod fuze;
 pub mod geom;
 pub mod grid;
 pub mod gun;

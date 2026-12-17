@@ -573,7 +573,7 @@ impl Sim {
     }
 
     /// The filler in a loose piece: where, how much and what it is.
-    fn body_filler(&self, si: usize) -> Option<(V2, f64, MatId)> {
+    pub(crate) fn body_filler(&self, si: usize) -> Option<(V2, f64, MatId)> {
         let b = &self.bodies[si];
         let filler = b.cells.iter();
         let filler = filler.filter(|c| c.alive && self.props[c.mat as usize].beside_fire);

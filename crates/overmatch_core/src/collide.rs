@@ -360,6 +360,7 @@ impl Sim {
             self.bodies[j].pos = self.bodies[j].pos - n * (push * wb / (wa + wb));
         }
         for (q, away) in [(i, n), (j, -n)] {
+            self.arm_fuze(q);
             let b = &mut self.bodies[q];
             b.touching = true;
             if b.primary {

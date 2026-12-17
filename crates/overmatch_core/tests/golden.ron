@@ -80,4 +80,8 @@
     (setup:"capped_slope",cell_mm:4.0,outcome:"penetrated",exit_speed:317.7439826165334,path_mm:151.20648120641727,cells_destroyed:599,debris:332,crew:"",state:"ee31627bb5e07215"),
     (setup:"ballistic_cap",cell_mm:2.0,outcome:"penetrated",exit_speed:352.83253195678225,path_mm:196.04125348884887,cells_destroyed:2372,debris:581,crew:"",state:"3e86ea277ead55e8"),
     (setup:"ballistic_cap",cell_mm:4.0,outcome:"penetrated",exit_speed:329.6566848022971,path_mm:192.7837092878748,cells_destroyed:632,debris:378,crew:"",state:"46ff39ec48e1cc62"),
+    (setup:"aphe_behind",cell_mm:2.0,outcome:"stopped",exit_speed:560.140263779319,path_mm:50.3600145012746,cells_destroyed:1940,debris:659,crew:"",state:"3ba9c0b2b7434565"),
+    (setup:"aphe_behind",cell_mm:4.0,outcome:"stopped",exit_speed:541.3547462945659,path_mm:49.93536368768084,cells_destroyed:615,debris:388,crew:"",state:"b95103f8d49eff30"),
+    (setup:"aphe_stuck",cell_mm:2.0,outcome:"stopped",exit_speed:0.0,path_mm:106.26507056238394,cells_destroyed:1718,debris:358,crew:"",state:"fb75170571383945"),
+    (setup:"aphe_stuck",cell_mm:4.0,outcome:"stopped",exit_speed:0.0,path_mm:96.34444506112287,cells_destroyed:355,debris:241,crew:"",state:"839ae580108347ca"),
 ]

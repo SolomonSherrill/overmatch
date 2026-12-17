@@ -59,6 +59,7 @@ impl Sim {
             next_body,
             crew,
             fire,
+            fuzes,
             // What it was given (see `state_hash`), and what is derived from that.
             data: _,
             params: _,
@@ -106,6 +107,9 @@ impl Sim {
             stances: _,
         } = crew;
         text(&(dummies, dolls, acc, pushes, unseated, pressed));
+        if !fuzes.is_none() {
+            text(fuzes);
+        }
         // (A range where nothing can burn is the same as before there was fire.)
         if !fire.is_none() {
             text(&fire);

@@ -4,7 +4,10 @@
 use overmatch_core::calibration::{ballistic_limit, empirical_mm};
 use overmatch_core::range::LENGTH_MM;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
-use overmatch_core::{GameData, Gun, Resolution, ShotReport, SimParams};
+use overmatch_core::{
+    CrewState, Cut, DummySpec, EventKind, FireCommand, GameData, Gun, Resolution, ShotReport, Sim,
+    SimParams, V2,
+};
 
 fn presets() -> Vec<Resolution> {
     let all = Resolution::PRESETS.iter();
@@ -126,4 +129,190 @@ fn a_ballistic_cap_keeps_the_speed_up() {
     println!("left of the speed at 1500 m: AP {ap:.2?}, APC {apc:.2?}, APCBC {apcbc:.2?}");
     assert!(apcbc.0 > 1.05 * apc.0 && apcbc.1 > 1.05 * apc.1);
     assert!(ap.1 > apc.1, "a blunt cap costs speed");
+}
+
+#[test]
+fn filled_shot_matches_demarre_head_on() {
+    calibrated(&["aphe"], 0.15);
+}
+
+/// A shot through a plate with four people behind it, and what it did to them: how many are out of
+/// action, and how much of them is destroyed, mm^2.
+fn crew_behind(data: &GameData, res: Resolution, shell: &str, mm: f64, up: f64) -> (usize, f64) {
+    let v = data.shell(shell).expect("shell").muzzle_velocity;
+    let mut spec = ScenarioSpec::single_plate(res, "rha", mm, 0.0, shell, v);
+    let plate = &mut spec.setup.plates[0];
+    (plate.center, plate.height_mm) = (V2::new(500.0, 1000.0), 2000.0);
+    for (x, pose) in [
+        (1000.0, "standing"),
+        (1400.0, "seated"),
+        (1800.0, "standing"),
+        (2200.0, "seated"),
+    ] {
+        spec.setup.dummies.push(DummySpec {
+            role: "none".into(),
+            pose: pose.into(),
+            cut: Cut::SideOn,
+            at: V2::new(x, 0.0),
+        });
+    }
+    (spec.aim, spec.settle_s) = (V2::new(500.0, up), 4e-3);
+    let params = SimParams {
+        window_w_mm: 3000.0,
+        window_h_mm: 2100.0,
+        ..SimParams::default()
+    };
+    let (_, sim) = run_with(data, &params, &spec);
+    assert_eq!(went_off(&sim), (shell == "aphe") as usize);
+    let d = &sim.crew.dummies;
+    let down = d.iter().filter(|d| d.state == CrewState::Incapacitated);
+    let lost = d.iter().flat_map(|d| &d.parts).map(|p| p.lost.all).sum();
+    (down.count(), lost)
+}
+
+fn went_off(sim: &Sim) -> usize {
+    let bang = |e: &&overmatch_core::SimEvent| matches!(e.kind, EventKind::Explosion { .. });
+    sim.events.iter().filter(bang).count()
+}
+
+/// What APHE is for: it is as good as AP up to the inside of the armor, and far worse in there.
+#[test]
+fn aphe_hurts_the_crew_more_than_ap() {
+    let data = GameData::embedded();
+    for res in presets() {
+        let all = |shell: &str| {
+            let shots = [700.0, 1200.0, 1900.0].map(|up| crew_behind(&data, res, shell, 40.0, up));
+            let sum = shots.iter().fold((0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+            println!("{res:?}: {shell} {shots:.0?}");
+            sum
+        };
+        let (ap, aphe) = (all("ap"), all("aphe"));
+        assert!(
+            aphe.0 >= ap.0 && aphe.1 > 2.0 * ap.1,
+            "{res:?}: AP {ap:?}, APHE {aphe:?}"
+        );
+    }
+}
+
+/// The delay decides where it goes off: behind a plate that it gets through, in one that it does not.
+#[test]
+fn the_fuze_waits() {
+    let data = GameData::embedded();
+    let delay = data
+        .shell("aphe")
+        .expect("shell")
+        .fuze
+        .expect("fuze")
+        .delay_ms;
+    for res in presets() {
+        for (mm, through) in [(40.0, true), (160.0, false)] {
+            let mut spec = ScenarioSpec::single_plate(res, "rha", mm, 0.0, "aphe", 760.0);
+            spec.settle_s = 2e-3;
+            let (r, sim) = run_with(&data, &SimParams::default(), &spec);
+            let bang =
+                |e: &&overmatch_core::SimEvent| matches!(e.kind, EventKind::Explosion { .. });
+            let bang = sim.events.iter().find(bang).expect("it goes off");
+            let late = 1e3 * (bang.time - r.first_contact_s.expect("contact"));
+            let behind = bang.pos.x - (spec.setup.plates[0].center.x + 0.5 * mm);
+            println!(
+                "{res:?}: {mm} mm, {:?}: after {late:.2} ms, {behind:.0} mm behind",
+                r.outcome
+            );
+            assert!((late - delay).abs() < 0.1, "{late} ms");
+            assert_eq!(behind > 0.0, through, "{behind} mm behind {mm} mm");
+        }
+    }
+}
+
+/// Whatever it touches first sets the fuze running: with no plate in the way, someone or the ground.
+#[test]
+fn the_fuze_feels_people_and_the_ground() {
+    let data = GameData::embedded();
+    for res in presets() {
+        for someone in [true, false] {
+            let mut spec = ScenarioSpec::single_plate(res, "rha", 40.0, 0.0, "aphe", 760.0);
+            spec.setup.plates.clear();
+            if someone {
+                spec.setup.dummies.push(DummySpec {
+                    role: "none".into(),
+                    pose: "standing".into(),
+                    cut: Cut::SideOn,
+                    at: V2::new(1200.0, 0.0),
+                });
+            }
+            let params = SimParams {
+                window_w_mm: 4000.0,
+                window_h_mm: 2100.0,
+                ..SimParams::default()
+            };
+            let mut sim = Sim::new(&data, params, &spec.setup, 1);
+            sim.fire(&FireCommand {
+                shell: "aphe".into(),
+                pos_mm: V2::new(600.0, if someone { 1300.0 } else { 500.0 }),
+                vel: V2::new(700.0, if someone { 0.0 } else { -300.0 }),
+                yaw_deg: if someone { 0.0 } else { -23.2 },
+            });
+            // (It has touched something once anything but the air slows it down.)
+            let speed = sim.bodies[0].vel.len();
+            let mut met = None;
+            while went_off(&sim) == 0 && sim.time < 6e-3 {
+                sim.step();
+                if sim.bodies[0].vel.len() < speed - 1.0 {
+                    met.get_or_insert(sim.time);
+                }
+            }
+            let late = 1e3 * (sim.time - met.expect("it meets something"));
+            println!("{res:?}, someone there {someone}: {late:.2} ms after");
+            assert_eq!(went_off(&sim), 1, "{res:?}, someone there: {someone}");
+            let delay = data.shell("aphe").unwrap().fuze.unwrap().delay_ms;
+            assert!((late - delay).abs() < 0.1, "{res:?}, {someone}: {late} ms");
+        }
+    }
+}
+
+/// Going off gives out no more than the charge had, and pushes nothing along as a whole: what flies
+/// forward and what flies back make up for each other, whether the shell is in flight or stuck.
+#[test]
+fn a_burst_gives_out_no_more_than_the_charge() {
+    let data = GameData::embedded();
+    for res in presets() {
+        for mm in [10.0, 40.0, 160.0] {
+            let spec = ScenarioSpec::single_plate(res, "rha", mm, 0.0, "aphe", 760.0);
+            let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+            sim.fire(&spec.fire_command());
+            let motion = |sim: &Sim| {
+                let (mut j, mut ns) = (sim.kinetic_energy_j(), V2::ZERO);
+                for b in sim.bodies.iter().filter(|b| b.alive) {
+                    ns = ns + b.vel * b.mass;
+                }
+                for d in sim.debris.iter().filter(|d| d.alive) {
+                    j += 0.5 * (d.mass * d.speed() * d.speed()) as f64;
+                    ns = ns + V2::new(d.vx as f64, d.vy as f64) * d.mass as f64;
+                }
+                (j, ns)
+            };
+            let mut before = motion(&sim);
+            while went_off(&sim) == 0 {
+                before = motion(&sim);
+                sim.step();
+            }
+            let after = motion(&sim);
+            let charge = sim.events.iter().find_map(|e| match e.kind {
+                EventKind::Explosion { energy_j, .. } => Some(energy_j),
+                _ => None,
+            });
+            let charge = charge.expect("it went off");
+            let (gain, pushed) = (after.0 - before.0, (after.1 - before.1).len());
+            println!(
+                "{res:?}, {mm} mm: charge {:.0} kJ, {:.0} kJ of motion, {:.0} -> {:.0} N s",
+                1e-3 * charge,
+                1e-3 * gain,
+                before.1.len(),
+                after.1.len()
+            );
+            assert!(gain > 0.2 * charge && gain < charge, "{gain} J of {charge}");
+            // (Of close to 5000. What is there of it is what the gas pushes on in the same step.)
+            assert!(pushed < 30.0, "{pushed} N s from nowhere");
+        }
+    }
 }

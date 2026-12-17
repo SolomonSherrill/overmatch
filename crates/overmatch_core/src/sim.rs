@@ -168,6 +168,7 @@ pub struct Sim {
     pub(crate) next_body: u32,
     pub crew: Crew,
     pub fire: Fire,
+    pub fuzes: crate::fuze::Fuzes,
 }
 
 impl MatProps {
@@ -310,6 +311,7 @@ impl Sim {
             next_body: 1,
             crew: Crew::new(&data.crew, window_mm, cell as f64),
             fire: Fire::default(),
+            fuzes: Default::default(),
         };
         sim.set_armor(&setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
@@ -772,6 +774,7 @@ impl Sim {
         }
         dt.min(self.body_pair_dt())
             .min(self.body_crew_dt())
+            .min(self.fuze_dt())
             .max(fine)
     }
 
@@ -824,6 +827,7 @@ impl Sim {
             self.find_fires();
         }
         self.step_fire(dt);
+        self.step_fuzes();
         probe.lap(Part::Heat);
         if self.steps.is_multiple_of(32) {
             self.wake_unsupported();
@@ -1637,6 +1641,8 @@ impl Sim {
         if s.initial_pen_mass > 0.0 {
             self.report.penetrator_mass_frac = if s.alive {
                 s.pen_mass / s.initial_pen_mass
+            } else if self.fuzes.has_burst(s.id) {
+                self.report.penetrator_mass_frac // (It did not break up, it went off.)
             } else {
                 0.0
             };
@@ -1772,7 +1778,7 @@ impl Sim {
 
     /// Record each plate the body that was fired has gone through since the last look. True if
     /// the one it was last in contact with is among them.
-    fn note_gone_through(&mut self, si: usize) -> bool {
+    pub(crate) fn note_gone_through(&mut self, si: usize) -> bool {
         let s = &self.bodies[si];
         let (p, exit_speed, path_mm) = (s.com_world(), s.speed(), s.path_mm);
         let main = s.contact_owner;

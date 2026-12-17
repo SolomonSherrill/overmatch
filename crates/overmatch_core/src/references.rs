@@ -225,7 +225,7 @@ mod tests {
                 );
             }
         }
-        for shell in ["ap", "apcr", "apc", "apcbc"] {
+        for shell in ["ap", "apcr", "apc", "apcbc", "aphe"] {
             let known = all
                 .iter()
                 .filter(|r| r.stands_for.iter().any(|s| s == shell));

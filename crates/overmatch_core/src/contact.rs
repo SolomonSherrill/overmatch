@@ -100,6 +100,9 @@ const SURFACE_REACH_MM: f64 = 16.0;
 /// A body this many times longer than wide, or more, can snap by bending.
 const SLENDER: f64 = 2.0;
 
+/// How far a fuze reaches into a shell from behind, mm.
+const BASE_MM: f64 = 10.0;
+
 /// Friction of plate material sliding along a body that bores through it.
 pub(crate) const SLIDING_FRICTION: f64 = 0.08;
 
@@ -1266,6 +1269,17 @@ impl Sim {
                 .max_by(|&a, &b| front(a).partial_cmp(&front(b)).unwrap().then(b.cmp(&a)))
                 .unwrap_or(keep);
             let total0: f64 = self.bodies[si].cells.iter().map(|c| c.mass).sum();
+            // The one with most of its base, where a fuze is.
+            let base = {
+                let at = |q: &usize| self.bodies[si].cells[*q].a;
+                let all = comps.iter().flat_map(|c| &c.2);
+                let rear = all.map(at).fold(f64::MAX, f64::min) + BASE_MM;
+                let of_base = |ix: usize| comps[ix].2.iter().filter(|q| at(q) < rear).count();
+                (0..comps.len())
+                    .rev()
+                    .max_by_key(|&ix| of_base(ix))
+                    .unwrap()
+            };
             for (idx, (_, m, list)) in comps.iter().enumerate() {
                 if idx == keep {
                     continue;
@@ -1292,7 +1306,11 @@ impl Sim {
                     }
                     // (A piece of something that burns goes on burning, for as long as that had left.)
                     let left = self.fire.burn_left(self.bodies[si].id);
+                    let whole = self.bodies[si].id;
                     self.add_body(nb_body);
+                    let piece = self.bodies.last().expect("it was just added").id;
+                    self.arm_fuze(si);
+                    self.fuzes.pass_on(whole, piece, idx == base);
                     if let Some(left) = left {
                         let id = self.bodies.last().expect("it was just added").id;
                         self.fire.go_on(id, left);

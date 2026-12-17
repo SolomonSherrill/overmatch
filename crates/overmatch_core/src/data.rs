@@ -197,9 +197,22 @@ pub struct ShellDef {
     pub mass_kg: f64,
     pub muzzle_velocity: f64,
     pub drag_cd: f64,
+    /// What sets off the explosive in it, if it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuze: Option<Fuze>,
     pub legend: Vec<LegendEntry>,
     /// Longitudinal section: rows across the calibre, columns tail -> nose.
     pub layout: Vec<String>,
+}
+
+/// The fuze in the base of a shell.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fuze {
+    /// From first touching something until it goes off, ms.
+    pub delay_ms: f64,
+    /// The shell breaks into pieces of about this size, mm. (Not a number of cells, or there would be
+    /// more and lighter fragments on a fine grid.)
+    pub fragment_mm: f64,
 }
 
 impl ShellDef {

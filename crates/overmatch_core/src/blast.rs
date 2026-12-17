@@ -62,6 +62,8 @@ pub struct Casing {
     pub at: V2,
     pub mat: MatId,
     pub kg: f64,
+    /// How it moves before that, m/s.
+    pub vel: V2,
 }
 
 /// What an explosion did.
@@ -261,18 +263,24 @@ impl Sim {
         );
         let rho = self.prop(explosive).rho as f64;
         let radius_mm = 1e3 * (kg / (rho * SLICE_M * std::f64::consts::PI)).sqrt();
-        let v = v2.sqrt();
-        for c in casing {
-            let away = (c.at - at).norm();
-            let away = if away == V2::ZERO {
-                V2::new(1.0, 0.0)
-            } else {
-                away
-            };
+        // Each piece flies away from the charge. Where there is more of the case on one side, all of it
+        // recoils from that: the pieces push each other apart, they do not push the whole along.
+        let away: Vec<V2> = casing.iter().map(|c| (c.at - at).norm()).collect();
+        let of_case = |f: &dyn Fn(usize) -> f64| {
+            let sum: f64 = (0..casing.len()).map(|n| casing[n].kg * f(n)).sum();
+            sum / case_kg.max(1e-12)
+        };
+        let recoil = V2::new(of_case(&|n| away[n].x), of_case(&|n| away[n].y));
+        let spread = of_case(&|n| (away[n] - recoil).len2()).sqrt();
+        // (As fast as makes up for that, so that the case has its energy. Not if it is all in one place.)
+        let v_case = v2.sqrt() / spread.max(0.5);
+        for (c, away) in casing.iter().zip(away) {
+            let push = (away - recoil) * v_case;
             let temp = AMBIENT_K + d.case_heat_k;
             let kind = DebrisKind::ShellFragment;
-            self.shed(c.at, away * v, v, c.kg as f32, c.mat, temp, kind);
-            out.casing_j += 0.5 * c.kg * v * v;
+            let vel = c.vel + push;
+            self.shed(c.at, vel, vel.len(), c.kg as f32, c.mat, temp, kind);
+            out.casing_j += 0.5 * c.kg * push.len2();
         }
         let gas = Gas {
             kg,

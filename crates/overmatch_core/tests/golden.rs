@@ -99,6 +99,8 @@ const SHELLS: &[Run] = &[
     run!("capped_hard_face.ron", 5e-4, PLATES),
     run!("capped_slope.ron", 5e-4, PLATES),
     run!("ballistic_cap.ron", 5e-4, PLATES),
+    run!("aphe_behind.ron", 3e-3, CREW),
+    run!("aphe_stuck.ron", 2e-3, PLATES),
 ];
 
 /// What came of a run. Speeds and lengths are stored exactly. The state hash catches everything,

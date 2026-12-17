@@ -847,6 +847,9 @@ impl Sim {
             for (k, st) in stances.iter().enumerate().filter(|s| s.1.near(near)) {
                 met |= self.body_meets_dummy(si, k, st, dt);
             }
+            if met {
+                self.arm_fuze(si);
+            }
             let b = &mut self.bodies[si];
             if !met && b.passage.inside() {
                 let (mut p, dir) = (b.passage, b.vel.norm());
