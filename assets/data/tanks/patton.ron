@@ -1,7 +1,7 @@
 // Approximate values, simplified for the game; inspired by the M48 Patton of the Cold War.
 // Hull and turret are round castings.
 // Not published there, so guesses: the shape of the castings, the armor over the engine (25 mm), the cupola (50 mm),
-// where exactly things are inside, the outer diameter of the barrel. The front of the turret is as thick as
+// where exactly things are inside, the outer diameter of the barrel. What its muzzle carries is left out. The front of the turret is as thick as
 // the upright plate it is said to be worth.
 // Sources, for dimensions and thicknesses as far as they are published there:
 //   https://afvdatabase.com/usa/m48patton.html
@@ -45,7 +45,7 @@
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1740.0, y: 465.0)),
             (role: "gunner", pose: "seated", at: (x: 2900.0, y: 950.0)),
-            (role: "commander", pose: "seated", at: (x: 3500.0, y: 950.0)),
+            (role: "commander", pose: "seated", at: (x: 3520.0, y: 950.0)),
         ],
     ),
     // Cut across; the gun fires at the side.

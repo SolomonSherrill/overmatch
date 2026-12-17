@@ -1490,8 +1490,9 @@ impl Sim {
             seen[start] = id;
             let mut next = 0;
             let mut big = false;
-            // Has a part that stays where it is if it is big enough; has a piece of barrel.
-            let (mut stays, mut barrel) = (!has_barrels, false);
+            // Cells of what can hold a barrel up; has a piece of barrel. (Splinters that have
+            // settled are still marked as what they came from, so it takes a whole piece's worth.)
+            let (mut holds, mut barrel) = (0, false);
             while next < cells.len() && !big {
                 let q = cells[next];
                 next += 1;
@@ -1499,9 +1500,11 @@ impl Sim {
                     let o = g.owner[q];
                     let tube = of_barrel(o);
                     barrel |= tube;
-                    stays |= o != 0 && !tube;
+                    holds += usize::from(o != 0 && !tube);
                 }
-                big = g.ij(q).1 <= 1 || stays && cells.len() >= min_cells;
+                big = g.ij(q).1 <= 1
+                    || holds >= min_cells
+                    || !has_barrels && cells.len() >= min_cells;
                 for nb in [q - 1, q + 1, q - up, q + up] {
                     if g.mat[nb] == AIR {
                         continue;

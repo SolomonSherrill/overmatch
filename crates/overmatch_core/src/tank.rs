@@ -629,16 +629,22 @@ impl Section {
     pub fn bounds(&self) -> Option<(V2, V2)> {
         let armor = self.armor.iter().map(|p| p.outline.shape());
         let modules = self.modules.iter().flat_map(|m| m.shapes());
-        armor
-            .chain(modules)
-            .flat_map(|s| s.outline())
-            .fold(None, |b, p| {
-                let (lo, hi) = b.unwrap_or((p, p));
-                Some((
-                    V2::new(lo.x.min(p.x), lo.y.min(p.y)),
-                    V2::new(hi.x.max(p.x), hi.y.max(p.y)),
-                ))
-            })
+        Self::around(armor.chain(modules))
+    }
+
+    /// Box round its armor: without the barrels.
+    pub fn hull_bounds(&self) -> Option<(V2, V2)> {
+        Self::around(self.armor.iter().map(|p| p.outline.shape()))
+    }
+
+    fn around(shapes: impl Iterator<Item = Shape>) -> Option<(V2, V2)> {
+        shapes.flat_map(|s| s.outline()).fold(None, |b, p| {
+            let (lo, hi) = b.unwrap_or((p, p));
+            Some((
+                V2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                V2::new(hi.x.max(p.x), hi.y.max(p.y)),
+            ))
+        })
     }
 
     /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where

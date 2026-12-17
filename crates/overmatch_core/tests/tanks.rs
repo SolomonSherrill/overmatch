@@ -169,7 +169,7 @@ fn the_crew_has_room() {
         for f in FACINGS {
             let s = t.section(f);
             let solids = s.solids(&data);
-            let (lo, hi) = s.bounds().unwrap();
+            let (lo, hi) = s.hull_bounds().unwrap();
             assert!(!s.crew.is_empty(), "{} {f:?} has no crew", t.id);
             for (seat, d) in s.crew.iter().zip(s.dummies(f, V2::ZERO)) {
                 let places = crew.posture(&d);
@@ -228,6 +228,28 @@ fn the_later_tanks_fit_together() {
                 let men: Vec<_> = (setup.dummies.iter())
                     .map(|d| (d, data.crew.body(d), data.crew.posture(d)))
                     .collect();
+                for (n, a) in men.iter().enumerate() {
+                    for b in &men[n + 1..] {
+                        let (lo, hi) = data.crew.bounds(a.0, &a.2);
+                        let mut both = 0;
+                        let mut p = lo;
+                        while p.y < hi.y {
+                            p.x = lo.x;
+                            while p.x < hi.x {
+                                let at = |m: &(_, &overmatch_core::crew::BodyDef, _)| {
+                                    m.1.part_at(&m.2, p).is_some()
+                                };
+                                both += usize::from(at(a) && at(b));
+                                p.x += 5.0;
+                            }
+                            p.y += 5.0;
+                        }
+                        if both > 0 && c == 8.0 {
+                            let (a, b) = (&a.0.role, &b.0.role);
+                            wrong.push(format!("{id} {f:?} 8 mm: {a} and {b} share {both}"));
+                        }
+                    }
+                }
                 let mut cells = vec![0usize; built];
                 let mut shared = std::collections::BTreeMap::new();
                 let mut hurt = std::collections::BTreeSet::new();
@@ -238,8 +260,21 @@ fn the_later_tanks_fit_together() {
                             wrong.push(format!("{id} {f:?} {c} mm: {} at {:?}", m.0.role, p - at));
                         }
                     }
-                    // (A barrel goes through the plates in front of its breech.)
-                    if owner::tank(g.owner[k]).is_none_or(|o| o.1 >= built) {
+                    let Some((_, n)) = owner::tank(g.owner[k]) else {
+                        continue;
+                    };
+                    if n >= built {
+                        // (A barrel goes through the plates in front of its breech, but nothing
+                        // else in there.)
+                        let in_the_way = (0..built).find(|&o| {
+                            let module = matches!(solids[o].from, Origin::Module(_));
+                            module
+                                && solids[o].from != solids[n].from
+                                && solids[o].shape.contains(p - at)
+                        });
+                        if let Some(o) = in_the_way {
+                            wrong.push(format!("{id} {f:?} {c} mm: a barrel in {}", names[o]));
+                        }
                         continue;
                     }
                     let here: Vec<usize> = (0..built)
@@ -638,7 +673,10 @@ fn a_shot_cuts_a_barrel_off() {
             .iter()
             .find_map(|m| m.barrel.as_ref())
             .unwrap();
-        let setup = on_range(&data, &t.id, Facing::Front, 4.0);
+        let mut setup = on_range(&data, &t.id, Facing::Front, 4.0);
+        // (Nobody for it to lean on.)
+        setup.dummies.clear();
+        setup.tanks[0].crew.clear();
         let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
         let solids = t.front.solids(&data);
         let first = Section::first_barrel(&solids);
@@ -683,9 +721,44 @@ fn a_shot_cuts_a_barrel_off() {
             .collect();
         assert!(!falling.is_empty(), "{what}: nothing fell: {all:?}");
         // (Nothing flicks it away: its ends move far slower than the shell that cut it.)
-        for b in falling {
+        for b in &falling {
             let tip = b.vel.len() + b.omega.abs() * b.radius() * 1e-3;
             assert!(tip < 100.0, "{what}: {tip:.0} m/s");
+        }
+        // It does not stop in the air: it comes to lie on the ground or on the tank, held on both
+        // sides of its centre of mass, or leaves the range.
+        let ids: Vec<u32> = falling.iter().map(|b| b.id).collect();
+        let on_its_way = |b: &&Body| ids.contains(&b.id) && b.alive && !b.exited;
+        while sim.time < 5.0 && sim.bodies.iter().filter(on_its_way).any(|b| !b.asleep) {
+            sim.step();
+        }
+        for b in sim.bodies.iter().filter(on_its_way) {
+            let com = b.com_world();
+            assert!(b.asleep, "{what}: still moving at {com:?}");
+            let fr = b.frame();
+            let others = sim.bodies.iter().filter(|o| o.id != b.id && o.alive);
+            let others: Vec<_> = others.map(|o| (o, o.frame())).collect();
+            let held = |p: V2| {
+                let reach = [(0.0, 0.0), (4.0, 0.0), (-4.0, 0.0), (0.0, 4.0), (0.0, -4.0)];
+                reach.iter().map(|&(x, y)| p + V2::new(x, y)).any(|p| {
+                    let grid = sim.grid.cell_at(p.x, p.y);
+                    p.y < 8.0
+                        || grid.is_some_and(|(i, j)| sim.grid.mat[sim.grid.idx(i, j)] != AIR)
+                        || others.iter().any(|(o, f)| o.covers(f, p))
+                })
+            };
+            let cells = b.cells.iter().filter(|c| c.alive).map(|c| fr.world(c));
+            let at: Vec<f64> = cells.filter(|&p| held(p)).map(|p| p.x - com.x).collect();
+            let left = at.iter().any(|&x| x < 4.0);
+            let right = at.iter().any(|&x| x > -4.0);
+            // (A piece of the Mark IV's gun, which is inside the hull, jams against the engine
+            // with one end.)
+            let held = if t.id == "mule" {
+                left || right
+            } else {
+                left && right
+            };
+            assert!(held, "{what}: at rest at {com:?}, held at {at:?}");
         }
     }
 }

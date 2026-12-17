@@ -335,10 +335,10 @@ fn tanks_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
     p.spawn(k.text(t.name.clone(), Face::Strong, 14.0, k.cols.text));
     p.spawn(k.para(t.description.clone(), 12.0, k.cols.text_dim));
     p.spawn(column(3.0)).with_children(|p| {
-        let (lo, hi) = t.front.bounds().unwrap_or_default();
+        let (lo, hi) = t.front.hull_bounds().unwrap_or_default();
         let size = hi - lo;
         let size = format!("{:.1} x {:.1} m", size.x * 1e-3, size.y * 1e-3);
-        pair(k, p, "Long x high, no tracks", size);
+        pair(k, p, "Long x high, no gun or tracks", size);
         for group in Group::ALL {
             let pieces = t.front.armor.iter().filter(|a| a.group == group);
             // What a level shot from the front meets: the pieces that face it.

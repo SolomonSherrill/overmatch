@@ -111,34 +111,51 @@ impl Body {
     /// The live cells grouped into n x n blocks of the lattice, each as one quad
     /// (n = 1: one quad per cell). Deterministic order.
     pub fn block_quads(&self, cell: f64, n: i32) -> Vec<BlockQuad> {
+        let mut quads = Vec::new();
+        self.each_block(cell, n, |key, members, corners| {
+            quads.push(BlockQuad {
+                key,
+                members: members.to_vec(),
+                corners,
+            });
+        });
+        quads
+    }
+
+    /// The same one by one, without keeping them (a length of barrel has tens of thousands, and
+    /// is drawn every frame): key, members and corners of each `BlockQuad`.
+    pub fn each_block(
+        &self,
+        cell: f64,
+        n: i32,
+        mut show: impl FnMut((i32, i32), &[usize], [V2; 4]),
+    ) {
         let Some(lat) = self.lattice() else {
-            return Vec::new();
+            return;
         };
         let n = n.max(1);
-        let mut groups: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
-        for (i, c) in self.cells.iter().enumerate().filter(|(_, c)| c.alive) {
-            groups
-                .entry((c.ka.div_euclid(n), c.kb.div_euclid(n)))
-                .or_default()
-                .push(i);
-        }
-        groups
-            .into_iter()
-            .map(|((ga, gb), members)| {
+        let blocks = |k0: i32, len: i32| k0.div_euclid(n)..=(k0 + len - 1).div_euclid(n);
+        let mut members: Vec<usize> = Vec::with_capacity((n * n) as usize);
+        for ga in blocks(lat.ka0, lat.na) {
+            for gb in blocks(lat.kb0, lat.nb) {
+                members.clear();
+                for kb in gb * n..(gb + 1) * n {
+                    members.extend((ga * n..(ga + 1) * n).filter_map(|ka| lat.get(ka, kb)));
+                }
+                members.sort_unstable();
+                let Some(&f) = members.first() else {
+                    continue;
+                };
                 let (lo_a, hi_a) = (2 * ga * n - 1, 2 * (ga * n + n - 1) + 1);
                 let (lo_b, hi_b) = (2 * gb * n - 1, 2 * (gb * n + n - 1) + 1);
-                let f = members[0];
                 let w = |ca2, cb2| {
                     let p = self.corner(&lat, ca2, cb2, cell, f);
                     self.pos + self.body_to_world_vec(p)
                 };
-                BlockQuad {
-                    key: (ga, gb),
-                    corners: [w(lo_a, lo_b), w(hi_a, lo_b), w(hi_a, hi_b), w(lo_a, hi_b)],
-                    members,
-                }
-            })
-            .collect()
+                let corners = [w(lo_a, lo_b), w(hi_a, lo_b), w(hi_a, hi_b), w(lo_a, hi_b)];
+                show((ga, gb), &members, corners);
+            }
+        }
     }
 
     /// The body's quad mesh rasterized onto a grid of `cell` mm cells, `w` x `h`

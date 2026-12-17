@@ -1,7 +1,7 @@
 // Approximate values, simplified for the game; inspired by the Tiger I of the Second World War.
 // Plain upright plates, thick all round.
 // Not published there, so guesses: the angles of the plates (close to upright), the nearly flat one in front
-// of the driver (60 mm), the cupola (80 mm), where exactly things are inside, the outer diameter of the barrel.
+// of the driver (60 mm), the cupola (80 mm), where exactly things are inside, the outer diameter of the barrel. The muzzle brake is left out.
 // Sources, for dimensions and thicknesses as far as they are published there:
 //   https://en.wikipedia.org/wiki/Tiger_I
 //   https://en.wikipedia.org/wiki/8.8_cm_KwK_36
@@ -44,9 +44,9 @@
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1970.0, y: 495.0)),
-            (role: "bow_gunner", pose: "reclined", at: (x: 3000.0, y: 495.0)),
-            (role: "gunner", pose: "seated", at: (x: 3010.0, y: 1150.0)),
-            (role: "commander", pose: "seated", at: (x: 3630.0, y: 1150.0)),
+            (role: "bow_gunner", pose: "reclined", at: (x: 3045.0, y: 495.0)),
+            (role: "gunner", pose: "seated", at: (x: 3085.0, y: 1150.0)),
+            (role: "commander", pose: "seated", at: (x: 3705.0, y: 1150.0)),
         ],
     ),
     // Cut across; the gun fires at the side.

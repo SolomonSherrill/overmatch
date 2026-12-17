@@ -7,8 +7,8 @@
         dummies: [
             (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5800.0, y: 460.0)),
             (role: "bow_gunner", pose: "reclined", cut: SideOn, at: (x: 6900.0, y: 460.0)),
-            (role: "gunner", pose: "seated", cut: SideOn, at: (x: 6890.0, y: 1180.0)),
-            (role: "commander", pose: "seated", cut: SideOn, at: (x: 7455.0, y: 1180.0)),
+            (role: "gunner", pose: "seated", cut: SideOn, at: (x: 6950.0, y: 1180.0)),
+            (role: "commander", pose: "standing", cut: SideOn, at: (x: 7490.0, y: 1050.0)),
         ],
         tanks: [
             (tank: "sherman", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2, 3]),

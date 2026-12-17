@@ -37,14 +37,14 @@
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2400.0, y: 2135.0), (x: 2800.0, y: 2135.0), (x: 2800.0, y: 2335.0), (x: 2400.0, y: 2335.0)]), barrel: Some((at: (x: 2400.0, y: 2235.0), length: 2400.0, bore: 75.0, outer: 120.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1880.0, y: 1805.0), (x: 1980.0, y: 1805.0), (x: 1980.0, y: 1843.0), (x: 1880.0, y: 1843.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3590.0, y: 1805.0), (x: 3690.0, y: 1805.0), (x: 3690.0, y: 1843.0), (x: 3590.0, y: 1843.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3440.0, y: 460.0), (x: 3660.0, y: 460.0), (x: 3660.0, y: 955.0), (x: 3440.0, y: 955.0)])),
-            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 3440.0, y: 955.0), (x: 3660.0, y: 955.0), (x: 3660.0, y: 1120.0), (x: 3440.0, y: 1120.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3440.0, y: 460.0), (x: 3660.0, y: 460.0), (x: 3660.0, y: 887.5), (x: 3440.0, y: 887.5)])),
+            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 3440.0, y: 887.5), (x: 3660.0, y: 887.5), (x: 3660.0, y: 1030.0), (x: 3440.0, y: 1030.0)])),
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1800.0, y: 460.0)),
             (role: "bow_gunner", pose: "reclined", at: (x: 2900.0, y: 460.0)),
-            (role: "gunner", pose: "seated", at: (x: 2890.0, y: 1180.0)),
-            (role: "commander", pose: "seated", at: (x: 3455.0, y: 1180.0)),
+            (role: "gunner", pose: "seated", at: (x: 2950.0, y: 1180.0)),
+            (role: "commander", pose: "standing", at: (x: 3490.0, y: 1050.0)),
         ],
     ),
     // Cut across; the gun fires at the side.

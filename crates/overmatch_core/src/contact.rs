@@ -15,6 +15,7 @@ use crate::debris::{DebrisKind, scatter};
 use crate::geom::V2;
 use crate::nose::{NosePush, Outline};
 use crate::probe::{Part, Probe};
+use crate::rest::JAMMED_S;
 use crate::shell::Met;
 use crate::sim::{MatProps, Sim};
 
@@ -803,7 +804,8 @@ impl Sim {
             s.free_dist_mm = 0.0;
             // Stopped once it is nearly still, or once its kinetic energy could not push
             // it through even a twentieth of another cell of the plate it is touching
-            // (otherwise gravity and contact jitter keep it creeping at a few m/s).
+            // (otherwise gravity and contact jitter keep it creeping at a few m/s). Not so a
+            // length of barrel that is only held at one end: it tips over, unless it is jammed.
             let creep_j = {
                 let r = s.penetrator_radius() * 1e-3;
                 0.05 * self.props[first_mat as usize].resist_pa as f64
@@ -813,9 +815,12 @@ impl Sim {
                     * cell
                     * 1e-3
             };
-            let s = &mut self.bodies[si];
+            let s = &self.bodies[si];
             let ke = 0.5 * s.mass * s.speed() * s.speed();
-            if s.speed() < 1.0 || (s.speed() < 20.0 && ke < creep_j) {
+            let slow = s.speed() < 1.0 || (s.speed() < 20.0 && ke < creep_j);
+            let jammed = s.contact_time > JAMMED_S;
+            if slow && (!s.is_length() || jammed || self.is_carried(si)) {
+                let s = &mut self.bodies[si];
                 let first = !std::mem::replace(&mut s.embedded, true);
                 let p = s.com_world();
                 let shell = s.kind == crate::shell::BodyKind::Shell;

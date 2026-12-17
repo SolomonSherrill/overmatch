@@ -44,7 +44,7 @@
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1480.0, y: 445.0)),
             (role: "gunner", pose: "seated", at: (x: 2680.0, y: 900.0)),
-            (role: "commander", pose: "seated", at: (x: 3270.0, y: 900.0)),
+            (role: "commander", pose: "seated", at: (x: 3300.0, y: 900.0)),
         ],
     ),
     // Cut across; the gun fires at the side.
