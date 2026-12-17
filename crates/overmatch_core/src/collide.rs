@@ -11,6 +11,7 @@
 
 use crate::debris::Debris;
 use crate::geom::V2;
+use crate::params::SLICE_MM;
 use crate::shell::{Body, BodyKind, Frame};
 use crate::sim::Sim;
 
@@ -51,13 +52,12 @@ fn contact_impulse(vrel: V2, n: V2, inv: f64, bounce: f64) -> V2 {
 }
 
 impl Body {
-    /// Out-of-plane extent of the body (3D), mm: a shell's own diameter, or the standard
-    /// debris depth for plate material.
+    /// How deep it pushes on average, mm: a shell is round, anything else as deep as the slice.
     pub(crate) fn depth_mm(&self) -> f64 {
-        if self.shell_id.is_empty() && !self.plug {
-            Sim::DEBRIS_DEPTH_MM as f64
+        if self.shell_id.is_empty() {
+            SLICE_MM
         } else {
-            2.0 * self.penetrator_radius()
+            std::f64::consts::FRAC_PI_2 * self.penetrator_radius()
         }
     }
 
@@ -312,10 +312,7 @@ impl Sim {
                 let s = (*w - p).dot(side);
                 (lo.min(s), hi.max(s))
             });
-            let patch = std::f64::consts::FRAC_PI_4
-                * (hi - lo + cell)
-                * a.depth_mm().min(b.depth_mm())
-                * 1e-6;
+            let patch = (hi - lo + cell) * a.depth_mm().min(b.depth_mm()) * 1e-6;
             let most = bears * patch * dt;
             let full = imp.len();
             if full > most {

@@ -7,8 +7,9 @@
 //! This module only describes; `dummy` keeps what has happened to each dummy, and `ragdoll`
 //! moves the limp ones.
 
-use crate::data::{AIR, MatId};
+use crate::data::{AIR, MatId, MaterialDef};
 use crate::geom::V2;
+use crate::params::SLICE_MM;
 use crate::tank::Facing;
 use serde::{Deserialize, Serialize};
 
@@ -190,7 +191,6 @@ pub struct PartDef {
     pub kind: PartKind,
     pub side: Side,
     pub drawing: String,
-    pub mass_kg: f64,
     /// How high it looks of its full height: less than 1 if it is seen at a slant.
     #[serde(default = "whole")]
     pub squash: f64,
@@ -299,6 +299,8 @@ pub struct TissueKey {
     pub mat: MatId,
     #[serde(skip)]
     yield_mpa: f64,
+    #[serde(skip)]
+    density: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -464,6 +466,8 @@ pub struct PartCells {
     /// of (its number in `Organ::ALL` plus one, or 0).
     pub mat: Vec<MatId>,
     pub cover: Vec<f32>,
+    /// Mass of each, kg.
+    pub kg: Vec<f32>,
     pub organ: Vec<u8>,
     /// How strong what was drawn there is on average, over the strength of its material: skin is
     /// thinner than a coarse cell, but holds as much there.
@@ -548,6 +552,14 @@ pub struct Anatomy {
     pub parts: [Option<PartCells>; PARTS],
 }
 
+impl Anatomy {
+    /// What each part weighs, kg.
+    pub fn masses(&self) -> [f64; PARTS] {
+        let kg = |c: &PartCells| c.kg.iter().map(|m| *m as f64).sum();
+        std::array::from_fn(|i| self.parts[i].as_ref().map_or(0.0, kg))
+    }
+}
+
 /// (It follows from the data and the cell size, so its name says it all.)
 impl std::fmt::Debug for Anatomy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -559,16 +571,18 @@ impl std::fmt::Debug for Anatomy {
 const BONE: &str = "bone";
 
 impl Bodies {
-    /// Look up what refers to something else. `material` gives the number of a material
-    /// and how strong it is.
-    pub(crate) fn link(
+    /// Look up what refers to something else. `material` gives a material and its number.
+    pub(crate) fn link<'a>(
         &mut self,
-        material: impl Fn(&str) -> Option<(MatId, f64)>,
+        material: impl Fn(&str) -> Option<(MatId, &'a MaterialDef)>,
     ) -> Result<(), String> {
         let bad = |what: String| Err(format!("bodies.ron: {what}"));
         for k in &mut self.legend {
             match material(&k.material) {
-                Some(m) => (k.mat, k.yield_mpa) = m,
+                Some((n, m)) => {
+                    k.mat = n;
+                    (k.yield_mpa, k.density) = (m.yield_mpa as f64, m.density as f64);
+                }
                 None => return bad(format!("unknown material {}", k.material)),
             }
         }
@@ -619,8 +633,8 @@ impl Bodies {
                 if p.joint.as_ref().map(|j| j.parent) != hangs {
                     return bad(format!("{at} must hang from {hangs:?}"));
                 }
-                if p.mass_kg <= 0.0 || !(0.1..=1.0).contains(&p.squash) {
-                    return bad(format!("{at}: mass and squash have to make sense"));
+                if !(0.1..=1.0).contains(&p.squash) {
+                    return bad(format!("{at}: squash has to make sense"));
                 }
                 p.rods = d.rods.iter().map(|r| r.squashed(p.squash)).collect();
                 if let Some(j) = &p.joint {
@@ -694,6 +708,7 @@ impl Bodies {
             cell_mm: cell,
             mat: vec![AIR; n],
             cover: vec![0.0; n],
+            kg: vec![0.0; n],
             organ: vec![0; n],
             tough: vec![1.0; n],
             bone: vec![false; n],
@@ -730,6 +745,7 @@ impl Bodies {
             out.tough[q] = (strong / some as f64 / key.yield_mpa) as f32;
             out.cover[q] = some as f32 / (LOOKS * LOOKS) as f32;
             let area = out.area(q);
+            out.kg[q] = (key.density * area * SLICE_MM * 1e-9) as f32;
             if let Some(o) = key.organ {
                 let o = Organ::ALL.iter().position(|a| *a == o).expect("listed");
                 out.organ[q] = o as u8 + 1;
@@ -857,22 +873,6 @@ impl CrewDef {
         })
     }
 
-    /// In 3D: does a straight line through `from`, in the plane of the picture, meet a dummy that
-    /// faces the gun? For every mm ahead (+x) it goes `up` and `out` of the picture by so much. (The
-    /// sim does not need this: it is what its slice is measured against. What the line sees is the
-    /// same dummy from the front.)
-    pub fn on_the_line(&self, spec: &DummySpec, from: V2, up: f64, out: f64) -> bool {
-        let front = DummySpec {
-            cut: Cut::FrontOn,
-            at: V2::new(0.0, spec.at.y),
-            ..spec.clone()
-        };
-        let ahead = spec.at.x - from.x;
-        let p = V2::new(ahead * out, from.y + ahead * up);
-        let body = self.body(&front);
-        body.part_at(&self.posture(&front), p).is_some()
-    }
-
     pub(crate) fn validate(&self) -> Result<(), String> {
         for p in BodyPart::ALL {
             if self.parts.iter().filter(|d| d.kind == p.kind).count() != 1 {
@@ -932,17 +932,6 @@ mod tests {
             assert!((1300.0..1480.0).contains(&seated), "{seated} mm seated");
             let reclined = size("reclined").y;
             assert!(reclined < seated - 200.0, "{reclined} mm reclined");
-        }
-        // Whoever is seen from the front weighs the same in every pose; from the side the other
-        // arm and leg are missing.
-        for b in &crew.bodies.bodies {
-            let kg: f64 = b.parts().map(|(_, p)| p.mass_kg).sum();
-            let other =
-                |p: &PartDef| p.side == Side::Left && b.part(p.part().index() + 1).is_none();
-            let other: f64 = (b.parts().filter(|(_, p)| other(p)))
-                .map(|(_, p)| p.mass_kg)
-                .sum();
-            assert!((70.0..90.0).contains(&(kg + other)), "{}: {kg} kg", b.id);
         }
     }
 

@@ -8,9 +8,8 @@
 //! Only what has got past the last plate counts: debris that a liner stops and that flies off
 //! sideways through the gap in front of it is no danger to anyone behind it.
 //!
-//! Shots must be fired along +x at upright plates. Particles that left the slice count
-//! too: leaving depends on the distance flown, not on the angle. Shells and chunks are
-//! bodies, not debris, and are not counted.
+//! Shots must be fired along +x at upright plates. Shells and chunks are bodies, not debris, and
+//! are not counted.
 
 use crate::data::{GameData, MatId};
 use crate::geom::V2;

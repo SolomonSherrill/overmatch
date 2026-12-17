@@ -169,7 +169,6 @@ fn a_dummy_falls_only_when_hit_and_falling_is_harmless() {
         300.0,
         DebrisKind::Spall,
     );
-    sim.debris[0].leave_dist = 1e9;
     settle(&mut sim, 12.0);
     assert!(sim.phase() == SimPhase::Idle, "still moving after 12 s");
     let d = &sim.crew.dummies[0];
@@ -332,7 +331,6 @@ fn throw_at(sim: &mut Sim, y: f64, kg: f32, speed: f64) {
     let rha = sim.data.material_id("rha").unwrap();
     let v = V2::new(speed, 0.0);
     sim.spawn_debris(V2::new(x, y), v, kg, rha, 300.0, DebrisKind::Spall);
-    sim.debris.last_mut().unwrap().leave_dist = 1e9;
 }
 
 fn alone(res: Resolution, dummies: Vec<DummySpec>) -> Sim {
@@ -432,7 +430,7 @@ fn what_goes_through_a_bone_breaks_it() {
     let shin = part(PartKind::LowerLeg, Side::Left);
     for res in presets() {
         let mut came_out = 0;
-        for kg in [0.001, 0.003, 0.012] {
+        for kg in [0.01, 0.03, 0.12] {
             for down in [0.0, 1.0] {
                 for n in 0..8 {
                     let mut sim = alone(res, vec![dummy("loader", "standing", 800.0, 0.0)]);
@@ -508,7 +506,7 @@ fn what_goes_through_one_hits_the_next() {
             dummy("loader", "standing", 1500.0, 0.0),
         ];
         let mut sim = alone(res, two.clone());
-        throw_at(&mut sim, 1050.0, 0.1, 900.0);
+        throw_at(&mut sim, 1050.0, 0.4, 900.0);
         settle(&mut sim, 0.02);
         let hits = |sim: &Sim| -> Vec<(u16, f64)> {
             let hit = |e: &overmatch_core::SimEvent| match e.kind {
@@ -567,7 +565,6 @@ fn tap(sim: &mut Sim, k: usize) {
     let from = V2::new(p.x - 250.0, p.y);
     let v = V2::new(60.0, 0.0);
     sim.spawn_debris(from, v, 0.012, rha, 300.0, DebrisKind::Spall);
-    sim.debris.last_mut().unwrap().leave_dist = 1e9;
 }
 
 fn lowest(sim: &Sim, k: usize) -> f64 {
@@ -626,7 +623,6 @@ fn nobody_leaves_the_range() {
         for y in [300.0, 800.0, 1000.0, 1200.0, 1400.0] {
             let (at, v) = (V2::new(x - 350.0 * way, y), V2::new(700.0 * way, 0.0));
             sim.spawn_debris(at, v, 0.6, rha, 300.0, DebrisKind::Spall);
-            sim.debris.last_mut().unwrap().leave_dist = 1e9;
         }
         let (mut far, mut fast) = (f64::MIN, 0.0f64);
         while sim.time < 6.0 && sim.phase() != SimPhase::Idle {
@@ -1049,52 +1045,5 @@ fn a_liner_protects_the_crew() {
             thick.1 < bare.1,
             "{at}: {thick:?} with 40 mm, {bare:?} bare"
         );
-    }
-}
-
-/// Fragments thin out behind a plate as they would in 3D: a cone of them hits a dummy about as
-/// often as one whose fragments leave evenly all round the line of fire, at any distance, though
-/// here they all fly in one plane.
-#[test]
-fn fragments_thin_out_as_in_three_dimensions() {
-    let data = GameData::embedded();
-    let line = V2::new(100.0, 1250.0);
-    // Spread over the angles of a real spray.
-    let angles: Vec<f64> = (0..36)
-        .map(|n| f64::to_radians(n as f64 * 2.0 - 35.0))
-        .collect();
-    let mut last = f64::MAX;
-    for dist in [500.0, 1000.0, 2000.0] {
-        let setup = RangeSetup {
-            plates: Vec::new(),
-            dummies: vec![dummy("none", "standing", line.x + dist, 0.0)],
-            ..crewed(Resolution { cell_mm: 8.0 }).0
-        };
-        let who = &setup.dummies[0];
-        let (mut hits, mut solid) = (0, 0.0);
-        for seed in 0..40 {
-            let mut sim = Sim::new(&data, SimParams::test_range(), &setup, seed);
-            let rha = data.material_id("rha").unwrap();
-            for a in angles.iter().skip(seed as usize % 4).step_by(4) {
-                let v = V2::from_angle(*a) * 400.0;
-                sim.spawn_debris(line, v, 0.01, rha, 300.0, DebrisKind::Spall);
-                if seed < 4 {
-                    let round = (0..72).map(|n| f64::to_radians(n as f64 * 5.0 + 2.5));
-                    let t = a.tan().abs();
-                    let hit = |q: &f64| data.crew.on_the_line(who, line, t * q.cos(), t * q.sin());
-                    solid += round.filter(hit).count() as f64 / 72.0;
-                }
-            }
-            settle(&mut sim, 0.01);
-            hits += sim.report.crew.iter().map(|r| r.hits).sum::<u32>();
-        }
-        let slice = hits as f64 / 10.0;
-        println!("{dist} mm: {slice:.1} hits of 36, {solid:.1} in 3D");
-        assert!(
-            (0.7..1.4).contains(&(slice / solid)),
-            "{slice} against {solid}"
-        );
-        assert!(slice < last);
-        last = slice;
     }
 }

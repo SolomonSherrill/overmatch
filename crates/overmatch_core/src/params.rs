@@ -2,6 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How thick the slice is that everything lies in, mm. The game is 2D: this one number turns the
+/// area of a cell, of plate, crew or anything else, into a mass and a strength, and nothing has
+/// any other depth. (Except for shells: they keep their real mass and caliber.)
+pub const SLICE_MM: f64 = 40.0;
+
+/// How wide a fragment of `kg` is in the picture, mm: a square as deep as the slice.
+pub fn fragment_mm(kg: f64, rho: f64) -> f64 {
+    1e3 * (kg / (rho * SLICE_MM * 1e-3)).max(0.0).sqrt()
+}
+
 /// Sim resolution: the size of one cell in millimetres. This changes the physics
 /// (it is a sim input), so replays, saved setups and prediction caches store it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,10 +63,6 @@ pub struct SimParams {
     pub elastic_recovery_us: f32,
     /// Shear strain at failure = elongation * strain_factor.
     pub strain_factor: f32,
-    /// Fragments leave the 2D slice once they are this far out of the picture, mm: half as wide
-    /// as a standing dummy is on average (0.61 m^2 over 1.8 m of height), since that is what the
-    /// slice stands for behind a plate.
-    pub slice_half_mm: f32,
     /// Surface cooling time constant, s.
     pub cool_time_s: f32,
     /// Fraction of contact work that heats the plate (plastic work turned to heat). At
@@ -150,7 +156,6 @@ impl Default for SimParams {
             v_damping: 0.004,
             elastic_recovery_us: 40.0,
             strain_factor: 20.0,
-            slice_half_mm: 170.0,
             cool_time_s: 2.0,
             heat_fraction: 0.5,
             wall_heat_share: 0.5,

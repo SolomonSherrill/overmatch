@@ -5,7 +5,7 @@ use overmatch_core::cost::{material_price_per_kg, plate_price, shell_price};
 
 fn main() {
     let data = GameData::embedded();
-    println!("material        per kg   1 m x 10 mm plate (1 m deep)");
+    println!("material        per kg   1 m x 10 mm plate");
     for m in &data.materials {
         // 1000 mm long x 10 mm thick cross-section.
         println!(

@@ -260,6 +260,7 @@ impl Ragdolls {
         body: &BodyDef,
         places: &[Place; PARTS],
         attached: &[bool; PARTS],
+        kg: &[f64; PARTS],
     ) {
         // (What was falling already falls on.)
         let speeds: [_; PARTS] = std::array::from_fn(|i| {
@@ -295,7 +296,7 @@ impl Ragdolls {
                 let (a, b) = rod.ends();
                 let r = (0.5e-3 * (rod.2 + rod.3)) as f32;
                 let c = ColliderBuilder::capsule_from_endpoints(metres(a), metres(b), r)
-                    .mass((d.mass_kg * bulk(rod) / all) as f32)
+                    .mass((kg[i] * bulk(rod) / all) as f32)
                     .friction(FRICTION)
                     .collision_groups(groups(own, own));
                 self.colliders.insert_with_parent(c, h, &mut self.bodies);

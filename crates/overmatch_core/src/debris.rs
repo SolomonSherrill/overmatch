@@ -24,7 +24,7 @@ pub struct Debris {
     /// Velocity, m/s.
     pub vx: f32,
     pub vy: f32,
-    /// 3D mass, kg.
+    /// Mass, kg.
     pub mass: f32,
     pub mat: MatId,
     pub temp: f32,
@@ -32,15 +32,9 @@ pub struct Debris {
     pub alive: bool,
     /// Came to rest (still drawn, no longer moves).
     pub resting: bool,
-    /// Distance from spawn at which it leaves the 2D slice, mm (see `SimParams::slice_half_mm`).
-    pub leave_dist: f32,
+    /// Where it started.
     pub ox: f32,
     pub oy: f32,
-    /// Left the slice (3D spread): drawn fading out; still collides with cells, but
-    /// will not hit anything outside the plates (crew) and never settles.
-    pub out_of_slice: bool,
-    /// 1 = fully visible.
-    pub fade: f32,
     pub age: f32,
     /// Speed of the fastest thing that had a part in throwing it, m/s (see `throw`).
     pub source_speed: f32,

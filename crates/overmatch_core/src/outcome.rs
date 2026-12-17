@@ -55,8 +55,6 @@ pub struct ShotReport {
     /// Particles slowed down because they were thrown faster than what threw them (a bug;
     /// see `Sim::throw`).
     pub debris_guard_trips: usize,
-    /// Debris particles that left the 2D slice (3D cone thinning).
-    pub debris_left_slice: usize,
     pub peak_stress_mpa: f32,
     /// Surviving share of the penetrator mass in the main body.
     pub penetrator_mass_frac: f64,

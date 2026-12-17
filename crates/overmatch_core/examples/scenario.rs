@@ -110,10 +110,7 @@ fn main() {
         r.penetrator_mass_frac * 100.0,
         if r.shattered { " (shattered)" } else { "" }
     );
-    println!(
-        "debris       {} spawned, {} left the slice",
-        r.debris_spawned, r.debris_left_slice
-    );
+    println!("debris       {} spawned", r.debris_spawned);
     println!("peak stress  {:.0} MPa", r.peak_stress_mpa);
     println!(
         "cells        {} destroyed, {} moved (bulge)",

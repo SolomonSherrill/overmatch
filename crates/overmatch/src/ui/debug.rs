@@ -111,11 +111,10 @@ fn report(range: &Range, player: &Player) -> String {
         );
     }
     s += &format!(
-        "penetrator {:.0}% intact{}  |  debris {} ({} left the slice)  |  peak stress {:.0} MPa",
+        "penetrator {:.0}% intact{}  |  debris {}  |  peak stress {:.0} MPa",
         r.penetrator_mass_frac * 100.0,
         if r.shattered { " (shattered)" } else { "" },
         r.debris_spawned,
-        r.debris_left_slice,
         r.peak_stress_mpa
     );
     for c in &r.crew {

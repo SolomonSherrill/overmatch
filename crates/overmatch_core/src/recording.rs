@@ -319,8 +319,6 @@ pub struct Speck {
     vy: f32,
     pub mat: MatId,
     heat: u8,
-    /// Opacity: below 1 once it has left the slice.
-    alpha: u8,
     pub kind: DebrisKind,
 }
 
@@ -334,9 +332,6 @@ impl Speck {
     }
     pub fn temp(self) -> f32 {
         heat_kelvin(self.heat)
-    }
-    pub fn alpha(self) -> f32 {
-        self.alpha as f32 / 255.0
     }
 }
 
@@ -352,7 +347,7 @@ struct Specks {
 
 /// Bytes that describe a particle: which one of the key's it is (2), place and speed (4 x 4), and
 /// the rest.
-const SPECK_BYTES: usize = 22;
+const SPECK_BYTES: usize = 21;
 /// In place of a number: it is not among the key's.
 const NEW: u16 = u16::MAX;
 
@@ -364,7 +359,6 @@ impl Speck {
         vy: 0.0,
         mat: AIR,
         heat: 0,
-        alpha: 0,
         kind: DebrisKind::Spall,
     };
 
@@ -407,8 +401,7 @@ impl Specks {
             }
             put(18, s.mat.wrapping_sub(was.mat));
             put(19, s.heat.wrapping_sub(was.heat));
-            put(20, s.alpha.wrapping_sub(was.alpha));
-            put(21, s.kind as u8);
+            put(20, s.kind as u8);
         }
         Specks {
             key: key.map(|k| k.0.clone()),
@@ -449,8 +442,7 @@ impl Specks {
                 vy,
                 mat: was.mat.wrapping_add(get(18)),
                 heat: was.heat.wrapping_add(get(19)),
-                alpha: was.alpha.wrapping_add(get(20)),
-                kind: match get(21) {
+                kind: match get(20) {
                     0 => DebrisKind::Spall,
                     1 => DebrisKind::Ejecta,
                     _ => DebrisKind::ShellFragment,
@@ -919,22 +911,14 @@ impl Recorder {
             }
         }
         if looks {
-            let specks = sim.debris.iter().filter(|d| d.alive).map(|d| {
-                let left = if d.out_of_slice {
-                    0.8 * d.fade.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                Speck {
-                    x: d.x,
-                    y: d.y,
-                    vx: if d.resting { 0.0 } else { d.vx },
-                    vy: if d.resting { 0.0 } else { d.vy },
-                    mat: d.mat,
-                    heat: heat_code(d.temp),
-                    alpha: (left * 255.0) as u8,
-                    kind: d.kind,
-                }
+            let specks = sim.debris.iter().filter(|d| d.alive).map(|d| Speck {
+                x: d.x,
+                y: d.y,
+                vx: if d.resting { 0.0 } else { d.vx },
+                vy: if d.resting { 0.0 } else { d.vy },
+                mat: d.mat,
+                heat: heat_code(d.temp),
+                kind: d.kind,
             });
             let ids = sim.debris.iter().filter(|d| d.alive).map(|d| d.id);
             let ids: Vec<u32> = ids.collect();

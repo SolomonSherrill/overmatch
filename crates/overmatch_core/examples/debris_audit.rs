@@ -135,13 +135,7 @@ fn main() {
         } else {
             "clear path"
         };
-        let st = if d.out_of_slice {
-            "out-of-slice"
-        } else if d.resting {
-            "resting"
-        } else {
-            "moving"
-        };
+        let st = if d.resting { "resting" } else { "moving" };
         let path = format!("{}->{}", zone(d.ox), zone(d.x));
         *rows.entry((kind, crossed, st, path)).or_insert(0) += 1;
         if b >= 2 && std::env::var("OM_LIST").is_ok() {

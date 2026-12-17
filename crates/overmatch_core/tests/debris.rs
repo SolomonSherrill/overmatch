@@ -123,9 +123,11 @@ fn debris_carries_no_more_energy_than_its_event_supplies() {
 
 /// Plate material pushed ahead of the nose comes free at the plate's rear face (within about a
 /// calibre of it, not a shell length further on), outside every body, and flies on away from
-/// the plate.
+/// the plate. (Over several shots: behind a single one there are few enough pieces for one to
+/// decide it.)
 #[test]
 fn pushed_material_leaves_at_the_rear_face() {
+    const SHOTS: u64 = 8;
     let data = GameData::embedded();
     for res in presets() {
         for (shell, mm, deg) in [("ap", 60.0, 0.0), ("ap", 40.0, 35.0), ("apcr", 60.0, 0.0)] {
@@ -135,33 +137,40 @@ fn pushed_material_leaves_at_the_rear_face() {
             // Distance behind the rear face, and speed away from it.
             let away = -plate.front_normal();
             let behind = |p: V2| (p - plate.center).dot(away) - 0.5 * mm;
-            let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
-            sim.fire(&spec.fire_command());
-            let (mut seen, mut kg, mut far, mut back) = (0, 0.0, 0.0, 0.0);
-            while sim.time < 0.02 && sim.report.decided_at_s.is_none_or(|t| sim.time < t + 1e-3) {
-                sim.step();
-                let mut new = seen;
-                for d in sim.debris.iter().filter(|d| d.id > seen) {
-                    new = new.max(d.id);
-                    let born = behind(V2::new(d.ox as f64, d.oy as f64));
-                    if d.kind != DebrisKind::Spall || born < 0.0 {
-                        continue;
+            let (mut kg, mut far, mut back) = (0.0, 0.0, 0.0);
+            for seed in 1..=SHOTS {
+                let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, seed);
+                sim.fire(&spec.fire_command());
+                let mut seen = 0;
+                while sim.time < 0.02 && sim.report.decided_at_s.is_none_or(|t| sim.time < t + 1e-3)
+                {
+                    sim.step();
+                    let mut new = seen;
+                    for d in sim.debris.iter().filter(|d| d.id > seen) {
+                        new = new.max(d.id);
+                        let born = behind(V2::new(d.ox as f64, d.oy as f64));
+                        if d.kind != DebrisKind::Spall || born < 0.0 {
+                            continue;
+                        }
+                        let m = d.mass as f64;
+                        kg += m;
+                        far += if born > 80.0 { m } else { 0.0 };
+                        let v = V2::new(d.vx as f64, d.vy as f64);
+                        // (A piece left all but still at the lip of the hole is not flying.)
+                        back += if v.dot(away) <= -10.0 { m } else { 0.0 };
                     }
-                    let m = d.mass as f64;
-                    kg += m;
-                    far += if born > 80.0 { m } else { 0.0 };
-                    let v = V2::new(d.vx as f64, d.vy as f64);
-                    // (A piece left all but still at the lip of the hole is not flying.)
-                    back += if v.dot(away) <= -10.0 { m } else { 0.0 };
+                    seen = new;
                 }
-                seen = new;
             }
             println!(
                 "{res:?} {shell} {mm} mm {deg} deg: {kg:.2} kg behind the plate, {:.1}% born more than 80 mm out, {:.1}% flying back",
                 far / kg * 100.0,
                 back / kg * 100.0
             );
-            assert!(kg > 0.1, "{res:?} {shell}: hardly any debris ({kg:.3} kg)");
+            assert!(
+                kg > 0.1 * SHOTS as f64,
+                "{res:?} {shell}: hardly any debris ({kg:.3} kg)"
+            );
             assert!(
                 far <= 0.05 * kg,
                 "{res:?} {shell}: {far:.3} of {kg:.3} kg born far out"

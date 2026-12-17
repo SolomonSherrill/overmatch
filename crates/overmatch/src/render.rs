@@ -775,7 +775,7 @@ pub fn bodies(
             View::Normal => spall_color(&look, d.mat, d.temp(), canvas.light_on(p)),
             View::Armor => look.mat(d.mat).light,
         };
-        poly(square(p), c, d.alpha());
+        poly(square(p), c, 1.0);
     }
     shapes.show(&mut meshes, &mesh.0);
     times.mesh_ms = start.elapsed().as_secs_f64() * 1e3;

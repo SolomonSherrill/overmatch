@@ -696,7 +696,7 @@ pub fn paint(
             if d.temp() > GLOW_MIN_K
                 && let Some((i, j)) = inside(Vec2::new(x, y))
             {
-                add(i, j, glow(d.temp()), d.alpha() / 8.0);
+                add(i, j, glow(d.temp()), 1.0 / 8.0);
             }
         }
         if feel.flash > 0.02

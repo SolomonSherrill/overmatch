@@ -1189,6 +1189,15 @@ impl Body {
         }
         (-power / gain).clamp(0.0, 1.0)
     }
+    /// Outward normal of the face at which it came to the plate it touched last. (On its way out
+    /// the nearest face may be the rear one: leaving that is not glancing off.)
+    pub(crate) fn face_met(&self) -> V2 {
+        let met = self
+            .met
+            .iter()
+            .find(|m| m.open && m.owner == self.contact_owner);
+        met.map_or(self.contact_normal, |m| m.face)
+    }
     /// Apply impulse `j` (N s) at world point `w`.
     pub fn apply_impulse(&mut self, w: V2, j: V2) {
         let r = (w - self.com_world()) * 1e-3;

@@ -220,7 +220,7 @@ impl GameData {
         crew.bodies = ron::from_str(t.bodies).map_err(|e| format!("bodies.ron: {e}"))?;
         let number = |id: &str| materials.iter().position(|m| m.id == id);
         crew.bodies
-            .link(|id| number(id).map(|i| ((i + 1) as MatId, materials[i].yield_mpa as f64)))?;
+            .link(|id| number(id).map(|i| ((i + 1) as MatId, &materials[i])))?;
         crew.validate()?;
         let recipes: Vec<Recipe> =
             ron::from_str(t.recipes).map_err(|e| format!("recipes.ron: {e}"))?;

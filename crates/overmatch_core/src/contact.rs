@@ -5,7 +5,7 @@
 //!     P = cover * (integrity * R + dyn_coeff * 0.5 * rho * v_n^2)
 //! acting along the target surface normal (from vector geometry, or recomputed from
 //! neighbours once damaged; straight against the motion when fully embedded). The force
-//! uses the shell cell's real 3D frontal area, so mass and resistance are 3D quantities.
+//! uses the shell cell's real 3D frontal area: a shell keeps its mass and caliber.
 //! Off-centre forces create torque, which is where normalisation, ricochet and tumbling
 //! come from. Target cells are consumed as the shell advances through them; shell cells
 //! erode when the pressure exceeds their own strength.
@@ -14,6 +14,7 @@ use crate::data::AIR;
 use crate::debris::{DebrisKind, scatter};
 use crate::geom::V2;
 use crate::nose::{NosePush, Outline};
+use crate::params::{SLICE_MM, fragment_mm};
 use crate::probe::{Part, Probe};
 use crate::shell::Met;
 use crate::sim::{MatProps, Sim};
@@ -72,7 +73,7 @@ pub(crate) fn punch(
     cover: f32,
     integ: f32,
 ) -> Punch {
-    let area = (mass / fp.rho).powf(2.0 / 3.0);
+    let area = (fragment_mm(mass as f64, fp.rho as f64) * SLICE_MM * 1e-6) as f32;
     let rt = tp.resist_pa * cover * integ.max(0.05);
     let ct = dyn_coeff * tp.rho * cover;
     let yp = fp.resist_pa / (tp.hardness / fp.hardness.max(1.0)).sqrt();
@@ -175,7 +176,7 @@ impl Sim {
         let mut first_n: Option<V2> = None;
         let mut first_mat: crate::data::MatId = 0;
         // Grid cell, area of the body that cut it, mm^2, and the pressure it was cut at, Pa.
-        let mut consumed: Vec<(usize, usize, f64, f64)> = Vec::new();
+        let mut consumed: Vec<(usize, usize, f64)> = Vec::new();
         // Grid cells being cut in this step, in order.
         let mut cutting: Vec<usize> = Vec::new();
         let mut shell_failed = false;
@@ -299,7 +300,7 @@ impl Sim {
                     cutting.push(k);
                     self.grid.touch(i, j);
                     if self.grid.eat[k] >= 1.0 {
-                        consumed.push((i, j, carea, 0.5 * rt));
+                        consumed.push((i, j, 0.5 * rt));
                     }
                 }
                 continue;
@@ -443,7 +444,7 @@ impl Sim {
             }
             self.grid.touch(i, j);
             if self.grid.eat[k] >= 1.0 {
-                consumed.push((i, j, carea, p_iface));
+                consumed.push((i, j, p_iface));
             }
 
             // Erode the shell cell at the rate the interface lags the shell (its face goes back
@@ -523,6 +524,9 @@ impl Sim {
             let len = s.extent.nose_a - s.extent.tail_a;
             let tau = (len * 1e-3 / 5000.0).max(5e-6);
             let k = (dt / tau).min(1.0);
+            // (One that hardly moves is not loaded with all that the material could bear: a lodged
+            // core does not snap because a crumb has nudged it.)
+            let bend = bend * s.stopping_share(force, torque, dt);
             s.bend_filt += (bend - s.bend_filt) * k;
         }
         if !contacts.is_empty() {
@@ -724,7 +728,7 @@ impl Sim {
         // ---- consumed target cells ----
         let push = params.push_ahead_fraction as f64;
         let mut removed_any = false;
-        for (i, j, carea, p_cut) in consumed {
+        for (i, j, p_cut) in consumed {
             let k = self.grid.idx(i, j);
             let m = self.grid.mat[k];
             if m == AIR {
@@ -732,7 +736,7 @@ impl Sim {
             }
             let tp = self.props[m as usize];
             let (vel, dir) = (self.bodies[si].vel, self.bodies[si].dir());
-            let mass = tp.rho as f64 * self.grid.cover[k] as f64 * carea * cell * 1e-9;
+            let mass = self.cell_kg(k);
             let temp = self.grid.temp[k];
             let owner = self.grid.owner[k];
             let pos = self.grid.center_mm(i, j);

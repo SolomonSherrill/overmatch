@@ -20,7 +20,7 @@ use crate::events::{EventKind, SimEvent};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
-use crate::params::{Resolution, SimParams};
+use crate::params::{Resolution, SLICE_MM, SimParams};
 use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
@@ -117,8 +117,6 @@ pub struct Sim {
     pub last_dt: f64,
     /// Time and place of the last shot fired (for muzzle flash visuals).
     pub last_fire: Option<(f64, V2)>,
-    /// The way that shot was fired (straight ahead if there was none).
-    pub(crate) shot_dir: V2,
     pub(crate) debris_acc: f64,
     pub(crate) thermal_acc: f64,
     pub(crate) removed_since_islands: usize,
@@ -246,7 +244,6 @@ impl Sim {
             dt_fine: 1e-7,
             last_dt: 0.0,
             last_fire: None,
-            shot_dir: V2::new(1.0, 0.0),
             debris_acc: 0.0,
             thermal_acc: 0.0,
             removed_since_islands: 0,
@@ -547,7 +544,6 @@ impl Sim {
             ..Default::default()
         };
         self.last_fire = Some((self.time, cmd.pos_mm));
-        self.shot_dir = cmd.vel.norm();
         self.fired = true;
         self.stress_source = None;
         self.emit(
@@ -797,12 +793,6 @@ impl Sim {
             vel = vel * (source / speed);
         }
         self.report.debris_spawned += 1;
-        let u = self.rng.f32().max(1e-4);
-        // In 3D it leaves at the same angle from the line of fire, but anywhere round it, so some
-        // of the way it goes sideways is out of the picture.
-        let aside = vel.norm().cross(self.shot_dir).abs() as f32;
-        let out = aside * (u * std::f32::consts::FRAC_PI_2).sin();
-        let leave = self.params.slice_half_mm / out.max(1e-6);
         // When full, the new particle takes the slot of the oldest dead or resting one
         // in place (no reordering: step_debris may be iterating over the list).
         let slot = if self.debris.len() >= self.params.max_debris {
@@ -825,11 +815,8 @@ impl Sim {
             kind,
             alive: true,
             resting: false,
-            leave_dist: leave,
             ox: pos.x as f32,
             oy: pos.y as f32,
-            out_of_slice: false,
-            fade: 1.0,
             age: 0.0,
             source_speed: source as f32,
             passages: Default::default(),
@@ -881,15 +868,13 @@ impl Sim {
     /// particle carries enough energy to destroy it outright, and then the particle
     /// carries on through the hole with what is left) or stops it there: the particle
     /// embeds, bounces or slides depending on speed, incidence and the two hardnesses,
-    /// and deposits damage and heat in the cell. Particles that have left the slice
-    /// collide exactly like the rest; they only fade out.
+    /// and deposits damage and heat in the cell.
     #[inline(never)]
     fn step_debris(&mut self, dt: f64) {
         let mut bodies = self.debris_targets();
         let cell = self.cell_mm as f32;
         let dtf = dt as f32;
         let g = 9.81f32;
-        let mut left = 0usize;
         let crew = self.crew.stances();
         let n = self.debris.len();
         let (w, h) = (self.grid.w as i64, self.grid.h as i64);
@@ -903,14 +888,6 @@ impl Sim {
             d.age += dtf;
             // Cooling (small pieces cool fast).
             d.temp = AMBIENT_K + (d.temp - AMBIENT_K) * (-dtf / 0.4).exp();
-            if d.out_of_slice {
-                d.fade -= dtf / 0.004;
-                if d.fade <= 0.0 {
-                    d.alive = false;
-                    self.debris[di] = d;
-                    continue;
-                }
-            }
             if d.resting {
                 // A resting particle stays put only while something holds it: material in
                 // its cell or next to it, and no body over it. If the cell it was stuck in
@@ -929,17 +906,15 @@ impl Sim {
                                 && g.mat[g.idx(ni as usize, nj as usize)] != AIR
                         })
                 });
-                let under_body =
-                    !d.out_of_slice && bodies.iter().any(|o| self.in_target(o, d.x, d.y));
+                let under_body = bodies.iter().any(|o| self.in_target(o, d.x, d.y));
                 // ...or lying on a sleeping body.
                 let on_body = || {
-                    !d.out_of_slice
-                        && bodies.iter().any(|o| {
-                            self.bodies[o.si].asleep
-                                && [(cell, 0.0), (-cell, 0.0), (0.0, cell), (0.0, -cell)]
-                                    .iter()
-                                    .any(|&(dx, dy)| self.in_target(o, d.x + dx, d.y + dy))
-                        })
+                    bodies.iter().any(|o| {
+                        self.bodies[o.si].asleep
+                            && [(cell, 0.0), (-cell, 0.0), (0.0, cell), (0.0, -cell)]
+                                .iter()
+                                .any(|&(dx, dy)| self.in_target(o, d.x + dx, d.y + dy))
+                    })
                 };
                 if !under_body && (supported || on_body()) {
                     if d.age > 4.0 {
@@ -1049,13 +1024,13 @@ impl Sim {
                     punch(dyn_coeff, &fp, &tp, d.mass, sp_hit, cover, integ);
                 let ke = 0.5 * d.mass * v2 * eff;
                 // Poncelet-style energy to punch the fragment's own hole through the
-                // cell's 3D slab, and the share of the cell that hole removes.
+                // cell, and the share of the cell that hole removes.
                 let e_pass = press * area * cell * 1e-3;
-                let slab = cell * 1e-3 * 0.05;
-                let dmg_full = (area / slab).clamp(1e-3, 1.0);
+                let face = cell * SLICE_MM as f32 * 1e-6;
+                let dmg_full = (area / face).clamp(1e-3, 1.0);
                 // Destroying the whole cell takes integ / dmg_full such holes.
                 let e_destroy = e_pass * integ / dmg_full;
-                let cell_mass = (tp.rho * cover * (cell * 1e-3).powi(2) * 0.02) as f64;
+                let cell_mass = self.cell_kg(k);
                 if ke >= e_destroy {
                     // Breaks clean through: the cell becomes debris, the particle
                     // goes on through the gap with the energy it has left.
@@ -1126,7 +1101,7 @@ impl Sim {
                 d.x = x0 + dx;
                 d.y = y0 + dy;
             }
-            if !crew.is_empty() && !d.out_of_slice && !d.resting {
+            if !crew.is_empty() && !d.resting {
                 self.fragment_meets_crew(&mut d, V2::new(x0 as f64, y0 as f64), &crew);
                 if !d.alive {
                     self.debris[di] = d;
@@ -1135,11 +1110,7 @@ impl Sim {
             }
             // Bodies are solid too: a particle that runs into a shell or chunk bounces off
             // it and pushes it (see `debris_hits_body`); it cannot pass through.
-            // (A particle that has left the slice still meets plates, which extend through
-            // the slice's depth, but passes by shells and chunks, which do not.)
-            if !d.out_of_slice
-                && let Some((ti, hx, hy)) = self.first_body_hit(&bodies, &d, x0, y0)
-            {
+            if let Some((ti, hx, hy)) = self.first_body_hit(&bodies, &d, x0, y0) {
                 let o = &mut bodies[ti];
                 if !self.in_target(o, x0, y0) {
                     d.x = hx;
@@ -1191,23 +1162,11 @@ impl Sim {
                     }
                 }
             }
-            // Leaving the slice (3D cone thinning): chance grows with distance from spawn.
-            let ddx = d.x - d.ox;
-            let ddy = d.y - d.oy;
-            if !d.out_of_slice
-                && !d.resting
-                && !d.passages.inside()
-                && ddx * ddx + ddy * ddy > d.leave_dist * d.leave_dist
-            {
-                d.out_of_slice = true;
-                left += 1;
-            }
             if d.resting && d.alive {
                 self.settle_debris(&mut d);
             }
             self.debris[di] = d;
         }
-        self.report.debris_left_slice += left;
         // Compact dead particles occasionally (order-preserving, deterministic).
         if self.debris.len() > 256
             && self.debris.iter().filter(|d| !d.alive).count() * 2 > self.debris.len()
@@ -1257,12 +1216,8 @@ impl Sim {
     /// lying on a plate or on settled rubble) settles into the grid as rubble of its own
     /// material: as many connected cells as its mass fills, each covered by its share, so
     /// mass is conserved. What finds no room stays a (lighter) resting particle, as does
-    /// one resting on open ground. Particles that left the slice never settle (they are
-    /// not in this slice).
+    /// one resting on open ground.
     fn settle_debris(&mut self, d: &mut Debris) {
-        if d.out_of_slice {
-            return;
-        }
         let Some((i, j)) = self.grid.cell_at(d.x as f64, d.y as f64) else {
             return;
         };
@@ -1279,7 +1234,7 @@ impl Sim {
         }
         let cell_mass = self.props[d.mat as usize].rho
             * (self.cell_mm as f32 * 1e-3).powi(2)
-            * Self::DEBRIS_DEPTH_MM
+            * SLICE_MM as f32
             * 1e-3;
         let cells = d.mass / cell_mass;
         if cells < 0.25 {
@@ -1341,8 +1296,11 @@ impl Sim {
         })
     }
 
-    /// Debris depth: out-of-plane extent of material represented by one broken cell, mm.
-    pub const DEBRIS_DEPTH_MM: f32 = 40.0;
+    /// Mass of the material in grid cell `k`, kg.
+    pub(crate) fn cell_kg(&self, k: usize) -> f64 {
+        let rho = self.props[self.grid.mat[k] as usize].rho as f64;
+        rho * self.grid.cover[k] as f64 * self.cell_mm.powi(2) * SLICE_MM * 1e-9
+    }
 
     /// Turn a cell into a debris particle and clear it. It leaves with the velocity the
     /// waves gave it plus `extra_vel`, which came from something moving at `pusher` m/s.
@@ -1352,13 +1310,8 @@ impl Sim {
         if m == AIR {
             return;
         }
-        let cell = self.cell_mm as f32;
         let (ux, uy) = self.grid.cell_vel(i, j);
-        let mass = self.props[m as usize].rho
-            * self.grid.cover[k]
-            * (cell * 1e-3).powi(2)
-            * Self::DEBRIS_DEPTH_MM
-            * 1e-3;
+        let mass = self.cell_kg(k) as f32;
         let temp = self.grid.temp[k];
         let c = self.grid.center_mm(i, j);
         let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64) * 5.0;
@@ -1394,7 +1347,7 @@ impl Sim {
                 .count();
             if n >= 2 && alive_chunks < self.params.max_chunks {
                 let c = self.grid.center_of(cells[0]);
-                self.cells_to_chunk(&cells, None, V2::ZERO);
+                self.cells_to_chunk(&cells, false, V2::ZERO);
                 self.emit(c, EventKind::PlateFracture { cells: n as u32 });
             } else {
                 for k in cells {
@@ -1561,7 +1514,7 @@ impl Sim {
                 // shell still flying forward inside its own hole has not finished.
                 let o = s.contact_owner;
                 self.through_plate(pi)
-                    || (o > 0 && s.vel.dot(s.contact_normal) > 0.0)
+                    || (o > 0 && s.vel.dot(s.face_met()) > 0.0)
                     || knocked.is_some_and(|away| s.vel.dot(away) > 0.0)
             };
         let finished = !s.alive || s.asleep || s.exited || spent || decided_free;
@@ -1690,7 +1643,7 @@ impl Sim {
         // Not behind the plate: it only counts as a ricochet if it is moving away from the
         // surface it hit; otherwise it is still approaching (e.g. a hollow windscreen
         // crumpled) and the contact episode simply continues later.
-        let away = owner > 0 && s.vel.dot(s.contact_normal) > 0.0;
+        let away = owner > 0 && s.vel.dot(s.face_met()) > 0.0;
         let s = &mut self.bodies[si];
         s.in_contact = false;
         if !perforated && !away {

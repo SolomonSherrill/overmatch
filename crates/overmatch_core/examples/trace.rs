@@ -80,7 +80,7 @@ fn main() {
                     }
                 }
             }
-            for d in sim.debris.iter().filter(|d| d.alive && !d.out_of_slice) {
+            for d in sim.debris.iter().filter(|d| d.alive) {
                 if let Some(ij) = g.cell_at(d.x as f64, d.y as f64) {
                     marks.entry(ij).or_insert('*');
                 }

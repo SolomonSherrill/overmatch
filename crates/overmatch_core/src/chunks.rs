@@ -5,7 +5,8 @@ use crate::data::AIR;
 use crate::events::EventKind;
 use crate::geom::V2;
 use crate::nose::NosePush;
-use crate::shell::{Body, BodyKind, strip_area};
+use crate::params::SLICE_MM;
+use crate::shell::{Body, BodyKind};
 use crate::sim::Sim;
 
 /// Ways a plug can go that are tried besides straight ahead.
@@ -206,17 +207,7 @@ impl Sim {
             }
         }
         self.bodies[si].plug_progress = 0.0;
-        // Real 3D plug mass: strip of a cylinder of diameter d through each cell.
-        let mut m_p = 0.0;
-        for &k in &ks {
-            let lat = (self.grid.center_of(k) - nose).dot(side);
-            let area = strip_area(r, lat - cell * 0.5, lat + cell * 0.5);
-            m_p += self.prop(self.grid.mat[k]).rho as f64
-                * self.grid.cover[k] as f64
-                * area
-                * cell
-                * 1e-9;
-        }
+        let m_p: f64 = ks.iter().map(|&k| self.cell_kg(k)).sum();
         // Momentum shared with the plug, minus what is still owed of the work of shearing it out:
         // that is half the plate's hold times its thickness, as the bands give way, and the plate
         // has pushed back on the nose for a third of the way already while they formed.
@@ -226,10 +217,9 @@ impl Sim {
         let v_after = ((ke - owed).max(0.0) * 2.0 / (m_s + m_p)).sqrt();
         let vel_after = vh * v_after;
         self.bodies[si].vel = vel + vh * (v_after - sp);
-        let nose_c = nose;
         let plug_vel = vel_after * 1.02;
         let n_before = self.bodies.len();
-        self.cells_to_chunk(&ks, Some((nose_c, vh, r)), plug_vel);
+        self.cells_to_chunk(&ks, true, plug_vel);
         // The two sides of the band never let go at exactly the same instant: the plug
         // leaves with a little spin.
         if self.bodies.len() > n_before {
@@ -247,15 +237,9 @@ impl Sim {
         );
     }
 
-    /// Cut grid cells out into a rigid chunk. `plug_axis` gives (point, direction,
-    /// radius) for plugs so their 3D depth follows the shell's cross-section; other
-    /// chunks use the standard debris depth.
-    pub(crate) fn cells_to_chunk(
-        &mut self,
-        ks: &[usize],
-        plug_axis: Option<(V2, V2, f64)>,
-        vel: V2,
-    ) {
+    /// Cut grid cells out into a rigid chunk. A `plug` leaves with `vel`; to the velocity of
+    /// other chunks that of their cells is added.
+    pub(crate) fn cells_to_chunk(&mut self, ks: &[usize], plug: bool, vel: V2) {
         let cell = self.cell_mm;
         let mut cells = Vec::with_capacity(ks.len());
         let mut vsum = V2::ZERO;
@@ -263,16 +247,8 @@ impl Sim {
             let (i, j) = self.grid.ij(k);
             let c = self.grid.center_mm(i, j);
             let m = self.grid.mat[k];
-            let rho = self.prop(m).rho as f64;
-            let cover = self.grid.cover[k] as f64;
-            let area = match plug_axis {
-                Some((p0, dir, r)) => {
-                    let lat = (c - p0).dot(dir.perp());
-                    strip_area(r, lat - cell * 0.5, lat + cell * 0.5).max(cell * cell * 0.25)
-                }
-                None => cell * Self::DEBRIS_DEPTH_MM as f64,
-            };
-            let mass = rho * cover * area * cell * 1e-9;
+            let cover = self.grid.cover[k];
+            let (area, mass) = (cell * SLICE_MM, self.cell_kg(k));
             let (ux, uy) = self.grid.cell_vel(i, j);
             vsum = vsum + V2::new(ux as f64, uy as f64);
             cells.push((
@@ -285,17 +261,17 @@ impl Sim {
                 self.grid.owner[k],
                 i as i32,
                 j as i32,
-                cover as f32,
+                cover,
             ));
         }
-        let v = if plug_axis.is_some() {
+        let v = if plug {
             vel
         } else {
             vel + vsum * (1.0 / ks.len() as f64)
         };
         let spin = (self.rng.f64() - 0.5) * 200.0;
         let mut body = Body::chunk(&cells, v, spin, 2.0 * cell, cell);
-        body.plug = plug_axis.is_some();
+        body.plug = plug;
         for &k in ks {
             let (i, j) = self.grid.ij(k);
             self.grid.clear_cell(i, j);
@@ -315,7 +291,7 @@ impl Sim {
             return;
         };
         let cell = self.cell_mm;
-        let area = cell * Self::DEBRIS_DEPTH_MM as f64;
+        let area = cell * SLICE_MM;
         let mass = self.prop(m).rho as f64 * area * cell * 1e-9;
         let mut cells = Vec::new();
         for i in 0..na {
@@ -683,7 +659,7 @@ mod tests {
             .solid_cells()
             .filter(|&k| sim.grid.mat[k] != AIR)
             .collect();
-        sim.cells_to_chunk(&ks, None, V2::new(0.0, -speed));
+        sim.cells_to_chunk(&ks, false, V2::new(0.0, -speed));
         while sim.time < 0.03 && sim.bodies.iter().any(|b| b.alive && !b.exited) {
             sim.step();
         }
@@ -727,7 +703,7 @@ mod tests {
             .solid_cells()
             .filter(|&k| sim.grid.owner[k] == 2)
             .collect();
-        sim.cells_to_chunk(&ks, None, V2::new(speed, 0.0));
+        sim.cells_to_chunk(&ks, false, V2::new(speed, 0.0));
         while sim.time < 0.004 {
             sim.step();
         }
@@ -857,7 +833,7 @@ mod tests {
             .solid_cells()
             .filter(|&k| sim.grid.mat[k] != AIR)
             .collect();
-        sim.cells_to_chunk(&ks, None, V2::ZERO);
+        sim.cells_to_chunk(&ks, false, V2::ZERO);
         let mut b = sim.bodies.pop().unwrap();
         b.angle += deg.to_radians();
         b

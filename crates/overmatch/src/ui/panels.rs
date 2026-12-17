@@ -171,14 +171,9 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                                 p.spawn(k.text("DUMMY", Face::Mono, 10.0, k.cols.text));
                             });
                     });
-                    let crew = &range.data.crew;
-                    let body = crew.bodies.bodies.iter().find(|b| b.id == crew.poses[0].front_on.body);
-                    let kg: f64 = body.map_or(0.0, |b| b.parts().map(|p| p.1.mass_kg).sum());
                     p.spawn(k.rule());
                     p.spawn(k.text("Crew dummy", Face::Strong, 14.0, k.cols.text));
-                    let text = format!(
-                        "Life-size, {kg:.0} kg. Drag it onto the range. It holds its pose until something hits it."
-                    );
+                    let text = "Life-size. Drag it onto the range. It holds its pose until something hits it.";
                     p.spawn(k.para(text, 12.0, k.cols.text_dim));
                 }
                 Tab::Tanks => tanks_tab(k, p, range, ui),

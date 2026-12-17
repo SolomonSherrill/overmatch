@@ -85,13 +85,7 @@ fn main() {
                     data.mat(d.mat).id,
                     d.kind,
                     if d.temp > 700.0 { "hot" } else { "cool" },
-                    if d.out_of_slice {
-                        "OUT"
-                    } else if d.resting {
-                        "RESTING"
-                    } else {
-                        "moving"
-                    },
+                    if d.resting { "RESTING" } else { "moving" },
                     ((d.age * 1e6) as i32 / 100) * 100
                 ))
                 .or_default() += 1;

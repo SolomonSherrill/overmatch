@@ -3,7 +3,7 @@
 //! A dummy holds its pose where it was placed until something hits it; then it goes limp and
 //! falls (`ragdoll`). Its parts are lattices of cells (`crew::Anatomy`), and what passes through one
 //! does to them what it does to the cells of a plate: each resists with the same pressure (the
-//! material's strength, and its inertia at that speed; see `contact::punch`) on the 3D frontal area
+//! material's strength, and its inertia at that speed; see `contact::punch`) on the area
 //! that meets it, and is destroyed where that area has passed. So everything leaves a channel as wide
 //! as it is, pays for exactly what it has destroyed, and flies on with the rest, into whoever or
 //! whatever is behind.
@@ -13,7 +13,7 @@
 //! of its joint is gone. Cells do not heal, so nothing of that is taken back.
 //!
 //! Where two parts overlap in the cut (an arm hangs in front of the chest) both are there and both
-//! are hit. Fragments that have left the slice (see `Debris::leave_dist`) meet nobody.
+//! are hit.
 //!
 //! Things slower than `SLOWEST_M_S` fall past a dummy instead of piling up on it.
 
@@ -30,6 +30,7 @@ use crate::grid::Grid;
 use crate::hash::Fnv;
 use crate::outcome::ShotReport;
 use crate::pack::{pack_sparse, unpack};
+use crate::params::{SLICE_MM, fragment_mm};
 use crate::ragdoll::{Motion, Ragdolls, STEP_S};
 use crate::shell::Body;
 use crate::sim::Sim;
@@ -700,7 +701,7 @@ impl Crew {
         }
         let now = std::array::from_fn(|i| d.parts[i].motion.place);
         let attached = d.attached();
-        self.dolls.add(k, has, &now, &attached);
+        self.dolls.add(k, has, &now, &attached, &d.cells.masses());
         for i in (0..PARTS).filter(|&i| on[i]) {
             match limp {
                 true => self.dolls.stop(k, i),
@@ -761,7 +762,7 @@ struct Swath {
     /// How long and how wide the channel is that it cuts, mm.
     path: f64,
     width: f64,
-    /// What pushes through there in 3D, m^2, and the speed at which its surface sinks in over its
+    /// What pushes through there, m^2, and the speed at which its surface sinks in over its
     /// own (1 if it is blunt).
     area: f64,
     face: f64,
@@ -874,9 +875,11 @@ impl Sim {
             return out;
         }
         let own = self.props[s.mat as usize];
-        let mut met: Vec<(MatId, f32, f64)> = Vec::new();
-        // What is in the way: part, cell, how much of it, and what its square millimetre costs.
-        let mut way: Vec<(usize, usize, f32, f64)> = Vec::new();
+        let mut met: Vec<(MatId, f32, f64, f64)> = Vec::new();
+        // What is in the way: part, cell, how much of it, what its square millimetre costs, and how
+        // much of that the tissue round it has to hold against.
+        let mut way: Vec<(usize, usize, f32, f64, f64)> = Vec::new();
+        let mut held = [0.0; PARTS];
         for q in 0..n as usize {
             let v = out.speed;
             let ke = 0.5 * s.mass * v * v;
@@ -898,8 +901,8 @@ impl Sim {
                     }
                     // What it costs to go 1 mm through solid tissue of this kind, J.
                     let (mat, tough) = (c.mat[x], c.tough[x]);
-                    let cost = match met.iter().find(|w| (w.0, w.1) == (mat, tough)) {
-                        Some(w) => w.2,
+                    let (cost, hold) = match met.iter().find(|w| (w.0, w.1) == (mat, tough)) {
+                        Some(w) => (w.2, w.3),
                         None => {
                             let mut tissue = self.props[mat as usize];
                             tissue.resist_pa *= s.size * tough;
@@ -907,25 +910,27 @@ impl Sim {
                             let dyn_coeff = self.params.dyn_coeff;
                             let p = punch(dyn_coeff, &own, &tissue, mass, v, 1.0, 1.0);
                             let cost = p.press as f64 * s.area * 1e-3 / p.eff.max(1e-3) as f64;
-                            met.push((mat, tough, cost));
-                            cost
+                            let hold = (tissue.resist_pa / p.press).min(1.0) as f64;
+                            met.push((mat, tough, cost, hold));
+                            (cost, hold)
                         }
                     };
-                    way.push((i, x, share, cost / s.width));
+                    way.push((i, x, share, cost / s.width, hold));
                 }
             }
             let cells = |i: usize| anatomy.parts[i].as_ref().expect("it is near");
             let mut all = 0.0;
-            for (i, x, share, cost) in &mut way {
+            for (i, x, share, cost, _) in &mut way {
                 *share = d.parts[*i].going(*x, *share);
                 *cost *= *share as f64 * cells(*i).area(*x);
                 all += *cost;
             }
             // (It destroys no more than it can pay for: then it stops.)
             let paid = if all > ke { ke / all } else { 1.0 };
-            for &(i, x, share, cost) in &way {
+            for &(i, x, share, cost, hold) in &way {
                 d.parts[i].take(cells(i), x, share * paid as f32);
                 out.joules[i] += cost * paid;
+                held[i] += cost * paid * hold;
             }
             out.speed = v * (1.0 - all * paid / ke.max(1e-12)).max(0.0).sqrt();
             if out.speed < 1.0 {
@@ -936,8 +941,9 @@ impl Sim {
             d.parts[i].version += 1;
             d.version += 1;
             self.crew.touched |= 1 << i;
-            // It is pushed by what it took.
-            let push = s.mass * (speed - out.speed) * out.joules[i] / out.total();
+            // It is pushed by what its strength took. (The rest of the push went into the tissue that
+            // was flung out of the way.)
+            let push = s.mass * (speed - out.speed) * held[i] / out.total();
             let at = s.from + s.dir * (0.5 * s.path);
             self.crew.pushes.push((k, i, at, s.dir * push));
         }
@@ -952,7 +958,10 @@ impl Sim {
         if !d.limp {
             (d.limp, d.loose) = (true, false);
             let held: [Place; PARTS] = std::array::from_fn(|i| d.parts[i].motion.place);
-            self.crew.dolls.add(k, d.body(&def), &held, &d.attached());
+            let kg = d.cells.masses();
+            self.crew
+                .dolls
+                .add(k, d.body(&def), &held, &d.attached(), &kg);
         }
         let touched = std::mem::take(&mut self.crew.touched);
         for i in (0..PARTS).filter(|i| touched & 1 << i != 0) {
@@ -1059,9 +1068,8 @@ impl Sim {
         if path <= 0.0 || (speed < SLOWEST_M_S && !d.passages.inside()) {
             return;
         }
-        // (As wide as it is in 3D, whatever way it tumbles.)
-        let area = (d.mass / self.props[d.mat as usize].rho).powf(2.0 / 3.0) as f64;
-        let width = 1e3 * area.sqrt();
+        let width = fragment_mm(d.mass as f64, self.props[d.mat as usize].rho as f64);
+        let area = width * SLICE_MM * 1e-6;
         for (k, st) in stances.iter().enumerate() {
             let known = d.passages.take(k as u16 + 1);
             if !st.near(from, to, 0.5 * width + self.cell_mm) {
@@ -1165,7 +1173,7 @@ impl Sim {
                 *f = f.max(a);
             }
         }
-        let area = std::f64::consts::FRAC_PI_4 * STRIP_MM * b.depth_mm() * 1e-6;
+        let area = STRIP_MM * b.depth_mm() * 1e-6;
         let caliber = 2.0 * b.penetrator_radius();
         let size = self.params.size_ref_mm as f64 / caliber.max(1.0);
         let size = size.powf(self.params.size_exponent as f64) as f32;

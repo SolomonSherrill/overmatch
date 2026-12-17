@@ -2,6 +2,7 @@
 //! parameters, never hand-picked per item, so a future shell builder can reuse it.
 
 use crate::data::{GameData, MaterialDef, ShellDef};
+use crate::params::SLICE_MM;
 
 /// Price per kilogram of a material. Driven by how much it resists penetration
 /// (flow strength) and tensile strength, with a bonus for toughness.
@@ -11,18 +12,14 @@ pub fn material_price_per_kg(m: &MaterialDef) -> f64 {
     1.0 + 4.0 * strength.powf(1.1) * toughness
 }
 
-/// Assumed out-of-plane depth of a plate for weight and price, mm.
-pub const PLATE_DEPTH_MM: f64 = 1000.0;
-
-/// Price of a plate from its material and 2D cross-section area (mm^2), using
-/// [`PLATE_DEPTH_MM`] as the out-of-plane depth.
+/// Price of a plate from its material and area in the picture (mm^2).
 pub fn plate_price(m: &MaterialDef, area_mm2: f64) -> f64 {
-    let mass = m.density as f64 * area_mm2 * 1e-6 * PLATE_DEPTH_MM * 1e-3;
-    (mass * material_price_per_kg(m)).round()
+    (plate_mass_kg(m, area_mm2) * material_price_per_kg(m)).round()
 }
 
+/// Its mass: as deep as the slice, like everything.
 pub fn plate_mass_kg(m: &MaterialDef, area_mm2: f64) -> f64 {
-    m.density as f64 * area_mm2 * 1e-6 * PLATE_DEPTH_MM * 1e-3
+    m.density as f64 * area_mm2 * 1e-6 * SLICE_MM * 1e-3
 }
 
 /// Price of one shell: muzzle energy, plus the material value of what it is made of,

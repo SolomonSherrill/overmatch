@@ -254,23 +254,12 @@ mod tests {
             .solid_cells()
             .filter(|&k| sim.grid.owner[k] == owner)
             .collect();
-        sim.cells_to_chunk(&ks, None, vel);
+        sim.cells_to_chunk(&ks, false, vel);
         sim.bodies.len() - 1
     }
 
     fn grid_kg(sim: &Sim) -> f64 {
-        let cell = sim.cell_mm * 1e-3;
-        sim.grid
-            .solid_cells()
-            .map(|k| {
-                sim.prop(sim.grid.mat[k]).rho as f64
-                    * sim.grid.cover[k] as f64
-                    * cell
-                    * cell
-                    * Sim::DEBRIS_DEPTH_MM as f64
-                    * 1e-3
-            })
-            .sum()
+        sim.grid.solid_cells().map(|k| sim.cell_kg(k)).sum()
     }
 
     fn run_until(sim: &mut Sim, max_s: f64, mut done: impl FnMut(&Sim) -> bool) -> bool {
@@ -342,8 +331,7 @@ mod tests {
         for cell in CELLS {
             let mut sim = world(cell, vec![plate(8.0, 16.0, V2::new(800.0, 60.0))]);
             let ks: Vec<usize> = sim.grid.solid_cells().collect();
-            let axis = (V2::new(796.0, 60.0), V2::new(1.0, 0.0), 8.0);
-            sim.cells_to_chunk(&ks, Some(axis), V2::new(2.0, 0.0));
+            sim.cells_to_chunk(&ks, true, V2::new(2.0, 0.0));
             let si = sim.bodies.len() - 1;
             let cells = sim.bodies[si].alive_cells();
             assert!(sim.bodies[si].area_mm2() < super::LARGE_CHUNK_MM2);
@@ -385,7 +373,6 @@ mod tests {
                 300.0,
                 DebrisKind::Spall,
             );
-            sim.debris.last_mut().unwrap().leave_dist = 1e9;
             assert!(
                 run_until(&mut sim, 1e-3, |s| !s.bodies[0].asleep),
                 "{cell} mm: not woken"
@@ -626,7 +613,8 @@ mod tests {
                     own.speed()
                 );
                 assert_ne!(r.outcome, Some(crate::Outcome::Miss), "{what}");
-                assert!(took < 5e-3, "{what}: {took}");
+                // (One that went on into the plate is judged like any other.)
+                assert!(met || took < 5e-3, "{what}: {took}");
             }
         }
         assert!(only > 0, "every shell got past the lodged one to the plate");

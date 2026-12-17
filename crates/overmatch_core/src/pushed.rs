@@ -20,6 +20,7 @@ use crate::contact::SLIDING_FRICTION;
 use crate::data::MatId;
 use crate::debris::{Debris, DebrisKind, scatter};
 use crate::geom::V2;
+use crate::params::fragment_mm;
 use crate::shell::{Body, Frame};
 use crate::sim::Sim;
 
@@ -39,7 +40,7 @@ pub struct Pushed {
     release: f64,
     /// How far the nose has slid past under it while another plate gripped it, mm.
     slid: f64,
-    /// Its size, mm: that of a cube of its mass.
+    /// Its size, mm (see `fragment_mm`).
     size: f64,
 }
 
@@ -335,7 +336,7 @@ impl Sim {
                 off: self.rng.f64() - 0.5,
                 release,
                 slid: 0.0,
-                size: (mass / n as f64 / self.prop(mat).rho as f64).cbrt() * 1e3,
+                size: fragment_mm(mass / n as f64, self.prop(mat).rho as f64),
             });
         }
         let b = &mut self.bodies[si];
