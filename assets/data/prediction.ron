@@ -1,0 +1,11 @@
+// How many runs a prediction ("If you fire now") is made of, and how far they are from each other.
+// Placeholder values.
+(
+    runs: 16,
+    // The point that is hit, along the face of the plate: up to so far to either side, mm.
+    aim_mm: 10.0,
+    // The shell's axis against its path: up to so much to either side, degrees.
+    yaw_deg: 1.0,
+    // How strong everything that is hit is in this run: up to this share more or less.
+    strength: 0.03,
+)

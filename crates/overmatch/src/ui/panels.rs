@@ -6,7 +6,9 @@ use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
 use super::{Popup, Tab, UiState};
+use crate::palette::Rgb;
 use crate::player::Player;
+use crate::predict::{ENOUGH, Prediction};
 use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::crew::{BodyPart, PARTS, PartKind, Side};
@@ -338,7 +340,7 @@ fn tanks_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         let (lo, hi) = t.front.hull_bounds().unwrap_or_default();
         let size = hi - lo;
         let size = format!("{:.1} x {:.1} m", size.x * 1e-3, size.y * 1e-3);
-        pair(k, p, "Long x high, no gun or tracks", size);
+        pair(k, p, "Size without the gun", size);
         for group in Group::ALL {
             let pieces = t.front.armor.iter().filter(|a| a.group == group);
             // What a level shot from the front meets: the pieces that face it.
@@ -1105,6 +1107,77 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool) {
         });
 }
 
+/// What would come of firing now.
+pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction) {
+    let o = now.odds;
+    let enough = now.done || o.runs() >= ENOUGH;
+    let note = match (now.possible, now.done, o.missed) {
+        (false, ..) => "no shot".to_string(),
+        (_, false, _) => "Calculating...".into(),
+        (_, _, 0) => format!("{} runs", o.runs()),
+        (_, _, missed) => format!("{} runs, {missed} miss", o.runs()),
+    };
+    p.spawn(k.panel(pad(column_of(7.0), 10.0)))
+        .with_children(|p| {
+            p.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|p| {
+                p.spawn(k.text("If you fire now", Face::Strong, 13.0, k.cols.text));
+                p.spawn(k.text(note, Face::Mono, 10.0, k.cols.text_dim));
+            });
+            let bars = [
+                ("Penetrates", o.penetrated),
+                ("Ricochets", o.ricochet),
+                ("Stopped", o.stopped),
+            ];
+            for (name, n) in bars {
+                chance(k, p, name, enough.then(|| o.share(n)), k.cols.white);
+            }
+        });
+}
+
+/// A chance (0 to 1, if it is known) as a bar with its percentage.
+fn chance(k: Kit, p: &mut Spawner, name: &str, share: Option<f64>, fill: Rgb) {
+    p.spawn(row(8.0)).with_children(|p| {
+        p.spawn(Node {
+            width: px(72.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn(k.text(name, Face::Text, 12.0, k.cols.text_dim));
+        });
+        let bar = Node {
+            flex_grow: 1.0,
+            height: px(10.0),
+            ..default()
+        };
+        p.spawn(k.slot(bar, k.cols.line)).with_children(|p| {
+            p.spawn((
+                Node {
+                    width: percent(100.0 * share.unwrap_or(0.0) as f32),
+                    height: percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(fill.color()),
+            ));
+        });
+        p.spawn(Node {
+            width: px(34.0),
+            flex_shrink: 0.0,
+            justify_content: JustifyContent::FlexEnd,
+            ..default()
+        })
+        .with_children(|p| {
+            let s = share.map_or("-".to_string(), |s| format!("{:.0}%", 100.0 * s));
+            p.spawn(k.text(s, Face::Mono, 12.0, k.cols.text));
+        });
+    });
+}
+
 fn value(k: Kit, p: &mut Spawner, name: &str, v: String, acts: Option<(Act, Act)>) {
     p.spawn(column(2.0)).with_children(|p| {
         p.spawn(k.text(name, Face::Text, 11.0, k.cols.text_dim));
@@ -1348,7 +1421,7 @@ const HELP: [(&str, &str); 9] = [
     ),
     (
         "Other",
-        "H hide the panels   V sim resolution   F3 performance   F6 shake   F8 automatic replay   O debug   Shift: the other way, or finer steps",
+        "H hide the panels   V sim resolution   F3 performance   F6 shake   F8 automatic replay   F9 hardcore   O debug   Shift: the other way, or finer steps",
     ),
 ];
 

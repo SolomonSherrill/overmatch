@@ -2,7 +2,8 @@
 //! logs frame and sim timings once per second, and quits. `OM_VIEW=2` picks a view,
 //! `OM_CELL=2|4|8` the sim resolution, `OM_GORE=full` the gore setting, `OM_SETUP=file.ron` a saved setup (plates and
 //! shell), `OM_UI=1` goes through the panels and logs what does not fit, `OM_SIZE=1120x680`
-//! sets the window size.
+//! sets the window size, `OM_PREDICT=1` moves the aim every second so that there is always a
+//! prediction to work on.
 
 use crate::player::Player;
 use crate::state::*;
@@ -15,6 +16,9 @@ pub struct AutoRun {
     pub until: f64,
     next_fire: f64,
     next_log: f64,
+    /// When to move the aim next; never if it is to stay.
+    next_aim: Option<f64>,
+    predicted: u32,
     shots: u32,
     second: Second,
     /// Frame times while something moves, ms; and the slowest second of them.
@@ -57,6 +61,7 @@ pub fn from_env() -> Option<AutoRun> {
         until: secs,
         next_fire: 1.0,
         next_log: 1.5,
+        next_aim: std::env::var_os("OM_PREDICT").map(|_| 1.2),
         least_lead_s: f64::MAX,
         ..default()
     })
@@ -90,8 +95,11 @@ pub fn configure(
             {
                 Ok(s) => {
                     range.setup = s.range;
-                    if let overmatch_core::setup::Fire::Gun(gun) = s.fire {
-                        range.gun = gun;
+                    match s.fire {
+                        overmatch_core::setup::Fire::Gun(gun) => range.gun = gun,
+                        overmatch_core::setup::Fire::Direct(d) => {
+                            (range.gun.aim_x_mm, range.gun.aim_mm) = (d.aim.x, d.aim.y);
+                        }
                     }
                     let shell = range.data.shells.iter().position(|d| d.id == s.shell);
                     range.shell_idx = shell.unwrap_or(0);
@@ -114,6 +122,7 @@ pub fn tick(
     mut range: ResMut<Range>,
     mut player: ResMut<Player>,
     times: Res<DrawTimes>,
+    prediction: Res<crate::predict::Prediction>,
     window: Query<&Window>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -149,6 +158,17 @@ pub fn tick(
     }
     let bytes = player.take.as_ref().map_or(0, |t| t.rec.bytes);
     a.most_bytes = a.most_bytes.max(bytes);
+    if a.next_aim.is_some_and(|at| t >= at) {
+        a.next_aim = Some(t + 1.0);
+        a.predicted += prediction.odds.runs();
+        let up = if (t as u64).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
+        range.gun.aim_mm += up * (1.0 + t);
+        range.solve_aim();
+    }
     if t >= a.next_fire && player.replay.is_none() {
         a.next_fire = t + 8.0;
         a.shots += 1;
@@ -185,8 +205,9 @@ pub fn tick(
         if !v.is_empty() {
             let p = |q: f64| v[((v.len() - 1) as f64 * q) as usize];
             info!(
-                "autorun summary: {} shots, {} frames with something moving: median {:.2}ms, p95 {:.2}ms, p99 {:.2}ms, max {:.2}ms, slowest second {:.1} fps; least lead {:.0}ms, stalls {} ({:.0}ms), recording up to {:.0}MB",
+                "autorun summary: {} shots, {} runs of predictions, {} frames with something moving: median {:.2}ms, p95 {:.2}ms, p99 {:.2}ms, max {:.2}ms, slowest second {:.1} fps; least lead {:.0}ms, stalls {} ({:.0}ms), recording up to {:.0}MB",
                 a.shots,
+                a.predicted,
                 v.len(),
                 p(0.5),
                 p(0.95),

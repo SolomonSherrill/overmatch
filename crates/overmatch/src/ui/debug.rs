@@ -3,7 +3,9 @@
 use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::player::Player;
+use crate::predict::Prediction;
 use crate::state::*;
+use overmatch_core::V2;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
 use overmatch_core::tank::{Fill, Origin, owner};
@@ -255,8 +257,20 @@ pub fn status(
     }
 }
 
+/// What is added about the armor that a shot fired now would hit.
+fn odds_line(prediction: &Prediction) -> String {
+    let odds = prediction.line();
+    odds.map_or(String::new(), |o| format!("\nif you fire now: {o}"))
+}
+
 /// What is under the mouse on the range.
-pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &Hover) -> String {
+pub fn under_mouse(
+    range: &Range,
+    player: &Player,
+    settings: &Settings,
+    hover: &Hover,
+    prediction: &Prediction,
+) -> String {
     let scene = &player.scene;
     let figures = crate::dolls::figures(range, player);
     if let Some((k, i)) = hover.dummy
@@ -282,6 +296,14 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
             let plates = &range.setup.plates;
             if let Some((t, part)) = hover.tank {
                 ht = part_text(range, t, part);
+                let armor = match part {
+                    Origin::Armor(i) => range.section(t).and_then(|s| s.armor.get(i)),
+                    Origin::Module(_) => None,
+                };
+                let at = range.setup.tanks[t].at;
+                if armor.is_some_and(|p| range.is_aimed_at(&p.outline.shape(), at)) {
+                    ht += &odds_line(prediction);
+                }
             } else if let Some(p) = owner::plate(c.owner)
                 .and_then(|i| plates.get(i))
                 .or(hover.plate.and_then(|i| plates.get(i)))
@@ -303,6 +325,9 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
                     p.effective_mm(dir),
                     los
                 );
+                if range.is_aimed_at(&p.shape(), V2::ZERO) {
+                    ht += &odds_line(prediction);
+                }
             }
         } else if !scene.is_air(k) {
             ht = format!(

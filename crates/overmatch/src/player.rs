@@ -347,6 +347,20 @@ impl Player {
         self.take.as_ref().map_or(0.0, end) - self.live
     }
 
+    pub fn data(&self) -> Arc<GameData> {
+        self.data.clone()
+    }
+
+    /// The world after the last run, once all that is still to be shown of it is things cooling
+    /// down.
+    pub fn at_rest(&self) -> Option<Arc<Session>> {
+        let end = self.end.as_ref().filter(|_| self.waiting.is_none())?;
+        let frames = &self.take.as_ref()?.rec.frames;
+        let still = |f: &Frame| matches!(f.motion, Motion::Cooling | Motion::Idle);
+        let from = self.take.as_ref()?.rec.frame_at(self.live).0;
+        frames[from..].iter().all(still).then(|| end.clone())
+    }
+
     /// The sim is still running.
     pub fn computing(&self) -> bool {
         self.waiting.is_some() || self.end.is_none()

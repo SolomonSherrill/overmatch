@@ -13,7 +13,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::plane::PAGE;
 use overmatch_core::tank::{Origin, shifted};
-use overmatch_core::{BodyKind, Shape};
+use overmatch_core::{BodyKind, Shape, V2};
 
 pub fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     let pts: Vec<Vec2> = shape.outline().into_iter().map(v2).collect();
@@ -104,6 +104,7 @@ pub fn draw(
     hover: Res<Hover>,
     editor: Res<crate::editor::Editor>,
     line_mesh: Res<LineMesh>,
+    prediction: Res<crate::predict::Prediction>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let mut lines = Shapes::default();
@@ -246,10 +247,15 @@ pub fn draw(
                 .clamp(0.0, 1.0)
                 .acos()
                 .to_degrees();
-            let s = format!(
+            let mut s = format!(
                 "{name} {:.0} mm @ {:.0} deg = {:.0} mm",
                 p.thickness_mm, ang, eff[i]
             );
+            if range.is_aimed_at(&p.shape(), V2::ZERO)
+                && let Some(odds) = prediction.line()
+            {
+                s += &format!(": {odds}");
+            }
             text(
                 &mut gizmos,
                 v2(p.center) + Vec2::new(0.0, (p.height_mm * 0.5) as f32 + 18.0 * px),
