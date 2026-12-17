@@ -1,0 +1,76 @@
+// Approximate values, simplified for the game; inspired by the M48 Patton of the Cold War.
+// Hull and turret are round castings.
+// Not published there, so guesses: the shape of the castings, the armor over the engine (25 mm), the cupola (50 mm),
+// where exactly things are inside, the outer diameter of the barrel. The front of the turret is as thick as
+// the upright plate it is said to be worth.
+// Sources, for dimensions and thicknesses as far as they are published there:
+//   https://afvdatabase.com/usa/m48patton.html
+//   https://en.wikipedia.org/wiki/M48_Patton
+(
+    id: "patton", name: "M48 Patton", short: "M48",
+    description: "Everything is cast and round. Thick in front, much less so at the sides, and a big target. Armor values are approximate and simplified for the game.",
+    // Cut lengthwise; the gun fires from the left, at the front.
+    front: (
+        armor: [
+            (name: "Nose, lower", group: Hull, outline: Plate(from: (x: 840.0, y: 420.0), to: (x: 400.0, y: 751.0), mm: 61.0), fill: Solid("cast_steel")),
+            (name: "Nose", group: Hull, outline: Plate(from: (x: 400.0, y: 751.0), to: (x: 0.0, y: 1050.0), mm: 102.0), fill: Solid("cast_steel")),
+            (name: "Glacis", group: Hull, outline: Arc(center: (x: 1578.0, y: -483.0), radius: 2200.0, mm: 110.0, start_deg: 104.2, end_deg: 135.8), fill: Solid("cast_steel")),
+            (name: "Roof, front", group: Hull, outline: Plate(from: (x: 1039.0, y: 1650.0), to: (x: 1810.0, y: 1650.0), mm: 57.0), fill: Solid("cast_steel")),
+            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 3980.0, y: 1650.0), to: (x: 6300.0, y: 1560.0), mm: 25.0), fill: Solid("rha")),
+            (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 6300.0, y: 1560.0), to: (x: 6590.0, y: 1060.0), mm: 35.0), fill: Solid("rha")),
+            (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 6590.0, y: 1060.0), to: (x: 5482.0, y: 420.0), mm: 25.0), fill: Solid("rha")),
+            (name: "Floor, rear", group: Hull, outline: Plate(from: (x: 5482.0, y: 420.0), to: (x: 4000.0, y: 420.0), mm: 13.0), fill: Solid("rha")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 4000.0, y: 420.0), to: (x: 840.0, y: 420.0), mm: 38.0), fill: Solid("cast_steel")),
+            (name: "Turret front", group: Turret, outline: Arc(center: (x: 2609.7, y: 1556.9), radius: 1000.0, mm: 178.0, start_deg: 111.1, end_deg: 171.8), fill: Solid("cast_steel")),
+            (name: "Turret crown", group: Turret, outline: Arc(center: (x: 3121.0, y: -899.9), radius: 3500.0, mm: 40.0, start_deg: 89.5, end_deg: 104.4), fill: Solid("cast_steel")),
+            (name: "Cupola, front", group: Turret, outline: Plate(from: (x: 3150.0, y: 2590.0), to: (x: 3150.0, y: 2950.0), mm: 50.0), fill: Solid("cast_steel")),
+            (name: "Cupola, roof", group: Turret, outline: Plate(from: (x: 3150.0, y: 2950.0), to: (x: 3720.0, y: 2950.0), mm: 25.0), fill: Solid("cast_steel")),
+            (name: "Cupola, rear", group: Turret, outline: Plate(from: (x: 3720.0, y: 2950.0), to: (x: 3720.0, y: 2570.0), mm: 50.0), fill: Solid("cast_steel")),
+            (name: "Turret rear", group: Turret, outline: Arc(center: (x: 3584.2, y: 1106.2), radius: 1500.0, mm: 51.0, start_deg: 39.0, end_deg: 84.8), fill: Solid("cast_steel")),
+            (name: "Turret floor, rear", group: Turret, outline: Plate(from: (x: 4750.0, y: 2050.0), to: (x: 3960.0, y: 1700.0), mm: 51.0), fill: Solid("cast_steel")),
+            (name: "Gun shield", group: Mantlet, outline: Arc(center: (x: 1830.0, y: 2000.0), radius: 300.0, mm: 114.0, start_deg: 130.0, end_deg: 230.0), fill: Solid("cast_steel")),
+        ],
+        modules: [
+            (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 4020.0, y: 480.0), (x: 4260.0, y: 480.0), (x: 4260.0, y: 1450.0), (x: 4020.0, y: 1450.0)])),
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 4340.0, y: 490.0), (x: 5480.0, y: 490.0), (x: 5480.0, y: 1450.0), (x: 4340.0, y: 1450.0)])),
+            (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5560.0, y: 560.0), (x: 5560.0, y: 1350.0), (x: 6200.0, y: 1350.0), (x: 6200.0, y: 930.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2050.0, y: 1890.0), (x: 2560.0, y: 1890.0), (x: 2560.0, y: 2110.0), (x: 2050.0, y: 2110.0)]), barrel: Some((at: (x: 2050.0, y: 2000.0), length: 3890.0, bore: 90.0, outer: 150.0))),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1810.0, y: 1635.0), (x: 1910.0, y: 1635.0), (x: 1910.0, y: 1690.0), (x: 1810.0, y: 1690.0)])),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3880.0, y: 1635.0), (x: 3980.0, y: 1635.0), (x: 3980.0, y: 1690.0), (x: 3880.0, y: 1690.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2300.0, y: 465.0), (x: 3900.0, y: 465.0), (x: 3900.0, y: 716.3), (x: 2300.0, y: 716.3)])),
+            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 2300.0, y: 716.3), (x: 3900.0, y: 716.3), (x: 3900.0, y: 800.0), (x: 2300.0, y: 800.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3800.0, y: 1950.0), (x: 4300.0, y: 1950.0), (x: 4300.0, y: 2197.5), (x: 3800.0, y: 2197.5)])),
+            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 3800.0, y: 2197.5), (x: 4300.0, y: 2197.5), (x: 4300.0, y: 2280.0), (x: 3800.0, y: 2280.0)])),
+        ],
+        crew: [
+            (role: "driver", pose: "reclined", at: (x: 1740.0, y: 465.0)),
+            (role: "gunner", pose: "seated", at: (x: 2900.0, y: 950.0)),
+            (role: "commander", pose: "seated", at: (x: 3500.0, y: 950.0)),
+        ],
+    ),
+    // Cut across; the gun fires at the side.
+    side: (
+        armor: [
+            (name: "Side", group: Hull, outline: Arc(center: (x: 2001.4, y: 1284.3), radius: 1400.0, mm: 76.0, start_deg: 164.9, end_deg: 218.1), fill: Solid("cast_steel")),
+            (name: "Roof", group: Hull, outline: Plate(from: (x: 718.0, y: 1650.0), to: (x: 760.0, y: 1650.0), mm: 57.0), fill: Solid("cast_steel")),
+            (name: "Far roof", group: Hull, outline: Plate(from: (x: 2872.0, y: 1650.0), to: (x: 2914.0, y: 1650.0), mm: 57.0), fill: Solid("cast_steel")),
+            (name: "Far side", group: Hull, outline: Arc(center: (x: 1630.6, y: 1284.3), radius: 1400.0, mm: 76.0, start_deg: -38.1, end_deg: 15.1), fill: Solid("cast_steel")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 2732.0, y: 420.0), to: (x: 900.0, y: 420.0), mm: 38.0), fill: Solid("cast_steel")),
+            (name: "Turret side", group: Turret, outline: Arc(center: (x: 1600.3, y: 1557.5), radius: 1050.0, mm: 76.0, start_deg: 110.6, end_deg: 172.2), fill: Solid("cast_steel")),
+            (name: "Turret crown", group: Turret, outline: Arc(center: (x: 1816.0, y: -910.6), radius: 3500.0, mm: 40.0, start_deg: 80.4, end_deg: 99.6), fill: Solid("cast_steel")),
+            (name: "Far turret side", group: Turret, outline: Arc(center: (x: 2031.7, y: 1557.5), radius: 1050.0, mm: 76.0, start_deg: 7.8, end_deg: 69.4), fill: Solid("cast_steel")),
+        ],
+        modules: [
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1000.0, y: 470.0), (x: 1700.0, y: 470.0), (x: 1700.0, y: 717.5), (x: 1000.0, y: 717.5)])),
+            (kind: AmmoRack, material: "explosive", shape: Polygon(points: [(x: 1000.0, y: 717.5), (x: 1700.0, y: 717.5), (x: 1700.0, y: 800.0), (x: 1000.0, y: 800.0)])),
+            (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 2662.0, y: 500.0), (x: 2462.0, y: 500.0), (x: 2462.0, y: 1100.0), (x: 2892.0, y: 1100.0), (x: 2892.0, y: 900.0), (x: 2802.0, y: 700.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1706.0, y: 1890.0), (x: 1926.0, y: 1890.0), (x: 1926.0, y: 2110.0), (x: 1706.0, y: 2110.0)])),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 760.0, y: 1635.0), (x: 860.0, y: 1635.0), (x: 860.0, y: 1705.0), (x: 760.0, y: 1705.0)])),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2772.0, y: 1635.0), (x: 2872.0, y: 1635.0), (x: 2872.0, y: 1705.0), (x: 2772.0, y: 1705.0)])),
+        ],
+        crew: [
+            (role: "gunner", pose: "seated", at: (x: 1370.0, y: 900.0)),
+            (role: "loader", pose: "standing", at: (x: 2260.0, y: 470.0)),
+        ],
+    ),
+)

@@ -61,7 +61,7 @@ macro_rules! later {
     };
 }
 
-const RUNS: [Run; 35] = [
+const RUNS: [Run; 37] = [
     // The benchmark suite (examples/profile.rs).
     run!("medium.ron", 5e-4, PLATES),
     run!("thick.ron", 5e-4, PLATES),
@@ -105,6 +105,8 @@ const RUNS: [Run; 35] = [
     later!("tiger_side.ron"),
     later!("is2_front.ron"),
     later!("is2_side.ron"),
+    later!("patton_front.ron"),
+    later!("patton_side.ron"),
 ];
 
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];
