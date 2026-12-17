@@ -7,7 +7,7 @@
 //! the range has.
 
 use crate::crew::{Cut, DummySpec};
-use crate::data::{GameData, MatId};
+use crate::data::{AIR, GameData, MatId};
 use crate::geom::{Depth, Shape, V2};
 use crate::grid::Grid;
 use serde::{Deserialize, Serialize};
@@ -319,6 +319,81 @@ pub struct Module {
     pub kind: ModuleKind,
     pub material: String,
     pub shape: Shape,
+    /// The gun's, of the same material and part of the module.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barrel: Option<Barrel>,
+}
+
+impl Module {
+    /// Everything it is made of.
+    pub fn shapes(&self) -> Vec<Shape> {
+        let barrel = self.barrel.iter().flat_map(|b| b.walls());
+        std::iter::once(self.shape.clone()).chain(barrel).collect()
+    }
+
+    /// Move it.
+    pub fn shift(&mut self, by: V2) {
+        self.shape = shifted(&self.shape, by);
+        if let Some(b) = &mut self.barrel {
+            b.at = b.at + by;
+        }
+    }
+}
+
+/// A gun barrel seen from the side: a hollow tube, so two walls with the bore between them. It
+/// goes through the armor in its way and is held by what it touches, nothing else.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Barrel {
+    /// Where its axis starts, at the breech.
+    pub at: V2,
+    pub length: f64,
+    /// Calibre, and diameter outside.
+    pub bore: f64,
+    pub outer: f64,
+    /// 0: level, toward small x; 90: straight up.
+    #[serde(default)]
+    pub elevation_deg: f64,
+}
+
+impl Barrel {
+    /// Unit vector from the breech to the muzzle.
+    pub fn dir(&self) -> V2 {
+        let e = self.elevation_deg.to_radians();
+        V2::new(-e.cos(), e.sin())
+    }
+
+    pub fn muzzle(&self) -> V2 {
+        self.at + self.dir() * self.length
+    }
+
+    /// The part of it from `a` to `b` mm off its axis.
+    fn strip(&self, a: f64, b: f64) -> Shape {
+        let (n, to) = (self.dir().perp(), self.muzzle());
+        Shape::Polygon {
+            points: vec![self.at + n * a, to + n * a, to + n * b, self.at + n * b],
+        }
+    }
+
+    /// The tube and what is in it.
+    pub fn outline(&self) -> Shape {
+        self.strip(-0.5 * self.outer, 0.5 * self.outer)
+    }
+
+    /// Its two walls.
+    pub fn walls(&self) -> [Shape; 2] {
+        let (r, out) = (0.5 * self.bore, 0.5 * self.outer);
+        [self.strip(-out, -r), self.strip(r, out)]
+    }
+
+    /// Mirrored left to right about the line x = `x`.
+    pub fn mirrored(&self, x: f64) -> Barrel {
+        Barrel {
+            at: V2::new(2.0 * x - self.at.x, self.at.y),
+            elevation_deg: 180.0 - self.elevation_deg,
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -381,6 +456,7 @@ pub struct TankSpec {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Solid {
     pub shape: Shape,
+    /// (`AIR`: a hole through what comes before it.)
     pub material: MatId,
     pub from: Origin,
     /// How deep something is in it, where it has an outside.
@@ -457,6 +533,10 @@ impl Section {
             if matches!(&m.shape, Shape::Polygon { points } if points.len() < 3) {
                 return Err(format!("{:?}: there is nothing to it", m.kind));
             }
+            let tube = |b: &Barrel| b.length > 0.0 && b.bore > 0.0 && b.bore < b.outer;
+            if !m.barrel.as_ref().is_none_or(tube) {
+                return Err(format!("{:?}: its barrel is no tube", m.kind));
+            }
         }
         for s in &self.crew {
             if data.crew.role(&s.role).is_none() {
@@ -474,7 +554,8 @@ impl Section {
     }
 
     /// Everything in it as shapes of one material each: armor first, so where a module overlaps
-    /// it the armor stays. What the data does not know is left out.
+    /// it the armor stays, and barrels last (see `first_barrel`), each after the hole it goes
+    /// through. What the data does not know is left out.
     pub fn solids(&self, data: &GameData) -> Vec<Solid> {
         let mut out = Vec::new();
         for (i, p) in self.armor.iter().enumerate() {
@@ -519,23 +600,51 @@ impl Section {
                 });
             }
         }
+        for (i, m) in self.modules.iter().enumerate() {
+            let (Some(b), Some(material)) = (&m.barrel, data.material_id(&m.material)) else {
+                continue;
+            };
+            let walls = b.walls().map(|w| (w, material));
+            for (shape, material) in std::iter::once((b.outline(), AIR)).chain(walls) {
+                out.push(Solid {
+                    shape,
+                    material,
+                    from: Origin::Module(i),
+                    depth: None,
+                });
+            }
+        }
         out
+    }
+
+    /// Which of its solids the barrels start at: from there on there is nothing else.
+    pub fn first_barrel(solids: &[Solid]) -> usize {
+        solids
+            .iter()
+            .position(|s| s.material == AIR)
+            .unwrap_or(solids.len())
     }
 
     /// Box round everything in it but the crew.
     pub fn bounds(&self) -> Option<(V2, V2)> {
         let armor = self.armor.iter().map(|p| p.outline.shape());
-        let modules = self.modules.iter().map(|m| m.shape.clone());
-        armor
-            .chain(modules)
-            .flat_map(|s| s.outline())
-            .fold(None, |b, p| {
-                let (lo, hi) = b.unwrap_or((p, p));
-                Some((
-                    V2::new(lo.x.min(p.x), lo.y.min(p.y)),
-                    V2::new(hi.x.max(p.x), hi.y.max(p.y)),
-                ))
-            })
+        let modules = self.modules.iter().flat_map(|m| m.shapes());
+        Self::around(armor.chain(modules))
+    }
+
+    /// Box round its armor: without the barrels.
+    pub fn hull_bounds(&self) -> Option<(V2, V2)> {
+        Self::around(self.armor.iter().map(|p| p.outline.shape()))
+    }
+
+    fn around(shapes: impl Iterator<Item = Shape>) -> Option<(V2, V2)> {
+        shapes.flat_map(|s| s.outline()).fold(None, |b, p| {
+            let (lo, hi) = b.unwrap_or((p, p));
+            Some((
+                V2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                V2::new(hi.x.max(p.x), hi.y.max(p.y)),
+            ))
+        })
     }
 
     /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where
@@ -649,6 +758,11 @@ pub mod owner {
     pub fn tank(owner: u16) -> Option<(usize, usize)> {
         let n = owner.checked_sub(TANKS)?;
         Some(((n / PER_TANK) as usize, (n % PER_TANK) as usize))
+    }
+
+    /// Both are of the same tank, or neither is of any.
+    pub fn same_tank(a: u16, b: u16) -> bool {
+        tank(a).map(|t| t.0) == tank(b).map(|t| t.0)
     }
 
     /// The number once plate `i` is gone and those after it have moved up.

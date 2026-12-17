@@ -2,8 +2,9 @@
 
 use overmatch_core::geom::Shape;
 use overmatch_core::outcome::InteractionKind;
+use overmatch_core::shell::{Body, BodyKind};
 use overmatch_core::sim::SimPhase;
-use overmatch_core::tank::{Fill, Outline, TankDef, owner};
+use overmatch_core::tank::{Fill, Origin, Outline, Section, TankDef, owner};
 use overmatch_core::{
     AIR, Facing, FireCommand, GameData, RangeSetup, Resolution, SavedSetup, Session, Sim,
     SimParams, TankSpec, V2,
@@ -12,7 +13,8 @@ use overmatch_core::{
 const FACINGS: [Facing; 2] = [Facing::Front, Facing::Side];
 
 fn on_range(data: &GameData, tank: &str, facing: Facing, cell_mm: f32) -> RangeSetup {
-    let at = V2::new(1500.0, 0.0);
+    // (Room for the longest gun in front of it.)
+    let at = V2::new(4000.0, 0.0);
     let section = data.tank(tank).unwrap().section(facing);
     let dummies = section.dummies(facing, at);
     RangeSetup {
@@ -41,7 +43,7 @@ fn shot(at: V2) -> FireCommand {
 #[test]
 fn tanks_survive_a_round_trip() {
     let data = GameData::embedded();
-    assert_eq!(data.tanks.len(), 5);
+    assert_eq!(data.tanks.len(), 9);
     for t in &data.tanks {
         let pretty = ron::ser::PrettyConfig::default();
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
@@ -190,7 +192,7 @@ fn the_crew_has_room() {
     for t in &data.tanks {
         for f in FACINGS {
             let s = t.section(f);
-            let (lo, hi) = s.bounds().unwrap();
+            let (lo, hi) = s.hull_bounds().unwrap();
             assert!(!s.crew.is_empty(), "{} {f:?} has no crew", t.id);
             for (seat, d) in s.crew.iter().zip(s.dummies(f, V2::ZERO)) {
                 let places = crew.posture(&d);
@@ -245,7 +247,15 @@ fn saved_crews_sit_in_their_seats() {
         "kupol_turret",
         "warden_front",
         "warden_side",
-        "warden_turret"
+        "warden_turret",
+        "sherman_front",
+        "sherman_side",
+        "tiger_front",
+        "tiger_side",
+        "is2_front",
+        "is2_side",
+        "patton_front",
+        "patton_side"
     ] {
         let s: SavedSetup = ron::from_str(text).unwrap();
         for t in &s.range.tanks {
@@ -254,6 +264,146 @@ fn saved_crews_sit_in_their_seats() {
             assert_eq!(have, seats.dummies(t.facing, t.at), "{name}");
         }
     }
+}
+
+/// The tanks added after the first five, with the number of men each has. (Not all of them are in
+/// either cut: the loader stands beside the gun, in the way of nobody only in the cut across.)
+const LATER: [(&str, usize); 4] = [("sherman", 5), ("tiger", 5), ("is2", 4), ("patton", 4)];
+
+/// Cell by cell at every size: nothing inside a tank takes the place of something else, plates
+/// share no more than their corners, and no cell of the tank is where a man sits. Each of the men
+/// has the arms and legs his role needs, and there are as many as the real one had.
+#[test]
+fn the_later_tanks_fit_together() {
+    let data = GameData::embedded();
+    let mut wrong = Vec::new();
+    for (id, men) in LATER {
+        let t = data.tank(id).unwrap();
+        let all = t.front.crew.iter().chain(&t.side.crew);
+        let roles: std::collections::BTreeSet<&str> = all.map(|s| s.role.as_str()).collect();
+        assert_eq!(roles.len(), men, "{id}: {roles:?}");
+        for f in FACINGS {
+            let s = t.section(f);
+            let solids = s.solids(&data);
+            let names: Vec<String> = solids
+                .iter()
+                .map(|s| match s.from {
+                    Origin::Armor(i) => t.section(f).armor[i].name.clone(),
+                    Origin::Module(i) => format!("{:?} {i}", t.section(f).modules[i].kind),
+                })
+                .collect();
+            let built = Section::first_barrel(&solids);
+            for c in [2.0, 4.0, 8.0] {
+                let setup = on_range(&data, id, f, c);
+                let at = setup.tanks[0].at;
+                let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+                let g = &sim.grid;
+                let men: Vec<_> = (setup.dummies.iter())
+                    .map(|d| (d, data.crew.body(d), data.crew.posture(d)))
+                    .collect();
+                for (n, a) in men.iter().enumerate() {
+                    for b in &men[n + 1..] {
+                        let (lo, hi) = data.crew.bounds(a.0, &a.2);
+                        let mut both = 0;
+                        let mut p = lo;
+                        while p.y < hi.y {
+                            p.x = lo.x;
+                            while p.x < hi.x {
+                                let at = |m: &(_, &overmatch_core::crew::BodyDef, _)| {
+                                    m.1.part_at(&m.2, p).is_some()
+                                };
+                                both += usize::from(at(a) && at(b));
+                                p.x += 5.0;
+                            }
+                            p.y += 5.0;
+                        }
+                        if both > 0 && c == 8.0 {
+                            let (a, b) = (&a.0.role, &b.0.role);
+                            wrong.push(format!("{id} {f:?} 8 mm: {a} and {b} share {both}"));
+                        }
+                    }
+                }
+                let mut cells = vec![0usize; built];
+                let mut shared = std::collections::BTreeMap::new();
+                let mut hurt = std::collections::BTreeSet::new();
+                for k in g.solid_cells() {
+                    let p = g.center_of(k);
+                    for m in men.iter().filter(|m| m.1.part_at(&m.2, p).is_some()) {
+                        if hurt.insert(&m.0.role) {
+                            wrong.push(format!("{id} {f:?} {c} mm: {} at {:?}", m.0.role, p - at));
+                        }
+                    }
+                    let Some((_, n)) = owner::tank(g.owner[k]) else {
+                        continue;
+                    };
+                    if n >= built {
+                        // (A barrel goes through the plates in front of its breech, but nothing
+                        // else in there.)
+                        let in_the_way = (0..built).find(|&o| {
+                            let module = matches!(solids[o].from, Origin::Module(_));
+                            module
+                                && solids[o].from != solids[n].from
+                                && solids[o].shape.contains(p - at)
+                        });
+                        if let Some(o) = in_the_way {
+                            wrong.push(format!("{id} {f:?} {c} mm: a barrel in {}", names[o]));
+                        }
+                        continue;
+                    }
+                    let here: Vec<usize> = (0..built)
+                        .filter(|&n| solids[n].shape.contains(p - at))
+                        .collect();
+                    for (i, &a) in here.iter().enumerate() {
+                        cells[a] += 1;
+                        for &b in &here[i + 1..] {
+                            *shared.entry((a, b)).or_insert(0usize) += 1;
+                        }
+                    }
+                }
+                for (n, &count) in cells.iter().enumerate() {
+                    if count == 0 {
+                        wrong.push(format!("{id} {f:?} {c} mm: no {}", names[n]));
+                    }
+                }
+                for ((a, b), n) in shared {
+                    // (A corner is as big as both are thick, and more where they meet at a slant.)
+                    let thick = [a, b].map(|i| match solids[i].from {
+                        Origin::Armor(i) => s.armor[i].outline.mm().unwrap_or(0.0),
+                        Origin::Module(_) => 0.0,
+                    });
+                    let most = 1.5 * thick[0] * thick[1] / (c as f64 * c as f64);
+                    if n as f64 > most {
+                        let of = cells[a].min(cells[b]);
+                        let (a, b) = (&names[a], &names[b]);
+                        wrong.push(format!("{id} {f:?} {c} mm: {a} and {b} share {n} of {of}"));
+                    }
+                }
+                for (k, d) in setup.dummies.iter().enumerate() {
+                    use overmatch_core::crew::PartKind::{self, *};
+                    let role = data.crew.role(&d.role).unwrap();
+                    let body = data.crew.body(d);
+                    let made = &sim.crew.dummies[k].parts;
+                    let count = |kind: PartKind| {
+                        let parts = body.parts().filter(|p| p.1.kind == kind);
+                        parts
+                            .filter(|p| (0..made[p.0].cells.mat.len()).any(|q| made[p.0].has(q)))
+                            .count()
+                    };
+                    assert!(count(Torso) == 1 && count(Head) == 1, "{id}: {}", d.role);
+                    for (kinds, needs) in [
+                        ([UpperArm, LowerArm], role.arms),
+                        ([UpperLeg, LowerLeg], role.legs),
+                    ] {
+                        assert!(kinds.iter().all(|&k| count(k) >= needs), "{id}: {}", d.role);
+                    }
+                    let fine = overmatch_core::dummy::CrewState::Fine;
+                    let state = sim.crew.dummies[k].overall(&data.crew);
+                    assert_eq!(state, fine, "{id} {f:?}: {}", d.role);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Layers fill a piece from the outside in, in proportion, with the gaps left empty.
@@ -498,6 +648,182 @@ fn a_shell_that_gets_in_has_penetrated() {
                 hits.any(|i| i.kind == InteractionKind::Perforated),
                 "{what}"
             );
+        }
+    }
+}
+
+/// Every gun has a barrel with its calibre inside, and in the picture barrel and breech are one
+/// piece: going from cell to cell of the gun alone, the muzzle leads to the breech and back out
+/// along the other wall.
+#[test]
+fn a_barrel_is_one_piece_with_its_gun() {
+    let data = GameData::embedded();
+    for t in &data.tanks {
+        let guns = |f: Facing| {
+            t.section(f)
+                .modules
+                .iter()
+                .filter(|m| m.barrel.is_some())
+                .count()
+        };
+        // (Cut across, only the guns of the Mark IV are in the picture: they are in its sides.)
+        let side = usize::from(t.id == "mule");
+        assert_eq!(
+            (guns(Facing::Front), guns(Facing::Side)),
+            (1, side),
+            "{}",
+            t.id
+        );
+        for (f, c) in FACINGS
+            .into_iter()
+            .flat_map(|f| [2.0, 4.0, 8.0].map(|c| (f, c)))
+        {
+            let setup = on_range(&data, &t.id, f, c);
+            let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+            let g = &sim.grid;
+            for (i, m) in t.section(f).modules.iter().enumerate() {
+                let Some(b) = &m.barrel else { continue };
+                let what = format!("{} {f:?} at {c} mm", t.id);
+                let at = setup.tanks[0].at;
+                let solids = t.section(f).solids(&data);
+                let of_gun = |k: usize| {
+                    let n = owner::tank(g.owner[k]).map(|o| o.1);
+                    g.mat[k] != AIR && n.is_some_and(|n| solids[n].from == Origin::Module(i))
+                };
+                // The bore is open all the way.
+                let mut along = c as f64;
+                while along < b.length {
+                    let p = at + b.at + b.dir() * along;
+                    let (i, j) = g.cell_at(p.x, p.y).unwrap();
+                    assert_eq!(
+                        g.mat[g.idx(i, j)],
+                        AIR,
+                        "{what}: the bore is blocked at {along}"
+                    );
+                    along += 5.0;
+                }
+                let cells: Vec<usize> = g.solid_cells().filter(|&k| of_gun(k)).collect();
+                let mut seen = std::collections::BTreeSet::from([cells[0]]);
+                let mut next = vec![cells[0]];
+                while let Some(k) = next.pop() {
+                    let up = g.stride();
+                    for q in [k - 1, k + 1, k - up, k + up] {
+                        if of_gun(q) && seen.insert(q) {
+                            next.push(q);
+                        }
+                    }
+                }
+                assert_eq!(seen.len(), cells.len(), "{what}: the gun is in pieces");
+                let reach = cells.iter().map(|&k| g.center_of(k).x);
+                let reach = reach.fold(f64::MAX, f64::min);
+                let muzzle = (at + b.muzzle()).x;
+                assert!(
+                    (reach - muzzle).abs() <= 2.0 * c as f64,
+                    "{what}: {reach} {muzzle}"
+                );
+            }
+        }
+    }
+}
+
+/// A shot across a barrel, between its muzzle and the hull, cuts it, and what is in front of the
+/// cut falls. Nothing of it is left hanging in the air, and the gun behind the cut stays.
+#[test]
+fn a_shot_cuts_a_barrel_off() {
+    let data = GameData::embedded();
+    for t in &data.tanks {
+        let b = t
+            .front
+            .modules
+            .iter()
+            .find_map(|m| m.barrel.as_ref())
+            .unwrap();
+        let mut setup = on_range(&data, &t.id, Facing::Front, 4.0);
+        // (Nobody for it to lean on.)
+        setup.dummies.clear();
+        setup.tanks[0].crew.clear();
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let solids = t.front.solids(&data);
+        let first = Section::first_barrel(&solids);
+        let barrel = |o: u16| owner::tank(o).is_some_and(|o| o.1 >= first);
+        let cut = setup.tanks[0].at + b.muzzle() - b.dir() * 500.0;
+        let count = |sim: &Sim, ahead: bool| {
+            let mine = sim
+                .grid
+                .solid_cells()
+                .filter(|&k| barrel(sim.grid.owner[k]));
+            let here = mine.filter(|&k| (sim.grid.center_of(k).x < cut.x) == ahead);
+            here.count()
+        };
+        let before = (count(&sim, true), count(&sim, false));
+        sim.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: cut + V2::new(0.0, 0.5 * b.outer + 250.0),
+            vel: V2::new(0.0, -760.0),
+            yaw_deg: 0.0,
+        });
+        overmatch_core::scenario::finish(&mut sim, 5e-3);
+        let after = (count(&sim, true), count(&sim, false));
+        let what = format!("{}: {before:?} cells, then {after:?}", t.id);
+        // (Crumbs that stick to each other or to the stump may still be there.)
+        assert!(after.0 * 20 < before.0, "{what}");
+        assert!(after.1 * 10 > before.1 * 9, "{what}");
+        let pieces = sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive && b.kind == BodyKind::Chunk);
+        // (Rubble may cling to them.)
+        let long = |b: &&Body| {
+            let live: Vec<bool> = (b.cells.iter().filter(|c| c.alive))
+                .map(|c| barrel(c.owner))
+                .collect();
+            b.radius() > 150.0 && live.iter().filter(|&&b| b).count() * 10 > live.len() * 9
+        };
+        let falling: Vec<&Body> = pieces.filter(long).collect();
+        let all = sim.bodies.iter().filter(|b| b.alive);
+        let all: Vec<_> = all
+            .map(|b| (b.kind, b.radius(), b.cells.len(), b.vel))
+            .collect();
+        assert!(!falling.is_empty(), "{what}: nothing fell: {all:?}");
+        // (Nothing flicks it away: its ends move far slower than the shell that cut it.)
+        for b in &falling {
+            let tip = b.vel.len() + b.omega.abs() * b.radius() * 1e-3;
+            assert!(tip < 100.0, "{what}: {tip:.0} m/s");
+        }
+        // It does not stop in the air: it comes to lie on the ground or on the tank, held on both
+        // sides of its centre of mass, or leaves the range.
+        let ids: Vec<u32> = falling.iter().map(|b| b.id).collect();
+        let on_its_way = |b: &&Body| ids.contains(&b.id) && b.alive && !b.exited;
+        while sim.time < 5.0 && sim.bodies.iter().filter(on_its_way).any(|b| !b.asleep) {
+            sim.step();
+        }
+        for b in sim.bodies.iter().filter(on_its_way) {
+            let com = b.com_world();
+            assert!(b.asleep, "{what}: still moving at {com:?}");
+            let fr = b.frame();
+            let others = sim.bodies.iter().filter(|o| o.id != b.id && o.alive);
+            let others: Vec<_> = others.map(|o| (o, o.frame())).collect();
+            let held = |p: V2| {
+                let reach = [(0.0, 0.0), (4.0, 0.0), (-4.0, 0.0), (0.0, 4.0), (0.0, -4.0)];
+                reach.iter().map(|&(x, y)| p + V2::new(x, y)).any(|p| {
+                    let grid = sim.grid.cell_at(p.x, p.y);
+                    p.y < 8.0
+                        || grid.is_some_and(|(i, j)| sim.grid.mat[sim.grid.idx(i, j)] != AIR)
+                        || others.iter().any(|(o, f)| o.covers(f, p))
+                })
+            };
+            let cells = b.cells.iter().filter(|c| c.alive).map(|c| fr.world(c));
+            let at: Vec<f64> = cells.filter(|&p| held(p)).map(|p| p.x - com.x).collect();
+            let left = at.iter().any(|&x| x < 4.0);
+            let right = at.iter().any(|&x| x > -4.0);
+            // (A piece of the Mark IV's gun, which is inside the hull, jams against the engine
+            // with one end.)
+            let held = if t.id == "mule" {
+                left || right
+            } else {
+                left && right
+            };
+            assert!(held, "{what}: at rest at {com:?}, held at {at:?}");
         }
     }
 }

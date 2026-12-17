@@ -1,19 +1,19 @@
-// Panzer IV with its crew, hit on the turret front, APCR.
+// Panzer IV with its crew, hit on the turret front under the gun, APCR.
 (
     name: "Panzer IV, turret front, APCR",
     range: (
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "driver", pose: "reclined", at: (x: 3560.0, y: 490.0)),
-            (role: "gunner", pose: "seated", at: (x: 3550.0, y: 860.0)),
-            (role: "commander", pose: "seated", at: (x: 4290.0, y: 1190.0)),
+            (role: "driver", pose: "reclined", at: (x: 5960.0, y: 490.0)),
+            (role: "gunner", pose: "seated", at: (x: 5950.0, y: 860.0)),
+            (role: "commander", pose: "seated", at: (x: 6690.0, y: 1190.0)),
         ],
         tanks: [
-            (tank: "hartmann", facing: Front, at: (x: 1500.0, y: 0.0), crew: [0, 1, 2]),
+            (tank: "hartmann", facing: Front, at: (x: 3900.0, y: 0.0), crew: [0, 1, 2]),
         ],
     ),
     shell: "apcr",
-    fire: Direct((velocity: 980.0, aim: (x: 2890.0, y: 2060.0))),
+    fire: Direct((velocity: 980.0, aim: (x: 5333.0, y: 1930.0))),
     seed: 1,
 )

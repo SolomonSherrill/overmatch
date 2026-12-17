@@ -1,5 +1,8 @@
 // Approximate values, simplified for the game; inspired by Western main battle tanks of the 1980s and later, not one of them.
 // The composite recipes are placeholders. Its front is meant to stop everything in the game so far.
+// Barrel: calibre as published; as long as it takes to put the muzzle where the published length
+// with the gun forward has it, the rest of the tube being the breech. The outer diameter is a guess.
+// https://en.wikipedia.org/wiki/M1_Abrams https://en.wikipedia.org/wiki/Rheinmetall_120_mm_gun
 (
     id: "warden", name: "Warden A1", short: "WARD",
     description: "Composite blocks in front, plain steel behind. From the front nothing gets in, so go round it. Armor values are approximate and simplified for the game.",
@@ -29,7 +32,7 @@
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 6600.0, y: 500.0), (x: 7250.0, y: 500.0), (x: 7250.0, y: 1250.0), (x: 6600.0, y: 1250.0)])),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 4450.0, y: 500.0), (x: 4900.0, y: 500.0), (x: 4900.0, y: 1330.0), (x: 4450.0, y: 1330.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 4420.0, y: 1760.0), (x: 5200.0, y: 1760.0), (x: 5200.0, y: 2330.0), (x: 4420.0, y: 2330.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2450.0, y: 1800.0), (x: 2850.0, y: 1800.0), (x: 2850.0, y: 2030.0), (x: 2450.0, y: 2030.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2450.0, y: 1800.0), (x: 2850.0, y: 1800.0), (x: 2850.0, y: 2030.0), (x: 2450.0, y: 2030.0)]), barrel: Some((at: (x: 2450.0, y: 1915.0), length: 4300.0, bore: 120.0, outer: 200.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2330.0, y: 1535.0), (x: 2430.0, y: 1535.0), (x: 2430.0, y: 1605.0), (x: 2330.0, y: 1605.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 4270.0, y: 1535.0), (x: 4370.0, y: 1535.0), (x: 4370.0, y: 1605.0), (x: 4270.0, y: 1605.0)])),
         ],

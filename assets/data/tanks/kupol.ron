@@ -1,5 +1,8 @@
 // Approximate values, simplified for the game; inspired by the early T-55.
 // A cast dome for a turret: thick in front, thinner toward the top and the rear.
+// Barrel: calibre as published; as long as it takes to put the muzzle where the published length
+// with the gun forward has it, the rest of the tube being the breech. The outer diameter is a guess.
+// https://en.wikipedia.org/wiki/T-55 https://en.wikipedia.org/wiki/D-10T
 (
     id: "kupol", name: "T-55", short: "T55",
     description: "Thick sloped hull under a cast dome. Hard to hurt from the front; the ammunition is everywhere. Armor values are approximate and simplified for the game.",
@@ -24,7 +27,7 @@
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 3400.0, y: 480.0), (x: 3680.0, y: 480.0), (x: 3680.0, y: 1250.0), (x: 3400.0, y: 1250.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1990.0, y: 455.0), (x: 2280.0, y: 455.0), (x: 2280.0, y: 700.0), (x: 1990.0, y: 700.0)])),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3150.0, y: 455.0), (x: 3370.0, y: 455.0), (x: 3370.0, y: 1200.0), (x: 3150.0, y: 1200.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1690.0, y: 1800.0), (x: 2200.0, y: 1800.0), (x: 2200.0, y: 2010.0), (x: 1690.0, y: 2010.0)])),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1690.0, y: 1800.0), (x: 2200.0, y: 1800.0), (x: 2200.0, y: 2010.0), (x: 1690.0, y: 2010.0)]), barrel: Some((at: (x: 1820.0, y: 1905.0), length: 4620.0, bore: 100.0, outer: 160.0))),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1480.0, y: 1545.0), (x: 1580.0, y: 1545.0), (x: 1580.0, y: 1615.0), (x: 1480.0, y: 1615.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3230.0, y: 1545.0), (x: 3330.0, y: 1545.0), (x: 3330.0, y: 1615.0), (x: 3230.0, y: 1615.0)])),
         ],

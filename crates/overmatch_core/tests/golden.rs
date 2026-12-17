@@ -51,7 +51,17 @@ macro_rules! tank {
     };
 }
 
-const RUNS: [Run; 29] = [
+/// The later tanks at 8 mm as well.
+macro_rules! later {
+    ($file:literal) => {
+        Run {
+            cells: &PRESETS,
+            ..tank!($file)
+        }
+    };
+}
+
+const RUNS: [Run; 37] = [
     // The benchmark suite (examples/profile.rs).
     run!("medium.ron", 5e-4, PLATES),
     run!("thick.ron", 5e-4, PLATES),
@@ -89,6 +99,14 @@ const RUNS: [Run; 29] = [
     tank!("warden_front.ron"),
     tank!("warden_side.ron"),
     tank!("warden_turret.ron"),
+    later!("sherman_front.ron"),
+    later!("sherman_side.ron"),
+    later!("tiger_front.ron"),
+    later!("tiger_side.ron"),
+    later!("is2_front.ron"),
+    later!("is2_side.ron"),
+    later!("patton_front.ron"),
+    later!("patton_side.ron"),
 ];
 
 const PRESETS: [f32; 3] = [2.0, 4.0, 8.0];

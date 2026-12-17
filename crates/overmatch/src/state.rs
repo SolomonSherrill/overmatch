@@ -8,8 +8,8 @@ use overmatch_core::flight::FlightResult;
 use overmatch_core::setup::Fire;
 use overmatch_core::tank::{Origin, owner};
 use overmatch_core::{
-    DummySpec, Facing, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution, SavedSetup,
-    Section, SimParams, TankSpec, V2,
+    DummySpec, Facing, FireCommand, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution,
+    SavedSetup, Section, Shape, SimParams, TankSpec, V2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +65,14 @@ pub enum Pick {
     Plate(usize),
     Dummy(usize),
     Tank(usize),
+}
+
+/// Something a shot can be aimed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Plate(usize),
+    /// Of tank `.0`.
+    Part(usize, Origin),
 }
 
 #[derive(Resource)]
@@ -231,12 +239,48 @@ impl Range {
         self.gun.solve_aim(&self.data.shells[self.shell_idx]);
     }
 
-    pub fn fire(&mut self, player: &mut Player) -> Result<(), String> {
+    /// What firing now sends on its way; none if that misses the window.
+    pub fn shot(&self) -> Option<FireCommand> {
         let window_h = self.params.window_h_mm as f64;
-        let Some(cmd) = self
-            .gun
+        self.gun
             .fire_command(self.shell(), window_h, self.cell_mm())
-        else {
+    }
+
+    /// The plate or part of a tank that is first in the way of a shot fired now, as they were
+    /// set up (crew and holes aside).
+    pub fn first_in_the_way(&self) -> Option<Target> {
+        let (from, vel) = self.entry()?;
+        let dir = vel.norm();
+        let mut all = Vec::new();
+        let mut see = |what, shape: &Shape, at: V2| {
+            all.extend(shape.ray_hit(from - at, dir).map(|far| (far, what)));
+        };
+        for (i, p) in self.setup.plates.iter().enumerate() {
+            see(Target::Plate(i), &p.shape(), V2::ZERO);
+        }
+        for (t, spec) in self.setup.tanks.iter().enumerate() {
+            let Some(section) = self.section(t) else {
+                continue;
+            };
+            for (i, p) in section.armor.iter().enumerate() {
+                see(
+                    Target::Part(t, Origin::Armor(i)),
+                    &p.outline.shape(),
+                    spec.at,
+                );
+            }
+            for (i, m) in section.modules.iter().enumerate() {
+                for shape in m.shapes() {
+                    see(Target::Part(t, Origin::Module(i)), &shape, spec.at);
+                }
+            }
+        }
+        let first = all.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+        first.map(|f| f.1)
+    }
+
+    pub fn fire(&mut self, player: &mut Player) -> Result<(), String> {
+        let Some(cmd) = self.shot() else {
             return Err(
                 "the trajectory misses the window: adjust elevation, height or range".into(),
             );
@@ -391,7 +435,8 @@ impl Range {
     }
 
     /// Where the origin of a cross-section goes when its middle is let go at `at`: inside the
-    /// range as far as it fits, and on the floor if it is no more than `near` mm above it.
+    /// range as far as it fits, with room for a shell to come in ahead of its gun, and on the
+    /// floor if it is no more than `near` mm above it.
     pub fn parking(&self, section: &Section, at: V2, near: f64) -> V2 {
         let (lo, hi) = section.bounds().unwrap_or_default();
         let (w, h) = (
@@ -404,7 +449,8 @@ impl Range {
         } else {
             at.y.min((h - hi.y).max(0.0))
         };
-        V2::new(at.x.min(w - 20.0 - hi.x).max(20.0 - lo.x), y)
+        let ahead = (w - 20.0 - (hi.x - lo.x)).clamp(20.0, 600.0);
+        V2::new(at.x.min(w - 20.0 - hi.x).max(ahead - lo.x), y)
     }
 
     /// A tank with its middle at a point and a dummy on every seat.
@@ -596,6 +642,8 @@ pub struct Settings {
     pub pixel_size: PixelSize,
     pub snap_chunks: bool,
     pub label_all: bool,
+    /// No prediction of what a shot will do.
+    pub hardcore: bool,
     pub debug_overlay: bool,
     pub perf_overlay: bool,
     pub shake: bool,
@@ -611,6 +659,7 @@ impl Default for Settings {
             pixel_size: PixelSize::Auto,
             snap_chunks: false,
             label_all: false,
+            hardcore: false,
             debug_overlay: false,
             perf_overlay: false,
             shake: true,
@@ -754,6 +803,28 @@ pub fn from_v2(p: Vec2) -> V2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_thing_in_a_shots_way_is_found() {
+        let mut r = Range::new(GameData::embedded());
+        let mut second = r.setup.plates[0].clone();
+        second.center.x += 400.0;
+        r.setup.plates.push(second);
+        assert_eq!(r.first_in_the_way(), Some(Target::Plate(0)));
+        // Over the first one's top edge.
+        r.setup.plates[0].center.y -= 2000.0;
+        assert_eq!(r.first_in_the_way(), Some(Target::Plate(1)));
+        r.setup.plates.clear();
+        assert_eq!(r.first_in_the_way(), None);
+        r.setup.tanks.push(TankSpec {
+            tank: "sherman".into(),
+            facing: Facing::Front,
+            at: V2::new(2000.0, -1000.0),
+            crew: Vec::new(),
+        });
+        let hit = r.first_in_the_way();
+        assert!(matches!(hit, Some(Target::Part(0, _))), "{hit:?}");
+    }
 
     #[test]
     fn the_resolution_warning_goes_by_measured_frames() {

@@ -747,19 +747,19 @@ pub fn bodies(
         } else {
             // The live cells' seamless quad mesh (bent, worn and hot as they are now),
             // n x n cells per quad.
-            for q in b.block_quads(cell as f64, n) {
+            b.each_block(cell as f64, n, |key, members, corners| {
                 let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
-                for &ci in &q.members {
+                for &ci in members {
                     let (a, e) = cell_colors(ci);
                     add(&mut surface, a, 1.0);
                     add(&mut glow, e, 1.0);
                 }
-                let cnt = q.members.len() as f32;
-                let corners = q.corners.map(v2);
+                let cnt = members.len() as f32;
+                let corners = corners.map(v2);
                 let mid = (corners[0] + corners[2]) * 0.5;
-                let c = shown(surface, glow, shade(q.key.0, q.key.1) / cnt, mid);
+                let c = shown(surface, glow, shade(key.0, key.1) / cnt, mid);
                 poly(corners, c, (cnt / full).min(1.0));
-            }
+            });
         }
     }
     // Debris: one world pixel each, on the grid.

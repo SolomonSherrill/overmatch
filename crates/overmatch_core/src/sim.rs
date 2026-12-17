@@ -25,7 +25,7 @@ use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
 use crate::shell::Body;
-use crate::tank::{self, TankSpec, owner};
+use crate::tank::{self, Section, TankSpec, owner};
 use serde::{Deserialize, Serialize};
 
 /// Derived per-material constants used in hot loops (SI units).
@@ -166,6 +166,10 @@ pub(crate) struct Interior {
     armor: Vec<Shape>,
     /// The middle of everyone and everything that is in there.
     contents: Vec<V2>,
+    /// Its barrels with their bores: in there a shell is not in the tank yet.
+    barrels: Vec<Shape>,
+    /// The first of the tank's solids that is a barrel (the rest are too).
+    first_barrel: usize,
 }
 
 impl Interior {
@@ -180,7 +184,11 @@ impl Interior {
             all.any(|d| d < within)
         };
         let mut open = 0;
-        !self.armor.iter().any(|s| s.contains(p))
+        !self
+            .armor
+            .iter()
+            .chain(&self.barrels)
+            .any(|s| s.contains(p))
             && self
                 .contents
                 .iter()
@@ -308,8 +316,9 @@ impl Sim {
         };
         let solids = def.section(spec.facing).solids(&self.data);
         for (n, s) in solids.iter().take(tank::MAX_SOLIDS).enumerate() {
+            let Some(d) = s.depth else { continue };
             let layers = self.data.grades(s.material);
-            if let Some(d) = s.depth.filter(|_| !layers.is_empty()) {
+            if !layers.is_empty() {
                 let at = d.shifted(spec.at);
                 self.grid
                     .grade(owner::of_tank(t, n), s.material, &at, &layers);
@@ -324,6 +333,7 @@ impl Sim {
         let section = def.section(spec.facing);
         let outlines = section.armor.iter().map(|p| p.outline.shape());
         let middle = |(a, b): (V2, V2)| (a + b) * 0.5;
+        let barrels = section.modules.iter().filter_map(|m| m.barrel.as_ref());
         let modules = section.modules.iter();
         let modules = modules.map(|m| middle(m.shape.bbox()) + spec.at);
         let crew = &self.data.crew;
@@ -332,6 +342,10 @@ impl Sim {
         Interior {
             armor: outlines.map(|s| tank::shifted(&s, spec.at)).collect(),
             contents: seats.chain(modules).collect(),
+            barrels: barrels
+                .map(|b| tank::shifted(&b.outline(), spec.at))
+                .collect(),
+            first_barrel: Section::first_barrel(&section.solids(&self.data)),
         }
     }
 
@@ -1344,7 +1358,26 @@ impl Sim {
         self.shed(c, vel, source, mass, m, temp, DebrisKind::Spall);
     }
 
-    /// Small pieces of plate cut off from everything else become debris.
+    /// How fast a piece turns as a whole, given how its cells move in the waves, rad/s.
+    fn spin_of(&self, cells: &[usize]) -> f64 {
+        let each = || {
+            cells
+                .iter()
+                .map(|&k| (self.grid.center_of(k), self.grid.ij(k)))
+        };
+        let mid = each().fold(V2::ZERO, |s, c| s + c.0) * (1.0 / cells.len() as f64);
+        let (mut turn, mut size) = (0.0, 0.0);
+        for (p, (i, j)) in each() {
+            let r = (p - mid) * 1e-3;
+            let (x, y) = self.grid.cell_vel(i, j);
+            turn += r.cross(V2::new(x as f64, y as f64));
+            size += r.len2();
+        }
+        turn / size.max(1e-12)
+    }
+
+    /// Small pieces of plate cut off from everything else become debris, and barrels that nothing
+    /// holds any more fall, whatever their size.
     #[inline(never)]
     fn detach_islands(&mut self) {
         self.removed_since_islands = 0;
@@ -1358,9 +1391,15 @@ impl Sim {
                 .iter()
                 .filter(|b| b.alive && !b.asleep && b.kind == crate::shell::BodyKind::Chunk)
                 .count();
-            if n >= 2 && alive_chunks < self.params.max_chunks {
+            let long = n >= min_cells;
+            if long || n >= 2 && alive_chunks < self.params.max_chunks {
                 let c = self.grid.center_of(cells[0]);
+                let spin = long.then(|| self.spin_of(&cells));
                 self.cells_to_chunk(&cells, false, V2::ZERO);
+                // (A splinter leaves with a spin of its own; this is too big to be flicked.)
+                if let (Some(spin), Some(b)) = (spin, self.bodies.last_mut()) {
+                    b.omega = spin;
+                }
                 self.emit(c, EventKind::PlateFracture { cells: n as u32 });
             } else {
                 for k in cells {
@@ -1373,19 +1412,29 @@ impl Sim {
     }
 
     /// Pieces of fewer than `min_cells` joined cells that do not lie on the ground (those stay
-    /// where they are), each with its cells in order, in the order of their first cells.
+    /// where they are), each with its cells in order, in the order of their first cells. A gun
+    /// barrel is held only by what it is joined to: a piece of one that is joined to nothing but
+    /// rubble counts whatever its size.
     ///
     /// None were left after the last look, so a new one has a cell that has changed since, or
     /// one next to it: only those are followed, and no further than it takes to see that a piece
     /// is big enough.
     pub(crate) fn loose_islands(&mut self, min_cells: usize) -> Vec<Vec<usize>> {
+        // Where the barrels of each tank start among its solids.
+        let barrels: Vec<usize> = self.interiors.iter().map(|i| i.first_barrel).collect();
         let g = &mut self.grid;
+        let has_barrels = (barrels.iter().zip(&self.tank_shapes)).any(|(&b, s)| b < s.len());
+        let of_barrel =
+            |o: u16| owner::tank(o).is_some_and(|(t, n)| barrels.get(t).is_some_and(|&b| n >= b));
         let up = g.stride();
         let disturbed = std::mem::take(&mut g.disturbed);
-        let mut starts: Vec<usize> = if std::mem::take(&mut g.reshaped) {
+        let reshaped = std::mem::take(&mut g.reshaped);
+        let mut starts: Vec<usize> = Vec::new();
+        if reshaped {
             // (A piece with a longer row than that is big enough.)
-            g.short_rows(min_cells)
-        } else {
+            starts = g.short_rows(min_cells);
+        }
+        if !reshaped || has_barrels {
             let (w, h) = (g.w, g.h);
             let around = |&k: &usize| {
                 let (i, j) = g.ij(k);
@@ -1393,8 +1442,8 @@ impl Sim {
                 let near = [k, k.wrapping_sub(1), k + 1, k.wrapping_sub(up), k + up];
                 near.into_iter().take(if inner { 5 } else { 1 })
             };
-            disturbed.iter().flat_map(around).collect()
-        };
+            starts.extend(disturbed.iter().flat_map(around));
+        }
         starts.sort_unstable();
         starts.dedup();
         const BIG: u32 = 1;
@@ -1410,10 +1459,21 @@ impl Sim {
             seen[start] = id;
             let mut next = 0;
             let mut big = false;
+            // Cells of what can hold a barrel up; has a piece of barrel. (Splinters that have
+            // settled are still marked as what they came from, so it takes a whole piece's worth.)
+            let (mut holds, mut barrel) = (0, false);
             while next < cells.len() && !big {
                 let q = cells[next];
                 next += 1;
-                big = g.ij(q).1 <= 1 || cells.len() >= min_cells;
+                if has_barrels {
+                    let o = g.owner[q];
+                    let tube = of_barrel(o);
+                    barrel |= tube;
+                    holds += usize::from(o != 0 && !tube);
+                }
+                big = g.ij(q).1 <= 1
+                    || holds >= min_cells
+                    || !has_barrels && cells.len() >= min_cells;
                 for nb in [q - 1, q + 1, q - up, q + up] {
                     if g.mat[nb] == AIR {
                         continue;
@@ -1430,7 +1490,7 @@ impl Sim {
                     }
                 }
             }
-            big |= cells.len() >= min_cells;
+            big |= !barrel && cells.len() >= min_cells;
             touched.extend_from_slice(&cells);
             if big {
                 cells.iter().for_each(|&k| seen[k] = BIG);

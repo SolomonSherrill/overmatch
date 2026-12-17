@@ -12,6 +12,7 @@ mod input;
 mod overlay;
 mod palette;
 mod player;
+mod predict;
 mod render;
 mod shadow;
 mod state;
@@ -110,6 +111,7 @@ fn main() {
     .init_resource::<FrameTimes>()
     .insert_resource(player::Player::new(&GameData::embedded()))
     .init_resource::<Feel>()
+    .init_resource::<predict::Prediction>()
     .init_resource::<overlay::Hover>()
     .init_resource::<editor::Editor>()
     .init_resource::<dolls::Blood>()
@@ -134,7 +136,7 @@ fn main() {
             editor::sync,
             stepping::advance,
             stepping::handle_events,
-            stepping::feel_tick,
+            (stepping::feel_tick, predict::tick).chain(),
             render::camera,
             canvas::paint,
             render::bodies,

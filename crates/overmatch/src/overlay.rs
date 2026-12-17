@@ -104,6 +104,7 @@ pub fn draw(
     hover: Res<Hover>,
     editor: Res<crate::editor::Editor>,
     line_mesh: Res<LineMesh>,
+    prediction: Res<crate::predict::Prediction>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let mut lines = Shapes::default();
@@ -197,7 +198,9 @@ pub fn draw(
         for (i, m) in section.modules.iter().enumerate() {
             let lit = under == Some(Origin::Module(i));
             let color = faded(cols.label, if lit { 0.9 } else { 0.5 });
-            outline(&mut lines, &shifted(&m.shape, spec.at), color, width);
+            for shape in m.shapes() {
+                outline(&mut lines, &shifted(&shape, spec.at), color, width);
+            }
         }
         for (i, p) in section.armor.iter().enumerate() {
             let color = if chosen {
@@ -231,6 +234,8 @@ pub fn draw(
     // Effective-armor labels.
     if settings.view == View::Armor && settings.label_all {
         let eff = effective(&range).plates;
+        let odds = prediction.line();
+        let aimed = odds.as_ref().and_then(|_| range.first_in_the_way());
         for (i, p) in range.setup.plates.iter().enumerate() {
             let name = range
                 .data
@@ -244,10 +249,13 @@ pub fn draw(
                 .clamp(0.0, 1.0)
                 .acos()
                 .to_degrees();
-            let s = format!(
+            let mut s = format!(
                 "{name} {:.0} mm @ {:.0} deg = {:.0} mm",
                 p.thickness_mm, ang, eff[i]
             );
+            if let Some(odds) = odds.as_ref().filter(|_| aimed == Some(Target::Plate(i))) {
+                s += &format!(", this shot: {odds}");
+            }
             text(
                 &mut gizmos,
                 v2(p.center) + Vec2::new(0.0, (p.height_mm * 0.5) as f32 + 18.0 * px),

@@ -1,0 +1,18 @@
+// M4 Sherman, hull side with its crew.
+(
+    name: "M4 Sherman, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2370.0, y: 1130.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3270.0, y: 460.0)),
+        ],
+        tanks: [
+            (tank: "sherman", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1500.0, y: 1400.0))),
+    seed: 1,
+)

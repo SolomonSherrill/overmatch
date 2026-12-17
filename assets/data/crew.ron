@@ -56,6 +56,7 @@
         (id: "commander", name: "Commander", description: "Has to see and give orders: head and torso are enough.", arms: 0, legs: 0),
         (id: "gunner", name: "Gunner", description: "Lays and fires the gun: one arm will do.", arms: 1, legs: 0),
         (id: "loader", name: "Loader", description: "Lifts the rounds: an arm and a leg.", arms: 1, legs: 1),
+        (id: "bow_gunner", name: "Bow gunner", description: "Fires the machine gun in the hull: one arm will do.", arms: 1, legs: 0),
         (id: "driver", name: "Driver", description: "Works levers and pedals: an arm and a leg.", arms: 1, legs: 1),
     ],
 )

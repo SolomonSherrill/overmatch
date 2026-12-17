@@ -18,6 +18,9 @@ pub const TIMELINE_H: f32 = 46.0;
 pub const GUN_W: f32 = 544.0;
 pub const GUN_H: f32 = 112.0;
 pub const PICKER_W: f32 = 384.0;
+/// What firing now would do: above the gun, with room for a fourth bar.
+pub const ODDS_W: f32 = 252.0;
+pub const ODDS_H: f32 = 132.0;
 /// Room for one shell in the picker.
 pub const SHELL_H: f32 = 172.0;
 /// The editor's tool bar, and its readout of weight and line of sight.
@@ -73,7 +76,7 @@ pub fn editor_places(window: Vec2) -> Vec<(&'static str, Rect)> {
     let Vec2 { x: w, y: h } = window;
     let at = |x: f32, y: f32, pw: f32, ph: f32| Rect::new(x, y, x + pw, y + ph);
     let mut v = places(window, 0);
-    v.retain(|p| !["time", "timeline", "gun"].contains(&p.0));
+    v.retain(|p| !["time", "timeline", "gun", "odds"].contains(&p.0));
     v.push(("tools", at(GAP, h - GAP - TIME_H, TOOLS_W, TIME_H)));
     let (x, y) = (w - GAP - READOUT_W, h - GAP - READOUT_H);
     v.push(("readout", at(x, y, READOUT_W, READOUT_H)));
@@ -100,6 +103,11 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
         ),
         ("gun", at(w - GAP - GUN_W, h - GAP - GUN_H, GUN_W, GUN_H)),
     ];
+    // (Level with the gun's left end; the picker moves it aside.)
+    let room = if picker > 0 { PICKER_W } else { INSPECTOR_W };
+    let x = (w - GAP - GUN_W).min(w - 2.0 * GAP - room - ODDS_W);
+    let y = h - 2.0 * GAP - GUN_H - ODDS_H;
+    v.push(("odds", at(x, y, ODDS_W, ODDS_H)));
     if picker > 0 {
         let ph = picker as f32 * SHELL_H + 12.0;
         let y = h - 2.0 * GAP - GUN_H - ph;

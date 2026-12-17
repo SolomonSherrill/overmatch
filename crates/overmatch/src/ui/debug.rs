@@ -3,6 +3,7 @@
 use crate::canvas::Canvas;
 use crate::overlay::Hover;
 use crate::player::Player;
+use crate::predict::Prediction;
 use crate::state::*;
 use overmatch_core::outcome::InteractionKind;
 use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
@@ -254,8 +255,22 @@ pub fn status(
     }
 }
 
+/// What is added about `what` if a shot fired now would meet it first: how that shot ends (and
+/// not just what it does to this piece).
+fn odds_line(range: &Range, prediction: &Prediction, what: Target) -> String {
+    let odds = prediction.line();
+    let odds = odds.filter(|_| range.first_in_the_way() == Some(what));
+    odds.map_or(String::new(), |o| format!("\nif you fire now: {o}"))
+}
+
 /// What is under the mouse on the range.
-pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &Hover) -> String {
+pub fn under_mouse(
+    range: &Range,
+    player: &Player,
+    settings: &Settings,
+    hover: &Hover,
+    prediction: &Prediction,
+) -> String {
     let scene = &player.scene;
     let figures = crate::dolls::figures(range, player);
     if let Some((k, i)) = hover.dummy
@@ -281,9 +296,10 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
             let plates = &range.setup.plates;
             if let Some((t, part)) = hover.tank {
                 ht = part_text(range, t, part);
-            } else if let Some(p) = owner::plate(c.owner)
-                .and_then(|i| plates.get(i))
-                .or(hover.plate.and_then(|i| plates.get(i)))
+                ht += &odds_line(range, prediction, Target::Part(t, part));
+            } else if let Some((index, p)) = owner::plate(c.owner)
+                .and_then(|i| Some((i, plates.get(i)?)))
+                .or(hover.plate.and_then(|i| Some((i, plates.get(i)?))))
             {
                 let dir = range.shot_dir();
                 let cosv = p.front_normal().dot(dir).abs().clamp(0.0, 1.0);
@@ -302,6 +318,7 @@ pub fn under_mouse(range: &Range, player: &Player, settings: &Settings, hover: &
                     p.effective_mm(dir),
                     los
                 );
+                ht += &odds_line(range, prediction, Target::Plate(index));
             }
         } else if !scene.is_air(k) {
             ht = format!(

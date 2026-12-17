@@ -42,6 +42,7 @@ pub enum Field {
 pub enum Flag {
     Snap,
     Labels,
+    Hardcore,
     Debug,
     Perf,
     Shake,
@@ -50,7 +51,8 @@ pub enum Flag {
 }
 
 impl Flag {
-    pub const ALL: [Flag; 7] = [
+    pub const ALL: [Flag; 8] = [
+        Flag::Hardcore,
         Flag::AutoReplay,
         Flag::Shake,
         Flag::Follow,
@@ -65,6 +67,7 @@ impl Flag {
         match self {
             Flag::Snap => ("Snap moving chunks to the grid", "K", KeyCode::KeyK),
             Flag::Labels => ("Label all plates (Armor view)", "L", KeyCode::KeyL),
+            Flag::Hardcore => ("Hardcore: no prediction", "F9", KeyCode::F9),
             Flag::Debug => ("Debug overlay", "O", KeyCode::KeyO),
             Flag::Perf => ("Performance overlay", "F3", KeyCode::F3),
             Flag::Shake => ("Screen shake", "F6", KeyCode::F6),
@@ -77,6 +80,7 @@ impl Flag {
         match self {
             Flag::Snap => s.snap_chunks,
             Flag::Labels => s.label_all,
+            Flag::Hardcore => s.hardcore,
             Flag::Debug => s.debug_overlay,
             Flag::Perf => s.perf_overlay,
             Flag::Shake => s.shake,
@@ -89,6 +93,7 @@ impl Flag {
         match self {
             Flag::Snap => &mut s.snap_chunks,
             Flag::Labels => &mut s.label_all,
+            Flag::Hardcore => &mut s.hardcore,
             Flag::Debug => &mut s.debug_overlay,
             Flag::Perf => &mut s.perf_overlay,
             Flag::Shake => &mut s.shake,

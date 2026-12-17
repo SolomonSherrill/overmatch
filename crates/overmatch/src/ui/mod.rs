@@ -17,6 +17,7 @@ use crate::editor::{EditTab, Editor};
 use crate::overlay::Hover;
 use crate::palette::Palettes;
 use crate::player::Player;
+use crate::predict::Prediction;
 use crate::state::*;
 use crate::storage::Store;
 use act::{Act, Ctx, Dim, Field};
@@ -189,6 +190,8 @@ pub enum Root {
     Time,
     Timeline,
     Gun,
+    /// What firing now would do.
+    Odds,
     /// The editor's tools, and what it says about the tank.
     Tools,
     Readout,
@@ -200,7 +203,7 @@ pub enum Root {
     Ghost,
 }
 
-const ROOTS: [Root; 17] = [
+const ROOTS: [Root; 18] = [
     Root::Actions,
     Root::Title,
     Root::Tabs,
@@ -210,6 +213,7 @@ const ROOTS: [Root; 17] = [
     Root::Time,
     Root::Timeline,
     Root::Gun,
+    Root::Odds,
     Root::Tools,
     Root::Readout,
     Root::Perf,
@@ -412,6 +416,7 @@ pub struct Shown<'w> {
     hover: Res<'w, Hover>,
     fonts: Res<'w, Fonts>,
     editor: Res<'w, Editor>,
+    prediction: Res<'w, Prediction>,
 }
 
 /// A panel that is to be shown: where, and what its contents depend on.
@@ -516,7 +521,7 @@ pub fn refresh(
             return show(if grows { grow(place) } else { place }, key);
         }
         match r {
-            Root::Time | Root::Timeline | Root::Gun | Root::Actions if editing => None,
+            Root::Time | Root::Timeline | Root::Gun | Root::Odds | Root::Actions if editing => None,
             Root::Tools | Root::Readout => None,
             Root::Title => show(place("title"), format!("{editing}")),
             Root::Tabs => show(place("tabs"), format!("{:?}", s.settings.view)),
@@ -612,6 +617,11 @@ pub fn refresh(
                     format!("{:?}", (s.range.shell_idx, g.range_m, g.height_m, picking)),
                 )
             }
+            Root::Odds if s.settings.hardcore => None,
+            Root::Odds => {
+                let p = &s.prediction;
+                show(place("odds"), format!("{:?}", (p.possible, p.odds, p.done)))
+            }
             Root::Toast => {
                 let (text, _) = s.feel.toast.as_ref()?;
                 let y = TOP_H + 2.0 * GAP;
@@ -652,7 +662,8 @@ pub fn refresh(
                 if editing && s.settings.view == View::Normal {
                     return None;
                 }
-                let t = debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover);
+                let t =
+                    debug::under_mouse(&s.range, &s.player, &s.settings, &s.hover, &s.prediction);
                 let at = cursor + Vec2::new(16.0, 14.0);
                 (!t.is_empty()).then(|| show(free(at), t))?
             }
@@ -707,13 +718,14 @@ pub fn refresh(
             }
             continue;
         };
-        let up = root == Root::Popup && picking || root == Root::Readout;
+        let up = root == Root::Popup && picking || matches!(root, Root::Readout | Root::Odds);
         let size = show.place.size();
         let size = if up { Vec2::new(size.x, 0.0) } else { size };
         let val = |v: f32| if v > 0.0 { px(v) } else { Val::Auto };
         let new = Node {
             left: px(show.place.min.x),
-            // (The picker grows up from the shell button, the readout from its corner.)
+            // (The picker grows up from the shell button, the odds from the gun, the readout from
+            // its corner.)
             top: if up { Val::Auto } else { px(show.place.min.y) },
             bottom: if up {
                 px(window.y - show.place.max.y)
@@ -778,6 +790,7 @@ pub fn refresh(
             }
             Root::Timeline => panels::timeline(k, p, marks.as_deref().unwrap_or_default()),
             Root::Gun => panels::gun(k, p, &s.range, picking),
+            Root::Odds => panels::odds(k, p, &s.prediction),
             Root::Popup => match ui.popup {
                 Some(Popup::Menu) => panels::menu(k, p),
                 Some(Popup::Help) => panels::help(k, p, editing),

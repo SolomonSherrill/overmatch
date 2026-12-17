@@ -21,11 +21,20 @@ const STILL_M_S: f64 = 0.3;
 const STILL_S: f64 = 5e-3;
 /// ...and when it is balanced on a point (it would otherwise tip over), s.
 const BALANCED_S: f64 = 0.5;
+/// Loose pieces at least this big are lengths of a gun barrel (nothing else that size comes
+/// loose whole): what touches one end of them does not hold up the other.
+const LENGTH_MM2: f64 = 600.0;
+/// ...unless it has been stuck there for so long, s.
+pub(crate) const JAMMED_S: f64 = 0.05;
 
 impl Body {
     /// Stays a rigid body for good (as opposed to small debris that settles).
     pub fn keeps_body(&self) -> bool {
         self.kind == BodyKind::Shell || self.plug || self.area_mm2() >= LARGE_CHUNK_MM2
+    }
+
+    pub(crate) fn is_length(&self) -> bool {
+        self.kind == BodyKind::Chunk && !self.plug && self.area_mm2() >= LENGTH_MM2
     }
 }
 
@@ -69,9 +78,9 @@ impl Sim {
             b.fresh_shape();
         }
         // (A contact only counts as over some way off, so the plate may be gone by now.)
-        let in_plate = in_plate && self.touches_fixed(si);
+        let in_plate = in_plate && !self.bodies[si].is_length() && self.touches_fixed(si);
         let lying = rest_time >= STILL_S
-            && (rest_time >= BALANCED_S || self.is_stable(si))
+            && (rest_time >= BALANCED_S && !self.bodies[si].is_length() || self.is_stable(si))
             && self.is_held(si);
         if !(self.bodies[si].asleep || in_plate || lying) {
             return;
@@ -86,9 +95,12 @@ impl Sim {
     }
 
     /// Standing on the ground with its centre of mass over its footprint (or held by
-    /// another body, which needs no such check).
+    /// another body, which needs no such check, but for a length of barrel).
     fn is_stable(&self, si: usize) -> bool {
         let b = &self.bodies[si];
+        if b.is_length() {
+            return self.is_carried(si);
+        }
         let fr = b.frame();
         let top = self.cell_mm * 2.5;
         let (mut x0, mut x1) = (f64::MAX, f64::MIN);
@@ -105,26 +117,53 @@ impl Sim {
 
     /// Touching the ground or a solid grid cell (in or next to its outline cells).
     pub(crate) fn touches_fixed(&self, si: usize) -> bool {
-        let cell = self.cell_mm;
         let b = &self.bodies[si];
         let fr = b.frame();
-        b.shape.rim.iter().any(|&ci| {
+        let mut rim = b.shape.rim.iter();
+        rim.any(|&ci| self.fixed_at(fr.world(&b.cells[ci as usize])))
+    }
+
+    /// The ground or a solid grid cell is at `p` or a cell away.
+    fn fixed_at(&self, p: V2) -> bool {
+        let cell = self.cell_mm;
+        p.y < 2.0 * cell
+            || [
+                (0.0, 0.0),
+                (cell, 0.0),
+                (-cell, 0.0),
+                (0.0, cell),
+                (0.0, -cell),
+            ]
+            .iter()
+            .any(|&(dx, dy)| {
+                self.grid
+                    .cell_at(p.x + dx, p.y + dy)
+                    .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] != AIR)
+            })
+    }
+
+    /// The places where something at rest touches body `si` (the ground, the grid, sleeping
+    /// bodies) are on both sides of its centre of mass, or right under it.
+    pub(crate) fn is_carried(&self, si: usize) -> bool {
+        let b = &self.bodies[si];
+        let (fr, r) = (b.frame(), b.radius());
+        let sleepers: Vec<_> = (self.bodies.iter().enumerate())
+            .filter(|(o, s)| *o != si && s.alive && !s.exited && s.asleep)
+            .filter(|(_, s)| (s.com_world() - fr.com).len() < r + s.radius() + 2.0 * self.cell_mm)
+            .map(|(_, s)| (s, s.frame()))
+            .collect();
+        let below = V2::new(0.0, -self.cell_mm);
+        let (mut x0, mut x1) = (f64::MAX, f64::MIN);
+        for &ci in &b.shape.rim {
             let p = fr.world(&b.cells[ci as usize]);
-            p.y < 2.0 * cell
-                || [
-                    (0.0, 0.0),
-                    (cell, 0.0),
-                    (-cell, 0.0),
-                    (0.0, cell),
-                    (0.0, -cell),
-                ]
-                .iter()
-                .any(|&(dx, dy)| {
-                    self.grid
-                        .cell_at(p.x + dx, p.y + dy)
-                        .is_some_and(|(i, j)| self.grid.mat[self.grid.idx(i, j)] != AIR)
-                })
-        })
+            let on = |(s, f): &(&Body, _)| s.covers(f, p) || s.covers(f, p + below);
+            if self.fixed_at(p) || sleepers.iter().any(on) {
+                x0 = x0.min(p.x);
+                x1 = x1.max(p.x);
+            }
+        }
+        let half = 0.5 * self.cell_mm;
+        x0 - half <= fr.com.x && fr.com.x <= x1 + half
     }
 
     /// Do the outlines of two bodies touch (within a cell)?
@@ -179,7 +218,8 @@ impl Sim {
         }
         let mut held: Vec<usize> = Vec::new();
         loose.retain(|&si| {
-            let fixed = self.touches_fixed(si) || self.touches_crew(si);
+            let carried = !self.bodies[si].is_length() || self.is_carried(si);
+            let fixed = (self.touches_fixed(si) && carried) || self.touches_crew(si);
             if fixed {
                 held.push(si);
             }

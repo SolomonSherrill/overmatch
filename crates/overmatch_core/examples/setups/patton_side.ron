@@ -1,0 +1,18 @@
+// M48 Patton, hull side with its crew.
+(
+    name: "M48 Patton, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2870.0, y: 900.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3760.0, y: 470.0)),
+        ],
+        tanks: [
+            (tank: "patton", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 2180.0, y: 1150.0))),
+    seed: 1,
+)

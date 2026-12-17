@@ -68,8 +68,8 @@ pub fn draw(
         faded(ui.white, 0.6),
     );
 
-    for m in &s.modules {
-        show(lines, &m.shape, faded(cols.label, 0.5));
+    for shape in s.modules.iter().flat_map(|m| m.shapes()) {
+        show(lines, &shape, faded(cols.label, 0.5));
     }
     let under = Editor::under(hover);
     if let Some(shape) = under.and_then(shape_of) {
