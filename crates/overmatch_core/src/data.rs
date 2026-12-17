@@ -183,6 +183,10 @@ pub struct LegendEntry {
     /// and in its place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cap: bool,
+    /// A ballistic cap: a thin pointed screen ahead of everything else, for less drag. Only its price
+    /// goes by this: what it does in the air is in `drag_cd`, and on a plate it is what it is made of.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ballistic_cap: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -382,6 +386,12 @@ impl GameData {
                 || s.legend.iter().any(|e| e.cap && e.penetrator)
             {
                 return Err(format!("shell {}: one cap at most, no penetrator", s.id));
+            }
+            if s.legend
+                .iter()
+                .any(|e| e.ballistic_cap && (e.cap || e.penetrator))
+            {
+                return Err(format!("shell {}: a ballistic cap is only that", s.id));
             }
             for e in &s.legend {
                 if self.material_id(&e.material).is_none() {

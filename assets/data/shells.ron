@@ -146,7 +146,7 @@
         legend: [
             (ch: 'S', material: "ap_steel", penetrator: true),
             (ch: 'C', material: "cap_steel", penetrator: false, cap: true),
-            (ch: 'A', material: "aluminium", penetrator: false),
+            (ch: 'A', material: "aluminium", penetrator: false, ballistic_cap: true),
         ],
         layout: [
             "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS....................................................",

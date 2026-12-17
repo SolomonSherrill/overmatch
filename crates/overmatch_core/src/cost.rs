@@ -26,7 +26,9 @@ pub fn plate_mass_kg(m: &MaterialDef, area_mm2: f64) -> f64 {
 /// plus a core premium. Dense, very hard penetrator materials (tungsten) are scarce
 /// and hard to work, so the premium grows with the core's mass, the cube of its
 /// density relative to steel and its hardness relative to 500 BHN. An explosive filler
-/// counts by the energy in it, and a fuze is a small piece of precision work.
+/// counts by the energy in it, and a fuze is a small piece of precision work. A ballistic cap is one
+/// more thin part to press and to fit, the larger the wider the shell: what it weighs says nothing
+/// about what it is worth.
 pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
     let energy_mj = 0.5 * s.mass_kg * s.muzzle_velocity * s.muzzle_velocity / 1e6;
     // Material value: weight each legend material by its share of layout cells.
@@ -69,5 +71,23 @@ pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
     }
     let filler = 25.0 * crate::calibration::filler_mj(data, &s.id);
     let fuze = if s.fuze.is_some() { 40.0 } else { 0.0 };
-    (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg + core + filler + fuze).round()
+    let screen = if s.legend.iter().any(|e| e.ballistic_cap) {
+        25.0 * (s.caliber_mm / 76.2).powi(2)
+    } else {
+        0.0
+    };
+    (10.0 * energy_mj + 2.0 * s.mass_kg * avg_per_kg + core + filler + fuze + screen).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The better shell costs more, for what makes it better.
+    #[test]
+    fn a_ballistic_cap_has_its_price() {
+        let data = GameData::embedded();
+        let of = |id: &str| shell_price(&data, data.shell(id).unwrap());
+        assert!(of("apcbc") > of("apc") + 10.0);
+    }
 }
