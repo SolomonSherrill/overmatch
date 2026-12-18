@@ -1008,14 +1008,16 @@ mod tests {
                     n += 1.0;
                 }
                 let want = scale(sum, 1.0 / n);
+                // (Never painted is wrong too.)
+                let wrong = |d: f32, most: f32| d.is_nan() || d.abs() > most;
                 let off = match view {
                     // Lit: the light is the canvas's own business, but not the colour.
                     View::Normal => {
                         let hue = |c: C3| scale(c, 1.0 / c[0].max(c[1]).max(c[2]).max(1e-4));
                         let (a, b) = (hue(got), hue(want));
-                        (0..3).any(|q| !((a[q] - b[q]).abs() <= 0.08))
+                        (0..3).any(|q| wrong(a[q] - b[q], 0.08))
                     }
-                    _ => (0..3).any(|q| !((got[q] - want[q]).abs() <= 2e-3 + 2e-3 * want[q])),
+                    _ => (0..3).any(|q| wrong(got[q] - want[q], 2e-3 + 2e-3 * want[q])),
                 };
                 if off {
                     bad += 1;

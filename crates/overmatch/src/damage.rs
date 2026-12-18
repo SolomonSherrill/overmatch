@@ -8,11 +8,13 @@ use crate::render::Shapes;
 use crate::state::*;
 use bevy::prelude::*;
 use overmatch_core::CrewState;
+use overmatch_core::V2;
 use overmatch_core::damage::{only_cut, summary};
 use overmatch_core::modules::{ModuleCondition, TankState};
-use overmatch_core::recording::Figure;
+use overmatch_core::recording::{Figure, Scene};
 use overmatch_core::tank::ModuleKind;
 use overmatch_core::tracks::Stretch;
+use std::collections::BTreeMap;
 
 /// Pieces of fragment tracks drawn at most: the latest.
 const MOST_TRACKS: usize = 12_000;
@@ -103,9 +105,52 @@ pub fn look(
     }
 }
 
+/// The outlines of the parts of the tanks' modules, from their cells as they are now (see
+/// `Scene::part_outline`): what has moved or come off takes its outline along. What is in the grid
+/// is kept until the cells under it change; loose pieces are few cells, and looked at every time.
+#[derive(Resource, Default)]
+pub struct Outlines {
+    /// By tank and part: the scene, the version of its cells, and the lines.
+    kept: BTreeMap<(usize, usize), (u64, u64, Vec<(V2, V2)>)>,
+}
+
+impl Outlines {
+    /// Part `n` of tank `t`'s modules, as lines, mm.
+    pub fn of(&mut self, scene: &Scene, t: usize, n: usize) -> Vec<(Vec2, Vec2)> {
+        let now = (scene.generation(), scene.part_version(t, n));
+        let kept = self.kept.entry((t, n)).or_default();
+        if (kept.0, kept.1) != now {
+            *kept = (now.0, now.1, scene.part_outline(t, n));
+        }
+        let loose = scene.part_loose_outline(t, n);
+        let all = kept.2.iter().chain(&loose);
+        all.map(|&(a, b)| (v2(a), v2(b))).collect()
+    }
+
+    /// Draw part `n` of tank `t`'s modules; the box round it, if anything is left of it.
+    pub fn draw(
+        &mut self,
+        lines: &mut Shapes,
+        scene: &Scene,
+        (t, n): (usize, usize),
+        color: Color,
+        width: f32,
+    ) -> Option<(Vec2, Vec2)> {
+        let all = self.of(scene, t, n);
+        let mut around: Option<(Vec2, Vec2)> = None;
+        for (a, b) in all {
+            lines.line((a, color), (b, color), width);
+            let (lo, hi) = around.unwrap_or((a, a));
+            around = Some((lo.min(a).min(b), hi.max(a).max(b)));
+        }
+        around
+    }
+}
+
 /// Draw it over the cells.
 pub fn draw(
     damage: &Damage,
+    outlines: &mut Outlines,
     lines: &mut Shapes,
     text: &mut dyn FnMut(Vec2, &str, Color),
     range: &Range,
@@ -119,8 +164,9 @@ pub fn draw(
     for (s, to) in tracks(player) {
         lines.line((s.from.into(), far), (to.into(), near), 0.7 * width);
     }
+    let scene = &player.scene;
     for (t, state) in damage.tanks.iter().map(|c| &c.state).enumerate() {
-        for m in &state.modules {
+        for (n, m) in state.modules.iter().enumerate() {
             let barrel = m.kind == ModuleKind::Barrel;
             let cut = barrel && only_cut(state);
             let color = match m.condition {
@@ -129,17 +175,16 @@ pub fn draw(
                 ModuleCondition::Damaged => marks.hurt,
                 ModuleCondition::Destroyed => marks.out,
             };
-            let mut own = player.scene.stood.module(t, m).peekable();
-            let first = own.peek().map(|s| s.bbox());
-            for s in own {
-                crate::overlay::outline(lines, s, color.color(), 1.5 * width);
-            }
-            let Some((lo, hi)) = first else {
+            let around = outlines.draw(lines, scene, (t, n), color.color(), 1.5 * width);
+            // (One that is all gone has no outline left, but it is still told about, where it was.)
+            let Some((lo, hi)) =
+                around.or_else(|| scene.part_box(t, n).map(|(a, b)| (v2(a), v2(b))))
+            else {
                 continue;
             };
             if cut || m.condition != ModuleCondition::Intact {
                 let what = if cut { "cut" } else { m.condition.label() };
-                let top = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
+                let top = Vec2::new(0.5 * (lo.x + hi.x), hi.y);
                 text(top, &format!("{} {what}", m.kind.label()), color.color());
             }
         }
@@ -234,7 +279,10 @@ mod tests {
                 let mut said = Vec::new();
                 let mut text = |at: Vec2, s: &str, _: Color| said.push((at, s.to_string()));
                 let mut lines = Shapes::default();
-                draw(&damage, &mut lines, &mut text, &range, &player, &pal, 1.0);
+                let outlines = &mut Outlines::default();
+                draw(
+                    &damage, outlines, &mut lines, &mut text, &range, &player, &pal, 1.0,
+                );
                 (said, tracks(&player).count())
             };
         w.run_system_once(system).unwrap()

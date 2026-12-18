@@ -16,6 +16,7 @@ use crate::dummy::Look;
 use crate::events::{EventKind, SimEvent};
 use crate::geom::V2;
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::hash::Fnv;
 use crate::modules::{CellSeen, ModuleCard, ModuleRules, TankModules, TankState};
 use crate::outcome::{Outcome, ShotReport};
 use crate::pack::{KEY_EVERY, pack, pack_sparse, unpack};
@@ -533,7 +534,8 @@ fn ids_at(list: &[(u32, u16)], guess: usize, id: u32) -> Option<(usize, u16)> {
 #[derive(Debug, Default)]
 struct Layout {
     bent: f64,
-    cells: Vec<(f32, f32, i32, i32, MatId, f32)>,
+    /// Body-frame place, lattice place, material, coverage and owner of each.
+    cells: Vec<(f32, f32, i32, i32, MatId, f32, u16)>,
 }
 
 /// Integrity (0: gone) of each cell of a body, then the heat of each; packed.
@@ -1042,9 +1044,10 @@ impl Recorder {
         let layout = match known {
             Some(k) if (k.layout.bent - b.bent).abs() < 2e-3 => k.layout.clone(),
             _ => {
-                let cell = |c: &ShellCell| (c.a as f32, c.b as f32, c.ka, c.kb, c.mat, c.cover);
+                let cell =
+                    |c: &ShellCell| (c.a as f32, c.b as f32, c.ka, c.kb, c.mat, c.cover, c.owner);
                 let cells: Vec<_> = b.cells.iter().map(cell).collect();
-                out.bytes += cells.len() * 24;
+                out.bytes += cells.len() * 28;
                 let bent = b.bent;
                 Arc::new(Layout { bent, cells })
             }
@@ -1442,23 +1445,22 @@ impl Scene {
                     b
                 }
                 _ => {
-                    let cell = |&(a, b, ka, kb, mat, cover): &(f32, f32, i32, i32, MatId, f32)| {
-                        ShellCell {
-                            a: a as f64,
-                            b: b as f64,
-                            ka,
-                            kb,
-                            mat,
-                            mass: 0.0,
-                            area_mm2: 0.0,
-                            penetrator: true,
-                            integ: 1.0,
-                            temp: AMBIENT_K,
-                            alive: true,
-                            owner: 0,
-                            melted: 0.0,
-                            cover,
-                        }
+                    type Laid = (f32, f32, i32, i32, MatId, f32, u16);
+                    let cell = |&(a, b, ka, kb, mat, cover, owner): &Laid| ShellCell {
+                        a: a as f64,
+                        b: b as f64,
+                        ka,
+                        kb,
+                        mat,
+                        mass: 0.0,
+                        area_mm2: 0.0,
+                        penetrator: true,
+                        integ: 1.0,
+                        temp: AMBIENT_K,
+                        alive: true,
+                        owner,
+                        melted: 0.0,
+                        cover,
                     };
                     let mut b = Body {
                         id: p.id,
@@ -1558,6 +1560,73 @@ impl Scene {
     pub fn module_at(&self, t: usize, index: usize, at: V2) -> Option<usize> {
         let k = self.cell_at(at.x as f32, at.y as f32)?;
         self.modules.get(t)?.at(index, self.ij(k))
+    }
+
+    /// The parts of tank `t`'s modules, in the order `tank_state` gives their states (a gun is two:
+    /// its breech and its barrel).
+    pub fn module_parts(&self, t: usize) -> &[crate::modules::ModuleCells] {
+        self.modules.get(t).map_or(&[], |m| &m.modules)
+    }
+
+    /// The outline of part `n` of tank `t`'s modules where it is in the grid now, mm (see
+    /// `ModuleCells::outline`).
+    pub fn part_outline(&self, t: usize, n: usize) -> Vec<(V2, V2)> {
+        let Some(m) = self.module_parts(t).get(n) else {
+            return Vec::new();
+        };
+        m.outline(|i, j| self.seen(i, j))
+    }
+
+    /// The box part `n` of tank `t`'s modules was in when it was put there, mm.
+    pub fn part_box(&self, t: usize, n: usize) -> Option<(V2, V2)> {
+        let (i0, j0, w, h) = self.module_parts(t).get(n)?.place();
+        let c = self.cell_mm as f64;
+        let lo = V2::new(i0 as f64, j0 as f64) * c;
+        Some((lo, lo + V2::new(w as f64, h as f64) * c))
+    }
+
+    /// A number that is the same as long as the cells `part_outline` looks at are.
+    pub fn part_version(&self, t: usize, n: usize) -> u64 {
+        let Some(m) = self.module_parts(t).get(n) else {
+            return 0;
+        };
+        let (i0, j0, w, h) = m.place();
+        let mut sum = Fnv::default();
+        for cy in j0 / CHUNK..(j0 + h).div_ceil(CHUNK).min(self.chunks_h) {
+            for cx in i0 / CHUNK..(i0 + w).div_ceil(CHUNK).min(self.chunks_w) {
+                sum.u64(self.version[cy * self.chunks_w + cx] as u64);
+            }
+        }
+        sum.finish()
+    }
+
+    /// The outline of the cells of part `n` of tank `t`'s modules that have come loose (a barrel shot
+    /// off, a piece knocked out), where those pieces are now, mm.
+    pub fn part_loose_outline(&self, t: usize, n: usize) -> Vec<(V2, V2)> {
+        let Some(m) = self.module_parts(t).get(n) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for b in &self.bodies {
+            let mine = b.cells.iter().filter(|c| c.alive && m.has(c.owner));
+            let places: BTreeMap<(i32, i32), (f64, f64)> =
+                mine.map(|c| ((c.ka, c.kb), (c.a, c.b))).collect();
+            let half = 0.5 * b.cell_mm;
+            let world = |a: f64, bb: f64| b.pos + b.body_to_world_vec(V2::new(a, bb));
+            for (&(ka, kb), &(a, bb)) in &places {
+                for (da, db) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if places.contains_key(&(ka + da, kb + db)) {
+                        continue;
+                    }
+                    // The side facing the missing neighbour: out by half a cell, and half a cell
+                    // either way along it.
+                    let (dx, dy) = (da as f64 * half, db as f64 * half);
+                    let (p, q) = ((a + dx - dy, bb + dy + dx), (a + dx + dy, bb + dy - dx));
+                    out.push((world(p.0, p.1), world(q.0, q.1)));
+                }
+            }
+        }
+        out
     }
 
     /// What there is to say about number `n` of the `modules` of tank `t` by now.

@@ -298,6 +298,58 @@ impl ModuleCells {
         (total > 0).then_some(self)
     }
 
+    /// Where its cells were looked for (they cannot be anywhere else in the grid): first column and
+    /// row, columns and rows.
+    pub fn place(&self) -> (usize, usize, usize, usize) {
+        (self.i0, self.j0, self.w, self.h)
+    }
+
+    /// The edges of its cells in the grid as they are now (between one of them and anything else),
+    /// mm: so what is gone takes its outline with it. Edges that run on are one line.
+    pub fn outline(&self, seen: impl Fn(usize, usize) -> CellSeen) -> Vec<(V2, V2)> {
+        let (w, h, c) = (self.w, self.h, self.cell_mm);
+        let mut own = vec![false; w * h];
+        for (q, o) in own.iter_mut().enumerate() {
+            *o = seen(self.i0 + q % w, self.j0 + q / w).is_some_and(|s| self.has(s.0));
+        }
+        let at = |x: usize, y: usize| V2::new((self.i0 + x) as f64, (self.j0 + y) as f64) * c;
+        let mine = |x: isize, y: isize| {
+            let inside = x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h;
+            inside && own[y as usize * w + x as usize]
+        };
+        let mut out = Vec::new();
+        // Along the rows (an edge below row y), then along the columns (left of column x).
+        for y in 0..=h as isize {
+            let mut from = None;
+            for x in 0..=w as isize {
+                let edge = x < w as isize && mine(x, y - 1) != mine(x, y);
+                match (edge, from) {
+                    (true, None) => from = Some(x),
+                    (false, Some(a)) => {
+                        out.push((at(a as usize, y as usize), at(x as usize, y as usize)));
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for x in 0..=w as isize {
+            let mut from = None;
+            for y in 0..=h as isize {
+                let edge = y < h as isize && mine(x - 1, y) != mine(x, y);
+                match (edge, from) {
+                    (true, None) => from = Some(y),
+                    (false, Some(a)) => {
+                        out.push((at(x as usize, a as usize), at(x as usize, y as usize)));
+                        from = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
     /// Are the cells of this owner its?
     pub fn has(&self, owner: u16) -> bool {
         owner == self.owner || (self.tube.is_some() && owner == self.owner + 1)

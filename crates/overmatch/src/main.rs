@@ -115,6 +115,7 @@ fn main() {
     .init_resource::<Feel>()
     .init_resource::<predict::Prediction>()
     .init_resource::<damage::Damage>()
+    .init_resource::<damage::Outlines>()
     .init_resource::<overlay::Hover>()
     .init_resource::<editor::Editor>()
     .init_resource::<attacker::Attacker>()

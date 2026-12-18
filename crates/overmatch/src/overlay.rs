@@ -128,6 +128,7 @@ pub fn draw(
     line_mesh: Res<LineMesh>,
     prediction: Res<crate::predict::Prediction>,
     damage: Res<crate::damage::Damage>,
+    mut outlines: ResMut<crate::damage::Outlines>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let mut lines = Shapes::default();
@@ -223,14 +224,14 @@ pub fn draw(
         };
         let chosen = Some(Pick::Tank(t)) == range.selected;
         let under = hover.tank.filter(|h| h.0 == t).map(|h| h.1);
-        // (The Damage view has outlines of its own.)
+        // (The Damage view has outlines of its own.) From the cells as they are now: a piece
+        // that has moved or come off takes its outline along.
         let plain = settings.view != View::Damage;
-        for (i, m) in section.modules.iter().enumerate().filter(|_| plain) {
-            let lit = under == Some(Origin::Module(i));
+        let parts = scene.module_parts(t).iter().enumerate();
+        for (n, part) in parts.filter(|_| plain) {
+            let lit = under == Some(Origin::Module(part.index));
             let color = faded(cols.label, if lit { 0.9 } else { 0.5 });
-            for shape in m.shapes() {
-                outline(&mut lines, &shifted(&shape, spec.at), color, width);
-            }
+            outlines.draw(&mut lines, scene, (t, n), color, width);
         }
         for (i, p) in section.armor.iter().enumerate() {
             let color = if chosen {
@@ -250,7 +251,14 @@ pub fn draw(
             text(&mut gizmos, at + Vec2::Y * 12.0 * px, s, 12.0, color);
         };
         crate::damage::draw(
-            &damage, &mut lines, &mut label, &range, &player, &pal, width,
+            &damage,
+            &mut outlines,
+            &mut lines,
+            &mut label,
+            &range,
+            &player,
+            &pal,
+            width,
         );
     }
     crate::dolls::outlines(&mut lines, &range, &player, &hover, &pal, width);
