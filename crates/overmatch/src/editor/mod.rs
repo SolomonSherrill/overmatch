@@ -270,7 +270,9 @@ impl Editor {
             (Err(e), Err(l)) => return Err(format!("{e}; {l}")),
             (read, _) => read?,
         };
-        for t in read {
+        for mut t in read {
+            // (Stored without the cells of its running gear: they are made from it.)
+            t.fit_running_gear();
             match t.validate(&data) {
                 Ok(()) if data.tank(&t.id).is_none() => data.tanks.push(t),
                 other => {

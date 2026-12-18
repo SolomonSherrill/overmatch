@@ -11,6 +11,18 @@
     description: "A low, heavy tank behind a thick sloped glacis. The round turret in front is the softer spot, and the crew sits close together. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#B4BEAE"),
+    // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.
+    running_gear: Some((
+        track_mm: 650.0, link_mm: 20.0, track_material: "manganese_steel",
+        wheels: [(x: 1050.0, r: 275.0), (x: 1900.0, r: 275.0), (x: 2750.0, r: 275.0), (x: 3600.0, r: 275.0), (x: 4450.0, r: 275.0), (x: 5300.0, r: 275.0)],
+        wheel_mm: 380.0, discs: 2, disc_mm: 15.0, hub_mm: 95.0,
+        wheel_material: "mild_steel",
+        sprocket: (at: (x: 6350.0, y: 640.0), r: 320.0),
+        idler: (at: (x: 380.0, y: 600.0), r: 300.0),
+        rollers: [(at: (x: 1500.0, y: 820.0), r: 110.0), (at: (x: 3200.0, y: 820.0), r: 110.0), (at: (x: 4900.0, y: 820.0), r: 110.0)],
+        cut_at: 2620.0, near_mm: 310.0, middle_mm: 1535.0,
+        arm_to: (x: 650.0, y: 460.0), arm_mm: 90.0,
+    )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

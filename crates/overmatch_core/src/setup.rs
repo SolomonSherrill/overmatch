@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn a_crew_is_cut_as_its_tank_is() {
         use crate::crew::Cut;
-        let text = include_str!("../examples/setups/mule_side.ron");
+        let text = include_str!("../examples/setups/ft_side.ron");
         let new = SavedSetup::from_ron(text).unwrap();
         let old = text.replace("cut: FrontOn, ", "");
         assert!(old != text && SavedSetup::from_ron(&old) == Ok(new.clone()));

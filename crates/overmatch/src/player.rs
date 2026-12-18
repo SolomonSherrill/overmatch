@@ -804,7 +804,7 @@ mod tests {
         let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
         let mut data = r.data.clone();
-        let mut mine = data.tank("mule").unwrap().clone();
+        let mut mine = data.tank("ft").unwrap().clone();
         mine.id = "mine".into();
         data.tanks.push(mine);
         r.set_data(data.clone(), &mut p);

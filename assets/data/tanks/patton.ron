@@ -11,6 +11,18 @@
     description: "Everything is cast and round. Thick in front, much less so at the sides, and a big target. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (seafoam green). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#9FC1A8"),
+    // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.
+    running_gear: Some((
+        track_mm: 710.0, link_mm: 22.0, track_material: "manganese_steel",
+        wheels: [(x: 1100.0, r: 330.0), (x: 1950.0, r: 330.0), (x: 2800.0, r: 330.0), (x: 3650.0, r: 330.0), (x: 4500.0, r: 330.0), (x: 5350.0, r: 330.0)],
+        wheel_mm: 420.0, discs: 2, disc_mm: 15.0, hub_mm: 115.0,
+        wheel_material: "mild_steel",
+        sprocket: (at: (x: 6250.0, y: 650.0), r: 330.0),
+        idler: (at: (x: 400.0, y: 620.0), r: 320.0),
+        rollers: [(at: (x: 1000.0, y: 950.0), r: 100.0), (at: (x: 2100.0, y: 950.0), r: 100.0), (at: (x: 3200.0, y: 950.0), r: 100.0), (at: (x: 4300.0, y: 950.0), r: 100.0), (at: (x: 5400.0, y: 950.0), r: 100.0)],
+        cut_at: 2895.0, near_mm: 248.0, middle_mm: 1816.0,
+        arm_to: (x: 880.0, y: 380.0), arm_mm: 80.0,
+    )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

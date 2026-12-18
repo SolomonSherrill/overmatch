@@ -263,7 +263,7 @@ fn a_module_outline_goes_with_its_cells() {
 #[test]
 fn tanks_survive_a_round_trip() {
     let data = GameData::embedded();
-    assert_eq!(data.tanks.len(), 9);
+    assert_eq!(data.tanks.len(), 11);
     for t in &data.tanks {
         let pretty = ron::ser::PrettyConfig::default();
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
@@ -450,9 +450,8 @@ fn saved_crews_sit_in_their_seats() {
     }
     for (name, text) in saved![
         "busy",
-        "mule_front",
-        "mule_side",
-        "mule_turret",
+        "ft_front",
+        "ft_side",
         "hartmann_front",
         "hartmann_side",
         "hartmann_turret",
@@ -472,7 +471,11 @@ fn saved_crews_sit_in_their_seats() {
         "is2_front",
         "is2_side",
         "patton_front",
-        "patton_side"
+        "patton_side",
+        "kv1_front",
+        "kv1_side",
+        "panther_front",
+        "panther_side"
     ] {
         let s: SavedSetup = ron::from_str(text).unwrap();
         for t in &s.range.tanks {
@@ -485,7 +488,15 @@ fn saved_crews_sit_in_their_seats() {
 
 /// The tanks added after the first five, with the number of men each has. (Not all of them are in
 /// either cut: the loader stands beside the gun, in the way of nobody only in the cut across.)
-const LATER: [(&str, usize); 4] = [("sherman", 5), ("tiger", 5), ("is2", 4), ("patton", 4)];
+const LATER: [(&str, usize); 7] = [
+    ("ft", 2),
+    ("kv1", 5),
+    ("sherman", 5),
+    ("tiger", 5),
+    ("panther", 5),
+    ("is2", 4),
+    ("patton", 4),
+];
 
 /// Cell by cell at every size: nothing inside a tank takes the place of something else, plates
 /// share no more than their corners, and no cell of the tank is where a man sits. Each of the men
@@ -896,11 +907,9 @@ fn a_barrel_is_one_piece_with_its_gun() {
                 .filter(|m| m.barrel.is_some())
                 .count()
         };
-        // (Cut across, only the guns of the Mark IV are in the picture: they are in its sides.)
-        let side = usize::from(t.id == "mule");
         assert_eq!(
             (guns(Facing::Front), guns(Facing::Side)),
-            (1, side),
+            (1, 0),
             "{}",
             t.id
         );
@@ -995,7 +1004,11 @@ fn a_shot_cuts_a_barrel_off() {
         let what = format!("{}: {before:?} cells, then {after:?}", t.id);
         // (Crumbs that stick to each other or to the stump may still be there.)
         assert!(after.0 * 20 < before.0, "{what}");
-        assert!(after.1 * 10 > before.1 * 9, "{what}");
+        // The stump keeps all but a tenth of itself; on a short gun, all but about the width of
+        // the shot that cut it.
+        let lost_mm = before.1.saturating_sub(after.1) as f64 / before.1 as f64 * (b.length - 500.0);
+        let width = data.shell("ap").unwrap().caliber_mm;
+        assert!(after.1 * 10 > before.1 * 9 || lost_mm < width, "{what}");
         let pieces = sim
             .bodies
             .iter()
@@ -1044,14 +1057,104 @@ fn a_shot_cuts_a_barrel_off() {
             let at: Vec<f64> = cells.filter(|&p| held(p)).map(|p| p.x - com.x).collect();
             let left = at.iter().any(|&x| x < 4.0);
             let right = at.iter().any(|&x| x > -4.0);
-            // (A piece of the Mark IV's gun, which is inside the hull, jams against the engine
-            // with one end.)
-            let held = if t.id == "mule" {
-                left || right
-            } else {
-                left && right
-            };
-            assert!(held, "{what}: at rest at {com:?}, held at {at:?}");
+            assert!(left && right, "{what}: at rest at {com:?}, held at {at:?}");
         }
+    }
+}
+
+/// The running gear is cells only where the cut across meets it: on each side the track (resting on
+/// the ground) and, where the cut goes through one, a road wheel and its arm, none of them in
+/// anything else or anyone. Lengthwise it is only drawn: the same shot goes the same way without it.
+#[test]
+fn running_gear_is_cells_only_across() {
+    use overmatch_core::tank::ModuleKind;
+    let data = GameData::embedded();
+    let mut wrong = Vec::new();
+    for t in &data.tanks {
+        let Some(gear) = &t.running_gear else {
+            wrong.push(format!("{}: no running gear", t.id));
+            continue;
+        };
+        assert!(!t.front.modules.iter().any(|m| m.kind.is_gear()), "{}", t.id);
+        let s = &t.side;
+        let solids = s.solids(&data);
+        let is_gear = |n: usize| matches!(solids[n].from, Origin::Module(i) if s.modules[i].kind.is_gear());
+        let made = s.modules.iter().filter(|m| m.kind.is_gear()).count();
+        assert_eq!(made, gear.across().len(), "{}", t.id);
+        for c in [2.0, 4.0] {
+            let setup = on_range(&data, &t.id, Facing::Side, c);
+            let at = setup.tanks[0].at;
+            let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+            let g = &sim.grid;
+            let what = format!("{} at {c} mm", t.id);
+            let mut cells = vec![0usize; solids.len()];
+            let mut low_track = false;
+            for k in g.solid_cells() {
+                let p = g.center_of(k);
+                let Some((_, n)) = owner::tank(g.owner[k]).filter(|o| o.1 < solids.len()) else {
+                    continue;
+                };
+                cells[n] += 1;
+                let kind = match solids[n].from {
+                    Origin::Module(i) => Some(s.modules[i].kind),
+                    Origin::Armor(_) => None,
+                };
+                // (The bottom row is kept empty: the ground is the row above it.)
+                low_track |= kind == Some(ModuleKind::Track) && p.y < 2.0 * c as f64;
+                let here: Vec<usize> = (0..solids.len())
+                    .filter(|&o| solids[o].shape.contains(p - at))
+                    .collect();
+                if here.len() > 1 && here.iter().any(|&o| is_gear(o)) {
+                    wrong.push(format!("{what}: {here:?} meet at {:?}", p - at));
+                }
+                let crew = setup.dummies.iter().filter(|d| {
+                    data.crew.body(d).part_at(&data.crew.posture(d), p).is_some()
+                });
+                if is_gear(n) && crew.count() > 0 {
+                    wrong.push(format!("{what}: someone is in the running gear at {:?}", p - at));
+                }
+            }
+            for n in (0..solids.len()).filter(|&n| is_gear(n) && cells[n] == 0) {
+                wrong.push(format!("{what}: solid {n} of the running gear has no cells"));
+            }
+            if !low_track {
+                wrong.push(format!("{what}: the track is not on the ground"));
+            }
+        }
+    }
+    wrong.dedup();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Lengthwise, with and without it.
+    let mut bare = data.clone();
+    for t in &mut bare.tanks {
+        t.running_gear = None;
+        t.fit_running_gear();
+    }
+    let run = |data: &GameData| {
+        let setup = on_range(data, "tiger", Facing::Front, 4.0);
+        let mut sim = Sim::new(data, SimParams::test_range(), &setup, 3);
+        sim.fire(&shot(V2::new(0.0, 700.0)));
+        overmatch_core::scenario::finish(&mut sim, 3e-3);
+        // (What happened: the data it was given differs.)
+        sim.result_hash()
+    };
+    assert_eq!(run(&data), run(&bare));
+}
+
+/// A shot through the road wheel the cut across meets leaves the tank unable to move, with its
+/// engine untouched.
+#[test]
+fn a_shot_through_a_road_wheel_immobilizes() {
+    let data = GameData::embedded();
+    for c in [2.0, 4.0] {
+        let setup = on_range(&data, "tiger", Facing::Side, c);
+        let gear = data.tank("tiger").unwrap().running_gear.clone().unwrap();
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        assert!(!sim.tank_state(0).immobilized(), "{c} mm");
+        let hub = gear.link_mm + gear.wheels[0].r;
+        sim.fire(&shot(V2::new(0.0, setup.tanks[0].at.y + hub)));
+        overmatch_core::scenario::finish(&mut sim, 5e-3);
+        let s = sim.tank_state(0);
+        assert!(s.immobilized() && !s.engine_disabled(), "{c} mm: {s:?}");
     }
 }

@@ -506,6 +506,9 @@ impl Painter<'_> {
             if let Some(wall) = self.walls.iter().find_map(|e| e.wall(i, j)) {
                 return (wall, [0.0; 3]);
             }
+            if let Some(gear) = self.walls.iter().find_map(|e| e.gear(i, j)) {
+                return (gear, [0.0; 3]);
+            }
         }
         let (mut rgb, glow) = cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j);
         // A cut face's outer edge, where it meets the air outside the tank, is bright.

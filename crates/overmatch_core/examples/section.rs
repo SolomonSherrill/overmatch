@@ -57,6 +57,9 @@ fn main() {
                     ModuleKind::TurretRing => 'R',
                     ModuleKind::AmmoRack => 'A',
                     ModuleKind::FuelTank => 'F',
+                    ModuleKind::Track => 'k',
+                    ModuleKind::RoadWheel => 'o',
+                    ModuleKind::Suspension => 's',
                 },
             });
             let who = who.and_then(|d| d.role.chars().next());

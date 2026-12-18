@@ -290,6 +290,11 @@ pub enum ModuleKind {
     /// The tube of the gun. Never a module of its own in the data: it is what the `barrel` of a
     /// breech becomes, with a condition of its own.
     Barrel,
+    /// What it runs on, where the cut across meets it. Never in the data either: they are made
+    /// from the tank's `running_gear` (see `RunningGear::across`).
+    Track,
+    RoadWheel,
+    Suspension,
 }
 
 impl ModuleKind {
@@ -303,6 +308,17 @@ impl ModuleKind {
         ModuleKind::FuelTank,
     ];
 
+    /// What it runs on: made from a tank's `running_gear`, never written in its data.
+    pub const GEAR: [ModuleKind; 3] = [
+        ModuleKind::Track,
+        ModuleKind::RoadWheel,
+        ModuleKind::Suspension,
+    ];
+
+    pub fn is_gear(self) -> bool {
+        Self::GEAR.contains(&self)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ModuleKind::Engine => "Engine",
@@ -312,6 +328,9 @@ impl ModuleKind {
             ModuleKind::AmmoRack => "Ammo rack",
             ModuleKind::FuelTank => "Fuel tank",
             ModuleKind::Barrel => "Gun barrel",
+            ModuleKind::Track => "Track",
+            ModuleKind::RoadWheel => "Road wheel",
+            ModuleKind::Suspension => "Suspension",
         }
     }
 }
@@ -500,6 +519,9 @@ pub fn default_critical(kind: ModuleKind, shape: &Shape, barrel: Option<&Barrel>
         }],
         ModuleKind::TurretRing => vec![all("ring")],
         ModuleKind::AmmoRack => vec![all("rounds")],
+        ModuleKind::Track => vec![all("links")],
+        ModuleKind::RoadWheel => vec![part("hub", (0.0, 0.3), (1.0, 0.7))],
+        ModuleKind::Suspension => vec![all("arm")],
         ModuleKind::FuelTank | ModuleKind::Barrel => Vec::new(),
     }
 }
@@ -597,8 +619,16 @@ pub struct Seat {
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub armor: Vec<Piece>,
+    /// (Those made from the running gear come last, and are not written out: see
+    /// `TankDef::fit_running_gear`.)
+    #[serde(serialize_with = "authored")]
     pub modules: Vec<Module>,
     pub crew: Vec<Seat>,
+}
+
+/// The modules of a section that are in its data.
+fn authored<S: serde::Serializer>(modules: &[Module], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(modules.iter().filter(|m| !m.kind.is_gear()))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -613,11 +643,280 @@ pub struct TankDef {
     /// the cut), never simulated.
     #[serde(default)]
     pub interior_paint: Option<String>,
+    /// Tracks and wheels: drawn beside the cut lengthwise, cells in the cut across.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_gear: Option<RunningGear>,
     /// Cut lengthwise: what a shot at its front meets.
     pub front: Section,
     /// Cut across: what a shot at its side meets.
     pub side: Section,
 }
+
+/// What a tank runs on (Solomon: tracks, road wheels, the sprocket that drives the track, the
+/// idler and the return rollers), as data for both cuts. Lengthwise it lies beside the cut, so
+/// it is only drawn there (`outline`, `circles`) and never meets a shell. Across, the cut goes
+/// through both tracks: what it meets there becomes modules of cells (`across`), placed after
+/// the section's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunningGear {
+    /// The track: its width across and the thickness of its links, mm, and their material.
+    pub track_mm: f64,
+    pub link_mm: f64,
+    pub track_material: String,
+    /// Road wheels, lengthwise (in the frame of `front`): where each one's middle is along the
+    /// tank and its radius, mm. They stand on the track.
+    pub wheels: Vec<Wheel>,
+    /// Road wheels across: how wide those of one side are, all together, mm; how many discs that
+    /// is, how thick each disc is and how tall the hub that joins them, mm; and their material
+    /// (also that of their arms). Cut through, a wheel is its discs edge-on, joined at the hub.
+    pub wheel_mm: f64,
+    pub discs: u32,
+    pub disc_mm: f64,
+    pub hub_mm: f64,
+    pub wheel_material: String,
+    /// The sprocket that drives the track and the idler at the other end, lengthwise.
+    pub sprocket: Roller,
+    pub idler: Roller,
+    /// Return rollers that carry the top of the track, lengthwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollers: Vec<Roller>,
+    /// Where along the tank the cut across is (x in the frame of `front`).
+    pub cut_at: f64,
+    /// Across (in the frame of `side`): the middle of the near track, and the middle of the
+    /// tank, about which the far side is the near one mirrored.
+    pub near_mm: f64,
+    pub middle_mm: f64,
+    /// Across: where the arm of the near road wheel meets the hull, and how thick it is, mm.
+    pub arm_to: V2,
+    pub arm_mm: f64,
+}
+
+/// A road wheel: where its middle is along the tank, and its radius, mm.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wheel {
+    pub x: f64,
+    pub r: f64,
+}
+
+/// A wheel that does not stand on the track: its middle and radius, mm.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roller {
+    pub at: V2,
+    pub r: f64,
+}
+
+/// What a wheel of the running gear is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GearPart {
+    RoadWheel,
+    Sprocket,
+    Idler,
+    Roller,
+}
+
+impl RunningGear {
+    /// Every wheel lengthwise: middle, radius and what it is. Road wheels first, in their order.
+    pub fn circles(&self) -> Vec<(V2, f64, GearPart)> {
+        let wheels = self.wheels.iter();
+        let road = wheels.map(|w| (V2::new(w.x, self.link_mm + w.r), w.r, GearPart::RoadWheel));
+        let ends = [
+            (self.sprocket.at, self.sprocket.r, GearPart::Sprocket),
+            (self.idler.at, self.idler.r, GearPart::Idler),
+        ];
+        let rollers = self.rollers.iter().map(|r| (r.at, r.r, GearPart::Roller));
+        road.chain(ends).chain(rollers).collect()
+    }
+
+    /// The outer edge of the track lengthwise, counter-clockwise: under the road wheels, round
+    /// the wheel at each end, and back over the return rollers (or over the road wheels where there
+    /// are none), pulled straight between them, the thickness of a link out.
+    pub fn outline(&self) -> Vec<V2> {
+        self.edge(self.link_mm)
+    }
+
+    /// The inner edge of the track lengthwise, against the wheels: the outline a link in.
+    pub fn inner(&self) -> Vec<V2> {
+        self.edge(0.0)
+    }
+
+    /// The path of the track, `out` mm out from the wheels.
+    fn edge(&self, out: f64) -> Vec<V2> {
+        const STEPS: usize = 12;
+        let out = |c: V2, r: f64, deg: f64| c + V2::from_angle(deg.to_radians()) * (r + out);
+        let by_x = |mut v: Vec<(V2, f64)>| {
+            v.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+            v
+        };
+        let road = by_x(self.wheels.iter().map(|w| (V2::new(w.x, self.link_mm + w.r), w.r)).collect());
+        let ends = by_x(vec![(self.sprocket.at, self.sprocket.r), (self.idler.at, self.idler.r)]);
+        let top = match self.rollers.is_empty() {
+            true => road.clone(),
+            false => by_x(self.rollers.iter().map(|r| (r.at, r.r)).collect()),
+        };
+        let mut points: Vec<V2> = road.iter().map(|&(c, r)| out(c, r, -90.0)).collect();
+        // (Round the back end from its bottom to its top, then the front one from top to bottom.)
+        let (front, back) = (ends[0], ends[1]);
+        points.extend((0..=STEPS).map(|k| out(back.0, back.1, -90.0 + 180.0 * k as f64 / STEPS as f64)));
+        points.extend(top.iter().rev().map(|&(c, r)| out(c, r, 90.0)));
+        points.extend((0..=STEPS).map(|k| out(front.0, front.1, 90.0 + 180.0 * k as f64 / STEPS as f64)));
+        points
+    }
+
+    /// Bottom and top of the track's outer edge at `x` along the tank, if it reaches there.
+    pub fn span_at(&self, x: f64) -> Option<(f64, f64)> {
+        let o = self.outline();
+        let mut ys: Vec<f64> = Vec::new();
+        for (i, &a) in o.iter().enumerate() {
+            let b = o[(i + 1) % o.len()];
+            if (a.x <= x) != (b.x <= x) {
+                ys.push(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x));
+            }
+        }
+        let lo = ys.iter().copied().fold(f64::MAX, f64::min);
+        let hi = ys.iter().copied().fold(f64::MIN, f64::max);
+        (ys.len() >= 2).then_some((lo, hi))
+    }
+
+    /// Across: the middle of the track on each side, near first.
+    pub fn sides(&self) -> [f64; 2] {
+        [self.near_mm, 2.0 * self.middle_mm - self.near_mm]
+    }
+
+    /// What the cut across meets, as modules in the frame of `side`: on each side, near first,
+    /// the bottom of the track, its top, and the road wheel the cut goes through (if one does) with
+    /// the arm that holds it. A wheel is as tall there as the chord the cut makes of it.
+    pub fn across(&self) -> Vec<Module> {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| Shape::Polygon {
+            points: vec![
+                V2::new(x0, y0),
+                V2::new(x1, y0),
+                V2::new(x1, y1),
+                V2::new(x0, y1),
+            ],
+        };
+        let whole = |name: &str, shape: &Shape| {
+            vec![Vital {
+                name: name.into(),
+                shape: shape.clone(),
+            }]
+        };
+        let module = |kind, material: &str, shape: Shape, critical| Module {
+            kind,
+            material: material.into(),
+            shape,
+            barrel: None,
+            rack: None,
+            loaded: None,
+            critical,
+        };
+        let (half, link) = (0.5 * self.track_mm, self.link_mm);
+        let wheel = (self.wheels.iter())
+            .filter(|w| (w.x - self.cut_at).abs() < w.r)
+            .min_by(|a, b| {
+                let d = |w: &&Wheel| (w.x - self.cut_at).abs() / w.r;
+                d(a).total_cmp(&d(b))
+            });
+        let mut out = Vec::new();
+        let Some((bottom, top)) = self.span_at(self.cut_at) else {
+            return out;
+        };
+        // (Where the track is no thicker than two links, one run of it.)
+        let runs = match top - bottom < 2.0 * link {
+            true => vec![(bottom, top)],
+            false => vec![(bottom, bottom + link), (top - link, top)],
+        };
+        for (n, c) in self.sides().into_iter().enumerate() {
+            let inward = if n == 0 { 1.0 } else { -1.0 };
+            for &(y0, y1) in &runs {
+                let shape = rect(c - half, y0, c + half, y1);
+                let critical = whole("links", &shape);
+                out.push(module(ModuleKind::Track, &self.track_material, shape, critical));
+            }
+            let Some(w) = wheel else { continue };
+            let chord = (w.r * w.r - (w.x - self.cut_at).powi(2)).sqrt();
+            let mid = link + w.r;
+            let wide = 0.5 * self.wheel_mm;
+            let hub = (0.5 * self.hub_mm).min(chord);
+            let shape = self.wheel_across(c - wide, mid, chord, hub);
+            let critical = vec![Vital {
+                name: "hub".into(),
+                shape: rect(c - wide, mid - hub, c + wide, mid + hub),
+            }];
+            out.push(module(ModuleKind::RoadWheel, &self.wheel_material, shape, critical));
+            // The arm, from the inner face of the wheel to the hull.
+            let from = c + inward * wide;
+            let to = V2::new(c + inward * (self.arm_to.x - self.near_mm), self.arm_to.y);
+            if (to.x - from).signum() != inward {
+                continue;
+            }
+            let t = 0.5 * self.arm_mm.min(2.0 * chord);
+            let shape = Shape::Polygon {
+                points: vec![
+                    V2::new(from, mid - t),
+                    V2::new(to.x, to.y - t),
+                    V2::new(to.x, to.y + t),
+                    V2::new(from, mid + t),
+                ],
+            };
+            let critical = whole("arm", &shape);
+            out.push(module(ModuleKind::Suspension, &self.wheel_material, shape, critical));
+        }
+        out
+    }
+
+    /// A road wheel cut through, from `x0` across: its discs edge-on, `chord` up and down from
+    /// `mid`, joined by the hub, `hub` up and down. (A comb, teeth up and down, as one outline.)
+    fn wheel_across(&self, x0: f64, mid: f64, chord: f64, hub: f64) -> Shape {
+        let n = self.discs.max(1) as usize;
+        let t = self.disc_mm.min(self.wheel_mm / n as f64);
+        let step = if n > 1 { (self.wheel_mm - t) / (n - 1) as f64 } else { 0.0 };
+        let at = |k: usize| x0 + step * k as f64;
+        let mut points = Vec::new();
+        for k in 0..n {
+            if k > 0 {
+                points.push(V2::new(at(k), mid - hub));
+            }
+            points.push(V2::new(at(k), mid - chord));
+            points.push(V2::new(at(k) + t, mid - chord));
+            if k + 1 < n {
+                points.push(V2::new(at(k) + t, mid - hub));
+            }
+        }
+        for k in (0..n).rev() {
+            if k + 1 < n {
+                points.push(V2::new(at(k) + t, mid + hub));
+            }
+            points.push(V2::new(at(k) + t, mid + chord));
+            points.push(V2::new(at(k), mid + chord));
+            if k > 0 {
+                points.push(V2::new(at(k), mid + hub));
+            }
+        }
+        points.dedup();
+        Shape::Polygon { points }
+    }
+
+    fn validate(&self, data: &GameData) -> Result<(), String> {
+        for m in [&self.track_material, &self.wheel_material] {
+            if data.material_id(m).is_none() {
+                return Err(format!("running gear: unknown material {m}"));
+            }
+        }
+        let sizes = [self.track_mm, self.link_mm, self.wheel_mm, self.arm_mm, self.disc_mm, self.hub_mm];
+        let radii = self.circles().into_iter().map(|c| c.1);
+        if !sizes.into_iter().chain(radii).all(|v| v > 0.0) || self.wheels.is_empty() {
+            return Err("running gear: needs a size".into());
+        }
+        if self.near_mm >= self.middle_mm {
+            return Err("running gear: the near track is nearer than the middle".into());
+        }
+        Ok(())
+    }
+}
+
 
 /// Which side of it faces the gun.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -663,7 +962,19 @@ pub enum Origin {
 
 impl TankDef {
     pub fn from_ron(text: &str) -> Result<Self, String> {
-        ron::from_str(text).map_err(|e| e.to_string())
+        let mut t: TankDef = ron::from_str(text).map_err(|e| e.to_string())?;
+        t.fit_running_gear();
+        Ok(t)
+    }
+
+    /// Puts the modules the cut across makes of the running gear after the section's own (again,
+    /// if it had them already). Call it after changing `running_gear`.
+    pub fn fit_running_gear(&mut self) {
+        self.side.modules.retain(|m| !m.kind.is_gear());
+        self.front.modules.retain(|m| !m.kind.is_gear());
+        if let Some(g) = &self.running_gear {
+            self.side.modules.extend(g.across());
+        }
     }
 
     pub fn section(&self, f: Facing) -> &Section {
@@ -687,6 +998,16 @@ impl TankDef {
     }
 
     pub fn validate(&self, data: &GameData) -> Result<(), String> {
+        if let Some(g) = &self.running_gear {
+            g.validate(data).map_err(|e| format!("tank {}: {e}", self.id))?;
+        }
+        let made = self.running_gear.as_ref().map_or(Vec::new(), |g| g.across());
+        let gear = |s: &Section| -> Vec<Module> {
+            s.modules.iter().filter(|m| m.kind.is_gear()).cloned().collect()
+        };
+        if gear(&self.side) != made || !gear(&self.front).is_empty() {
+            return Err(format!("tank {}: tracks and wheels come from its running gear", self.id));
+        }
         for (name, s) in [("front", &self.front), ("side", &self.side)] {
             s.validate(data)
                 .map_err(|e| format!("tank {} ({name}): {e}", self.id))?;

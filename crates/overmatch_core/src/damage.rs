@@ -31,7 +31,9 @@ pub fn summary<'a>(
         return None;
     }
     let mut out = Vec::new();
-    let kinds = || ModuleKind::ALL.into_iter().chain([ModuleKind::Barrel]);
+    let kinds = || (ModuleKind::ALL.into_iter())
+        .chain(ModuleKind::GEAR)
+        .chain([ModuleKind::Barrel]);
     let count = |kind: ModuleKind, c: ModuleCondition| {
         let all = tanks.iter().flat_map(|t| &t.modules);
         all.filter(|m| m.kind == kind && m.condition == c).count()

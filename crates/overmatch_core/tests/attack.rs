@@ -52,7 +52,7 @@ fn level(budget: u32, par: u32) -> Level {
         backdrop: None,
         terrain: Vec::new(),
         id: "test".into(),
-        tank: "mule".into(),
+        tank: "ft".into(),
         facing: Facing::Front,
         range_m: 500.0,
         gun_height_m: 2.0,

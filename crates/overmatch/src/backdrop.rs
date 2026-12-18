@@ -9,6 +9,7 @@
 //! and the horizon on the range's floor. Fire, flares and tracers glow; nothing else reaches the
 //! bloom threshold.
 
+use overmatch_core::tank::RunningGear;
 use serde::Deserialize;
 
 /// The picture's size, backdrop pixels.
@@ -1378,7 +1379,12 @@ impl Backdrop {
 
     /// Is the cell (i, j) of the range's grid inside a tank, where air keeps its own dark colour?
     pub fn sheltered(&self, i: usize, j: usize) -> bool {
-        self.shelters.iter().any(|e| e.covers(i, j))
+        self.shelters.iter().any(|e| e.covers(i, j) || e.gear(i, j).is_some())
+    }
+
+    /// Is the air at cell (i, j) where a track is drawn lengthwise (resting on what is under it)?
+    pub fn track(&self, i: usize, j: usize) -> bool {
+        self.shelters.iter().any(|e| e.track(i, j))
     }
 
     /// The enclosed air of the tanks of the range, worked out anew when the tanks change.
@@ -1393,14 +1399,19 @@ impl Backdrop {
                 let section = range.section(t)?;
                 let def = range.data.tank(&spec.tank);
                 let paint = def.and_then(|d| d.interior_paint.as_deref()).map(hex);
-                Some((spec.at, parts(section, &range.data), paint))
+                // (Lengthwise the running gear is beside the cut: drawn, never simulated.)
+                let lengthwise = spec.facing == overmatch_core::Facing::Front;
+                let gear = def.and_then(|d| d.running_gear.clone()).filter(|_| lengthwise);
+                Some((spec.at, parts(section, &range.data), paint, gear))
             })
             .collect();
         let now = ShelterKey { mm, tanks };
         if self.sheltered.as_ref() == Some(&now) {
             return;
         }
-        self.shelters = now.tanks.iter().map(|(at, solids, paint)| Enclosed::new(solids, *at, mm, *paint)).collect();
+        self.shelters = (now.tanks.iter())
+            .map(|(at, solids, paint, gear)| Enclosed::new(solids, *at, mm, *paint, gear.as_ref()))
+            .collect();
         self.sheltered = Some(now);
         self.version += 1;
     }
@@ -1411,7 +1422,7 @@ impl Backdrop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShelterKey {
     mm: f64,
-    tanks: Vec<(V2, Vec<(overmatch_core::Shape, Part)>, Option<[f32; 3]>)>,
+    tanks: Vec<(V2, Vec<(overmatch_core::Shape, Part)>, Option<[f32; 3]>, Option<RunningGear>)>,
 }
 
 /// What a solid of a tank is, for its drawing: its shell (armor, a gun's barrel), something
@@ -1456,7 +1467,26 @@ pub struct Enclosed {
     wall: Vec<u8>,
     /// The back wall's colours by look, linear.
     colors: [[f32; 3]; WALL_LOOKS],
+    /// For each cell: 0, or where the running gear is drawn beside the cut (lengthwise), what of
+    /// it shows there (see `GEAR_LOOKS`).
+    gear: Vec<u8>,
 }
+
+/// The running gear drawn beside a lengthwise cut, sRGB: track links, the pins between them, a
+/// rubber tyre, a wheel's disc, its hub, a sprocket's teeth. Dimmed, so the cut reads first.
+/// Placeholders, visual only.
+const GEAR_LOOKS: [[f32; 3]; 6] = [
+    [0.29, 0.28, 0.26],
+    [0.18, 0.17, 0.16],
+    [0.12, 0.12, 0.12],
+    [0.35, 0.34, 0.32],
+    [0.42, 0.40, 0.37],
+    [0.31, 0.30, 0.28],
+];
+const GEAR_DIM: f32 = 0.6;
+/// Track links are this long, mm; their pins take a quarter of that.
+const LINK_PITCH_MM: f64 = 140.0;
+const TEETH: f64 = 14.0;
 
 /// The back wall: ribs and frame lines every so many mm, rivets along the ribs, all in whole cells,
 /// and darker near the armor. Placeholders, visual only.
@@ -1494,10 +1524,17 @@ const SEAL_MM: f64 = 48.0;
 impl Enclosed {
     /// `solids` in the tank's drawing, the tank at `at` (mm), cells of `mm`, painted `paint` inside
     /// (sRGB).
-    pub fn new(solids: &[(overmatch_core::Shape, Part)], at: V2, mm: f64, paint: Option<[f32; 3]>) -> Self {
+    pub fn new(
+        solids: &[(overmatch_core::Shape, Part)],
+        at: V2,
+        mm: f64,
+        paint: Option<[f32; 3]>,
+        gear: Option<&RunningGear>,
+    ) -> Self {
         let outlines: Vec<(Vec<V2>, Part)> =
             solids.iter().map(|(s, part)| (s.outline().into_iter().map(|p| p + at).collect(), *part)).collect();
-        let pts = || outlines.iter().flat_map(|o| o.0.iter());
+        let track = gear.map(|g| (g.outline(), g.inner()));
+        let pts = || outlines.iter().flat_map(|o| o.0.iter().copied()).chain(track.iter().flat_map(|t| t.0.iter().map(|&p| p + at)));
         let (mut lo, mut hi) = (V2::new(f64::MAX, f64::MAX), V2::new(f64::MIN, f64::MIN));
         for p in pts() {
             lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
@@ -1505,7 +1542,8 @@ impl Enclosed {
         }
         let colors = wall_colors(paint.unwrap_or(PAINT));
         if lo.x > hi.x {
-            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside: Vec::new(), wall: Vec::new(), colors };
+            let (inside, wall, gear) = (Vec::new(), Vec::new(), Vec::new());
+            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside, wall, colors, gear };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
         let seal = ((SEAL_MM / mm).round() as usize).max(2);
@@ -1662,7 +1700,38 @@ impl Enclosed {
                 }
             })
             .collect();
-        Enclosed { i0, j0, w, h, inside, wall, colors }
+        let mut drawn = vec![0u8; w * h];
+        if let (Some(g), Some((outer, inner))) = (gear, &track) {
+            gear_cells(&mut drawn, g, outer, inner, (i0, j0, w, h), at, mm);
+            // (Only beside the tank: never over it or what is inside.)
+            for k in 0..w * h {
+                if inside[k] || part[k] != 0 {
+                    drawn[k] = 0;
+                }
+            }
+        }
+        Enclosed { i0, j0, w, h, inside, wall, colors, gear: drawn }
+    }
+
+    /// The colour of the running gear drawn at cell (i, j), linear, if it is drawn there.
+    pub fn gear(&self, i: usize, j: usize) -> Option<[f32; 3]> {
+        let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
+        if x >= self.w || y >= self.h {
+            return None;
+        }
+        match self.gear[y * self.w + x] {
+            0 => None,
+            n => {
+                let table = lin_table();
+                Some(lin(GEAR_LOOKS[n as usize - 1], &table).map(|v| v * GEAR_DIM))
+            }
+        }
+    }
+
+    /// Is a track drawn at cell (i, j)?
+    pub fn track(&self, i: usize, j: usize) -> bool {
+        let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
+        x < self.w && y < self.h && matches!(self.gear[y * self.w + x], 1 | 2)
     }
 
     /// The back wall's colour at cell (i, j), linear, if it shows there (where the cell is air).
@@ -1689,6 +1758,67 @@ impl Enclosed {
     pub fn inside(&self, i: usize, j: usize) -> bool {
         let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
         x < self.w && y < self.h && self.inside[y * self.w + x]
+    }
+}
+
+/// The running gear beside a lengthwise cut, into `out` (cells `(i0, j0, w, h)` of the grid,
+/// the tank at `at`, cells of `mm`): the wheels, then the track round them, `outer` and
+/// `inner` its edges. Codes are 1 + the look in `GEAR_LOOKS`.
+fn gear_cells(out: &mut [u8], g: &RunningGear, outer: &[V2], inner: &[V2], (i0, j0, w, h): (usize, usize, usize, usize), at: V2, mm: f64) {
+    use overmatch_core::tank::GearPart;
+    let centre = |k: usize| V2::new(((i0 + k % w) as f64 + 0.5) * mm - at.x, ((j0 + k / w) as f64 + 0.5) * mm - at.y);
+    let cell = |v: f64, o: usize| ((v / mm).floor() as isize - o as isize).max(0) as usize;
+    for (c, r, what) in g.circles() {
+        let reach = r + g.link_mm;
+        let (x0, x1) = (cell(c.x + at.x - reach, i0), cell(c.x + at.x + reach, i0).min(w.saturating_sub(1)));
+        let (y0, y1) = (cell(c.y + at.y - reach, j0), cell(c.y + at.y + reach, j0).min(h.saturating_sub(1)));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let k = y * w + x;
+                let d = centre(k) - c;
+                let (dist, angle) = (d.len(), d.y.atan2(d.x));
+                let look = match what {
+                    GearPart::Sprocket if dist > r && dist <= reach => {
+                        let tooth = (angle / std::f64::consts::TAU * TEETH).rem_euclid(1.0) < 0.45;
+                        if tooth { 6 } else { 0 }
+                    }
+                    _ if dist > r => 0,
+                    _ if dist < 0.25 * r => 5,
+                    GearPart::RoadWheel | GearPart::Roller if dist > 0.85 * r => 3,
+                    _ => 4,
+                };
+                if look != 0 {
+                    out[k] = look;
+                }
+            }
+        }
+    }
+    // The track: inside its outer edge, not inside its inner one, a row of cells at a time.
+    let spans = |poly: &[V2], y: f64| {
+        let n = poly.len();
+        let mut xs: Vec<f64> = (0..n)
+            .filter_map(|e| {
+                let (a, b) = (poly[e], poly[(e + 1) % n]);
+                ((a.y <= y) != (b.y <= y)).then(|| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+            })
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        xs
+    };
+    let within = |xs: &[f64], x: f64| xs.iter().filter(|&&v| v < x).count() % 2 == 1;
+    for y in 0..h {
+        let yy = ((j0 + y) as f64 + 0.5) * mm - at.y;
+        let (o, i) = (spans(outer, yy), spans(inner, yy));
+        if o.is_empty() {
+            continue;
+        }
+        for x in 0..w {
+            let xx = ((i0 + x) as f64 + 0.5) * mm - at.x;
+            if within(&o, xx) && !within(&i, xx) {
+                let pin = ((xx + yy) / LINK_PITCH_MM).rem_euclid(1.0) < 0.25;
+                out[y * w + x] = if pin { 2 } else { 1 };
+            }
+        }
     }
 }
 
@@ -2052,7 +2182,7 @@ mod tests {
         for tank in &data.tanks {
             let solids = parts(tank.section(overmatch_core::Facing::Front), &data);
             let t0 = std::time::Instant::now();
-            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0, None));
+            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0, None, None));
             println!("{:10} {:.1} ms at 2 mm", tank.id, t0.elapsed().as_secs_f64() * 1e3);
         }
     }
@@ -2068,7 +2198,7 @@ mod tests {
                 let solids = parts(section, &data);
                 for mm in [2.0, 4.0] {
                     let at = V2::new(3000.0, 0.0);
-                    let e = Enclosed::new(&solids, at, mm, None);
+                    let e = Enclosed::new(&solids, at, mm, None, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
                     for seat in &section.crew {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
@@ -2094,6 +2224,43 @@ mod tests {
         }
     }
 
+    /// Lengthwise, the running gear is drawn beside the cut: the track runs along the ground and
+    /// round the wheels, every wheel shows, all of it dim and none of it over the tank or inside it.
+    #[test]
+    fn the_running_gear_is_drawn_beside_a_lengthwise_cut() {
+        let data = overmatch_core::GameData::embedded();
+        for tank in &data.tanks {
+            let gear = tank.running_gear.as_ref().unwrap();
+            let solids = parts(&tank.front, &data);
+            for mm in [2.0, 4.0] {
+                let at = V2::new(3000.0, 0.0);
+                let e = Enclosed::new(&solids, at, mm, None, Some(gear));
+                let what = format!("{} at {mm} mm", tank.id);
+                let cell = |p: V2| (((p.x + at.x) / mm) as usize, ((p.y + at.y) / mm) as usize);
+                // The track under the middle road wheel, on the ground.
+                let w = gear.wheels[gear.wheels.len() / 2];
+                let (i, _) = cell(V2::new(w.x, 0.0));
+                assert!((0..3).any(|j| e.track(i, j)), "{what}: no track on the ground");
+                for (c, _, part) in gear.circles() {
+                    let (i, j) = cell(c);
+                    let shown = e.gear(i, j).is_some() || e.inside(i, j) || e.covers(i, j);
+                    assert!(shown, "{what}: {part:?} at {c:?} is not drawn");
+                }
+                for j in e.j0..e.j0 + e.h {
+                    for i in e.i0..e.i0 + e.w {
+                        if let Some(c) = e.gear(i, j) {
+                            assert!(!e.inside(i, j) && !e.covers(i, j), "{what}: drawn over the tank");
+                            assert!(c.iter().all(|&v| v < 0.3), "{what}: {c:?}");
+                        }
+                    }
+                }
+                // Not across, where the cut goes through it and it is cells.
+                let side = Enclosed::new(&parts(&tank.side, &data), at, mm, None, None);
+                assert!(side.gear.iter().all(|&g| g == 0));
+            }
+        }
+    }
+
     /// The back wall: behind every crew seat, never where the tank's shell is (where that is shot
     /// away, the scene shows), dim, darker near the armor, with ribs and rivets on it.
     #[test]
@@ -2106,7 +2273,7 @@ mod tests {
                 let solids = parts(section, &data);
                 for mm in [2.0, 4.0] {
                     let at = V2::new(3000.0, 0.0);
-                    let e = Enclosed::new(&solids, at, mm, paint);
+                    let e = Enclosed::new(&solids, at, mm, paint, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
                     for seat in &section.crew {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));

@@ -291,8 +291,8 @@ pub const EMBEDDED_PREDICTION: &str = include_str!("../../../assets/data/predict
 /// The tanks that come with the game, in the order they are offered.
 pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
     (
-        "mule.ron",
-        include_str!("../../../assets/data/tanks/mule.ron"),
+        "ft.ron",
+        include_str!("../../../assets/data/tanks/ft.ron"),
     ),
     (
         "hartmann.ron",
@@ -303,12 +303,20 @@ pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
         include_str!("../../../assets/data/tanks/zorin.ron"),
     ),
     (
+        "kv1.ron",
+        include_str!("../../../assets/data/tanks/kv1.ron"),
+    ),
+    (
         "sherman.ron",
         include_str!("../../../assets/data/tanks/sherman.ron"),
     ),
     (
         "tiger.ron",
         include_str!("../../../assets/data/tanks/tiger.ron"),
+    ),
+    (
+        "panther.ron",
+        include_str!("../../../assets/data/tanks/panther.ron"),
     ),
     (
         "is2.ron",

@@ -1,0 +1,18 @@
+// Renault FT, driver's hatch with its crew.
+(
+    name: "Renault FT, driver's hatch, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5250.0, y: 460.0)),
+            (role: "commander", pose: "seated", cut: SideOn, at: (x: 6350.0, y: 460.0)),
+        ],
+        tanks: [
+            (tank: "ft", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 4425.0, y: 1200.0))),
+    seed: 1,
+)

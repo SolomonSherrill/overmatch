@@ -71,7 +71,7 @@ pub fn draw(
     for shape in s.modules.iter().flat_map(|m| m.shapes()) {
         show(lines, &shape, faded(cols.label, 0.5));
     }
-    let under = Editor::under(hover);
+    let under = editor.under(hover);
     if let Some(shape) = under.and_then(shape_of) {
         show(lines, &shape, faded(cols.hover, 0.6));
     }

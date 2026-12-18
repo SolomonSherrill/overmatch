@@ -12,9 +12,9 @@
     ),
     levels: [
         (
-            id: "mule_front",
+            id: "ft_front",
             backdrop: Some("battle"),
-            tank: "mule",
+            tank: "ft",
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
@@ -23,7 +23,7 @@
             budget: 530,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 1265.0, y: 450.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 188.0, y: 600.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -57,6 +57,21 @@
             ],
         ),
         (
+            id: "kv1_front",
+            backdrop: Some("night"),
+            tank: "kv1",
+            facing: Front,
+            range_m: 500.0,
+            gun_height_m: 2.0,
+            caliber_mm: 76.2,
+            objective: Knockout,
+            budget: 530,
+            par: 348,
+            solution: [
+                (shell: "ap", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
+            ],
+        ),
+        (
             id: "sherman_front",
             backdrop: Some("town"),
             tank: "sherman",
@@ -84,6 +99,21 @@
             par: 348,
             solution: [
                 (shell: "ap", at: (x: 2130.0, y: 1850.0), gun_height_m: 2.0),
+            ],
+        ),
+        (
+            id: "panther_side",
+            backdrop: Some("bocage"),
+            tank: "panther",
+            facing: Side,
+            range_m: 500.0,
+            gun_height_m: 2.0,
+            caliber_mm: 76.2,
+            objective: Knockout,
+            budget: 530,
+            par: 348,
+            solution: [
+                (shell: "ap", at: (x: 660.0, y: 600.0), gun_height_m: 2.0),
             ],
         ),
         (

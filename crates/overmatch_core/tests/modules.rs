@@ -64,6 +64,7 @@ fn bench_tank() -> TankDef {
         short: "B".into(),
         description: "For tests.".into(),
         interior_paint: None,
+        running_gear: None,
         side: front.clone(),
         front,
     }

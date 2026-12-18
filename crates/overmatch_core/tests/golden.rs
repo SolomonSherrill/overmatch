@@ -47,7 +47,7 @@ macro_rules! tank {
     };
 }
 
-const RUNS: [Run; 37] = [
+const RUNS: [Run; 40] = [
     // The benchmark suite (examples/profile.rs).
     run!("medium.ron", 5e-4, PLATES),
     run!("thick.ron", 5e-4, PLATES),
@@ -70,9 +70,8 @@ const RUNS: [Run; 37] = [
         ..run!("layers.ron", 0.3, PLATES)
     },
     // Each tank's hull from the front and from the side, and its turret.
-    tank!("mule_front.ron"),
-    tank!("mule_side.ron"),
-    tank!("mule_turret.ron"),
+    tank!("ft_front.ron"),
+    tank!("ft_side.ron"),
     tank!("hartmann_front.ron"),
     tank!("hartmann_side.ron"),
     tank!("hartmann_turret.ron"),
@@ -93,6 +92,10 @@ const RUNS: [Run; 37] = [
     tank!("is2_side.ron"),
     tank!("patton_front.ron"),
     tank!("patton_side.ron"),
+    tank!("kv1_front.ron"),
+    tank!("kv1_side.ron"),
+    tank!("panther_front.ron"),
+    tank!("panther_side.ron"),
 ];
 
 /// Shells beyond AP and APCR, on plates.

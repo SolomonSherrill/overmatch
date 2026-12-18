@@ -14,10 +14,12 @@ use overmatch_core::tank::Outline;
 const REACH: f32 = 9.0;
 
 impl Editor {
-    /// The part under the mouse.
-    pub fn under(hover: &Hover) -> Option<Part> {
+    /// The part under the mouse: not a track or wheel, which come from the running gear.
+    pub fn under(&self, hover: &Hover) -> Option<Part> {
         let seat = hover.dummy.map(|d| Part::Seat(d.0));
-        seat.or(hover.tank.map(|t| Editor::part(t.1)))
+        let modules = &self.doc.section().modules;
+        let made = |p: &Part| matches!(*p, Part::Module(i) if modules.get(i).is_some_and(|m| m.kind.is_gear()));
+        seat.or(hover.tank.map(|t| Editor::part(t.1)).filter(|p| !made(p)))
     }
 }
 
@@ -44,7 +46,7 @@ pub fn mouse(ctx: &mut Ctx, hover: &Hover, press: Press, mm: f32) {
         (!press.shift).then(|| joint(&joints, at, reach)).flatten()
     };
     let n = ctx.editor.doc.section().crew.len();
-    let under = Editor::under(hover).filter(|p| !matches!(p, Part::Seat(i) if *i >= n));
+    let under = ctx.editor.under(hover).filter(|p| !matches!(p, Part::Seat(i) if *i >= n));
     if press.down {
         ctx.editor.let_go();
         let tool = ctx.editor.tool.clone();

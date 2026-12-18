@@ -158,6 +158,7 @@ impl ModuleRules {
         }
         match ModuleKind::ALL
             .iter()
+            .chain(&ModuleKind::GEAR)
             .chain(&[ModuleKind::Barrel])
             .find(|k| !self.means.iter().any(|m| m.kind == **k))
         {
@@ -587,6 +588,13 @@ impl TankState {
     /// The tank cannot move.
     pub fn engine_disabled(&self) -> bool {
         self.disabled(ModuleKind::Engine) || self.disabled(ModuleKind::Transmission)
+    }
+
+    /// The tank cannot move: its engine or transmission is out, or where the cut across meets the
+    /// running gear, a track, a road wheel or its arm. (The engine alone is what a knockout asks
+    /// for.)
+    pub fn immobilized(&self) -> bool {
+        self.engine_disabled() || ModuleKind::GEAR.iter().any(|&k| self.disabled(k))
     }
 
     /// The tank cannot fire, or not aim.

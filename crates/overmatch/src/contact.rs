@@ -10,7 +10,7 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
-use overmatch_core::AIR;
+use overmatch_core::{AIR, V2};
 use overmatch_core::grid::CHUNK;
 use overmatch_core::tank::owner;
 use std::collections::BTreeMap;
@@ -96,10 +96,12 @@ fn image(w: usize, h: usize, bytes: &[u8]) -> Image {
     image
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     range: Res<Range>,
     player: Res<Player>,
     settings: Res<Settings>,
+    backdrop: Res<crate::backdrop::Backdrop>,
     mut contact: ResMut<Contact>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility)>,
@@ -119,15 +121,24 @@ pub fn draw(
     let look = (LOOK_MM / cell).ceil() as isize + 2;
     let bands: Vec<_> = (0..range.setup.tanks.len())
         .filter_map(|t| {
-            let (lo, hi) = range.section(t)?.bounds()?;
-            let at = range.setup.tanks[t].at;
+            let (mut lo, mut hi) = range.section(t)?.bounds()?;
+            let spec = &range.setup.tanks[t];
+            let at = spec.at;
+            // (Lengthwise its tracks are drawn beside the cut, down to the ground.)
+            let gear = range.data.tank(&spec.tank).and_then(|d| d.running_gear.as_ref());
+            if let Some(g) = gear.filter(|_| spec.facing == overmatch_core::Facing::Front) {
+                for p in g.outline() {
+                    lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
+                    hi = V2::new(hi.x.max(p.x), hi.y.max(p.y));
+                }
+            }
             let j0 = to_cell(lo.y + at.y) - 1;
             Some((to_cell(lo.x + at.x), to_cell(hi.x + at.x) + 1, j0, j0 + look))
         })
         .collect();
     // Drawn anew when the cells it is worked out from change.
     let (w, h) = (s.w as isize, s.h as isize);
-    let mut key = vec![s.generation(), cell.to_bits() as u64];
+    let mut key = vec![s.generation(), cell.to_bits() as u64, backdrop.version];
     for &(i0, i1, j0, j1) in &bands {
         key.extend([i0, i1, j0, j1].map(|v| v as u64));
         let rows = (j0 - 2).clamp(0, h - 1) as usize / CHUNK..=(j1.clamp(0, h - 1) as usize / CHUNK);
@@ -151,9 +162,11 @@ pub fn draw(
         let (i, j) = (i as usize, j as usize);
         let c = s.chunk(j / CHUNK * s.chunks_w + i / CHUNK).map(|l| l.at(j % CHUNK * CHUNK + i % CHUNK).0);
         match c {
+            Some(c) if c.mat == AIR && backdrop.track(i, j) => Kind::Tank,
             Some(c) if c.mat == AIR => Kind::Air,
             Some(c) if owner::tank(c.owner).is_some() => Kind::Tank,
             Some(_) => Kind::Other,
+            None if backdrop.track(i, j) => Kind::Tank,
             None => Kind::Air,
         }
     };

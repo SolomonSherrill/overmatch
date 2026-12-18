@@ -233,7 +233,7 @@ mod tests {
     /// Below the middle of the engine, mm (see `a_splinter_goes_to_sleep`).
     const LOW: f64 = 150.0;
 
-    /// A range with the Mark IV (thin plates) cut lengthwise and nothing else, aimed at its engine,
+    /// A range with the Renault FT (thin plates) cut lengthwise and nothing else, aimed at its engine,
     /// `low` mm below the middle.
     fn engine_shot(view: View, low: f64) -> World {
         let mut w = crate::ui::world_for_tests();
@@ -242,7 +242,7 @@ mod tests {
         w.resource_mut::<Settings>().view = view;
         let fire = move |mut range: ResMut<Range>, mut player: ResMut<Player>| {
             let at = V2::new(6000.0, 1300.0);
-            let added = range.add_tank("mule", Facing::Front, at, &mut player);
+            let added = range.add_tank("ft", Facing::Front, at, &mut player);
             added.unwrap();
             let section = range.section(0).unwrap();
             let mut all = section.modules.iter();
@@ -347,11 +347,15 @@ mod tests {
         play(&mut w, late);
         let (again, pieces) = drawn(&mut w);
         assert!(pieces > 100);
-        // (A module's mark: the engine's, which this shot hits. It took the ammo rack's before the
-        // racks held rounds with room between them, which this shot's fragments now miss.)
-        let engine =
-            |all: &[(Vec2, String)]| all.iter().find(|s| s.1.starts_with("Engine")).cloned();
-        assert_eq!(engine(&again), engine(&said));
-        assert!(engine(&said).is_some(), "{said:?}");
+        // (A module's mark: the first that is not a crew member's, and where it is across. Which
+        // module it is depends on the tank; in the Renault FT this shot bursts the fuel tank behind
+        // the engine, which near the end of the replay has not burnt out yet.)
+        let module = |all: &[(Vec2, String)]| {
+            let crew = |s: &str| s.ends_with("incapacitated") || s.ends_with("wounded");
+            let s = all.iter().find(|s| !crew(&s.1))?;
+            Some((s.0.x, s.1.rsplit_once(' ').map_or(s.1.clone(), |w| w.0.to_string())))
+        };
+        assert_eq!(module(&again), module(&said));
+        assert!(module(&said).is_some(), "{said:?}");
     }
 }

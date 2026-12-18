@@ -575,7 +575,10 @@ fn stuff(kind: ModuleKind) -> &'static str {
         ModuleKind::Transmission
         | ModuleKind::Breech
         | ModuleKind::TurretRing
-        | ModuleKind::Barrel => "mild_steel",
+        | ModuleKind::Barrel
+        | ModuleKind::RoadWheel
+        | ModuleKind::Suspension => "mild_steel",
+        ModuleKind::Track => "manganese_steel",
     }
 }
 
@@ -695,6 +698,7 @@ pub fn blank(id: String, name: String) -> TankDef {
         description: "One of your own.".into(),
         // (Light grey, until there is a way to pick it.)
         interior_paint: Some("#C8CACA".into()),
+        running_gear: None,
         front: hull(5000.0),
         side: hull(2600.0),
     }

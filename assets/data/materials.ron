@@ -287,4 +287,14 @@
             burn_s: 1.5, varies: 0.3, spreads_m_s: 2.0, flame_k: 1800.0, push_share: 0.0,
         )),
     ),
+    // Track links (Solomon: their own material). Cast high-manganese (Hadfield) steel: soft when new and
+    // very tough, it hardens where it is worked, which is not simulated yet: the flow strength here is
+    // that of a worn, hardened link.
+    (
+        id: "manganese_steel", name: "Manganese steel", short: "MN", category: Internal,
+        description: "Track links: tough cast steel that dents rather than cracks. Shells still go through.",
+        density: 7880.0, hardness_bhn: 220.0, yield_mpa: 450.0, uts_mpa: 900.0, elongation: 0.4,
+        wave_speed: 5800.0, heat_capacity: 500.0, conductivity: 13.0, damping: 0.0,
+        melt_k: 1670.0, fusion_kj_kg: 270.0,
+    ),
 ]

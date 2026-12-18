@@ -400,7 +400,7 @@ pub fn mouse(
                     match what {
                         // On the board it paints what it is let go on.
                         _ if ctx.editor.is_open() => {
-                            if let (Held::Material(_), Some(p)) = (what, Editor::under(&hover)) {
+                            if let (Held::Material(_), Some(p)) = (what, ctx.editor.under(&hover)) {
                                 ctx.paint(p);
                             }
                         }

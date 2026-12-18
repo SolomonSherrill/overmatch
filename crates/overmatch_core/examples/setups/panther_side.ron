@@ -1,0 +1,18 @@
+// Panther, hull side with its crew.
+(
+    name: "Panther, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2830.0, y: 1100.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3550.0, y: 590.0)),
+        ],
+        tanks: [
+            (tank: "panther", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1722.0, y: 1500.0))),
+    seed: 1,
+)

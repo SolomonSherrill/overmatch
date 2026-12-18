@@ -7,7 +7,7 @@ use overmatch_core::{GameData, Resolution, SavedSetup, SimParams};
 use std::time::Instant;
 
 /// The benchmark suite. Keep these files as they are, so timings stay comparable.
-const SUITE: [(&str, &str); 23] = [
+const SUITE: [(&str, &str); 22] = [
     ("medium.ron", include_str!("setups/medium.ron")),
     ("thick.ron", include_str!("setups/thick.ron")),
     ("thick_apcr.ron", include_str!("setups/thick_apcr.ron")),
@@ -16,9 +16,8 @@ const SUITE: [(&str, &str); 23] = [
     ("ceramic.ron", include_str!("setups/ceramic.ron")),
     ("spaced.ron", include_str!("setups/spaced.ron")),
     ("crew.ron", include_str!("setups/crew.ron")),
-    ("mule_front.ron", include_str!("setups/mule_front.ron")),
-    ("mule_side.ron", include_str!("setups/mule_side.ron")),
-    ("mule_turret.ron", include_str!("setups/mule_turret.ron")),
+    ("ft_front.ron", include_str!("setups/ft_front.ron")),
+    ("ft_side.ron", include_str!("setups/ft_side.ron")),
     (
         "hartmann_front.ron",
         include_str!("setups/hartmann_front.ron"),

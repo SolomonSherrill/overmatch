@@ -40,6 +40,7 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
             short: "B".into(),
             description: "For tests.".into(),
             interior_paint: None,
+            running_gear: None,
             side: front.clone(),
             front,
         });

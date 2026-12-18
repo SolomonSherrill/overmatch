@@ -58,6 +58,13 @@
         (kind: FuelTank, intact: "Holds fuel. Burns if something hot gets in.",
             damaged: "Leaking. Still holds fuel that can burn.",
             destroyed: "Most fuel is gone.", disabled: "Most fuel is gone."),
+        // What the cut across meets of the running gear (made from each tank's running_gear).
+        (kind: Track, intact: "The tank can drive.", damaged: "Links hit. It still holds.",
+            destroyed: "Broken: the tank cannot move.", disabled: "The track is broken: the tank cannot move."),
+        (kind: RoadWheel, intact: "Carries the tank.", damaged: "Hit. It still turns.",
+            destroyed: "Shot away: the tank cannot move.", disabled: "The wheel is off: the tank cannot move."),
+        (kind: Suspension, intact: "Holds the road wheel.", damaged: "Bent. It still holds the wheel.",
+            destroyed: "Shot away: the tank cannot move.", disabled: "The wheel hangs loose: the tank cannot move."),
     ],
     barrel_cut: "Cut through. The gun cannot fire.",
 )

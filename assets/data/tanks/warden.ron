@@ -8,6 +8,18 @@
     description: "Composite blocks in front, plain steel behind. From the front nothing gets in, so go round it. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (light grey). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#C8CACA"),
+    // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.
+    running_gear: Some((
+        track_mm: 520.0, link_mm: 22.0, track_material: "manganese_steel",
+        wheels: [(x: 1150.0, r: 320.0), (x: 1950.0, r: 320.0), (x: 2750.0, r: 320.0), (x: 3450.0, r: 320.0), (x: 4250.0, r: 320.0), (x: 5050.0, r: 320.0), (x: 5850.0, r: 320.0)],
+        wheel_mm: 380.0, discs: 2, disc_mm: 15.0, hub_mm: 110.0,
+        wheel_material: "mild_steel",
+        sprocket: (at: (x: 7000.0, y: 650.0), r: 330.0),
+        idler: (at: (x: 450.0, y: 620.0), r: 320.0),
+        rollers: [(at: (x: 1600.0, y: 900.0), r: 100.0), (at: (x: 3600.0, y: 900.0), r: 100.0), (at: (x: 5600.0, y: 900.0), r: 100.0)],
+        cut_at: 3350.0, near_mm: 330.0, middle_mm: 1825.0,
+        arm_to: (x: 600.0, y: 480.0), arm_mm: 90.0,
+    )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

@@ -1,0 +1,19 @@
+// KV-1, driver plate with its crew.
+(
+    name: "KV-1, driver plate, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5450.0, y: 470.0)),
+            (role: "gunner", pose: "seated", cut: SideOn, at: (x: 6650.0, y: 790.0)),
+            (role: "commander", pose: "seated", cut: SideOn, at: (x: 7420.0, y: 790.0)),
+        ],
+        tanks: [
+            (tank: "kv1", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 4675.0, y: 1500.0))),
+    seed: 1,
+)

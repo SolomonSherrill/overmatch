@@ -1,0 +1,17 @@
+// Renault FT, hull side with its crew.
+(
+    name: "Renault FT, hull side, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        dummies: [
+            (role: "commander", pose: "seated", cut: FrontOn, at: (x: 2370.0, y: 460.0)),
+        ],
+        tanks: [
+            (tank: "ft", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 720.0, aim: (x: 1800.0, y: 1200.0))),
+    seed: 1,
+)
