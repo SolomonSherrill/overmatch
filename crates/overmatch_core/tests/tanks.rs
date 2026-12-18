@@ -48,7 +48,9 @@ fn shot(at: V2) -> FireCommand {
 fn a_tank_stands_where_its_data_puts_it() {
     use overmatch_core::attack::Levels;
     let data = GameData::embedded();
-    let template = Levels::embedded(&data).levels[0].clone();
+    let mut template = Levels::embedded(&data).levels[0].clone();
+    // (Where a level without terrain puts it.)
+    template.terrain.clear();
     let mut tried = 0;
     for t in &data.tanks {
         for facing in FACINGS {

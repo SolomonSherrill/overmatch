@@ -506,7 +506,11 @@ impl Attacker {
         let spec = range.setup.tanks.first()?;
         let (lo, hi) = range.section(0)?.bounds()?;
         let spare = Vec2::splat(150.0);
-        let (lo, hi) = (v2(spec.at + lo) - spare, v2(spec.at + hi) + spare);
+        let (mut lo, mut hi) = (v2(spec.at + lo) - spare, v2(spec.at + hi) + spare);
+        // (A berm in front of it is in the picture too: a shot can meet it.)
+        for (a, b) in range.setup.terrain.iter().filter_map(|t| t.bounds()) {
+            (lo, hi) = (lo.min(v2(a) - spare), hi.max(v2(b) + spare));
+        }
         let free = match self.screen {
             Screen::Level => crate::ui::free_in_level(window),
             _ => Rect::new(window.x * 0.36, 0.0, window.x, window.y),

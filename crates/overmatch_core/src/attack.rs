@@ -207,6 +207,13 @@ impl Levels {
             if let Some(e) = v.terrain.iter().find_map(|t| t.validate(data).err()) {
                 return wrong(&e);
             }
+            // (Terrain in front pushes the tank back: it must still be on the range.)
+            let section = data.tank(&v.tank).unwrap().section(v.facing);
+            let (_, hi) = section.bounds().unwrap_or_default();
+            let width = SimParams::test_range().window_w_mm as f64;
+            if v.place(data).is_some_and(|at| at.x + hi.x > width) {
+                return wrong("the tank does not fit on the range behind its terrain");
+            }
         }
         Ok(l)
     }

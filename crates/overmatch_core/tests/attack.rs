@@ -7,6 +7,7 @@ use overmatch_core::modules::{ModuleRules, ModuleState, TankState};
 use overmatch_core::predict::{Goal, predict, predict_win};
 use overmatch_core::recording::{Batch, Recorder, Recording, Scene};
 use overmatch_core::tank::{Facing, ModuleKind};
+use overmatch_core::terrain::Terrain;
 use overmatch_core::{CrewState, GameData, Resolution, SimParams, V2};
 
 fn rules() -> Rules {
@@ -317,7 +318,8 @@ fn a_berm_lies_in_front_of_its_tank() {
             ..l.clone()
         };
         let (at, bare_at) = (l.place(&data).unwrap(), bare.place(&data).unwrap());
-        let tank = data.tank(&l.tank).unwrap().section(l.facing).bounds().unwrap();
+        let section = data.tank(&l.tank).unwrap().section(l.facing);
+        let tank = section.bounds().unwrap();
         let setup = l.setup(&data, Resolution::DEFAULT).unwrap();
         let (lo, hi) = setup.terrain[0].bounds().unwrap();
         // (As far from the edge as the bare tank's front.)
@@ -325,6 +327,14 @@ fn a_berm_lies_in_front_of_its_tank() {
         assert!(hi.x < at.x + tank.0.x, "{}: the berm is not in front", l.id);
         assert!(at.x > bare_at.x, "{}", l.id);
     }
+    // A berm that would push its tank off the range is refused.
+    let mut too_long = Levels::embedded(&data);
+    let mut bermed = too_long.levels.iter_mut().filter(|l| !l.terrain.is_empty());
+    let l = bermed.next().unwrap();
+    l.terrain = vec![Terrain::berm("soil", -9000.0, -300.0, 900.0, 2000.0)];
+    let text = ron::to_string(&too_long).unwrap();
+    let refused = Levels::from_ron(&text, &data).unwrap_err();
+    assert!(refused.contains("does not fit"), "{refused}");
 }
 
 /// Par only rests on shots that win in at least `par_wins` of the prediction's runs, spread as
