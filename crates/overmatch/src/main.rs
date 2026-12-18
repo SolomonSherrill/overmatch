@@ -9,6 +9,7 @@ mod attacker;
 mod autorun;
 mod backdrop;
 mod canvas;
+mod contact;
 mod damage;
 mod dolls;
 mod editor;
@@ -136,6 +137,7 @@ fn main() {
             canvas::setup,
             render::setup,
             backdrop::setup,
+            contact::setup,
         )
             .chain(),
     )
@@ -159,7 +161,7 @@ fn main() {
                 .chain(),
             render::camera,
             backdrop::show,
-            canvas::paint,
+            (canvas::paint, contact::draw).chain(),
             render::bodies,
             (dolls::draw, dolls::blood).chain(),
             overlay::draw,

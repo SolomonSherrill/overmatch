@@ -198,8 +198,9 @@ mod tests {
     /// What is only drawn never reaches the sim: a shot played frame by frame with every visual
     /// setting changed (the panels hidden, playback slower) ends in the same full state as one
     /// played with the settings the game comes with, and its replay, re-simulated from seed and
-    /// inputs, is identical to it. So does one in the Normal view with the backdrop drawn every
-    /// frame, a different scene each frame (every one of them and none).
+    /// inputs, is identical to it. So does one with everything drawn every frame (the backdrop,
+    /// the cells with a tank's back wall and cut faces, the contact shadows), a different view and
+    /// scene each frame (every one of them and none) and the camera panning.
     #[test]
     fn visual_settings_never_change_the_shot() {
         use crate::editor::Editor;
@@ -216,6 +217,10 @@ mod tests {
             range.setup.resolution = Resolution { cell_mm: 4.0 };
             let mut player = Player::new(&range.data);
             range.rebuild(&mut player);
+            // (Out of the way of the shot, for its inside and the ground under it to be drawn.)
+            range
+                .add_tank("hartmann", overmatch_core::Facing::Front, overmatch_core::V2::new(10500.0, 0.0), &mut player)
+                .unwrap();
             w.insert_resource(range);
             w.insert_resource(player);
             w.insert_resource(settings);
@@ -233,6 +238,11 @@ mod tests {
             w.init_resource::<Assets<Image>>();
             let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
             w.insert_resource(backdrop);
+            w.init_resource::<crate::upload::CanvasPatches>();
+            w.init_resource::<DrawTimes>();
+            w.run_system_once(crate::canvas::setup).unwrap();
+            w.run_system_once(crate::contact::setup).unwrap();
+            let camera = w.spawn((Camera2d, Transform::default())).id();
             w.resource_mut::<UiState>().hidden = hidden;
             let scenes: Vec<Option<String>> = std::iter::once(None)
                 .chain(crate::backdrop::scenes().iter().map(|d| Some(d.id.clone())))
@@ -248,12 +258,21 @@ mod tests {
                 w.run_system_once(crate::stepping::advance).unwrap();
                 if cycle {
                     n += 1;
-                    w.resource_mut::<Settings>().backdrop = scenes[n % scenes.len()].clone();
+                    let views = [View::Normal, View::Stress, View::Normal, View::Temperature, View::Armor, View::Damage];
+                    let view = views[n % views.len()];
+                    {
+                        let mut s = w.resource_mut::<Settings>();
+                        (s.backdrop, s.view) = (scenes[n % scenes.len()].clone(), view);
+                    }
+                    w.get_mut::<Transform>(camera).unwrap().translation.x = 3000.0 + (n % 97) as f32 * 61.0;
                     w.resource_mut::<Time<bevy::time::Real>>()
                         .update_with_duration(Duration::from_millis(8));
                     w.run_system_once(crate::backdrop::show).unwrap();
+                    w.run_system_once(crate::canvas::paint).unwrap();
+                    w.run_system_once(crate::contact::draw).unwrap();
                     let drawn = w.resource::<crate::backdrop::Backdrop>().shown().map(String::from);
-                    assert_eq!(drawn, scenes[n % scenes.len()]);
+                    let want = if view == View::Normal { scenes[n % scenes.len()].clone() } else { None };
+                    assert_eq!(drawn, want);
                 }
             };
             act(&mut w, Act::Fire);
