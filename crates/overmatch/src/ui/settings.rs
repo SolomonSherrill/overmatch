@@ -24,6 +24,8 @@ pub struct Of<'a> {
     /// The cell size the sim runs at now, mm.
     pub cell_mm: f32,
     pub in_level: bool,
+    /// The palettes, what picks each, and which is in use.
+    pub palettes: Vec<(String, Act, bool)>,
 }
 
 enum Choices {
@@ -157,7 +159,7 @@ fn rows(of: &Of) -> Vec<Row> {
             });
             let expected = IMPACT_ESTIMATE_MS[now.unwrap_or(1)];
             let mut rows = vec![Row {
-                cost: Some(Cost(expected, expected > FRAME_BUDGET_MS)),
+                cost: Some(Cost(expected, of.frames.over_budget(expected))),
                 ..row(
                     "Cell size",
                     "V",
@@ -192,6 +194,12 @@ fn rows(of: &Of) -> Vec<Row> {
                 "O",
                 "The setup, the shot and the clock, as text.",
                 on_off(Flag::Debug, s, false),
+            ));
+            rows.push(row(
+                "Snap moving chunks to the grid",
+                "K",
+                "Loose pieces are drawn on the cell grid instead of turned. Visual only.",
+                on_off(Flag::Snap, s, false),
             ));
             rows
         }
@@ -239,10 +247,10 @@ fn rows(of: &Of) -> Vec<Row> {
                     on_off(Flag::Follow, s, false),
                 ),
                 row(
-                    "Snap moving chunks to the grid",
-                    "K",
-                    "Loose pieces are drawn on the cell grid instead of turned. Visual only.",
-                    on_off(Flag::Snap, s, false),
+                    "Palette",
+                    "P",
+                    "The colours of the materials and the views. To choose from.",
+                    Choices::Pick(of.palettes.clone()),
                 ),
             ]
         }
@@ -251,6 +259,19 @@ fn rows(of: &Of) -> Vec<Row> {
             .map(|(g, what, keys)| row(g.label(), "", &what, Choices::Keys(keys)))
             .collect(),
     }
+}
+
+/// The palettes to choose from, as choices.
+pub fn palettes(pal: &crate::palette::Palettes) -> Vec<(String, Act, bool)> {
+    let all = pal.file.palettes.iter().enumerate();
+    all.map(|(i, p)| {
+        (
+            p.name.clone(),
+            Act::Set(Setting::Palette(i)),
+            i == pal.current,
+        )
+    })
+    .collect()
 }
 
 /// The window, centred in `window` over a dark veil.
@@ -559,6 +580,7 @@ mod tests {
             page: w.resource::<UiState>().page,
             cell_mm: w.resource::<Range>().setup.resolution.cell_mm,
             in_level: false,
+            palettes: palettes(w.resource::<crate::palette::Palettes>()),
         };
         let rows = rows(&of).into_iter().map(|r| match r.choices {
             Choices::Pick(all) => all,
@@ -612,5 +634,32 @@ mod tests {
         act(&mut w, Act::Resolution(0));
         assert_eq!(w.resource::<Settings>().cell_mm, 2.0);
         assert_eq!(w.resource::<Range>().setup.resolution.cell_mm, 2.0);
+    }
+
+    /// With the window open the number keys turn its pages, and leave the view as it is; G in a
+    /// level leaves the test range's setting alone.
+    #[test]
+    fn number_keys_turn_the_pages() {
+        use bevy::input::keyboard::KeyboardInput;
+        let mut w = crate::ui::tests::world_for_tests();
+        w.init_resource::<Messages<KeyboardInput>>();
+        let press = |w: &mut World, key: KeyCode| {
+            let mut keys = w.resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(key);
+            w.run_system_once(crate::input::keyboard).unwrap();
+        };
+        act(&mut w, Act::Open(crate::ui::Popup::Settings));
+        for (key, page) in [
+            (KeyCode::Digit3, Page::Display),
+            (KeyCode::Digit4, Page::Controls),
+        ] {
+            press(&mut w, key);
+            assert_eq!(w.resource::<UiState>().page, page);
+            assert_eq!(w.resource::<Settings>().view, View::Normal);
+        }
+        act(&mut w, Act::Close);
+        press(&mut w, KeyCode::Digit2);
+        assert_eq!(w.resource::<Settings>().view, View::Stress);
     }
 }

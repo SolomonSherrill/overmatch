@@ -37,9 +37,6 @@ pub fn advance(
         .is_some_and(|f| !matches!(f.motion, Motion::Idle | Motion::Cooling));
     if moving && !clock.paused {
         frames.add(player.scene.cell_mm, dt * 1e3);
-        if player.frame().is_some_and(|f| f.motion == Motion::Impact) {
-            frames.add_impact(player.scene.cell_mm, dt * 1e3);
-        }
     }
     if let Some(t) = feel.replay_in.as_mut() {
         *t -= dt;
@@ -54,11 +51,19 @@ pub fn advance(
     let speed = if clock.paused {
         0.0
     } else {
-        let rate = player.frame().map(|f| f.rate);
-        clock.speed.factor() * after_shot(rate, settings.after_shot)
+        // (A speed picked by hand holds over the one chosen for after a shot.)
+        let after = match clock.by_hand {
+            true => AfterShot::Full,
+            false => settings.after_shot,
+        };
+        clock.speed.factor() * after_shot(player.frame().map(|f| f.rate), after)
     };
     let replaying = player.replay.is_some();
     player.advance(Tick { dt, speed, step });
+    if !replaying && !step && speed > 0.0 {
+        let impact = player.frame().is_some_and(|f| f.motion == Motion::Impact);
+        frames.add_live(player.scene.cell_mm, impact, dt * 1e3, player.progress);
+    }
     if player.seated.is_some() {
         range.follow_crew(&mut player);
     }
@@ -167,6 +172,23 @@ pub fn feel_tick(time: Res<Time>, player: Res<Player>, mut feel: ResMut<Feel>) {
             if feel.trail.len() > 4000 {
                 feel.trail.remove(0);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Playback keeps its pace while the shell is under way, takes the chosen speed once the
+    /// recording has settled, and goes between them along the ramp.
+    #[test]
+    fn after_a_shot_playback_takes_the_chosen_speed() {
+        for after in AfterShot::ALL {
+            assert_eq!(after_shot(Some(SLOW), after), 1.0);
+            assert_eq!(after_shot(Some(SETTLING), after), after.factor());
+            let mid = after_shot(Some(0.5 * (SLOW + SETTLING)), after);
+            assert!(mid <= 1.0 && mid >= after.factor());
         }
     }
 }

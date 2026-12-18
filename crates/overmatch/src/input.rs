@@ -5,7 +5,8 @@ use crate::editor::{Press, Tool, close_polygon};
 use crate::overlay::Hover;
 use crate::render::{whole_scale, zoomed};
 use crate::state::*;
-use crate::ui::act::{Act, Ctx, Dim, Field, Flag};
+use crate::ui::Popup;
+use crate::ui::act::{Act, Ctx, Dim, Field, Flag, Page};
 use bevy::input::ButtonState;
 use bevy::input::gestures::PinchGesture;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -428,9 +429,21 @@ pub fn keyboard(
     use KeyCode as K;
     let left = MouseButton::Left;
     let dragging = buttons.pressed(left) || buttons.just_released(left);
+    // (With the settings open, the number keys turn its pages.)
+    let paging = ctx.ui.popup == Some(Popup::Settings);
     for (key, act) in table {
+        if !keys.just_pressed(key) {
+            continue;
+        }
+        if paging && let Act::View(v) = act {
+            let n = View::ALL.iter().position(|&w| w == v).unwrap_or(0);
+            if let Some(&page) = Page::ALL.get(n) {
+                ctx.run(Act::Page(page));
+            }
+            continue;
+        }
         // (What the mouse holds cannot be removed: it would go on with the next one.)
-        if keys.just_pressed(key) && !(dragging && act == Act::Delete) {
+        if !(dragging && act == Act::Delete) {
             ctx.run(act);
         }
     }

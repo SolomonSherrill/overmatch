@@ -75,6 +75,8 @@ pub enum Setting {
     AfterShot(AfterShot),
     Pixels(PixelSize),
     Backdrop(Option<String>),
+    /// By its place in the palettes file.
+    Palette(usize),
     Flag(Flag, bool),
 }
 
@@ -275,6 +277,14 @@ impl Ctx<'_> {
             Setting::AfterShot(a) => set.after_shot = a,
             Setting::Pixels(p) => set.pixel_size = p,
             Setting::Backdrop(b) => set.backdrop = b,
+            Setting::Palette(i) => {
+                let all = &self.pal.file.palettes;
+                if i < all.len() && i != self.pal.current {
+                    set.palette = Some(all[i].name.clone());
+                    self.pal.current = i;
+                    self.pal.generation += 1;
+                }
+            }
             Setting::Flag(f, on) => {
                 if f.of(set) != on {
                     self.run(Act::Flag(f));
@@ -298,13 +308,15 @@ impl Ctx<'_> {
                 if self.range.setup.resolution.cell_mm != new.cell_mm {
                     self.run(Act::Resolution(at.unwrap_or(0)));
                 }
-                &[Flag::Perf, Flag::Debug]
+                &[Flag::Perf, Flag::Debug, Flag::Snap]
             }
             Page::Display => {
                 self.set_setting(Setting::Pixels(new.pixel_size));
                 self.set_setting(Setting::Backdrop(new.backdrop.clone()));
                 self.settings.gore = new.gore;
-                &[Flag::Shake, Flag::Follow, Flag::Snap]
+                self.set_setting(Setting::Palette(self.pal.first()));
+                self.settings.palette = new.palette.clone();
+                &[Flag::Shake, Flag::Follow]
             }
             Page::Controls => &[],
         };
@@ -718,11 +730,13 @@ impl Ctx<'_> {
                 });
             }
             Act::NewPlate(at) => self.place(None, at),
+            Act::Persist if self.attacker.play.is_some() => {
+                self.feel.say("damage always stays in a level");
+            }
             Act::Persist => {
                 let on = !self.settings.damage_stays;
                 self.set_setting(Setting::DamageStays(on));
                 self.feel.say(match on {
-                    _ if self.attacker.play.is_some() => "damage always stays in a level",
                     true => "damage stays between shots",
                     false => "plates reset before each shot",
                 });
@@ -732,7 +746,7 @@ impl Ctx<'_> {
                 self.clock.paused = true;
                 self.clock.step_once = true;
             }
-            Act::Speed(s) => self.clock.speed = s,
+            Act::Speed(s) => (self.clock.speed, self.clock.by_hand) = (s, true),
             Act::Replay => {
                 self.feel.replay_in = None;
                 start_replay(&mut self.player, &mut self.feel);
@@ -782,6 +796,7 @@ impl Ctx<'_> {
             Act::Fire => {
                 self.feel.replay_in = None;
                 self.ui.popup = None;
+                self.clock.by_hand = false;
                 if self.attacker.play.is_some() {
                     self.fire_round();
                 } else if let Err(e) = self.range.fire(&mut self.player) {

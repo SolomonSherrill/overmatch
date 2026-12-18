@@ -1035,6 +1035,7 @@ pub fn refresh(
                         page: ui.page,
                         cell_mm: s.range.setup.resolution.cell_mm,
                         in_level: level.is_some(),
+                        palettes: settings::palettes(&s.pal),
                     };
                     settings::fill(k, p, of, window);
                 }

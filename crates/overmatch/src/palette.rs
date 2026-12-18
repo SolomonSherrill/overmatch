@@ -184,6 +184,11 @@ impl Palettes {
         }
     }
 
+    /// The palette the game comes with.
+    pub fn first(&self) -> usize {
+        index(&self.file, &self.file.default)
+    }
+
     pub fn cur(&self) -> &PaletteDef {
         &self.file.palettes[self.current.min(self.file.palettes.len() - 1)]
     }

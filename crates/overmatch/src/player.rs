@@ -168,6 +168,9 @@ pub struct Player {
     /// Events that have just been shown.
     pub news: Vec<SimEvent>,
     pub lead: Lead,
+    /// Display time the last frame asked for and got, live (not in a replay), s at 1x: less is got
+    /// when the sim has not got that far yet.
+    pub progress: (f64, f64),
     /// Leads and stalls of finished runs, for the log.
     pub total_stalls: u32,
     pub total_stalled_s: f64,
@@ -212,6 +215,7 @@ impl Player {
             replay: None,
             news: Vec::new(),
             lead: Lead::default(),
+            progress: (0.0, 0.0),
             total_stalls: 0,
             total_stalled_s: 0.0,
             checked: None,
@@ -577,6 +581,7 @@ impl Player {
     /// Move on by one display frame and lay out what is to be drawn.
     pub fn advance(&mut self, tick: Tick) {
         self.news.clear();
+        self.progress = (0.0, 0.0);
         self.receive();
         // A run that has been ordered but not begun: hold the picture (a few ms; longer
         // only when a world in motion has to be brought to the moment of the input).
@@ -614,6 +619,10 @@ impl Player {
                 self.live += tick.dt * tick.speed;
             }
             let short = self.live > end && !take.complete && tick.speed > 0.0;
+            if !tick.step {
+                let wanted = tick.dt * tick.speed;
+                self.progress = (wanted, wanted - (self.live - end).max(0.0));
+            }
             if short {
                 self.lead.stalled_s += (self.live - end) / tick.speed;
                 self.lead.stalls += !self.lead.stalling as u32;

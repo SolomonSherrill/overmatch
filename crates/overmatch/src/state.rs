@@ -788,6 +788,8 @@ impl Default for Settings {
 #[derive(Resource)]
 pub struct Clock {
     pub speed: Speed,
+    /// The speed was picked by hand since the last shot: it holds over "Playback after a shot".
+    pub by_hand: bool,
     pub paused: bool,
     pub step_once: bool,
     pub frame_ms: f64,
@@ -797,6 +799,7 @@ impl Default for Clock {
     fn default() -> Self {
         Clock {
             speed: Speed::X1,
+            by_hand: false,
             paused: false,
             step_once: false,
             frame_ms: 0.0,
@@ -819,8 +822,11 @@ pub struct DrawTimes {
 #[derive(Resource, Default)]
 pub struct FrameTimes {
     recent: [std::collections::VecDeque<f32>; Resolution::PRESETS.len()],
-    /// Those while a shell was going through something.
-    impacts: [std::collections::VecDeque<f32>; Resolution::PRESETS.len()],
+    /// The impact being shown live: frames, their time, and the display time they asked for and
+    /// got, s.
+    impact: (usize, f64, f64, f64),
+    /// Frame time of the last impact seen at each cell size, as the sim let it go, ms.
+    last_impact: [Option<f64>; Resolution::PRESETS.len()],
     /// Time between two refreshes of the display, ms (if known).
     pub refresh_ms: Option<f64>,
 }
@@ -854,27 +860,29 @@ impl FrameTimes {
         }
     }
 
-    /// A frame shown during an impact.
-    pub fn add_impact(&mut self, cell_mm: f32, ms: f64) {
-        if let Some(i) = Self::preset(cell_mm) {
-            let q = &mut self.impacts[i];
-            q.push_back(ms as f32);
-            if q.len() > FRAMES_KEPT {
-                q.pop_front();
-            }
+    /// A frame shown live: `ms` long, asking for `wanted` s of display time and getting `got`
+    /// (less while the sim has not got that far), during an impact or not.
+    pub fn add_live(&mut self, cell_mm: f32, impact: bool, ms: f64, (wanted, got): (f64, f64)) {
+        let acc = &mut self.impact;
+        if impact {
+            *acc = (acc.0 + 1, acc.1 + ms, acc.2 + wanted, acc.3 + got);
+            return;
+        }
+        let (n, sum, wanted, got) = std::mem::take(acc);
+        if n >= IMPACT_FRAMES_NEEDED
+            && wanted > 0.0
+            && let Some(i) = Self::preset(cell_mm)
+        {
+            // As long as a frame would take if each showed as much as was asked for.
+            let slower = wanted / got.max(wanted * 1e-3);
+            self.last_impact[i] = Some(sum / n as f64 * slower);
         }
     }
 
-    /// Typical frame time during impacts at this cell size, ms; none until enough of them
-    /// have been seen.
+    /// Frame time of the last impact seen live at this cell size, as long as frames would be if
+    /// the sim kept up with the display, ms.
     pub fn impact_ms(&self, cell_mm: f32) -> Option<f64> {
-        let q = &self.impacts[Self::preset(cell_mm)?];
-        if q.len() < IMPACT_FRAMES_NEEDED {
-            return None;
-        }
-        let mut v: Vec<f32> = q.iter().copied().collect();
-        v.sort_by(f32::total_cmp);
-        Some(v[v.len() / 2] as f64)
+        self.last_impact[Self::preset(cell_mm)?]
     }
 
     /// Frames take noticeably longer than 120 fps allows. (A slower display cannot show
@@ -979,6 +987,35 @@ mod tests {
         });
         let hit = r.first_in_the_way();
         assert!(matches!(hit, Some(Target::Part(0, _))), "{hit:?}");
+    }
+
+    /// An impact's frame time is as long as frames would be if each showed what it asked for:
+    /// frames that got half of it count twice as long. It is known once the impact is over.
+    #[test]
+    fn an_impact_costs_what_it_held_the_display_back() {
+        let mut t = FrameTimes::default();
+        let frame = 1000.0 / 120.0;
+        for n in 0..60 {
+            let got = if n % 2 == 0 { 1.0 } else { 0.5 };
+            t.add_live(2.0, true, frame, (1e-5, 1e-5 * got));
+            assert_eq!(t.impact_ms(2.0), None);
+        }
+        t.add_live(2.0, false, frame, (1e-5, 1e-5));
+        let ms = t.impact_ms(2.0).unwrap();
+        assert!((ms - frame / 0.75).abs() < 1e-6, "{ms}");
+        assert!(t.over_budget(ms));
+        assert_eq!(t.impact_ms(4.0), None);
+        // One that kept up is within the budget; a few frames tell nothing.
+        for _ in 0..60 {
+            t.add_live(2.0, true, frame, (1e-5, 1e-5));
+        }
+        t.add_live(2.0, false, frame, (0.0, 0.0));
+        assert!(!t.over_budget(t.impact_ms(2.0).unwrap()));
+        for _ in 0..5 {
+            t.add_live(4.0, true, 50.0, (1e-5, 0.0));
+        }
+        t.add_live(4.0, false, frame, (0.0, 0.0));
+        assert_eq!(t.impact_ms(4.0), None);
     }
 
     #[test]
