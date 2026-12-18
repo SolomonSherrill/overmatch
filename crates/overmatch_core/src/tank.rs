@@ -609,6 +609,10 @@ pub struct TankDef {
     pub short: String,
     /// One line for the player.
     pub description: String,
+    /// The colour the inside is painted, sRGB hex ("#RRGGBB"); only drawn (the back wall behind
+    /// the cut), never simulated.
+    #[serde(default)]
+    pub interior_paint: Option<String>,
     /// Cut lengthwise: what a shot at its front meets.
     pub front: Section,
     /// Cut across: what a shot at its side meets.

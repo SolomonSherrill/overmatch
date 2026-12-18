@@ -39,6 +39,7 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
             name: "Bench".into(),
             short: "B".into(),
             description: "For tests.".into(),
+            interior_paint: None,
             side: front.clone(),
             front,
         });

@@ -6,6 +6,8 @@
 (
     id: "kupol", name: "T-55", short: "T55",
     description: "Thick sloped hull under a cast dome. Hard to hurt from the front; the ammunition is everywhere. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#B4BEAE"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

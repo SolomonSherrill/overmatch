@@ -489,15 +489,46 @@ struct Painter<'a> {
     armor: &'a Owners<C3>,
     /// What stood there once, if that is to be seen.
     stood: Option<&'a Stood>,
+    /// The tanks' insides, where their back walls are drawn (only in the Normal view).
+    walls: &'a [crate::backdrop::Enclosed],
 }
 
 impl Painter<'_> {
     /// Surface colour and glow of cell (i, j), which looks like `at`.
     fn color(&self, at: (CellLook, i8, u8), i: usize, j: usize) -> (C3, C3) {
-        if at.0.mat == AIR && self.stood.is_some_and(|s| s.held(i, j)) {
-            return (self.look.gone, [0.0; 3]);
+        if at.0.mat == AIR {
+            if self.stood.is_some_and(|s| s.held(i, j)) {
+                return (self.look.gone, [0.0; 3]);
+            }
+            if let Some(wall) = self.walls.iter().find_map(|e| e.wall(i, j)) {
+                return (wall, [0.0; 3]);
+            }
         }
-        cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j)
+        let (mut rgb, glow) = cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j);
+        // A cut face's outer edge, where it meets the air outside the tank, is bright.
+        let c = at.0;
+        if self.view == View::Normal && c.mat != AIR && c.sound() >= 1.0 && self.armor.get(c.owner).is_some() {
+            let outside = |x: Option<usize>, y: Option<usize>| match (x, y) {
+                (Some(x), Some(y)) if x < self.s.w && y < self.s.h => {
+                    self.mat_at(x, y) == AIR && !self.walls.iter().any(|e| e.covers(x, y))
+                }
+                _ => true,
+            };
+            let edge = outside(i.checked_sub(1), Some(j))
+                || outside(Some(i + 1), Some(j))
+                || outside(Some(i), j.checked_sub(1))
+                || outside(Some(i), Some(j + 1));
+            if edge {
+                rgb = mix(rgb, self.look.mat(c.mat).light, crate::render::CUT_EDGE);
+            }
+        }
+        (rgb, glow)
+    }
+
+    /// The material of cell (i, j).
+    fn mat_at(&self, i: usize, j: usize) -> overmatch_core::MatId {
+        let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
+        self.s.chunk(c).map_or(AIR, |l| l.at(j % CHUNK * CHUNK + i % CHUNK).0.mat)
     }
 
     /// Surface colour and glow of any cell of the range.
@@ -619,7 +650,15 @@ pub fn paint(
         View::Armor => effective(&range).map(|&mm| armor_level(mm)),
         _ => Owners::default(),
     };
-    let armor = levels.map(|&l| look.armor[l]);
+    // (In the Normal view: what is drawn as cut armor.)
+    let armor = match view {
+        View::Normal => crate::render::shells(&range),
+        _ => levels.map(|&l| look.armor[l]),
+    };
+    let walls: &[crate::backdrop::Enclosed] = match view {
+        View::Normal => &backdrop.shelters,
+        _ => &[],
+    };
     let stood = (view == View::Damage).then_some(&*s.stood);
     // With a backdrop the air is clear, except inside the tanks (visual only).
     let clear = backdrop.on() && view == View::Normal;
@@ -653,6 +692,7 @@ pub fn paint(
         view,
         armor: &armor,
         stood,
+        walls,
     };
     let visible = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
     let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
@@ -1008,13 +1048,21 @@ mod tests {
             View::Armor => effective(range).map(|&mm| armor_level(mm)),
             _ => Owners::default(),
         };
-        let armor = levels.map(|&l| look.armor[l]);
+        let armor = match view {
+            View::Normal => crate::render::shells(range),
+            _ => levels.map(|&l| look.armor[l]),
+        };
+        let walls: &[crate::backdrop::Enclosed] = match view {
+            View::Normal => &w.resource::<crate::backdrop::Backdrop>().shelters,
+            _ => &[],
+        };
         let painter = Painter {
             s,
             look: &look,
             view,
             armor: &armor,
             stood: (view == View::Damage).then_some(&*s.stood),
+            walls,
         };
         let lod = (1.0 / ppc).round().max(1.0) as usize;
         let block = c.block as usize / lod;
@@ -1243,6 +1291,7 @@ mod tests {
             view: View::Normal,
             armor: &Owners::default(),
             stood: None,
+            walls: &[],
         };
         let solid = (0..scene.chunks_w * scene.chunks_h)
             .find(|&c| painter.chunk(c, 1).is_some())
@@ -1388,12 +1437,17 @@ mod tests {
             let at = r.setup.tanks[0].at;
             (at + s.crew[0].at + V2::new(0.0, 300.0), at + V2::new(s.crew[0].at.x, hi.y + 400.0), r.cell_mm())
         };
-        for (view, clear) in [(View::Normal, true), (View::Stress, false)] {
+        // (The back wall's light comes from the lit interior, the same with a backdrop or none.)
+        let bg = Look::new(w.resource::<Palettes>(), &w.resource::<Range>().data).bg;
+        let mut walls = Vec::new();
+        for (view, scene) in [(View::Normal, Some("night")), (View::Stress, Some("night")), (View::Normal, None)] {
+            w.resource_mut::<crate::backdrop::Backdrop>().choose(scene);
+            let clear = view == View::Normal && scene.is_some();
             let mut tex = Vec::new();
             let at = Vec2::new(seat.x as f32, seat.y as f32);
             painted(&mut w, (view, 1.0, PixelSize::Fixed(1)), at, &mut tex);
-            // The alpha of the cell at p, from what was sent.
-            let alpha = |w: &World, p: V2| {
+            // The colour and alpha of the cell at p, from what was sent.
+            let texel = |w: &World, p: V2| {
                 let c = w.resource::<Canvas>();
                 let (i, j) = ((p.x / mm) as usize, (p.y / mm) as usize);
                 for &e in &c.sprites {
@@ -1407,16 +1461,27 @@ mod tests {
                     for p in &w.resource::<CanvasPatches>().0 {
                         let (px, py) = (p.x as usize, p.y as usize);
                         if (px..px + p.w as usize).contains(&tx) && (py..py + p.h as usize).contains(&ty) {
-                            let n = ((ty - py) * p.w as usize + tx - px) * 8 + 6;
-                            return Some(f16::from_le_bytes([p.bytes[n], p.bytes[n + 1]]).to_f32());
+                            let n = ((ty - py) * p.w as usize + tx - px) * 8;
+                            let v = |k: usize| f16::from_le_bytes([p.bytes[n + 2 * k], p.bytes[n + 2 * k + 1]]).to_f32();
+                            return Some(([v(0), v(1), v(2)], v(3)));
                         }
                     }
                 }
                 None
             };
+            let alpha = |w: &World, p: V2| texel(w, p).map(|t| t.1);
             assert_eq!(alpha(&w, seat), Some(1.0), "{view:?}: inside the tank");
             let open = if clear { 0.0 } else { 1.0 };
             assert_eq!(alpha(&w, above), Some(open), "{view:?}: above the tank");
+            // In the Normal view, with a backdrop or not, the inside is the back wall: lighter
+            // than the empty background (never black); in the data views it is not drawn.
+            let (rgb, _) = texel(&w, seat).unwrap();
+            let brighter = rgb.iter().zip(bg).all(|(v, b)| *v > b * 1.5 + 1e-3);
+            assert_eq!(brighter, view == View::Normal, "{view:?} {scene:?}: {rgb:?} against {bg:?}");
+            if view == View::Normal {
+                walls.push(rgb);
+            }
         }
+        assert_eq!(walls[0], walls[1], "the back wall with and without a backdrop");
     }
 }

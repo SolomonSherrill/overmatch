@@ -6,6 +6,8 @@
 (
     id: "warden", name: "Warden A1", short: "WARD",
     description: "Composite blocks in front, plain steel behind. From the front nothing gets in, so go round it. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (light grey). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#C8CACA"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

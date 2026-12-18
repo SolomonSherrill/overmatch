@@ -1367,7 +1367,7 @@ impl Backdrop {
 
     /// Is the cell (i, j) of the range's grid inside a tank, where air keeps its own dark colour?
     pub fn sheltered(&self, i: usize, j: usize) -> bool {
-        self.shelters.iter().any(|e| e.inside(i, j))
+        self.shelters.iter().any(|e| e.covers(i, j))
     }
 
     /// The enclosed air of the tanks of the range, worked out anew when the tanks change.
@@ -1380,19 +1380,16 @@ impl Backdrop {
             .enumerate()
             .filter_map(|(t, spec)| {
                 let section = range.section(t)?;
-                let solids: Vec<_> = section
-                    .solids(&range.data)
-                    .into_iter()
-                    .map(|s| (s.shape, s.material != overmatch_core::AIR))
-                    .collect();
-                Some((spec.at, solids))
+                let def = range.data.tank(&spec.tank);
+                let paint = def.and_then(|d| d.interior_paint.as_deref()).map(hex);
+                Some((spec.at, parts(section, &range.data), paint))
             })
             .collect();
         let now = ShelterKey { mm, tanks };
         if self.sheltered.as_ref() == Some(&now) {
             return;
         }
-        self.shelters = now.tanks.iter().map(|(at, solids)| Enclosed::new(solids, *at, mm)).collect();
+        self.shelters = now.tanks.iter().map(|(at, solids, paint)| Enclosed::new(solids, *at, mm, *paint)).collect();
         self.sheltered = Some(now);
         self.version += 1;
     }
@@ -1403,11 +1400,39 @@ impl Backdrop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShelterKey {
     mm: f64,
-    tanks: Vec<(V2, Vec<(overmatch_core::Shape, bool)>)>,
+    tanks: Vec<(V2, Vec<(overmatch_core::Shape, Part)>, Option<[f32; 3]>)>,
+}
+
+/// What a solid of a tank is, for its drawing: its shell (armor, a gun's barrel), something
+/// inside it (modules), or a hole (a gun's bore).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Shell,
+    Inner,
+    Hole,
+}
+
+/// A tank's solids as its drawing needs them.
+pub fn parts(section: &overmatch_core::Section, data: &overmatch_core::GameData) -> Vec<(overmatch_core::Shape, Part)> {
+    // (Barrels come last, each a hole and then its walls.)
+    let mut barrels = false;
+    let solids = section.solids(data).into_iter();
+    solids
+        .map(|s| {
+            barrels |= s.material == overmatch_core::AIR;
+            let part = match s.from {
+                _ if s.material == overmatch_core::AIR => Part::Hole,
+                overmatch_core::tank::Origin::Armor(_) => Part::Shell,
+                overmatch_core::tank::Origin::Module(_) if barrels => Part::Shell,
+                overmatch_core::tank::Origin::Module(_) => Part::Inner,
+            };
+            (s.shape, part)
+        })
+        .collect()
 }
 
 /// The air a tank encloses, cell by cell on the range's grid, worked out from its undamaged
-/// shapes (so holes shot into it later don't let the scene in).
+/// shapes (so holes shot into it later don't let the scene in), and the back wall drawn there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Enclosed {
     i0: usize,
@@ -1415,6 +1440,40 @@ pub struct Enclosed {
     w: usize,
     h: usize,
     inside: Vec<bool>,
+    /// For each cell: 0 where the scene shows when it is air (outside, or where the tank's shell
+    /// was), `BORE` in a gun's bore, else 1 + the back wall's look there (see `WallLook`).
+    wall: Vec<u8>,
+    /// The back wall's colours by look, linear.
+    colors: [[f32; 3]; WALL_LOOKS],
+}
+
+/// The back wall: ribs and frame lines every so many mm, rivets along the ribs, all in whole cells,
+/// and darker near the armor. Placeholders, visual only.
+const RIB_EVERY_MM: f64 = 400.0;
+const RIB_MM: f64 = 16.0;
+const FRAME_EVERY_MM: f64 = 500.0;
+const FRAME_MM: f64 = 8.0;
+const RIVET_EVERY_MM: f64 = 80.0;
+/// Within these of the armor, the wall is shaded in three steps, mm.
+const SHADE_MM: [f64; 3] = [8.0, 20.0, 40.0];
+const SHADE: [f32; 4] = [0.5, 0.68, 0.84, 1.0];
+/// Plain wall, rib, frame line, rivet.
+const FEATURE: [f32; 4] = [1.0, 1.18, 0.8, 1.45];
+/// How bright the back wall is drawn against its paint: dim, so the cut reads first.
+const WALL_DIM: f32 = 0.2;
+const WALL_LOOKS: usize = 16;
+const BORE: u8 = 255;
+/// The paint of a tank without one.
+const PAINT: [f32; 3] = [0.78, 0.79, 0.79];
+
+/// The back wall's colours, linear, by look: 4 shades x (plain, rib, frame line, rivet).
+fn wall_colors(paint: [f32; 3]) -> [[f32; 3]; WALL_LOOKS] {
+    let table = lin_table();
+    let base = lin(paint, &table);
+    std::array::from_fn(|n| {
+        let k = WALL_DIM * SHADE[n / 4] * FEATURE[n % 4];
+        base.map(|v| v * k)
+    })
 }
 
 /// Gaps narrower than this don't let the scene in (the gap under a turret, a vision slit),
@@ -1422,18 +1481,20 @@ pub struct Enclosed {
 const SEAL_MM: f64 = 48.0;
 
 impl Enclosed {
-    /// `solids` in the tank's drawing, the tank at `at` (mm), cells of `mm`.
-    pub fn new(solids: &[(overmatch_core::Shape, bool)], at: V2, mm: f64) -> Self {
-        let outlines: Vec<(Vec<V2>, bool)> =
-            solids.iter().map(|(s, solid)| (s.outline().into_iter().map(|p| p + at).collect(), *solid)).collect();
+    /// `solids` in the tank's drawing, the tank at `at` (mm), cells of `mm`, painted `paint` inside
+    /// (sRGB).
+    pub fn new(solids: &[(overmatch_core::Shape, Part)], at: V2, mm: f64, paint: Option<[f32; 3]>) -> Self {
+        let outlines: Vec<(Vec<V2>, Part)> =
+            solids.iter().map(|(s, part)| (s.outline().into_iter().map(|p| p + at).collect(), *part)).collect();
         let pts = || outlines.iter().flat_map(|o| o.0.iter());
         let (mut lo, mut hi) = (V2::new(f64::MAX, f64::MAX), V2::new(f64::MIN, f64::MIN));
         for p in pts() {
             lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
             hi = V2::new(hi.x.max(p.x), hi.y.max(p.y));
         }
+        let colors = wall_colors(paint.unwrap_or(PAINT));
         if lo.x > hi.x {
-            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside: Vec::new() };
+            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside: Vec::new(), wall: Vec::new(), colors };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
         let seal = ((SEAL_MM / mm).round() as usize).max(2);
@@ -1446,8 +1507,15 @@ impl Enclosed {
         // lost. A hole counts as solid too: the only ones are gun barrels (the outline of each,
         // bore included), and a gun's bore is no way in.
         let mut solid = vec![false; w * h];
+        // What covers each cell last: 0 nothing, 1 the shell, 2 something inside, 3 a hole.
+        let mut part = vec![0u8; w * h];
+        let code = |p: Part| match p {
+            Part::Shell => 1,
+            Part::Inner => 2,
+            Part::Hole => 3,
+        };
         let mut xs = Vec::new();
-        for (outline, _) in &outlines {
+        for (outline, p) in &outlines {
             let n = outline.len();
             if n < 3 {
                 continue;
@@ -1467,13 +1535,17 @@ impl Enclosed {
                     let to = ((pair[1] / mm - 0.5).ceil() as isize - i0 as isize).clamp(0, w as isize) as usize;
                     if from < to {
                         solid[j * w + from..j * w + to].fill(true);
+                        part[j * w + from..j * w + to].fill(code(*p));
                     }
                 }
             }
-            for p in outline {
-                let (i, j) = (cell(p.x) - i0, cell(p.y) - j0);
+            for q in outline {
+                let (i, j) = (cell(q.x) - i0, cell(q.y) - j0);
                 if i < w && j < h {
                     solid[j * w + i] = true;
+                    if part[j * w + i] == 0 {
+                        part[j * w + i] = code(*p);
+                    }
                 }
             }
         }
@@ -1532,10 +1604,77 @@ impl Enclosed {
                 }
             }
         }
-        Enclosed { i0, j0, w, h, inside: reached.into_iter().map(|r| !r).collect() }
+        let inside: Vec<bool> = reached.into_iter().map(|r| !r).collect();
+        // The back wall, where the air inside is (and where what is inside it was): shaded by how
+        // far the shell is, in steps of whole cells.
+        let steps = SHADE_MM.map(|d| (d / mm).round().max(1.0) as u16);
+        let far = steps[2] + 1;
+        let mut dist = vec![far; w * h];
+        let mut todo: std::collections::VecDeque<usize> = (0..w * h).filter(|&k| part[k] == 1).collect();
+        for &k in &todo {
+            dist[k] = 0;
+        }
+        while let Some(k) = todo.pop_front() {
+            let d = dist[k] + 1;
+            if d >= far {
+                continue;
+            }
+            for n in near(k, w, h).into_iter().flatten() {
+                if dist[n] > d && inside[n] && part[n] != 1 {
+                    dist[n] = d;
+                    todo.push_back(n);
+                }
+            }
+        }
+        let whole = |v: f64| (v / mm).round().max(1.0) * mm;
+        let (rib, frame, rivet) = (whole(RIB_MM), whole(FRAME_MM), mm);
+        let wall = (0..w * h)
+            .map(|k| match part[k] {
+                _ if !inside[k] => 0,
+                1 => 0,
+                3 => BORE,
+                _ => {
+                    let (x, y) = (((i0 + k % w) as f64 + 0.5) * mm - at.x, ((j0 + k / w) as f64 + 0.5) * mm - at.y);
+                    let on_rib = x.rem_euclid(RIB_EVERY_MM) < rib;
+                    let mid_rib = (x.rem_euclid(RIB_EVERY_MM) - 0.5 * rib).abs() < 0.5 * mm + 1e-9;
+                    let feature = if on_rib && mid_rib && y.rem_euclid(RIVET_EVERY_MM) < rivet {
+                        3
+                    } else if on_rib {
+                        1
+                    } else if y.rem_euclid(FRAME_EVERY_MM) < frame {
+                        2
+                    } else {
+                        0
+                    };
+                    let shade = steps.iter().position(|&s| dist[k] <= s).unwrap_or(3);
+                    1 + (shade * 4 + feature) as u8
+                }
+            })
+            .collect();
+        Enclosed { i0, j0, w, h, inside, wall, colors }
+    }
+
+    /// The back wall's colour at cell (i, j), linear, if it shows there (where the cell is air).
+    pub fn wall(&self, i: usize, j: usize) -> Option<[f32; 3]> {
+        let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
+        if x >= self.w || y >= self.h {
+            return None;
+        }
+        match self.wall[y * self.w + x] {
+            0 | BORE => None,
+            n => Some(self.colors[n as usize - 1]),
+        }
+    }
+
+    /// Does the air at cell (i, j) belong to the tank (its back wall, a bore), so that the scene
+    /// does not show through it?
+    pub fn covers(&self, i: usize, j: usize) -> bool {
+        let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
+        x < self.w && y < self.h && self.wall[y * self.w + x] != 0
     }
 
     /// Is the cell (i, j) of the grid shut in by the tank (or part of it)?
+    #[cfg(test)]
     pub fn inside(&self, i: usize, j: usize) -> bool {
         let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
         x < self.w && y < self.h && self.inside[y * self.w + x]
@@ -1622,16 +1761,15 @@ pub fn show(
         .zip(range.section(0).and_then(|s| s.bounds()))
         .map_or(0.5 * range.params.window_w_mm as f64, |(t, (lo, hi))| t.at.x + 0.5 * (lo.x + hi.x));
     let pan = (cam_x - home as f32) / px_mm;
-    if b.on() {
-        b.shelter(&range);
-        if b.draw(time.elapsed_secs(), pan) {
-            // (Swapped, not copied: all of it is drawn anew next time.)
-            for (image, bytes) in [(&b.image, &mut b.drawn.back), (&b.front_image, &mut b.drawn.front)] {
-                if let Some(mut img) = images.get_mut(image) {
-                    match img.data.as_mut() {
-                        Some(d) if d.len() == bytes.len() => std::mem::swap(d, bytes),
-                        _ => img.data = Some(bytes.clone()),
-                    }
+    // (The back wall is drawn with or without a backdrop.)
+    b.shelter(&range);
+    if b.on() && b.draw(time.elapsed_secs(), pan) {
+        // (Swapped, not copied: all of it is drawn anew next time.)
+        for (image, bytes) in [(&b.image, &mut b.drawn.back), (&b.front_image, &mut b.drawn.front)] {
+            if let Some(mut img) = images.get_mut(image) {
+                match img.data.as_mut() {
+                    Some(d) if d.len() == bytes.len() => std::mem::swap(d, bytes),
+                    _ => img.data = Some(bytes.clone()),
                 }
             }
         }
@@ -1884,14 +2022,9 @@ mod tests {
     fn insides_are_quick() {
         let data = overmatch_core::GameData::embedded();
         for tank in &data.tanks {
-            let solids: Vec<_> = tank
-                .section(overmatch_core::Facing::Front)
-                .solids(&data)
-                .into_iter()
-                .map(|s| (s.shape, s.material != overmatch_core::AIR))
-                .collect();
+            let solids = parts(tank.section(overmatch_core::Facing::Front), &data);
             let t0 = std::time::Instant::now();
-            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0));
+            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0, None));
             println!("{:10} {:.1} ms at 2 mm", tank.id, t0.elapsed().as_secs_f64() * 1e3);
         }
     }
@@ -1904,14 +2037,10 @@ mod tests {
         for tank in &data.tanks {
             for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
                 let section = tank.section(facing);
-                let solids: Vec<_> = section
-                    .solids(&data)
-                    .into_iter()
-                    .map(|s| (s.shape, s.material != overmatch_core::AIR))
-                    .collect();
+                let solids = parts(section, &data);
                 for mm in [2.0, 4.0] {
                     let at = V2::new(3000.0, 0.0);
-                    let e = Enclosed::new(&solids, at, mm);
+                    let e = Enclosed::new(&solids, at, mm, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
                     for seat in &section.crew {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
@@ -1924,6 +2053,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every tank says what colour it is painted inside.
+    #[test]
+    fn every_tank_has_an_interior_paint() {
+        let data = overmatch_core::GameData::embedded();
+        for tank in &data.tanks {
+            let paint = tank.interior_paint.as_deref().unwrap_or_else(|| panic!("{}: no interior_paint", tank.id));
+            let ok = paint.len() == 7 && paint.starts_with('#') && paint[1..].chars().all(|c| c.is_ascii_hexdigit());
+            assert!(ok, "{}: {paint} is not #RRGGBB", tank.id);
+        }
+    }
+
+    /// The back wall: behind every crew seat, never where the tank's shell is (where that is shot
+    /// away, the scene shows), dim, darker near the armor, with ribs and rivets on it.
+    #[test]
+    fn the_back_wall_is_inside_and_dim() {
+        let data = overmatch_core::GameData::embedded();
+        for tank in &data.tanks {
+            let paint = tank.interior_paint.as_deref().map(hex);
+            for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
+                let section = tank.section(facing);
+                let solids = parts(section, &data);
+                for mm in [2.0, 4.0] {
+                    let at = V2::new(3000.0, 0.0);
+                    let e = Enclosed::new(&solids, at, mm, paint);
+                    let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
+                    for seat in &section.crew {
+                        let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
+                        assert!(e.wall(i, j).is_some(), "{} {facing:?} {mm} mm: no wall behind {}", tank.id, seat.role);
+                    }
+                    let mut seen = [false; WALL_LOOKS];
+                    for j in e.j0..e.j0 + e.h {
+                        for i in e.i0..e.i0 + e.w {
+                            let k = (j - e.j0) * e.w + (i - e.i0);
+                            if let Some(c) = e.wall(i, j) {
+                                assert!(e.inside(i, j));
+                                seen[e.wall[k] as usize - 1] = true;
+                                // (Under the bloom threshold and darker than the paint by far.)
+                                assert!(c.iter().all(|&v| v < 0.3), "{}: {c:?}", tank.id);
+                            }
+                            if !e.inside(i, j) {
+                                assert!(!e.covers(i, j));
+                            }
+                        }
+                    }
+                    // Shaded next to the armor, plain further off, ribs and rivets somewhere.
+                    assert!(seen[0] || seen[1], "{}: no shade by the armor", tank.id);
+                    assert!(seen[12], "{} {facing:?} {mm} mm: no plain wall", tank.id);
+                    assert!(seen[13] && seen[15], "{} {facing:?} {mm} mm: no ribs or rivets", tank.id);
+                    // The shell's own cells show the scene once shot away.
+                    let shell = section.solids(&data).into_iter().find(|s| matches!(s.from, overmatch_core::tank::Origin::Armor(_)));
+                    let p = shell.unwrap().shape.outline()[0] + at;
+                    let mid = shell_cell(&e, cell(p));
+                    assert!(mid.is_some_and(|(i, j)| !e.covers(i, j)), "{}: the shell is wall", tank.id);
+                }
+            }
+        }
+    }
+
+    /// A cell of the shell near (i, j) (a corner of a plate sits on its edge).
+    fn shell_cell(e: &Enclosed, (i, j): (usize, usize)) -> Option<(usize, usize)> {
+        (0..9).map(|q| (i + q % 3 - 1, j + q / 3 - 1)).find(|&(i, j)| e.inside(i, j) && !e.covers(i, j))
     }
 
     /// At most 0.3 ms a frame on average over ten seconds at 120 fps, the texture's bytes included.

@@ -693,6 +693,8 @@ pub fn blank(id: String, name: String) -> TankDef {
         short: short(&name),
         name,
         description: "One of your own.".into(),
+        // (Light grey, until there is a way to pick it.)
+        interior_paint: Some("#C8CACA".into()),
         front: hull(5000.0),
         side: hull(2600.0),
     }

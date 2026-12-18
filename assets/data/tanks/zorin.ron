@@ -6,6 +6,8 @@
 (
     id: "zorin", name: "T-34", short: "T34",
     description: "Sloped plates all round. Thin for its weight on paper, but flat shots glance off. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#B4BEAE"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

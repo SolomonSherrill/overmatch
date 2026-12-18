@@ -75,7 +75,7 @@ impl Look {
         }
     }
     #[inline]
-    fn mat(&self, m: overmatch_core::MatId) -> &MatCols {
+    pub fn mat(&self, m: overmatch_core::MatId) -> &MatCols {
         &self.mats[(m as usize).min(self.mats.len() - 1)]
     }
     /// What a material looks like in a data view where it shows nothing.
@@ -122,6 +122,25 @@ pub fn hash(i: usize, j: usize) -> f32 {
     h ^= h >> 12;
     (h & 0xFFFF) as f32 / 32767.5 - 1.0
 }
+
+/// A cut face of armor: the material's colour as sliced metal (brighter than its surface, its own
+/// grain kept) with a diagonal hatch fixed to the grid. Visual only.
+#[inline]
+pub fn cut(c: &MatCols, i: usize, j: usize) -> C3 {
+    let face = mix(texture(c, i, j), c.light, CUT_LIGHT);
+    if (i + j).is_multiple_of(HATCH) {
+        mix(face, c.dark, CUT_HATCH)
+    } else {
+        face
+    }
+}
+
+/// How much brighter a cut face is than the material, how dark its hatch lines and how far apart
+/// (cells), and how bright its outer edge.
+const CUT_LIGHT: f32 = 0.25;
+const CUT_HATCH: f32 = 0.3;
+const HATCH: usize = 4;
+pub const CUT_EDGE: f32 = 0.55;
 
 /// A material's colour at cell (i, j), before light, wear and heat.
 #[inline]
@@ -534,8 +553,10 @@ pub fn cell_colors(
         View::Normal => {
             let pal = look.mat(c.mat);
             let (dark, light) = (pal.dark, pal.light);
-            let mut rgb = texture(pal, i, j);
-            if let Some((nx, ny)) = c.normal() {
+            // Armor that is still whole is drawn as cut (in this view `armor` marks it).
+            let whole = c.sound() >= 1.0 && armor.get(c.owner).is_some();
+            let mut rgb = if whole { cut(pal, i, j) } else { texture(pal, i, j) };
+            if !whole && let Some((nx, ny)) = c.normal() {
                 let l = -0.55 * nx + 0.83 * ny;
                 rgb = if l > 0.0 {
                     mix(rgb, light, l * 0.55)
@@ -593,6 +614,21 @@ impl<T> Owners<T> {
             plates: self.plates.iter().map(&f).collect(),
             tanks: self.tanks.iter().map(tank).collect(),
         }
+    }
+}
+
+/// Every plate and every piece of a tank's armor (not its modules), for drawing them as cut.
+pub fn shells(range: &Range) -> Owners<C3> {
+    let tank = |t: usize| {
+        let Some(section) = range.section(t) else {
+            return Vec::new();
+        };
+        let of = |s: &Solid| matches!(s.from, Origin::Armor(_)).then_some([0.0; 3]);
+        section.solids(&range.data).iter().map(of).collect()
+    };
+    Owners {
+        plates: vec![[0.0; 3]; range.setup.plates.len()],
+        tanks: (0..range.setup.tanks.len()).map(tank).collect(),
     }
 }
 

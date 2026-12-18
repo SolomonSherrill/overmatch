@@ -11,6 +11,8 @@
 (
     id: "sherman", name: "M4 Sherman", short: "M4",
     description: "A tall hull with a steep front plate and a round cast turret. Fair armor in front, little at the sides, where the ammunition is. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (white). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#E8E6DE"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

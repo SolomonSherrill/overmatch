@@ -9,6 +9,8 @@
 (
     id: "is2", name: "IS-2", short: "IS2",
     description: "A low, heavy tank behind a thick sloped glacis. The round turret in front is the softer spot, and the crew sits close together. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#B4BEAE"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

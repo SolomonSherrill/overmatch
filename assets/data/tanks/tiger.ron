@@ -10,6 +10,8 @@
 (
     id: "tiger", name: "Tiger I", short: "PZ6",
     description: "Thick plates, nearly upright. Nothing to glance off, but a lot to get through, and not much less of it at the sides. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (ivory (Elfenbein)). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#E4D9BC"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [

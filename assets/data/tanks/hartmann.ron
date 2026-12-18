@@ -6,6 +6,8 @@
 (
     id: "hartmann", name: "Panzer IV", short: "PZ4",
     description: "Flat plates behind thin spaced ones. Thick enough in front to matter, weak at the sides. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (ivory (Elfenbein)). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#E4D9BC"),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
         armor: [
