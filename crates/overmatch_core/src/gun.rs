@@ -1,10 +1,10 @@
 //! The test range's gun: a tank at some distance firing at the window.
 
 use crate::data::{GameData, ShellDef};
-use crate::hash::Fnv;
-use crate::rng::SimRng;
 use crate::flight::{FlightResult, fly, solve_elevation};
 use crate::geom::V2;
+use crate::hash::Fnv;
+use crate::rng::SimRng;
 use crate::sim::FireCommand;
 use serde::{Deserialize, Serialize};
 

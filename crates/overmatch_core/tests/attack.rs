@@ -147,8 +147,14 @@ fn the_three_stars_are_earned_each_on_its_own() {
         bonus,
     };
     assert_eq!(stars(&l, 401, &["ap"], false, &won), s(false, false, true));
-    assert_eq!(stars(&l, 400, &["ap", "ap"], false, &won), s(true, false, false));
-    assert_eq!(stars(&l, 600, &["ap", "ap"], true, &won), s(false, true, false));
+    assert_eq!(
+        stars(&l, 400, &["ap", "ap"], false, &won),
+        s(true, false, false)
+    );
+    assert_eq!(
+        stars(&l, 600, &["ap", "ap"], true, &won),
+        s(false, true, false)
+    );
     assert_eq!(stars(&l, 400, &["ap"], true, &won).count(), 3);
     // Other bonuses, from the level's data.
     let only = Level {
@@ -190,7 +196,10 @@ fn the_budget_leaves_a_choice() {
     let r = rules();
     let l = level(0, 0);
     let shells = l.shells(&data);
-    let (cheap, dear) = (price(&data, shells[0]), price(&data, shells[shells.len() - 1]));
+    let (cheap, dear) = (
+        price(&data, shells[0]),
+        price(&data, shells[shells.len() - 1]),
+    );
     assert!(dear > cheap, "{cheap} {dear}");
     let floor = l.budget_floor(&data);
     assert_eq!(floor, dear + 2 * cheap);
@@ -313,7 +322,9 @@ fn every_stored_solution_is_sure_enough() {
             let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, shot);
             shoot(&mut s, &cmd.unwrap(), l.objective, &rules);
         }
-        let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, last).unwrap();
+        let cmd = l
+            .fire_command(&data, &params, Resolution::DEFAULT, last)
+            .unwrap();
         let (runs, spread) = (data.prediction.runs, Some(l.spread_mm(&data)));
         let odds = predict_spread(&s.sim, &cmd, Some(&goal(l)), rules.seed, runs, spread);
         println!("{}: wins {} of {runs}", l.id, odds.won);

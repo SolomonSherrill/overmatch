@@ -231,7 +231,8 @@ impl Attacker {
         match &self.play {
             Some(play) => {
                 let n = play.attempt.shots.len() as u32;
-                play.spread_seed.map_or(0.0, |seed| gun::shot_spread(seed, n, r))
+                play.spread_seed
+                    .map_or(0.0, |seed| gun::shot_spread(seed, n, r))
             }
             None => gun::shot_spread(range.seed, range.shots as u32, r),
         }
@@ -651,7 +652,11 @@ mod tests {
     /// Shots go exactly where they are aimed in this attempt: for following a known way to win
     /// (the spread is tested on its own).
     fn exactly(w: &mut World) {
-        w.resource_mut::<Attacker>().play.as_mut().unwrap().spread_seed = None;
+        w.resource_mut::<Attacker>()
+            .play
+            .as_mut()
+            .unwrap()
+            .spread_seed = None;
     }
 
     fn act(w: &mut World, act: Act) {
@@ -1027,13 +1032,25 @@ mod tests {
             shots: 1,
         };
         for (new, kept) in [
-            (best(s(true, false, false), 400, 4.0), best(s(true, false, false), 400, 4.0)),
+            (
+                best(s(true, false, false), 400, 4.0),
+                best(s(true, false, false), 400, 4.0),
+            ),
             // (Cheaper, and another star: both.)
-            (best(s(false, true, false), 300, 4.0), best(s(true, true, false), 300, 4.0)),
+            (
+                best(s(false, true, false), 300, 4.0),
+                best(s(true, true, false), 300, 4.0),
+            ),
             // (Nothing new, and dearer: nothing changes.)
-            (best(s(false, false, false), 350, 2.0), best(s(true, true, false), 300, 4.0)),
+            (
+                best(s(false, false, false), 350, 2.0),
+                best(s(true, true, false), 300, 4.0),
+            ),
             // (Another star, from a dearer win: the cheaper one is still shown.)
-            (best(s(false, false, true), 350, 8.0), best(s(true, true, true), 300, 4.0)),
+            (
+                best(s(false, false, true), 350, 8.0),
+                best(s(true, true, true), 300, 4.0),
+            ),
         ] {
             a.remember(new).unwrap();
             let mut next = Attacker::default();
@@ -1072,7 +1089,12 @@ mod tests {
         assert_eq!(w.resource::<crate::ui::UiState>().popup, None);
         act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, true)));
         // Fired with it off: in play.
-        w.resource_mut::<Attacker>().play.as_mut().unwrap().attempt.budget = 10_000;
+        w.resource_mut::<Attacker>()
+            .play
+            .as_mut()
+            .unwrap()
+            .attempt
+            .budget = 10_000;
         act(&mut w, Act::Buy("ap".into()));
         act(&mut w, Act::Buy("ap".into()));
         act(&mut w, Act::Fire);
@@ -1096,7 +1118,12 @@ mod tests {
         act(&mut w, Act::Retry);
         w.resource_mut::<Settings>().hardcore = false;
         watch(&mut w, 2.0);
-        w.resource_mut::<Attacker>().play.as_mut().unwrap().attempt.budget = 10_000;
+        w.resource_mut::<Attacker>()
+            .play
+            .as_mut()
+            .unwrap()
+            .attempt
+            .budget = 10_000;
         act(&mut w, Act::Buy("ap".into()));
         act(&mut w, Act::Fire);
         assert!(!play(&w).blind);
@@ -1124,7 +1151,10 @@ mod tests {
         let r = spread.unwrap();
         assert!(r > 0.0 && aside.abs() <= r, "{r} {aside}");
         w.resource_mut::<Range>().gun.range_m *= 2.0;
-        assert!((range_spread(&w).0.unwrap() - 2.0 * r).abs() < 1e-9, "grows with range");
+        assert!(
+            (range_spread(&w).0.unwrap() - 2.0 * r).abs() < 1e-9,
+            "grows with range"
+        );
         w.resource_mut::<Settings>().dispersion = false;
         // A level: always on, whatever the setting.
         let n = first_open(&w);

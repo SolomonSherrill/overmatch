@@ -611,7 +611,11 @@ fn prediction_row(k: Kit, p: &mut Spawner, play: &Play, hardcore: bool) {
         p.spawn(row(0.0)).with_children(|p| {
             for (off, name) in [(false, "On"), (true, "Off")] {
                 let act = Act::Set(Setting::Flag(Flag::Hardcore, off));
-                let tone = if hardcore == off { Tone::White } else { Tone::Normal };
+                let tone = if hardcore == off {
+                    Tone::White
+                } else {
+                    Tone::Normal
+                };
                 let node = Node {
                     height: px(26.0),
                     padding: UiRect::horizontal(px(10.0)),

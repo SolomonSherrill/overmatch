@@ -97,9 +97,9 @@
             caliber_mm: 76.2,
             objective: Knockout,
             budget: 1720,
-            par: 348,
+            par: 398,
             solution: [
-                (shell: "ap", at: (x: 2130.0, y: 1850.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 3330.0, y: 2750.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -141,10 +141,11 @@
             gun_height_m: 2.0,
             caliber_mm: 76.2,
             objective: Knockout,
-            budget: 1720,
-            par: 1021,
+            budget: 2130,
+            par: 1419,
             solution: [
-                (shell: "apcr", at: (x: 901.0, y: 1500.0), gun_height_m: 2.0),
+                (shell: "apcr", at: (x: 1867.0, y: 2250.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 1867.0, y: 2250.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -157,9 +158,9 @@
             caliber_mm: 76.2,
             objective: AmmoHunt,
             budget: 1720,
-            par: 348,
+            par: 398,
             solution: [
-                (shell: "ap", at: (x: 3150.0, y: 2650.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 3150.0, y: 2700.0), gun_height_m: 2.0),
             ],
         ),
         (

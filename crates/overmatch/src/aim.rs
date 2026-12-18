@@ -3,10 +3,10 @@
 //! the aim point. The core works out where that is (`overmatch_core::aim`); this only draws it,
 //! in whole blocks on the screen's pixel grid.
 
+use crate::attacker::Attacker;
 use crate::palette::Rgb;
 use crate::player::Player;
 use crate::render::{CamState, Shapes};
-use crate::attacker::Attacker;
 use crate::state::{Range, Settings};
 use bevy::prelude::*;
 use overmatch_core::aim::{FirstContact, Met, first_contact_laid, lay_out};

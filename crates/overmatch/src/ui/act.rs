@@ -828,7 +828,9 @@ impl Ctx<'_> {
                 self.feel.replay_in = None;
                 self.ui.popup = None;
                 self.clock.by_hand = false;
-                let aside = self.attacker.next_aside(&self.range, self.settings.dispersion);
+                let aside = self
+                    .attacker
+                    .next_aside(&self.range, self.settings.dispersion);
                 if self.attacker.play.is_some() {
                     self.fire_round(aside);
                 } else if let Err(e) = self.range.fire(&mut self.player, aside) {
@@ -875,7 +877,8 @@ impl Ctx<'_> {
                 if self.settings.hardcore {
                     self.settings.hardcore = false;
                     self.attacker.saw_the_prediction();
-                    self.feel.say("prediction on: the no-prediction star is gone for this attempt");
+                    self.feel
+                        .say("prediction on: the no-prediction star is gone for this attempt");
                 }
             }
             Act::Flag(f) => {

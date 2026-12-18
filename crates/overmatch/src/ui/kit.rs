@@ -323,7 +323,11 @@ impl Kit<'_> {
                 };
                 p.spawn(node).with_children(|p| {
                     p.spawn(self.icon(icon, size, color));
-                    let text = if on { self.cols.text } else { self.cols.text_dim };
+                    let text = if on {
+                        self.cols.text
+                    } else {
+                        self.cols.text_dim
+                    };
                     p.spawn(self.text(name, Face::Text, 11.0, text));
                 });
             }
