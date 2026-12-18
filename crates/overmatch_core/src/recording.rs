@@ -2184,7 +2184,11 @@ mod tests {
                         assert!(b.slow && b.rate <= FLIGHT, "{at}: fast at {}", b.time);
                     } else {
                         assert!(b.rate >= a.rate, "{at}: slower again at {}", b.time);
-                        assert!(b.rate < 1.5 * a.rate.max(0.05), "{at}: a jump");
+                        // (No faster than the ramp's steepest part over the time between the
+                        // two frames, which a long step of the sim makes longer.)
+                        let steepest = 1.5 * (SETTLING / SLOW).ln() / RAMP_S;
+                        let most = (steepest * (b.screen_s - a.screen_s)).exp().max(1.5);
+                        assert!(b.rate < most * a.rate.max(0.05), "{at}: a jump");
                     }
                     // The clock goes by the rate (which only falls while the shell comes in).
                     let took = b.screen_s - a.screen_s;

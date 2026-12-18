@@ -80,9 +80,8 @@ impl Sim {
     /// Throw off a bit of broken material. Bits lighter than the usual particle mass
     /// collect with others from the same place until they make a full particle, so the
     /// number of particles depends on the mass broken, not on the cell size. The particle
-    /// has their summed mass and heat, the place of the latest bit, and the velocity of
-    /// one of them (drawn by mass): on average that keeps momentum, energy and the
-    /// spread of directions, where averaging would narrow the spray. `source`: see `throw`.
+    /// has their summed mass, heat and momentum, and the place of the latest bit. (Bits
+    /// collect only within one chunk, so the spray narrows little.) `source`: see `throw`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn shed(
         &mut self,
@@ -124,15 +123,14 @@ impl Sim {
             });
             return;
         };
-        let pick = self.rng.f32();
         let s = &mut self.shed[n];
+        // (Their momentum together: taking one bit's velocity, drawn by mass, kept the spread of
+        // the spray but made momentum and energy whenever a fast bit was drawn.)
+        s.vel = (s.vel * s.mass as f64 + vel * mass as f64) * (1.0 / (s.mass + mass) as f64);
         s.mass += mass;
         s.heat += mass * temp;
         s.pos = pos;
         s.source = s.source.max(source);
-        if pick * s.mass < mass {
-            s.vel = vel;
-        }
         if s.mass >= full {
             let s = self.shed.remove(n);
             self.throw(

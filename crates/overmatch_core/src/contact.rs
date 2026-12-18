@@ -489,19 +489,22 @@ impl Sim {
 
             // Heat, paid out of the contact work. The plate's share goes partly into the
             // cell being cut (it leaves as hot ejecta) and partly into the crater wall
-            // beside the nose (spent by the crater response, where the wall yields). It is
-            // held in a thin physical layer, so temperatures do not depend on cell size.
+            // beside the nose (spent by the crater response, where the wall yields). The
+            // temperature field holds a cell's heat in all of the cell, as deep as the slice, so
+            // the heat warms no less than that: a thin layer of the cell (as it once was: twice
+            // the heat in a 4 mm cell), or a strip narrower than the slice (a rod's), would hold
+            // more than was made. A strip wider than the slice warms as deep as it is.
             // Heat past the melting point melts the cell instead of heating it.
             self.strike(Striker::Body(self.bodies[si].id), k, m, work);
             let asked = work * params.heat_fraction.min(0.5) as f64;
             let q_plate = ready * asked;
             let q_wall = q_plate * params.wall_heat_share as f64;
-            let layer = cell.min(2.0) * 1e-3;
-            let m_heat = tp.rho as f64 * area.max(1e-8) * layer;
-            let m_cell = tp.rho as f64 * cover.max(0.05) * area.max(1e-8) * cell * 1e-3;
+            let strip = tp.rho as f64 * cover.max(0.05) * area.max(1e-8) * cell * 1e-3;
+            let slice = tp.rho as f64 * cover.max(0.05) * (cell * 1e-3).powi(2) * SLICE_MM * 1e-3;
+            let m_cell = strip.max(slice);
             // (Melting the cell being cut just turns it into molten ejecta; it is cut at the
             // interface rate either way.)
-            let _molten = self.heat_grid_cell(k, q_plate - q_wall, m_heat, m_cell);
+            let _molten = self.heat_grid_cell(k, q_plate - q_wall, m_cell, m_cell);
             self.bodies[si].heat_wall_j += q_wall;
             self.grid.heat_flag(i, j);
             // The shell heats by its own plastic work (where it erodes, or wears below
@@ -1232,7 +1235,9 @@ impl Sim {
             } else {
                 (temp, DebrisKind::Ejecta)
             };
-            let v = scatter(vel * 0.9, jitter, vel.len());
+            // (Against armor the plate holds the cells back and throws them about; a piece
+            // cracking in the open sheds them at the speed they had, keeping momentum and energy.)
+            let v = if self.bodies[si].in_contact { scatter(vel * 0.9, jitter, vel.len()) } else { vel };
             self.shed(pos, v, source, mass as f32, mat, temp, kind);
         }
         if in_one_piece {
@@ -1378,17 +1383,15 @@ impl Sim {
                     for &q in list {
                         self.bodies[si].cells[q].alive = false;
                     }
-                    // (A piece of something that burns goes on burning, for as long as that had left.)
-                    let left = self.fire.burn_left(self.bodies[si].id);
+                    // (A piece of something that burns goes on burning, for as long as that had
+                    // left, with its share of the fuel.)
+                    let share = nb_body.mass / self.bodies[si].mass.max(1e-12);
                     let whole = self.bodies[si].id;
                     self.add_body(nb_body);
                     let piece = self.bodies.last().expect("it was just added").id;
                     self.arm_fuze(si);
                     self.fuzes.pass_on(whole, piece, idx == base);
-                    if let Some(left) = left {
-                        let id = self.bodies.last().expect("it was just added").id;
-                        self.fire.go_on(id, left);
-                    }
+                    self.fire.split_off(whole, piece, share);
                 } else {
                     for &q in list {
                         let (pos, vel, mass, mat, temp) = {

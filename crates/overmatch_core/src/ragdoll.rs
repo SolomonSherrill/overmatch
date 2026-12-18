@@ -647,6 +647,22 @@ impl Ragdolls {
         b.apply_impulse_at_point(dir * j, at, true);
     }
 
+    /// Kinetic energy of every piece of every dummy, J (for the energy ledger).
+    pub fn kinetic_energy_j(&self) -> f64 {
+        let limbs = self.dolls.iter().flatten().flatten();
+        let each = limbs.map(|l| {
+            let b = &self.bodies[l.body];
+            let m = &b.mass_properties().local_mprops;
+            let spin = if m.inv_principal_inertia > 0.0 {
+                b.angvel() * b.angvel() / m.inv_principal_inertia
+            } else {
+                0.0
+            };
+            0.5 * (b.mass() * b.linvel().length_squared() + spin) as f64
+        });
+        each.sum()
+    }
+
     /// Stop a dummy dead.
     pub fn halt(&mut self, k: usize) {
         for limb in self.dolls.get(k).into_iter().flatten().flatten() {

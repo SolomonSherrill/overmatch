@@ -21,7 +21,7 @@ use crate::fire::{Fire, Striker};
 use crate::geom::{Shape, V2};
 use crate::grid::{AMBIENT_K, CHUNK, Grid};
 use crate::modules::{self, TankModules};
-use crate::outcome::{Interaction, InteractionKind, Outcome, ShotReport};
+use crate::outcome::{Interaction, InteractionKind, Ledger, Outcome, ShotReport};
 use crate::params::{Resolution, SLICE_MM, SimParams};
 use crate::probe::{NoProbe, Part, Probe};
 use crate::range::{PlateSpec, RangeSetup};
@@ -143,6 +143,8 @@ pub struct Sim {
     pub modules: Vec<TankModules>,
     pub props: Vec<MatProps>,
     pub report: ShotReport,
+    /// Chemical energy set free, for the energy ledger.
+    pub ledger: Ledger,
     pub dt_fine: f64,
     pub last_dt: f64,
     /// Time and place of the last shot fired (for muzzle flash visuals).
@@ -308,6 +310,7 @@ impl Sim {
             modules: Vec::new(),
             props,
             report: ShotReport::default(),
+            ledger: Ledger::default(),
             dt_fine: 1e-7,
             last_dt: 0.0,
             last_fire: None,
@@ -1092,8 +1095,12 @@ impl Sim {
                 continue;
             }
             d.age += dtf;
-            // Cooling (small pieces cool fast).
-            d.temp = AMBIENT_K + (d.temp - AMBIENT_K) * (-dtf / 0.4).exp();
+            // Cooling (small pieces cool fast), unless it burns: then it is at its flame for as
+            // long as it burns (see `burn_particles`, which runs while there is a fire).
+            let p = &self.props[d.mat as usize];
+            if !(p.flame_k > 0.0 && d.temp >= p.ignite_k && self.fire.burning()) {
+                d.temp = AMBIENT_K + (d.temp - AMBIENT_K) * (-dtf / 0.4).exp();
+            }
             if d.resting {
                 // A resting particle stays put only while something holds it: material in
                 // its cell or next to it, and no body over it. If the cell it was stuck in
@@ -1328,8 +1335,11 @@ impl Sim {
                     d.x = hx;
                     d.y = hy;
                     self.debris_hits_body(o, &mut d);
-                } else if self.pushed_clear(o, &mut d) {
-                    // In the open, the body's surface pushed it out of the way.
+                } else if let Some((at, j)) = self.pushed_clear(o, &mut d) {
+                    // In the open, the body's surface pushed it out of the way, and was pushed
+                    // back as much where it touched it.
+                    self.bodies[o.si].apply_impulse(at, -j);
+                    o.frame = self.bodies[o.si].frame();
                 } else {
                     let p = V2::new(d.x as f64, d.y as f64);
                     // Was already inside (spawned from the body's own eroded cells, or

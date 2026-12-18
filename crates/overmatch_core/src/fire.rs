@@ -41,6 +41,9 @@ pub(crate) struct Spot {
     /// Time until it sets its neighbours alight, s, and whether it has.
     passes: f32,
     passed: bool,
+    /// Chemical energy it has left to give, J. Its flame and the push of its gas are paid from
+    /// this, and once it is spent the cell is no longer kept at its flame's temperature.
+    fuel_j: f32,
 }
 
 /// Everything that burns or is about to go off. (State: hashed as soon as there is any.)
@@ -54,8 +57,9 @@ pub struct Fire {
     struck: BTreeMap<(u64, MatId), f64>,
     /// Cells of filler that go off in the next step.
     due: Vec<u32>,
-    /// Burning loose pieces, by the id of the body: time left, s.
-    bodies: BTreeMap<u32, f32>,
+    /// Burning loose pieces, by the id of the body: time left, s, and the chemical energy left
+    /// to keep their flame, J.
+    bodies: BTreeMap<u32, (f32, f64)>,
     /// What has caught fire so far, by owner number.
     lit: Vec<u16>,
     acc: f64,
@@ -87,13 +91,14 @@ impl Fire {
         self.bodies.contains_key(&body)
     }
 
-    /// For how much longer a loose piece burns, s.
-    pub(crate) fn burn_left(&self, body: u32) -> Option<f32> {
-        self.bodies.get(&body).copied()
-    }
-
-    pub(crate) fn go_on(&mut self, body: u32, left: f32) {
-        self.bodies.insert(body, left);
+    /// A piece (`share` of its mass) has come off a loose piece: if that burns, the piece burns
+    /// on for as long, with its share of the fuel.
+    pub(crate) fn split_off(&mut self, whole: u32, piece: u32, share: f64) {
+        if let Some((left, fuel)) = self.bodies.get(&whole).copied() {
+            let share = share.clamp(0.0, 1.0);
+            self.bodies.insert(whole, (left, fuel * (1.0 - share)));
+            self.bodies.insert(piece, (left, fuel * share));
+        }
     }
 
     /// Forget who struck what: a new shot.
@@ -200,15 +205,17 @@ impl Sim {
                 return;
             }
             let whole = b.burn_s * (1.0 + b.varies * (2.0 * self.rng.f32() - 1.0));
-            let spot = Spot {
+            let mut spot = Spot {
                 left: whole,
                 whole,
                 cover: self.grid.cover[k],
                 passes: self.cell_mm as f32 * 1e-3 / b.spreads_m_s.max(1e-3) - late,
                 passed: false,
+                fuel_j: (self.cell_kg_at(k) * b.energy_mj_kg as f64 * 1e6) as f32,
             };
+            let t = self.pin(k, &mut spot);
             self.fire.spots.insert(k as u32, spot);
-            self.flame(k, b.flame_k);
+            self.flame(k, t);
         } else if def.detonates.is_some() {
             if self.fire.due.contains(&(k as u32)) {
                 return;
@@ -375,7 +382,9 @@ impl Sim {
             if self.is_grain(si) {
                 self.scatter_grain(si, burn_s - left);
             } else {
-                self.fire.bodies.insert(id, left);
+                let fuel = self.bodies[si].cells.iter().filter(|c| c.alive);
+                let fuel = fuel.filter_map(|c| Some(c.mass * self.data.mat(c.mat).burns.as_ref()?.energy_mj_kg as f64 * 1e6));
+                self.fire.bodies.insert(id, (left, fuel.sum()));
             }
         }
     }
@@ -394,7 +403,11 @@ impl Sim {
         b.alive = false;
         let (at, v, kg) = (b.com_world(), b.vel, b.mass as f32);
         let mat = b.cells.iter().find(|c| c.alive).map_or(AIR, |c| c.mat);
-        let flame = self.props[mat as usize].flame_k;
+        let p = &self.props[mat as usize];
+        let flame = p.flame_k;
+        let warmed = b.cells.iter().filter(|c| c.alive);
+        let warmed = warmed.map(|c| c.mass * p.cp as f64 * (flame - c.temp).max(0.0) as f64);
+        self.ledger.burnt_j += warmed.sum::<f64>();
         let new = self.debris.len();
         self.throw(at, v, v.len(), kg, mat, flame, DebrisKind::Spall);
         self.debris[new..].iter_mut().for_each(|d| d.age = age);
@@ -442,8 +455,11 @@ impl Sim {
             }
             let burnt = dt.min(s.left.max(0.0)) / s.whole;
             let kg = p.rho as f64 * m2 * (s.cover * burnt) as f64;
+            let push = (kg * p.burn_push_j as f64).min(s.fuel_j.max(0.0) as f64);
+            s.fuel_j -= push as f32;
+            self.ledger.burnt_j += push;
             self.fire.gas.0 += kg;
-            self.fire.gas.1 += kg * p.burn_push_j as f64;
+            self.fire.gas.1 += push;
             s.left -= dt;
             let around = [k - 1, k + 1, k - up, k + up];
             // (Any flame: burning fuel heats filler as burning powder does.)
@@ -463,13 +479,15 @@ impl Sim {
             }
             if beat {
                 if s.left <= 0.0 {
+                    // (What it had not given yet goes up in smoke, out of the sim.)
                     gone.push(k);
                     continue;
                 }
                 self.grid.cover[k] = (s.cover * s.left / s.whole).max(0.05);
-                self.flame(k, p.flame_k);
+                let t = self.pin(k, &mut s);
+                self.flame(k, t);
             } else {
-                self.grid.temp[k] = p.flame_k;
+                self.grid.temp[k] = self.pin(k, &mut s);
             }
             keep.insert(k as u32, s);
         }
@@ -513,8 +531,11 @@ impl Sim {
         let p = self.props[self.grid.mat[k] as usize];
         let m2 = (self.cell_mm * 1e-3).powi(2) * SLICE_MM * 1e-3;
         let kg = p.rho as f64 * m2 * (s.cover * s.left / s.whole) as f64;
+        // (What does not push goes up in smoke, out of the sim.)
+        let push = (kg * p.burn_push_j as f64).min(s.fuel_j.max(0.0) as f64);
+        self.ledger.burnt_j += push;
         self.fire.gas.0 += kg;
-        self.fire.gas.1 += kg * p.burn_push_j as f64;
+        self.fire.gas.1 += push;
         let (i, j) = self.grid.ij(k);
         self.grid.clear_cell(i, j);
         self.grid.recompute_normals(i, j, 2);
@@ -531,33 +552,65 @@ impl Sim {
     }
 
     /// Particles of something that burns, if they are hot enough: they glow, and are gone after as
-    /// long as a cell would be.
+    /// long as a cell would be. (Paid for once, when lit: see `every_flame_holds_less_than_its_fuel`
+    /// in tests/ledger.rs.)
     fn burn_particles(&mut self) {
         for d in self.debris.iter_mut().filter(|d| d.alive) {
             let p = &self.props[d.mat as usize];
             if p.flame_k > 0.0 && d.temp >= p.ignite_k {
+                // (A burning particle does not cool while there is a fire, so it is warmed to its
+                // flame once: that is what its fuel gives the sim.)
+                let warmed = (p.flame_k - d.temp).max(0.0) as f64;
+                self.ledger.burnt_j += d.mass as f64 * p.cp as f64 * warmed;
                 d.temp = p.flame_k;
                 d.alive = d.age < p.burn_s;
             }
         }
     }
 
+    /// Mass of what is in cell `k`, kg.
+    fn cell_kg_at(&self, k: usize) -> f64 {
+        let p = &self.props[self.grid.mat[k] as usize];
+        p.rho as f64 * (self.cell_mm * 1e-3).powi(2) * SLICE_MM * 1e-3 * self.grid.cover[k] as f64
+    }
+
+    /// The temperature burning cell `k` is at once warmed back to its flame, as far as what it
+    /// has left to burn pays for (counted as set free).
+    fn pin(&mut self, k: usize, s: &mut Spot) -> f32 {
+        let p = self.props[self.grid.mat[k] as usize];
+        let (t, heat_cap) = (self.grid.temp[k], self.cell_kg_at(k) * p.cp as f64);
+        let need = heat_cap * (p.flame_k - t).max(0.0) as f64;
+        let pay = need.min(s.fuel_j.max(0.0) as f64);
+        s.fuel_j -= pay as f32;
+        self.ledger.burnt_j += pay;
+        if pay >= need {
+            p.flame_k.max(t)
+        } else {
+            t + (pay / heat_cap.max(1e-12)) as f32
+        }
+    }
+
     /// A loose piece burns as a whole.
     fn burn_bodies(&mut self, dt: f32) {
-        for (id, left) in std::mem::take(&mut self.fire.bodies) {
+        for (id, (left, mut fuel)) in std::mem::take(&mut self.fire.bodies) {
             let Some(si) = self.bodies.iter().position(|b| b.id == id && b.alive) else {
                 continue;
             };
             let left = left - dt;
             let filler = self.body_filler(si);
             if left > 0.0 && filler.is_none() {
+                // (Kept at its flame while its fuel lasts, as a burning cell is.)
                 for c in &mut self.bodies[si].cells {
-                    let flame = self.props[c.mat as usize].flame_k;
-                    if c.alive && flame > 0.0 {
-                        c.temp = flame;
+                    let p = &self.props[c.mat as usize];
+                    if c.alive && p.flame_k > 0.0 {
+                        let heat_cap = c.mass * p.cp as f64;
+                        let pay = (heat_cap * (p.flame_k - c.temp).max(0.0) as f64).min(fuel.max(0.0));
+                        fuel -= pay;
+                        self.ledger.burnt_j += pay;
+                        c.temp += (pay / heat_cap.max(1e-12)) as f32;
                     }
                 }
-                self.fire.bodies.insert(id, left);
+                self.fire.bodies.insert(id, (left, fuel));
                 continue;
             }
             let props = &self.props;

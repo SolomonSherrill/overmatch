@@ -713,6 +713,8 @@ fn a_new_role_or_pose_heals_nothing() {
         };
         let falling = flies(&s.sim);
         assert!(falling.len() > 0.3, "the arm is not falling: {falling:?}");
+        // (The same world left as it was: the arm can be flying into a wall by now.)
+        let mut twin = s.sim.clone();
         change(&mut s, "commander", "seated");
         assert!(hurt(&s.sim) == before);
         let d = &s.sim.crew.dummies[0];
@@ -723,8 +725,9 @@ fn a_new_role_or_pose_heals_nothing() {
         assert_eq!(now[arm], fell, "the arm is not back on");
         let until = s.sim.time + 2e-3;
         settle(&mut s.sim, until);
-        let on = flies(&s.sim);
-        assert!((on - falling).len() < 0.1, "{falling:?}, then {on:?}");
+        settle(&mut twin, until);
+        let (on, left) = (flies(&s.sim), flies(&twin));
+        assert!((on - left).len() < 0.1, "{falling:?}, then {on:?}, left as it was {left:?}");
         let until = s.sim.time + 6.0;
         settle(&mut s.sim, until);
         let after = s.sim.crew.places(0);
@@ -739,9 +742,10 @@ fn a_new_role_or_pose_heals_nothing() {
         let d = &s.sim.crew.dummies[0];
         assert!(d.still, "{:?}", d.parts[arm].motion);
         assert!(low < 250.0, "the arm hangs at {:?}", after[arm]);
-        // (What flew about may have been hit again since, but nothing is whole again.)
+        // (What flew about may have been hit again since, and more may have come off, but
+        // nothing is whole again or back on.)
         for (was, is) in before.iter().zip(hurt(&s.sim)) {
-            assert!(is.1.all >= was.1.all && is.3 >= was.3 && is.2 == was.2);
+            assert!(is.1.all >= was.1.all && is.3 >= was.3 && (is.2 == was.2 || is.2.is_none()));
         }
         // Putting it there anew is what heals it.
         s.input(Input::SetDummy {
@@ -783,7 +787,7 @@ fn moving_a_dummy_heals_nothing() {
         // It lies on the floor, and comes to lie on it elsewhere.
         s.input(Input::MoveDummy {
             index: 0,
-            to: V2::new(1800.0, 0.0),
+            to: V2::new(1500.0, 0.0),
         });
         let now = s.sim.crew.places(0);
         let by = now[0].pos - was[0].pos;
@@ -793,7 +797,7 @@ fn moving_a_dummy_heals_nothing() {
         let until = s.sim.time + 3.0;
         settle(&mut s.sim, until);
         let d = &s.sim.crew.dummies[0];
-        assert!(d.limp && d.still && d.state == state && d.spec.at.x == 1800.0);
+        assert!(d.limp && d.still && d.state == state && d.spec.at.x == 1500.0);
         let moved = (s.sim.crew.places(0)[0].pos - now[0].pos).len();
         assert!(
             moved < 200.0,

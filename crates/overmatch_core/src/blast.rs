@@ -249,6 +249,7 @@ impl Sim {
             return out;
         };
         out.energy_j = kg * d.energy_mj_kg as f64 * 1e6;
+        self.ledger.blast_j += out.energy_j;
         let moves = out.energy_j * d.push_share as f64;
         let case_kg: f64 = casing.iter().map(|c| c.kg).sum();
         // Gurney: the case flies at v, the gas behind it at anything from 0 to v.
@@ -274,9 +275,15 @@ impl Sim {
         let spread = of_case(&|n| (away[n] - recoil).len2()).sqrt();
         // (As fast as makes up for that, so that the case has its energy. Not if it is all in one place.)
         let v_case = v2.sqrt() / spread.max(0.5);
+        // The gas heats the case, out of its own heat: no more than half of it, so a heavy case
+        // round a small charge stays far cooler than `case_heat_k`.
+        let heat = out.energy_j - moves;
+        let case_cp: f64 = casing.iter().map(|c| c.kg * self.prop(c.mat).cp as f64).sum();
+        let case_k = (d.case_heat_k as f64).min(0.5 * heat / case_cp.max(1e-12));
+        let case_heat = case_cp * case_k;
         for (c, away) in casing.iter().zip(away) {
             let push = (away - recoil) * v_case;
-            let temp = AMBIENT_K + d.case_heat_k;
+            let temp = AMBIENT_K + case_k as f32;
             let kind = DebrisKind::ShellFragment;
             let vel = c.vel + push;
             self.shed(c.at, vel, vel.len(), c.kg as f32, c.mat, temp, kind);
@@ -285,7 +292,7 @@ impl Sim {
         let gas = Gas {
             kg,
             m_s: (2.0 * gas_j / kg).sqrt(),
-            heat_j: out.energy_j - moves,
+            heat_j: heat - case_heat,
             radius_mm,
             waves: true,
         };
@@ -359,6 +366,8 @@ impl Sim {
         let mut hot_bodies: Vec<(usize, usize, f64, f64)> = Vec::new();
         let mut crew = CrewBlast::default();
         let mut way: Vec<Swept> = Vec::new();
+        // (Momentum the gas keeps, for the ledger.)
+        let mut kept = V2::ZERO;
         for (n, open) in open.iter_mut().enumerate() {
             let dir = V2::from_angle((n as f64 + 0.5) * each);
             let mut walk = Walk::new(at, dir, cell);
@@ -443,9 +452,12 @@ impl Sim {
                         let b = &self.bodies[si];
                         let closing = v - b.point_vel(p).dot(dir);
                         let moved = 1.0 / (1.0 / kg + b.inv_mass_at(p, dir));
+                        let gas = kg - way.iter().map(|s| s.kg).sum::<f64>();
+                        kept = kept + dir * (gas * v);
                         if closing > 0.0 {
                             let push = dir * (moved * closing);
                             self.push_body(si, p, push, long / v);
+                            kept = kept - push;
                         }
                         v = 0.0;
                         break;
@@ -479,6 +491,8 @@ impl Sim {
             }
             if v > 0.0 {
                 swept.extend(way.iter().map(|s| (s.k, dir * (s.kg * v))));
+                let gas = kg - way.iter().map(|s| s.kg).sum::<f64>();
+                kept = kept + dir * (gas * v);
             }
         }
 
@@ -513,12 +527,14 @@ impl Sim {
                 continue;
             }
             out.debris_j += gain.max(0.0);
+            kept = kept - (new - was) * m;
             let d = &mut self.debris[n];
             (d.vx, d.vy) = (new.x as f32, new.y as f32);
             d.source_speed = d.source_speed.max(new.len() as f32);
             d.resting = false;
         }
         out.bodies_j += (self.kinetic_energy_j() - bodies_before).max(0.0);
+        self.ledger.gas_n_s = self.ledger.gas_n_s + kept;
 
         // Waves in what stood firm. (The same cell may have been hit by many rays.)
         if gas.waves {

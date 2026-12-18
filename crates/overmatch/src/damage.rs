@@ -347,11 +347,13 @@ mod tests {
         play(&mut w, late);
         let (again, pieces) = drawn(&mut w);
         assert!(pieces > 100);
-        // (A module's mark: the engine's or the fuel tank's, whichever this tank's shot hits; in the
-        // Renault FT it bursts the fuel tank behind the engine.)
+        // (A module's mark: the first that is not a crew member's. Which modules this tank's shot
+        // reaches (the engine, or in the Renault FT the fuel tank behind it) moves with small
+        // changes to the physics, so it is not named.)
+        let crew = ["Driver", "Commander", "Gunner", "Loader", "Radio", "Dummy"];
         let module = |all: &[(Vec2, String)]| {
-            let named = |s: &str| s.starts_with("Engine") || s.starts_with("Fuel tank");
-            all.iter().find(|s| named(&s.1)).cloned()
+            let mut all = all.iter();
+            all.find(|s| !crew.iter().any(|c| s.1.starts_with(c))).cloned()
         };
         assert_eq!(module(&again), module(&said), "{again:?} {said:?}");
         assert!(module(&said).is_some(), "{said:?}");

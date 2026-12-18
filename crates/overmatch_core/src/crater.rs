@@ -16,6 +16,7 @@
 //! progressively and break (into debris) a little ahead of the nose. Cells breaking
 //! near the entry face are thrown back out of the hole (splash).
 
+use crate::params::SLICE_MM;
 use crate::geom::V2;
 use crate::grid::CHUNK;
 use crate::{AIR, Sim};
@@ -287,11 +288,12 @@ impl Sim {
             self.crew.press(self.grid.center_of(to));
         }
         // Spend the wall's share of the contact heat, in proportion to plastic work. Each
-        // wall cell stands for a strip of the hole's lining: one cell long, a thin layer
-        // deep, half the circumference round (each side of the slice owns half).
+        // wall cell stands for a strip of the hole's lining: one cell long, a cell deep, half
+        // the circumference round (each side of the slice owns half), and never less than the
+        // cell itself, as deep as the slice: the temperature field holds the heat in all of it,
+        // so less would make heat (see `step_body`).
         let total_w: f64 = heated.iter().map(|h| h.2).sum();
         if q_wall > 0.0 && total_w > 0.0 {
-            let layer = cell.min(2.0);
             let lining = std::f64::consts::PI * a;
             for (i, j, wgt) in heated {
                 let k = self.grid.idx(i, j);
@@ -301,9 +303,8 @@ impl Sim {
                 }
                 let rho = self.props[m as usize].rho as f64;
                 let cover = self.grid.cover[k].max(0.05) as f64;
-                let m_heat = rho * cover * layer * cell * lining * 1e-9;
-                let m_cell = rho * cover * cell * cell * lining * 1e-9;
-                let molten = self.heat_grid_cell(k, q_wall * wgt / total_w, m_heat, m_cell);
+                let m_cell = rho * cover * cell * cell * lining.max(SLICE_MM) * 1e-9;
+                let molten = self.heat_grid_cell(k, q_wall * wgt / total_w, m_cell, m_cell);
                 self.grid.heat_flag(i, j);
                 if molten > 0.0 {
                     self.grid.integ[k] -= molten as f32;

@@ -83,7 +83,7 @@ pub use events::{EventKind, SimEvent};
 pub use geom::{Shape, V2};
 pub use grid::Grid;
 pub use gun::Gun;
-pub use outcome::{Outcome, ShotReport};
+pub use outcome::{Ledger, Outcome, ShotReport};
 pub use params::{Resolution, SimParams};
 pub use predict::Odds;
 pub use range::{PlateSpec, RangeSetup};

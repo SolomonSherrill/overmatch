@@ -81,6 +81,7 @@ impl Sim {
             modules: _,
             props: _,
             // Measurements.
+            ledger: _,
             cell_updates: _,
             stepped: _,
             diag: _,

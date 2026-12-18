@@ -58,10 +58,10 @@ fn asking_is_free_of_consequences() {
     for pair in said.chunks(2) {
         assert_eq!(pair[0], pair[1]);
     }
-    // (The second shot is at what the first left.)
+    // (The second shot is at what the first left: it can meet the first shell still behind the
+    // plate, and then every run goes the same way. The first is the one close to the limit.)
     assert_ne!(said[0], said[2]);
-    for o in [said[0], said[2]] {
-        let most = [o.penetrated, o.ricochet, o.stopped].into_iter().max();
-        assert!(most < Some(o.runs()), "all the same: {o:?}");
-    }
+    let o = said[0];
+    let most = [o.penetrated, o.ricochet, o.stopped].into_iter().max();
+    assert!(most < Some(o.runs()), "all the same: {o:?}");
 }

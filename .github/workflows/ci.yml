@@ -22,7 +22,7 @@ jobs:
           - name: tanks
             tests: --test tanks --test crew --test solid --test modules --test fire --test damage --test ammo
           - name: the rest
-            tests: --lib --test golden --test debris --test world --test prediction
+            tests: --lib --test golden --test debris --test ledger --test world --test prediction
           - name: levels
             tests: --test attack
           - name: shells

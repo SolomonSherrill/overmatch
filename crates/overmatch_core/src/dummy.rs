@@ -1217,6 +1217,11 @@ impl Dummy {
 }
 
 impl Crew {
+    /// Kinetic energy of the dummies' pieces, J (for the energy ledger).
+    pub fn kinetic_energy_j(&self) -> f64 {
+        self.dolls.kinetic_energy_j()
+    }
+
     /// For a range `width_mm` wide with cells of `cell_mm`.
     pub fn new(def: &CrewDef, width_mm: f64, cell_mm: f64) -> Self {
         Crew {

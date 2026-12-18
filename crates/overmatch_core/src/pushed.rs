@@ -280,16 +280,18 @@ impl Sim {
     /// A particle that body `o` has moved onto, or that started inside it: out in the open the
     /// surface pushes it out ahead of itself, along the surface's normal. False (and nothing
     /// done) while the body is still boring through a plate there, or if there is no room:
-    /// then the particle is ejecta in a tight channel.
-    pub(crate) fn pushed_clear(&self, o: &Target, d: &mut Debris) -> bool {
+    /// then the particle is ejecta in a tight channel. Where it was touched, and the impulse
+    /// the particle got, N s: the body gets as much back there (see `step_debris`), or a body
+    /// sweeping through particles would make momentum.
+    pub(crate) fn pushed_clear(&self, o: &Target, d: &mut Debris) -> Option<(V2, V2)> {
         let b = &self.bodies[o.si];
         let p = V2::new(d.x as f64, d.y as f64);
         if b.in_contact && !self.is_behind(b.contact_owner, p, -b.contact_normal) {
-            return false;
+            return None;
         }
         let n = b.outline_normal(&o.frame, p);
         if n == V2::ZERO {
-            return false;
+            return None;
         }
         let mut q = p;
         for _ in 0..6 {
@@ -297,21 +299,24 @@ impl Sim {
             if self.in_target(o, q.x as f32, q.y as f32) {
                 continue;
             }
-            let Some((i, j)) = self.grid.cell_at(q.x, q.y) else {
-                return false;
-            };
+            let (i, j) = self.grid.cell_at(q.x, q.y)?;
             if self.grid.mat[self.grid.idx(i, j)] != AIR {
-                return false;
+                return None;
             }
             let v = V2::new(d.vx as f64, d.vy as f64);
             let push = (o.frame.point_vel(p) - v).dot(n).max(0.0);
-            let v = v + n * push;
+            // (An inelastic touch between the two, the body turning about its centre: a light
+            // piece is pushed back as much as the particle is pushed on, not more.)
+            let rn = ((p - b.com_world()) * 1e-3).cross(n);
+            let give = 1.0 / d.mass as f64 + 1.0 / b.mass + rn * rn / b.inertia;
+            let j = push / give;
+            let v = v + n * (j / d.mass as f64);
             (d.x, d.y) = (q.x as f32, q.y as f32);
             (d.vx, d.vy) = (v.x as f32, v.y as f32);
             d.source_speed = d.source_speed.max(d.speed());
-            return true;
+            return Some((p, n * j));
         }
-        false
+        None
     }
 
     /// Break the pool into particles of the usual mass, spread over the leading surface by

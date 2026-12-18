@@ -43,6 +43,29 @@ pub struct Interaction {
     pub path_mm: f64,
 }
 
+/// Energy that comes into the sim other than with a fired shell (whose energy is
+/// `ShotReport::ke_fired_j`), for the energy ledger (tests/ledger.rs). Only a measurement: the
+/// state hash leaves it out.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ledger {
+    /// Chemical energy set free by charges going off, J.
+    pub blast_j: f64,
+    /// ...and by what burns, J: what its flames and the push of its gas give the sim (what goes
+    /// up in smoke leaves it, and is not counted).
+    pub burnt_j: f64,
+    /// Momentum the gas of explosions has kept, N s: what its rays still carry when they get
+    /// nowhere, or have left after pushing a loose piece, less what particles took from it. The gas
+    /// is no matter in the sim, so without it a blast beside loose pieces seems to make momentum.
+    pub gas_n_s: V2,
+}
+
+impl Ledger {
+    /// All chemical energy set free so far, J.
+    pub fn chemical_j(&self) -> f64 {
+        self.blast_j + self.burnt_j
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ShotReport {
     pub outcome: Option<Outcome>,
