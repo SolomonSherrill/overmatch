@@ -342,19 +342,18 @@ mod tests {
         assert_eq!(drawn(&mut w).1, 0);
         assert_ne!(w.resource::<Player>().scene.stood, stood);
         assert!(w.resource_mut::<Player>().start_replay());
-        let late = |p: &Player| p.replay.as_ref().is_some_and(|r| r.at > 0.9 * r.to);
+        // (Near its end: the fuel this shot sets alight burns until late, and its mark with it.)
+        let late = |p: &Player| p.replay.as_ref().is_some_and(|r| r.at > r.to - 0.1);
         play(&mut w, late);
         let (again, pieces) = drawn(&mut w);
         assert!(pieces > 100);
-        // (A module's mark: the first that is not a crew member's, and where it is across. Which
-        // module it is depends on the tank; in the Renault FT this shot bursts the fuel tank behind
-        // the engine, which near the end of the replay has not burnt out yet.)
+        // (A module's mark: the engine's or the fuel tank's, whichever this tank's shot hits; in the
+        // Renault FT it bursts the fuel tank behind the engine.)
         let module = |all: &[(Vec2, String)]| {
-            let crew = |s: &str| s.ends_with("incapacitated") || s.ends_with("wounded");
-            let s = all.iter().find(|s| !crew(&s.1))?;
-            Some((s.0.x, s.1.rsplit_once(' ').map_or(s.1.clone(), |w| w.0.to_string())))
+            let named = |s: &str| s.starts_with("Engine") || s.starts_with("Fuel tank");
+            all.iter().find(|s| named(&s.1)).cloned()
         };
-        assert_eq!(module(&again), module(&said));
+        assert_eq!(module(&again), module(&said), "{again:?} {said:?}");
         assert!(module(&said).is_some(), "{said:?}");
     }
 }

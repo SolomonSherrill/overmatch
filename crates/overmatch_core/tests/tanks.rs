@@ -269,6 +269,11 @@ fn tanks_survive_a_round_trip() {
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
         assert_eq!(&TankDef::from_ron(&text).unwrap(), t, "{}", t.id);
         assert!(text.contains("armor"), "{text}");
+        // However it is read (a replay's inputs, the player's own tanks): the cells of its
+        // running gear are made again, though they are not written out.
+        let plain: TankDef = ron::from_str(&ron::to_string(t).unwrap()).unwrap();
+        assert_eq!(&plain, t, "{}", t.id);
+        assert!(!text.contains("RoadWheel"), "{}: gear written out", t.id);
     }
 }
 
@@ -983,7 +988,9 @@ fn a_shot_cuts_a_barrel_off() {
         let solids = t.front.solids(&data);
         let first = Section::first_barrel(&solids);
         let barrel = |o: u16| owner::tank(o).is_some_and(|o| o.1 >= first && o.1 != owner::STOWED);
-        let cut = setup.tanks[0].at + b.muzzle() - b.dir() * 500.0;
+        // (How far behind the muzzle the shot crosses it, mm.)
+        const CUT_MM: f64 = 500.0;
+        let cut = setup.tanks[0].at + b.muzzle() - b.dir() * CUT_MM;
         let count = |sim: &Sim, ahead: bool| {
             let mine = sim
                 .grid
@@ -1004,9 +1011,9 @@ fn a_shot_cuts_a_barrel_off() {
         let what = format!("{}: {before:?} cells, then {after:?}", t.id);
         // (Crumbs that stick to each other or to the stump may still be there.)
         assert!(after.0 * 20 < before.0, "{what}");
-        // The stump keeps all but a tenth of itself; on a short gun, all but about the width of
-        // the shot that cut it.
-        let lost_mm = before.1.saturating_sub(after.1) as f64 / before.1 as f64 * (b.length - 500.0);
+        // The stump keeps all but a tenth of itself; on a short gun (the Renault FT's stump is
+        // under 300 mm long), all but about the width of the shot that cut it.
+        let lost_mm = before.1.saturating_sub(after.1) as f64 / before.1 as f64 * (b.length - CUT_MM);
         let width = data.shell("ap").unwrap().caliber_mm;
         assert!(after.1 * 10 > before.1 * 9 || lost_mm < width, "{what}");
         let pieces = sim

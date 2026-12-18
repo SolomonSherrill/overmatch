@@ -631,8 +631,9 @@ fn authored<S: serde::Serializer>(modules: &[Module], s: S) -> Result<S::Ok, S::
     s.collect_seq(modules.iter().filter(|m| !m.kind.is_gear()))
 }
 
+/// (Read through `TankFile`, so that whatever reads one, its running gear's cells are there.)
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "TankFile")]
 pub struct TankDef {
     pub id: String,
     pub name: String,
@@ -650,6 +651,39 @@ pub struct TankDef {
     pub front: Section,
     /// Cut across: what a shot at its side meets.
     pub side: Section,
+}
+
+/// A tank as it is written: the modules of its running gear are not (they are made from it).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TankFile {
+    id: String,
+    name: String,
+    short: String,
+    description: String,
+    #[serde(default)]
+    interior_paint: Option<String>,
+    #[serde(default)]
+    running_gear: Option<RunningGear>,
+    front: Section,
+    side: Section,
+}
+
+impl From<TankFile> for TankDef {
+    fn from(f: TankFile) -> Self {
+        let mut t = TankDef {
+            id: f.id,
+            name: f.name,
+            short: f.short,
+            description: f.description,
+            interior_paint: f.interior_paint,
+            running_gear: f.running_gear,
+            front: f.front,
+            side: f.side,
+        };
+        t.fit_running_gear();
+        t
+    }
 }
 
 /// What a tank runs on (Solomon: tracks, road wheels, the sprocket that drives the track, the
@@ -962,9 +996,7 @@ pub enum Origin {
 
 impl TankDef {
     pub fn from_ron(text: &str) -> Result<Self, String> {
-        let mut t: TankDef = ron::from_str(text).map_err(|e| e.to_string())?;
-        t.fit_running_gear();
-        Ok(t)
+        ron::from_str(text).map_err(|e| e.to_string())
     }
 
     /// Puts the modules the cut across makes of the running gear after the section's own (again,

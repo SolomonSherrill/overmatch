@@ -32,7 +32,7 @@
             (name: "Nose", group: Hull, outline: Plate(from: (x: 300.0, y: 450.0), to: (x: 0.0, y: 850.0), mm: 16.0), fill: Solid("rha")),
             (name: "Driver's hatch", group: Hull, outline: Plate(from: (x: 0.0, y: 850.0), to: (x: 850.0, y: 1550.0), mm: 16.0), fill: Solid("rha")),
             (name: "Roof, front", group: Hull, outline: Plate(from: (x: 850.0, y: 1550.0), to: (x: 1800.0, y: 1550.0), mm: 8.0), fill: Solid("rha")),
-            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 2810.0, y: 1550.0), to: (x: 3700.0, y: 1350.0), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 2800.0, y: 1540.0), to: (x: 3700.0, y: 1350.0), mm: 8.0), fill: Solid("rha")),
             (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 3700.0, y: 1350.0), to: (x: 4100.0, y: 950.0), mm: 16.0), fill: Solid("rha")),
             (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 4100.0, y: 950.0), to: (x: 3800.0, y: 450.0), mm: 16.0), fill: Solid("rha")),
             (name: "Floor", group: Hull, outline: Plate(from: (x: 3800.0, y: 450.0), to: (x: 300.0, y: 450.0), mm: 6.0), fill: Solid("rha")),
