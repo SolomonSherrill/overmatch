@@ -191,7 +191,8 @@ pub fn mouse(
                 Pick::Dummy(k) => v2(ctx.grip(k)),
                 Pick::Tank(t) => v2(ctx.range.middle(t)),
                 Pick::Terrain(t) => {
-                    let (lo, hi) = ctx.range.setup.terrain[t].bounds().unwrap_or_default();
+                    let piece = ctx.range.setup.terrain.get(t);
+                    let (lo, hi) = piece.and_then(|p| p.bounds()).unwrap_or_default();
                     v2((lo + hi) * 0.5)
                 }
             };

@@ -721,7 +721,9 @@ impl Ctx<'_> {
                     self.range.edit_dummy(new, &mut self.player);
                 } else if let Some(t) = self.range.tank() {
                     self.duplicate_tank(t);
-                } else if let Some(t) = self.range.terrain() {
+                } else if let Some(t) = self.range.terrain()
+                    && self.range.setup.terrain.len() < overmatch_core::tank::owner::MAX_TERRAIN
+                {
                     let piece = &self.range.setup.terrain[t];
                     let (lo, hi) = piece.bounds().unwrap_or_default();
                     let copy = piece.shifted(V2::new(hi.x - lo.x + 100.0, 0.0));

@@ -32,6 +32,9 @@ pub const CREEP: u8 = 8;
 /// A grain with less integrity than this lies loose.
 pub const LOOSE_BELOW: f32 = 0.75;
 
+/// The material of a sandbag's cloth: part of the bags, never offered as ground of its own.
+pub const CLOTH: &str = "burlap";
+
 /// Size of one sandbag in the picture, mm: filled, lying flat, seen from its end or its side.
 pub const BAG_MM: (f64, f64) = (450.0, 150.0);
 /// Its cloth, mm. (Thicker than it is, so that it is a cell at least; the material is weaker
@@ -119,7 +122,7 @@ impl Terrain {
                 .map(|m| self.outlines().into_iter().map(|s| (s, m, 0)).collect())
                 .unwrap_or_default(),
             Terrain::Sandbags { .. } => {
-                let (Some(cloth), Some(sand)) = (data.material_id("burlap"), data.material_id("sand"))
+                let (Some(cloth), Some(sand)) = (data.material_id(CLOTH), data.material_id("sand"))
                 else {
                     return Vec::new();
                 };
@@ -423,13 +426,13 @@ impl Sim {
                         let Some(rule) = self.props[m as usize].grain else {
                             continue;
                         };
-                        // Packed by a hit?
+                        // A loose grain packed by a hit? (Packed grains that a hit has damaged
+                        // stay as weak as it left them.)
                         let integ = self.grid.integ[k];
-                        if integ < 1.0
-                            && (self.grid.crush[k] > 0.05 || self.grid.p[k] > rule.packs_mpa)
+                        if integ < LOOSE_BELOW
+                            && (self.grid.crush[k] > 0.05 || self.grid.p[k].abs() > rule.packs_mpa)
                         {
                             self.grid.integ.put(k, 1.0);
-                            self.grid.crush.put(k, 0.0);
                             continue;
                         }
                         // (Slower grains skip some passes.)

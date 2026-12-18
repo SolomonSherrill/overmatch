@@ -1,4 +1,5 @@
-// A wall of sandbags, struck in the middle row: cut cloth lets the sand run out.
+// A wall of sandbags, struck in the bottom row, five bags deep: the shell stops inside, and cut cloth
+// lets the sand run out.
 (
     name: "Sandbags, AP",
     range: (
@@ -9,6 +10,6 @@
         ],
     ),
     shell: "ap",
-    fire: Direct((velocity: 760.0, aim: (x: 700.0, y: 225.0))),
+    fire: Direct((velocity: 760.0, aim: (x: 700.0, y: 75.0))),
     seed: 1,
 )

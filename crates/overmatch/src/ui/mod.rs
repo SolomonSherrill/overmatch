@@ -687,7 +687,9 @@ pub fn refresh(
                         &ui.search,
                         ui.typing,
                         ui.setups.len(),
-                        panels::card_material(&s.range, ui)
+                        panels::card_material(&s.range, ui),
+                        &ui.ground,
+                        matches!(&ui.hot, Some(Act::GroundPart(_))).then_some(&ui.hot)
                     )
                 ),
             ),
@@ -730,6 +732,11 @@ pub fn refresh(
                     let at = Vec2::new(0.5 * (lo.x + hi.x) as f32, hi.y as f32);
                     let key = format!("{:?}", (&f.look.spec.role, &f.look.spec.pose));
                     (at, panels::DUMMY_ACTIONS, key)
+                } else if let Some(t) = s.range.terrain() {
+                    let piece = &s.range.setup.terrain[t];
+                    let (lo, hi) = piece.bounds()?;
+                    let at = V2::new(0.5 * (lo.x + hi.x), hi.y);
+                    (v2(at), panels::TERRAIN_ACTIONS, format!("{piece:?}"))
                 } else if let Some(t) = tank {
                     let spec = &s.range.setup.tanks[t];
                     let (lo, hi) = s.range.section(t)?.bounds()?;

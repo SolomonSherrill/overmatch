@@ -469,7 +469,8 @@ impl Sim {
             self.interiors.push(self.interior(spec));
             raster.extend(all);
         }
-        // (Terrain last: where a plate or a tank stands in it, that keeps its cells.)
+        // (Terrain last: where a plate or a tank stands in it, that keeps its cells. Put down
+        // later, armor takes them too: see `Grid::cover_cell`.)
         let grounds = raster.len();
         for (t, piece) in self.terrain.iter().enumerate() {
             self.terrain_shapes.push(piece.outlines());
@@ -575,7 +576,8 @@ impl Sim {
             self.clear_owned(|o| owner::terrain(o).is_some_and(|t| t.0 == index));
         }
         match spec {
-            Some(_) if index >= owner::MAX_TERRAIN => {}
+            // (One past the end appends; further than that would number its cells wrongly.)
+            Some(_) if index >= owner::MAX_TERRAIN || index > self.terrain.len() => {}
             Some(spec) => {
                 let all = self.terrain_raster(index, &spec);
                 let shapes = spec.outlines();

@@ -715,6 +715,19 @@ fn owners_are_told_apart() {
         owner::without_tank(owner::of_plate(7), 0),
         owner::of_plate(7)
     );
+    // Terrain has a block of its own, between the plates and the tanks.
+    let g = owner::of_terrain(5, 63);
+    assert_eq!(owner::terrain(g), Some((5, 63)));
+    assert_eq!((owner::plate(g), owner::tank(g)), (None, None));
+    assert_eq!((owner::terrain(owner::of_plate(7)), owner::terrain(o)), (None, None));
+    let last = owner::of_terrain(owner::MAX_TERRAIN - 1, 63);
+    assert_eq!(owner::terrain(last), Some((owner::MAX_TERRAIN - 1, 63)));
+    assert!(last < owner::of_tank(0, 0));
+    assert_eq!(owner::without_terrain(g, 2), owner::of_terrain(4, 63));
+    assert_eq!(owner::without_terrain(g, 5), g);
+    assert_eq!(owner::without_terrain(o, 0), o);
+    assert_eq!(owner::without_plate(g, 0), g);
+    assert_eq!(owner::without_tank(g, 0), g);
 }
 
 /// Placing, moving and removing a tank leaves the rest alone, and what it leaves is air.

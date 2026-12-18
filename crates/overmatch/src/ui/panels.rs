@@ -286,7 +286,8 @@ pub fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
 pub fn grounds(range: &Range) -> Vec<Ground> {
     let data = &range.data;
     let blocks = data.materials.iter().filter(|m| {
-        m.category == overmatch_core::data::MaterialCategory::Terrain && !m.woven
+        m.category == overmatch_core::data::MaterialCategory::Terrain
+            && m.id != overmatch_core::terrain::CLOTH
     });
     let blocks = blocks.map(|m| Ground::Block(m.id.clone()));
     blocks.chain([Ground::Berm, Ground::Sandbags]).collect()
@@ -904,6 +905,7 @@ pub fn dummy(
 pub const ACTIONS: Vec2 = Vec2::new(372.0, 38.0);
 pub const DUMMY_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
 pub const TANK_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
+pub const TERRAIN_ACTIONS: Vec2 = Vec2::new(300.0, 38.0);
 
 pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
     let label = match pick {
@@ -932,14 +934,15 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
             };
             format!("{name} · {side}")
         }
-        Pick::Terrain(t) => match &range.setup.terrain[t] {
-            overmatch_core::Terrain::Berm { material, .. } => {
+        Pick::Terrain(t) => match range.setup.terrain.get(t) {
+            Some(overmatch_core::Terrain::Berm { material, .. }) => {
                 let m = range.data.material_id(material);
                 m.map_or("?".into(), |m| range.data.mat(m).name.clone())
             }
-            overmatch_core::Terrain::Sandbags { across, high, .. } => {
+            Some(overmatch_core::Terrain::Sandbags { across, high, .. }) => {
                 format!("Sandbags · {across} wide · {high} high")
             }
+            None => String::new(),
         },
     };
     let turn = [

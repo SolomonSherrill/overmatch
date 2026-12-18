@@ -106,7 +106,10 @@ fn flat_ground_glances_a_shallow_shot_more_than_a_steep_one() {
                 .count()
         };
         let (shallow, steep) = (glances(6.0), glances(25.0));
-        assert!(shallow > steep, "{cell_mm} mm: {shallow} of 4 at 6 degrees, {steep} at 25");
+        assert!(
+            shallow >= 3 && steep <= 1,
+            "{cell_mm} mm: {shallow} of 4 at 6 degrees, {steep} at 25"
+        );
     }
 }
 
@@ -305,4 +308,54 @@ fn a_level_puts_its_terrain_where_its_tank_is() {
         g.idx(i, j)
     };
     assert_eq!(sim.grid.mat[k], soil);
+}
+
+/// Ground nothing has touched lies still: no grain moves, and nothing is left to look at.
+#[test]
+fn an_untouched_berm_lies_still() {
+    let data = GameData::embedded();
+    for (_, cell_mm) in Resolution::PRESETS {
+        let berm = Terrain::berm("soil", 600.0, 2600.0, 700.0, 500.0);
+        let sand = block("sand", 2800.0, 0.0, 3200.0, 300.0);
+        let setup = ground(cell_mm, vec![berm, sand]);
+        let mut sim = Sim::new(&data, params(3600.0, 1200.0), &setup, 1);
+        for _ in 0..200 {
+            sim.step();
+        }
+        assert_eq!(sim.grains.moved, 0, "{cell_mm} mm");
+        assert!(!sim.grid.grains.any(), "{cell_mm} mm: chunks still looked at");
+        assert_eq!(sim.phase(), SimPhase::Idle, "{cell_mm} mm");
+    }
+}
+
+/// Sand that has fallen lies loose; a shell through it packs what it pushes aside.
+#[test]
+fn a_hit_packs_loose_sand() {
+    let data = GameData::embedded();
+    for (_, cell_mm) in Resolution::PRESETS {
+        // (Dropped a little, so that every grain of it has fallen.)
+        let setup = ground(cell_mm, vec![block("sand", 900.0, 20.0, 1500.0, 420.0)]);
+        let mut sim = Sim::new(&data, params(2400.0, 1000.0), &setup, 1);
+        let sand = data.material_id("sand").unwrap();
+        let packed = |sim: &Sim| {
+            let g = &sim.grid;
+            let packed = |&k: &usize| g.mat[k] == sand && g.integ[k] >= 0.75;
+            g.solid_cells().filter(packed).count()
+        };
+        while sim.time < 0.2 {
+            sim.step();
+        }
+        assert_eq!(packed(&sim), 0, "{cell_mm} mm: some sand never fell");
+        sim.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: V2::new(600.0, 150.0),
+            vel: V2::new(760.0, 0.0),
+            yaw_deg: 0.0,
+        });
+        finish(&mut sim, 0.0);
+        let n = packed(&sim);
+        // (A channel of the shell's width packed on both sides at least a cell deep.)
+        let along = (400.0 / cell_mm) as usize;
+        assert!(n >= along, "{cell_mm} mm: only {n} cells packed");
+    }
 }

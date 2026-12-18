@@ -210,7 +210,10 @@
     // strength is what resists a shell boring through them, so it is far above what they bear
     // standing still: a fast nose has to push the ground aside and pack it (cavity expansion). The
     // values are placeholders. Grains carry no tension: stress waves do not crack them (wave.rs).
-    // The, set so that 76.2 mm AP at 760 m/s stops in about 1.5 to 1.7 m of packed soil (examples/soil.rs).
+    // Soil's yield is set so that 76.2 mm AP at 760 m/s stops in about 1.5 to 1.7 m of packed soil
+    // (examples/soil.rs), within Solomon's "at most about 2 m". Cross-check: Young's empirical
+    // equation for earth penetration (Sandia, SAND97-2426) gives about 1 m times the soil's S number
+    // for this shell, and S is about 1.5 to 3 for dense, dry soil.
     (
         id: "soil", name: "Packed soil", short: "SOIL", category: Terrain,
         description: "Earth, as in a berm. Two metres stop most shells; it slumps where undercut.",

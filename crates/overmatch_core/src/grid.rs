@@ -384,13 +384,18 @@ impl Grid {
         }
         let k = self.idx(i, j);
         let there = self.mat[k] != AIR;
-        if there && self.cover[k] >= cov {
+        // Armor always takes the cells of terrain it is put into, so a plate or a tank stands in
+        // a berm the same however the two were put down.
+        use crate::tank::owner;
+        let ground = |o: u16| owner::terrain(o).is_some();
+        let displaced = there && ground(self.owner[k]) && !ground(owner);
+        if there && !displaced && self.cover[k] >= cov {
             // Overlap: keep the existing material, but add coverage.
             let sum = (self.cover[k] + cov).min(1.0);
             self.cover.put(k, sum);
             return;
         }
-        let prev = if there { self.cover[k] } else { 0.0 };
+        let prev = if there && !displaced { self.cover[k] } else { 0.0 };
         self.set_mat(k, mat);
         self.owner[k] = owner;
         self.cover[k] = (cov + prev).min(1.0);
