@@ -1317,9 +1317,7 @@ mod tests {
         }
     }
 
-    /// Over a backdrop the air is clear and what is not air is not; so is the air inside a tank,
-    /// which keeps its own dark colour. In the Normal view only.
-    /// Time spent drawing (the backdrop, then the cell texture) per frame at Fine while a Panzer
+    /// Time spent drawing (the backdrop, the cell texture, the contact shadows) per frame at Fine while a Panzer
     /// IV's ammo rack cooks off: the Normal view, a backdrop, the whole tank on a 2560 x 1440
     /// window. A measurement, not a check (it depends on the machine and what else runs on it):
     /// run it by hand, under the benchmark lock, with
@@ -1419,6 +1417,8 @@ mod tests {
         );
     }
 
+    /// Over a backdrop the air is clear and what is not air is not; so is the air inside a tank,
+    /// which shows its back wall (with a backdrop or without). In the Normal view only.
     #[test]
     fn a_backdrop_shows_through_the_air_only() {
         use crate::attacker::Screen;

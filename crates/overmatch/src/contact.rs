@@ -110,6 +110,8 @@ pub fn draw(
     };
     if settings.view != View::Normal || s.w == 0 {
         shown.set_if_neq(Visibility::Hidden);
+        // (Worked out anew when it is shown again.)
+        contact.key = None;
         return;
     }
     let cell = s.cell_mm;
@@ -169,8 +171,14 @@ pub fn draw(
         let n = ((y1 - y) as usize * iw + (x - x0) as usize) * 4;
         bytes[n + 3] = (DARK[row as usize] * 255.0).round() as u8;
     }
-    contact.image = images.add(image(iw, ih, &bytes));
-    sprite.image = contact.image.clone();
+    if let Some(mut img) = images.get_mut(&contact.image) {
+        *img = image(iw, ih, &bytes);
+    } else {
+        contact.image = images.add(image(iw, ih, &bytes));
+    }
+    if sprite.image != contact.image {
+        sprite.image = contact.image.clone();
+    }
     sprite.custom_size = Some(Vec2::new(iw as f32, ih as f32) * cell);
     tf.translation = Vec3::new(x0 as f32 * cell, y0 as f32 * cell, Z);
     shown.set_if_neq(Visibility::Inherited);

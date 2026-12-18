@@ -313,6 +313,9 @@ pub struct Picture {
     /// sRGB of the topmost sky and of the ground: what lies beyond the picture.
     pub sky0: [f32; 3],
     pub ground: [f32; 3],
+    /// sRGB of the sky's lowest band, which haze mixes into what lies above the horizon.
+    #[cfg_attr(not(test), allow(dead_code))]
+    horizon: [f32; 3],
     /// Drawn once: everything under the first thing that moves or pans.
     base: Vec<Item>,
     /// Drawn anew whenever anything in them moves or pans: what lies behind the ground band
@@ -689,9 +692,11 @@ impl Picture {
                 back.rect(0, 104, 240, 5, c("#26324A"), 1.0);
                 back.rect(0, 109, 240, 6, c("#22304A"), 1.0);
                 back.depth = D_SKYLINE;
-                back.poly(&points("186,115 190,100 196,94 206,90 220,88 232,86 240,85 240,115"), c("#1E2230"), 1.0);
-                back.poly(&points("196,115 200,104 212,99 228,97 240,96 240,115"), c("#1A1D28"), 1.0);
-                back.rect(224, 74, 4, 12, c("#2A2E3A"), 1.0);
+                // (A headland that falls to the sea before the picture's edge: this layer pans and
+                // wraps round, and a cliff cut off at the edge would show its cut.)
+                back.poly(&points("186,115 190,100 196,94 206,90 220,88 230,87 235,91 238,100 240,115"), c("#1E2230"), 1.0);
+                back.poly(&points("196,115 200,104 212,99 226,98 234,100 238,106 240,115"), c("#1A1D28"), 1.0);
+                back.rect(224, 74, 4, 14, c("#2A2E3A"), 1.0);
                 back.rect(223, 72, 6, 2, c("#2A2E3A"), 1.0);
                 // (A lamp, not fire: it blinks but does not glow.)
                 back.rect(220, 72, 12, 3, c("#E8D9A8"), 0.3).anims.push(own(FLASH, 0.0).lasting(4.0));
@@ -727,6 +732,8 @@ impl Picture {
                 let n = mid.items.len();
                 mid.rect(0, 114, 240, 1, c("#A8B4C0"), 0.5);
                 mid.group(n, grp(SWAY_A, 0.0));
+                // (The foam that stops at the headland pans with it.)
+                mid.depth = D_SKYLINE;
                 let n = mid.items.len();
                 mid.rect(0, 113, 186, 1, c("#A8B4C0"), 0.35);
                 mid.group(n, grp(SWAY_B, 0.0));
@@ -947,6 +954,7 @@ impl Picture {
             id: def.id.clone(),
             sky0: fine[0],
             ground: c(&def.ground),
+            horizon,
             base: items,
             back,
             front,
@@ -1011,6 +1019,9 @@ impl Picture {
                 draw_panned(&mut out.px, item, dx, dy, a, by);
             }
         }
+        // (Below the horizon is the ground band's, and under it the plain earth: zoomed out
+        // further than the level's fit, the band covers less than this layer does.)
+        out.px[HORIZON * W..].fill(Px::CLEAR);
         to_bytes(&out.px, W, &self.table, &mut out.back);
         out.px.clear();
         out.px.resize(W * H, Px::CLEAR);
@@ -1069,14 +1080,12 @@ const BAND_TOP: usize = HORIZON - 4;
 const BAND_H: usize = H - BAND_TOP;
 
 /// How much of the sky at the horizon a layer at `depth` takes on: most for the far ridges, less
-/// for nearer layers, none for the sky itself or the ground.
+/// for nearer layers (none from half way to the ground on), none for the sky itself or the ground.
 fn haze(depth: f32) -> f32 {
     if depth <= 0.0 || depth >= 1.0 {
         0.0
-    } else if depth <= 0.1 {
-        0.45
     } else {
-        0.2 * (1.0 - depth / 0.5).max(0.0)
+        0.5 * (1.0 - depth / 0.5).max(0.0)
     }
 }
 
@@ -1360,8 +1369,10 @@ impl Backdrop {
         if !(fresh || moved || panned) {
             return false;
         }
+        let near = std::mem::take(&mut self.drawn.near);
         p.texture(&self.placed, &self.shifts, &mut self.drawn);
-        self.band_fresh = true;
+        // (The band is sent again only when it changed.)
+        self.band_fresh |= self.drawn.near != near;
         true
     }
 
@@ -1951,6 +1962,8 @@ mod tests {
             for i in &p.near {
                 assert_eq!(i.depth, 1.0, "{}", p.id);
                 assert!(!i.front);
+                let (_, y0, _, _) = extent(i);
+                assert!(y0 >= BAND_TOP as i32, "{}: ground drawn at row {y0}, above its band", p.id);
             }
             for i in p.base.iter().chain(&p.back).chain(&p.front) {
                 assert!((0.0..1.0).contains(&i.depth), "{}: {} above the horizon", p.id, i.depth);
@@ -1961,6 +1974,19 @@ mod tests {
             for (i, s) in p.back.iter().zip(&shifts) {
                 assert_eq!(*s, -(100.0 * i.depth).round() as i32);
             }
+        }
+    }
+
+    /// Columns and rows an item covers: first and one past the last.
+    fn extent(i: &Item) -> (i32, i32, i32, i32) {
+        match &i.shape {
+            Shape::Rect { x, y, w, h } => (*x, *y, x + w, y + h),
+            Shape::Spans(s) => (
+                s.iter().map(|r| r.1).min().unwrap_or(0),
+                s.iter().map(|r| r.0).min().unwrap_or(0),
+                s.iter().map(|r| r.2).max().unwrap_or(0),
+                s.iter().map(|r| r.0).max().unwrap_or(0) + 1,
+            ),
         }
     }
 
@@ -1987,7 +2013,7 @@ mod tests {
         let off = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
         let mut wrong = Vec::new();
         for p in pictures() {
-            let sky = p.base_px[(HORIZON - 1) * W].c;
+            let sky = p.horizon;
             let far = mean(&mut p.back.iter().filter(|i| i.depth > 0.0 && i.depth <= 0.1));
             let mid = mean(&mut p.back.iter().filter(|i| i.depth > 0.1));
             let (far_c, mid_c) = (far, mid);
