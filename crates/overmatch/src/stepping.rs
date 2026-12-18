@@ -6,7 +6,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor};
 use overmatch_core::EventKind;
-use overmatch_core::recording::{Motion, SETTLING, SLOW};
+use overmatch_core::recording::{FLIGHT, Motion, SETTLING};
 
 /// A wait for what was ordered (a shot, an edit) that is long enough to wonder about, s.
 const LONG_WAIT_S: f64 = 0.1;
@@ -86,11 +86,14 @@ pub fn advance(
 }
 
 /// How much faster or slower than recorded playback goes at a frame recorded at `rate` (of real
-/// time): as chosen once the fired shell is done, as recorded while it is not, and in between while
-/// the recording ramps up.
+/// time): as chosen once the fired shell is done, as recorded while it is not (up to the speed of
+/// free flight), and in between while the recording ramps up. (On a log scale, so that the speed
+/// on screen only ever grows along the ramp.)
 pub fn after_shot(rate: Option<f64>, after: AfterShot) -> f64 {
-    let done = rate.map_or(1.0, |r| ((r - SLOW) / (SETTLING - SLOW)).clamp(0.0, 1.0));
-    1.0 + (after.factor() - 1.0) * done
+    let done = rate.map_or(1.0, |r| {
+        ((r / FLIGHT).ln() / (SETTLING / FLIGHT).ln()).clamp(0.0, 1.0)
+    });
+    after.factor().powf(done)
 }
 
 pub fn start_replay(player: &mut Player, feel: &mut Feel) {
@@ -179,6 +182,7 @@ pub fn feel_tick(time: Res<Time>, player: Res<Player>, mut feel: ResMut<Feel>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use overmatch_core::recording::SLOW;
 
     /// Playback keeps its pace while the shell is under way, takes the chosen speed once the
     /// recording has settled, and goes between them along the ramp.
@@ -187,8 +191,17 @@ mod tests {
         for after in AfterShot::ALL {
             assert_eq!(after_shot(Some(SLOW), after), 1.0);
             assert_eq!(after_shot(Some(SETTLING), after), after.factor());
+            assert_eq!(after_shot(Some(FLIGHT), after), 1.0);
             let mid = after_shot(Some(0.5 * (SLOW + SETTLING)), after);
             assert!(mid <= 1.0 && mid >= after.factor());
+            // Along the ramp the speed on screen only grows.
+            let mut last = 0.0;
+            for k in 0..=1000 {
+                let r = SLOW * (SETTLING / SLOW).powf(k as f64 / 1000.0);
+                let shown = r * after_shot(Some(r), after);
+                assert!(shown >= last, "{after:?}: slower again at {r}");
+                last = shown;
+            }
         }
     }
 }

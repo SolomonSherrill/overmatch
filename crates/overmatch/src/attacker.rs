@@ -38,6 +38,12 @@ pub struct Best {
     pub shots: u32,
 }
 
+/// Whether the pause before the end screen may run: not while anything burns, unless the shot is
+/// past the cap (what burns then no longer holds the end back). It starts over after each fire.
+fn pausing(burning: bool, age_s: f64) -> bool {
+    !burning || age_s >= MOST_S
+}
+
 /// How a level went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ending {
@@ -460,13 +466,15 @@ impl Attacker {
             return Ok(false);
         }
         let slow = player.frame().is_some_and(|f| f.slow);
-        // (What burns past the cap no longer holds the end back.)
         let age = player.shot_age_s().unwrap_or(0.0);
-        let burning = player.scene.burning && age < MOST_S;
-        // The pause only begins once the fired shell is done and nothing burns.
-        let pause = if slow || burning { 0.0 } else { dt };
+        let (burning, still) = (player.scene.burning, pausing(player.scene.burning, age));
+        let wait = |for_s: f64| match () {
+            _ if !still => 0.0,
+            _ if slow => for_s,
+            _ => for_s + dt,
+        };
         if let Some((stars, for_s)) = &mut play.won {
-            *for_s += pause;
+            *for_s = wait(*for_s);
             if *for_s >= PAUSE_S {
                 play.ending = Some(Ending {
                     won: true,
@@ -475,29 +483,28 @@ impl Attacker {
             }
         }
         if let Some(for_s) = &mut play.lost {
-            *for_s += pause;
-            if *for_s >= PAUSE_S {
-                play.ending = Some(Ending {
-                    won: false,
-                    stars: 0,
-                });
-            }
+            *for_s = wait(*for_s);
         }
+        let due = play.lost.is_some_and(|s| s >= PAUSE_S);
         play.look_s -= dt;
-        if play.look_s > 0.0 && play.ending.is_none() {
+        if play.look_s > 0.0 && play.ending.is_none() && !due {
             return Ok(false);
         }
         play.look_s = LOOK_S;
         let (level, rules) = (&self.levels.levels[play.level], &self.levels.rules);
         let (modules, scene) = (&range.data.modules, &player.scene);
         play.progress = scene.progress(modules, rules, 0);
-        if play.decided() {
-            return Ok(play.ending.is_some());
+        if play.ending.is_some() {
+            return Ok(true);
+        }
+        if play.won.is_some() {
+            return Ok(false);
         }
         let fired = play.attempt.shots.len() as u32;
+        // (Also while a loss waits to be told: a cook-off in the pause still wins.)
         if fired > 0 && play.progress.won(level.objective, rules) {
             let stars = rules.stars(level, play.attempt.spent, fired);
-            play.won = Some((stars, 0.0));
+            (play.won, play.lost) = (Some((stars, 0.0)), None);
             let best = Best {
                 level: level.id.clone(),
                 stars,
@@ -508,9 +515,18 @@ impl Attacker {
             return self.remember(best).map(|()| false);
         }
         // Lost: nothing left to fire or to buy, and the last shot has done what it does.
-        let still = matches!(scene.motion, Some(Motion::Idle | Motion::Cooling));
+        if play.lost.is_some() {
+            if due {
+                play.ending = Some(Ending {
+                    won: false,
+                    stars: 0,
+                });
+            }
+            return Ok(due);
+        }
+        let quiet = matches!(scene.motion, Some(Motion::Idle | Motion::Cooling));
         let at_rest = scene.motion == Some(Motion::Idle);
-        let over = play.watch.over(age, !still || scene.burning, at_rest);
+        let over = play.watch.over(age, !quiet || burning, at_rest);
         if fired > 0 && !slow && over && play.attempt.out_of_rounds(&range.data, level) {
             play.lost = Some(0.0);
         }
@@ -607,6 +623,8 @@ mod tests {
             w.resource_mut::<Range>().gun = gun.unwrap();
             act(&mut w, Act::Fire);
             assert!(play(&w).ending.is_none());
+            // (As if the loss had been called early: a win on screen still wins.)
+            w.resource_mut::<Attacker>().play.as_mut().unwrap().lost = Some(0.0);
             watch(&mut w, 120.0);
         }
         let end = play(&w).ending.expect("it is over");
@@ -735,6 +753,11 @@ mod tests {
             for _ in 0..600 {
                 assert!(!judge(true, 0.1), "won {won}: told while it burns");
             }
+            // A fire that flares up again in the pause starts it over.
+            for _ in 0..12 {
+                assert!(!judge(false, 0.05));
+            }
+            assert!(!judge(true, 0.05));
             // Then the pause, and then the end.
             let mut shown = 0.0;
             while !judge(false, 0.05) {
@@ -745,6 +768,9 @@ mod tests {
             let end = play(&w).ending.unwrap();
             assert_eq!((end.won, end.stars), (won, if won { 2 } else { 0 }));
         }
+        // What still burns once the shot is past the cap no longer holds it back.
+        assert!(!pausing(true, MOST_S - 0.1));
+        assert!(pausing(true, MOST_S) && pausing(false, 0.0));
     }
 
     #[test]

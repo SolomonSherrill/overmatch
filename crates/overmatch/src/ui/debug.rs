@@ -6,7 +6,7 @@ use crate::player::Player;
 use crate::predict::Prediction;
 use crate::state::*;
 use overmatch_core::outcome::InteractionKind;
-use overmatch_core::recording::{Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
+use overmatch_core::recording::{FLIGHT, Motion, SETTLING, SLOW, heat_kelvin, stress_mpa};
 use overmatch_core::tank::{Fill, Origin, owner};
 
 /// Solid `n` of tank `t`: the piece of armor or module it belongs to.
@@ -234,10 +234,11 @@ pub fn status(
     // What the speed setting means: sim time per display second.
     let k = clock.speed.factor();
     st += &format!(
-        "view {}   speed {}{} = {} of sim per s while the shell flies, {} after it   now {}/s   display pixels {pixels}\nsim {}",
+        "view {}   speed {}{} = {} of sim per s while the shell flies, {} at the hit, {} after it   now {}/s   display pixels {pixels}\nsim {}",
         settings.view.label(),
         clock.speed.label(),
         if clock.paused { " PAUSED" } else { "" },
+        sim_time(FLIGHT * k),
         sim_time(SLOW * k),
         sim_time(SETTLING * k),
         if clock.paused {

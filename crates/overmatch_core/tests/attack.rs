@@ -1,6 +1,8 @@
 //! Attacker mode: what wins a level, what it costs, and that every level can be won.
 
-use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Objective, Progress, Rules, Way, price, shoot, MOST_S, Watch};
+use overmatch_core::attack::{
+    Aimed, Attempt, Level, Levels, MOST_S, Objective, Progress, Rules, Watch, Way, price, shoot,
+};
 use overmatch_core::modules::{ModuleRules, ModuleState, TankState};
 use overmatch_core::predict::{Goal, predict, predict_win};
 use overmatch_core::recording::{Batch, Recorder, Recording, Scene};
@@ -365,5 +367,8 @@ fn a_prediction_follows_a_fire() {
     let (short, long) = (ends[0], ends[1]);
     let window = GameData::embedded().prediction.burning_s;
     assert!(short < 0.05, "without the window it stops at {short} s");
-    assert!(long >= window && long < window + 0.01, "followed until {long} s");
+    assert!(
+        long >= window && long < window + 0.01,
+        "followed until {long} s"
+    );
 }

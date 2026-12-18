@@ -8,6 +8,7 @@
 //!
 //! Recording only reads the sim. It is not a replay: re-running the inputs is (`session`).
 
+use crate::aim::Cells;
 use crate::attack::{Progress, Rules};
 use crate::crew::Place;
 use crate::data::{AIR, MatId};
@@ -83,7 +84,8 @@ fn ramp_time(from: f64, u: &mut f64, mut dt: f64) -> f64 {
 }
 
 /// How long until the fired shell `b` first touches anything, s of sim time, looking no further
-/// than `most`: along its path, across its width, through the cells and down to the ground.
+/// than `most`: along its path, across its width, through the cells, down to the ground, and at
+/// the crew and loose bodies (by a circle round each).
 fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
     let speed = b.speed();
     if speed < 1.0 {
@@ -95,6 +97,13 @@ fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
     let reach = speed * most * 1e3;
     let g = &sim.grid;
     let mut best = reach;
+    // (Only what lies across the path: the crew and bodies at rest.)
+    let from = b.com_world();
+    let loose = sim.loose(&sim.data).into_iter().filter(|l| {
+        let to = l.at - from;
+        to.dot(way) > -l.r && to.dot(way) < reach + r + l.r && to.dot(way.perp()).abs() < l.r + half
+    });
+    let loose: Vec<_> = loose.collect();
     let lanes = (2.0 * half / cell).ceil().max(1.0) as usize;
     for lane in 0..=lanes {
         let o = b.com_world() + way.perp() * (2.0 * half * lane as f64 / lanes as f64 - half);
@@ -105,9 +114,10 @@ fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
                 best = best.min(t - r);
                 break;
             }
-            if let Some((i, j)) = g.cell_at(p.x, p.y)
-                && g.mat[g.idx(i, j)] != AIR
-            {
+            let solid = g
+                .cell_at(p.x, p.y)
+                .is_some_and(|(i, j)| g.mat[g.idx(i, j)] != AIR);
+            if solid || loose.iter().any(|l| l.meets(p)) {
                 best = best.min(t - r);
                 break;
             }
@@ -229,8 +239,6 @@ const LONGEST_WAIT_S: f64 = 0.05;
 
 /// During an impact, how far the fastest body goes between two looks at the cells, in cells.
 const LOOK_EVERY_CELLS: f64 = 0.25;
-
-
 
 /// How a grid cell looks, apart from stress and heat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -937,7 +945,11 @@ impl Recorder {
                 let s = ramp_time(*from, &mut on, dt);
                 // (A long step of the sim is shown in no more than the longest gap: the ramp goes
                 // on from where the display is, so the speed never jumps.)
-                *u = if s > LONGEST_WAIT_S { *u + LONGEST_WAIT_S } else { on };
+                *u = if s > LONGEST_WAIT_S {
+                    *u + LONGEST_WAIT_S
+                } else {
+                    on
+                };
                 self.rate = ramp_rate(*from, *u);
                 s
             }
@@ -2095,10 +2107,14 @@ mod tests {
         // Sim time the whole ramp covers.
         let n = 100_000;
         let h = RAMP_S / n as f64;
-        let covered: f64 = (0..n).map(|k| ramp_rate(SLOW, (k as f64 + 0.5) * h) * h).sum();
+        let covered: f64 = (0..n)
+            .map(|k| ramp_rate(SLOW, (k as f64 + 0.5) * h) * h)
+            .sum();
         let (mut a, mut b) = (0.0, 0.0);
         let whole = ramp_time(SLOW, &mut a, covered);
-        let parts: f64 = (0..1000).map(|_| ramp_time(SLOW, &mut b, covered / 1000.0)).sum();
+        let parts: f64 = (0..1000)
+            .map(|_| ramp_time(SLOW, &mut b, covered / 1000.0))
+            .sum();
         assert!((whole - RAMP_S).abs() < 1e-3, "{whole}");
         assert!((whole - parts).abs() < 1e-3 && (a - b).abs() < 1e-3);
         assert!((ramp_rate(SLOW, RAMP_S) - SETTLING).abs() < 1e-12);
@@ -2217,7 +2233,11 @@ mod tests {
             for w in frames.windows(2) {
                 let (a, b) = (&w[0], &w[1]);
                 if b.time < met {
-                    assert!(b.rate <= a.rate && b.rate >= SLOW, "{}: not easing down", at(b));
+                    assert!(
+                        b.rate <= a.rate && b.rate >= SLOW,
+                        "{}: not easing down",
+                        at(b)
+                    );
                 } else if b.slow {
                     assert!(b.time < gone + 1e-9, "{}: slow after the shell", at(b));
                     assert_eq!(b.rate, SLOW, "{}", at(b));
@@ -2234,11 +2254,53 @@ mod tests {
             let before = frames.iter().rfind(|f| f.time < met).unwrap();
             assert!(before.rate < 1.5 * SLOW, "{}: {}", at(before), before.rate);
             let took = ramp.1.unwrap() - ramp.0.unwrap();
-            assert!((0.4..=0.55).contains(&took), "{cell_mm} mm: ramp of {took} s");
+            assert!(
+                (0.4..=0.55).contains(&took),
+                "{cell_mm} mm: ramp of {took} s"
+            );
             assert_eq!(frames.last().unwrap().rate, SETTLING);
             let ease = frames.iter().filter(|f| f.time < met && f.rate < FLIGHT);
-            let ease_s = ease.clone().last().unwrap().screen_s - ease.clone().next().unwrap().screen_s;
+            let ease: Vec<f64> = ease.map(|f| f.screen_s).collect();
+            let ease_s = ease[ease.len() - 1] - ease[0];
             println!("{cell_mm} mm: eases for {ease_s:.3} s, ramps for {took:.3} s on screen");
+        }
+    }
+
+    /// A dummy (or anything loose) is seen coming like a plate: playback has eased down to 1/1000
+    /// by the time the shell first touches it.
+    #[test]
+    fn the_crew_is_seen_coming() {
+        for cell_mm in [2.0f32, 4.0] {
+            let mut setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 40.0, 0.0);
+            setup.plates.clear();
+            setup.dummies.push(DummySpec {
+                role: "loader".into(),
+                pose: "standing".into(),
+                cut: Default::default(),
+                at: V2::new(3000.0, 0.0),
+            });
+            let mut s = Session::new(&GameData::embedded(), SimParams::test_range(), &setup, 7);
+            s.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(400.0, 1300.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            });
+            let mut recorder = Recorder::new(&s.sim, 0);
+            let mut rate = FLIGHT;
+            let hit = |s: &Session| {
+                (s.sim.events.iter()).any(|e| matches!(e.kind, EventKind::CrewHit { .. }))
+            };
+            while !hit(&s) && s.sim.time < 0.01 {
+                let mut b = Batch::default();
+                recorder.observe(&s.sim, &mut b);
+                if let Some(f) = b.frames.last() {
+                    rate = f.rate;
+                }
+                s.sim.step();
+            }
+            assert!(hit(&s), "{cell_mm} mm: the dummy was not hit");
+            assert!(rate < 1.5 * SLOW, "{cell_mm} mm: {rate} when it touched");
         }
     }
 

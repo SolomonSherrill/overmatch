@@ -145,6 +145,11 @@ impl Loose<'_> {
         }
     }
 
+    /// Whether it has anything at `p`.
+    pub fn meets(&self, p: V2) -> bool {
+        self.at(p).is_some()
+    }
+
     /// How far along a ray from `from` going `dir` it begins, if the ray meets its circle, mm.
     fn ahead(&self, from: V2, dir: V2) -> Option<f64> {
         let to = self.at - from;
