@@ -13,8 +13,6 @@ use overmatch_core::Resolution;
 const W: f32 = 980.0;
 const H: f32 = 680.0;
 const PAGES_W: f32 = 220.0;
-/// What a row says while what it sets is not in the game yet.
-const NOT_YET: &str = "Not built yet.";
 
 /// What the window shows.
 pub struct Of<'a> {
@@ -31,8 +29,6 @@ pub struct Of<'a> {
 enum Choices {
     /// Buttons: name, what it does, chosen.
     Pick(Vec<(String, Act, bool)>),
-    /// Shown but not usable yet: names, and the one chosen.
-    NotYet(Vec<&'static str>, usize),
     /// Keys, only to read.
     Keys(Vec<&'static str>),
     Nothing,
@@ -505,23 +501,6 @@ fn setting(k: Kit, p: &mut Spawner, r: Row) {
                         k.button(p, act, tone, node(), |p, c| {
                             p.spawn(k.text(name, Face::Strong, 13.0, c));
                         });
-                    }
-                }
-                Choices::NotYet(all, chosen) => {
-                    for (n, name) in all.into_iter().enumerate() {
-                        let c = if n == chosen {
-                            k.cols.text_dim
-                        } else {
-                            k.cols.line
-                        };
-                        p.spawn(k.slot(node(), k.cols.line))
-                            .insert(Node {
-                                align_items: AlignItems::Center,
-                                ..node()
-                            })
-                            .with_children(|p| {
-                                p.spawn(k.text(name, Face::Strong, 13.0, c));
-                            });
                     }
                 }
                 Choices::Keys(all) => {
