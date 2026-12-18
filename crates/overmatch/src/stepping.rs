@@ -19,6 +19,7 @@ pub fn advance(
     mut feel: ResMut<Feel>,
     mut frames: ResMut<FrameTimes>,
     settings: Res<Settings>,
+    cine: Res<crate::cinematic::Cine>,
     monitor: Query<&Monitor, With<PrimaryMonitor>>,
 ) {
     let dt = time.delta_secs_f64();
@@ -48,7 +49,8 @@ pub fn advance(
     // (A long hitch, such as a window drag, does not skip ahead.)
     let dt = dt.min(0.1);
     let step = std::mem::take(&mut clock.step_once);
-    let speed = if clock.paused {
+    // (Held at the start of the shot while the cinematic shot plays.)
+    let speed = if clock.paused || cine.holds() {
         0.0
     } else {
         // (A speed picked by hand holds over the one chosen for after a shot.)

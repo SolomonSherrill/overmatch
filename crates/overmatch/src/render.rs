@@ -855,6 +855,7 @@ pub fn camera(
     feel: Res<Feel>,
     buttons: Res<ButtonInput<MouseButton>>,
     attacker: Res<crate::attacker::Attacker>,
+    cine: Res<crate::cinematic::Cine>,
     mut cam: ResMut<CamState>,
     q: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
@@ -894,6 +895,10 @@ pub fn camera(
     let mut shell = player.scene.bodies.iter().filter(|b| b.primary);
     let shell = shell.next().map(|b| v2(b.com_world()));
     cam.look(cell, focus, shell.filter(|_| settings.follow));
+    // (The cinematic shot moves the camera while it plays; the player's own view is untouched.)
+    if let Some((at, ppc)) = cine.view() {
+        (cam.at, cam.ppc) = (at, ppc);
+    }
     let (ppc, mut center) = (cam.ppc, cam.at);
     if feel.shake > 0.05 {
         let t = feel.shake;

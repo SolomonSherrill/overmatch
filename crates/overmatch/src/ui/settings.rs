@@ -84,7 +84,6 @@ fn rows(of: &Of) -> Vec<Row> {
     let s = of.settings;
     match of.page {
         Page::Gameplay => {
-            let chosen = Cinematic::ALL.iter().position(|&c| c == s.cinematic);
             let prediction = [false, true].map(|hard| {
                 let name = if hard { "Off ★" } else { "On" };
                 let act = Act::Set(Setting::Flag(Flag::Hardcore, hard));
@@ -96,10 +95,13 @@ fn rows(of: &Of) -> Vec<Row> {
                 row(
                     "Cinematic shot",
                     "",
-                    NOT_YET,
-                    Choices::NotYet(
-                        Cinematic::ALL.map(Cinematic::label).into(),
-                        chosen.unwrap_or(0),
+                    "When you fire, the camera goes to your tank and follows the shell to the hit. \
+                     Any key skips to the hit.",
+                    pick(
+                        &Cinematic::ALL,
+                        s.cinematic,
+                        |c| c.label().into(),
+                        |c| Act::Set(Setting::Cinematic(c)),
                     ),
                 ),
                 row(

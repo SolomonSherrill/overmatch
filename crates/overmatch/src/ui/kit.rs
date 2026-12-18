@@ -10,7 +10,7 @@ use overmatch_core::attack::Stars;
 
 #[derive(Resource)]
 pub struct Fonts {
-    text: Handle<Font>,
+    pub text: Handle<Font>,
     strong: Handle<Font>,
     mono: Handle<Font>,
     logo: Handle<Font>,

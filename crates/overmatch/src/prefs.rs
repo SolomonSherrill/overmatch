@@ -240,6 +240,7 @@ mod tests {
             w.insert_resource(backdrop);
             w.init_resource::<crate::upload::CanvasPatches>();
             w.init_resource::<DrawTimes>();
+            w.init_resource::<crate::cinematic::Cine>();
             w.run_system_once(crate::canvas::setup).unwrap();
             w.run_system_once(crate::contact::setup).unwrap();
             let camera = w.spawn((Camera2d, Transform::default())).id();
@@ -256,6 +257,7 @@ mod tests {
                 w.resource_mut::<Time>()
                     .advance_by(Duration::from_millis(8));
                 w.run_system_once(crate::stepping::advance).unwrap();
+                w.run_system_once(crate::cinematic::tick).unwrap();
                 if cycle {
                     n += 1;
                     let views = [View::Normal, View::Stress, View::Normal, View::Temperature, View::Armor, View::Damage];
@@ -326,6 +328,13 @@ mod tests {
         };
         assert_eq!(shot(drawn, true, Speed::Quarter, false), plain);
         assert_eq!(shot(backdrops, false, Speed::X1, true), plain);
+        // The cinematic shot, played in the test range: the shot is held, then shown from just
+        // before its hit.
+        let cinematic = Settings {
+            cinematic: Cinematic::Everywhere,
+            ..default()
+        };
+        assert_eq!(shot(cinematic, false, Speed::X1, false), plain);
     }
 
     /// Without a place to keep them they are still saved and read back, as text.

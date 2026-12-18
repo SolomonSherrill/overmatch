@@ -486,6 +486,28 @@ impl Player {
         self.replay = None;
     }
 
+    /// Live playback of a fired shell's flight jumps ahead to just before its first contact,
+    /// where the display has begun to slow down by itself (the cinematic shot hands over there).
+    /// Only forward, only to what has been recorded, never in a replay. Whether it jumped.
+    pub fn skip_flight(&mut self) -> bool {
+        if self.replay.is_some() {
+            return false;
+        }
+        let Some(t) = &self.take else { return false };
+        if !t.is_shot() {
+            return false;
+        }
+        let live = self.live;
+        let ahead = t.rec.frames.iter().filter(|f| f.screen_s > live);
+        let slow = |f: &&Frame| f.rate < overmatch_core::recording::FLIGHT || f.motion == Motion::Impact;
+        let Some(to) = ahead.clone().find(slow).map(|f| f.screen_s) else {
+            return false;
+        };
+        self.live = to;
+        self.lay_out();
+        true
+    }
+
     fn receive(&mut self) {
         for n in self.worker.pump(SIM_BUDGET_S) {
             match n {

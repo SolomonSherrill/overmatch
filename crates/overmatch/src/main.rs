@@ -9,6 +9,7 @@ mod attacker;
 mod autorun;
 mod backdrop;
 mod canvas;
+mod cinematic;
 mod contact;
 mod damage;
 mod dolls;
@@ -126,6 +127,7 @@ fn main() {
     .init_resource::<dolls::Blood>()
     .init_resource::<prefs::Kept>()
     .init_resource::<aim::AimMarker>()
+    .init_resource::<cinematic::Cine>()
     .insert_resource(full_speed())
     .add_systems(
         Startup,
@@ -144,13 +146,14 @@ fn main() {
     .add_systems(
         Update,
         (
-            input::hover,
+            (cinematic::skip, input::hover).chain(),
             ui::mouse,
             input::keyboard,
             input::mouse,
             editor::sync,
             (
                 stepping::advance,
+                cinematic::tick,
                 attacker::tick,
                 stepping::handle_events,
                 stepping::feel_tick,
@@ -160,7 +163,7 @@ fn main() {
             )
                 .chain(),
             render::camera,
-            backdrop::show,
+            (backdrop::show, cinematic::draw).chain(),
             (canvas::paint, contact::draw).chain(),
             render::bodies,
             (dolls::draw, dolls::blood).chain(),

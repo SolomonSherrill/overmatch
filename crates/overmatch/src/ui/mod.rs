@@ -8,7 +8,7 @@ mod debug;
 mod editpanels;
 pub mod guncard;
 mod keys;
-mod kit;
+pub mod kit;
 mod layout;
 mod levels;
 mod panels;
@@ -113,6 +113,8 @@ enum Drag {
 #[derive(Resource, Default)]
 pub struct UiState {
     pub hidden: bool,
+    /// The cinematic shot is playing: the panels are hidden while it does.
+    pub cinematic: bool,
     pub popup: Option<Popup>,
     /// The page the settings window shows.
     pub page: act::Page,
@@ -589,7 +591,7 @@ pub fn refresh(
     };
     let what = |r: Root| -> Option<Show> {
         let show = |place: Rect, key: String| Some(Show { place, key });
-        if ui.hidden && r != Root::Ghost {
+        if (ui.hidden || ui.cinematic) && r != Root::Ghost {
             return None;
         }
         if editing && let Some(name) = editpanels::place_of(r) {
