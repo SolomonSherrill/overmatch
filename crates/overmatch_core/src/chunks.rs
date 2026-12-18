@@ -656,6 +656,7 @@ mod tests {
     fn drop_block(material: &str, cell: f32, speed: f64) -> (usize, usize, u64) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            terrain: Vec::new(),
             dummies: Vec::new(),
             tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
@@ -690,6 +691,7 @@ mod tests {
     fn throw_block(cell: f32, speed: f64) -> (usize, usize) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            terrain: Vec::new(),
             dummies: Vec::new(),
             tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
@@ -793,6 +795,7 @@ mod tests {
     fn settle_one(cell: f32, body: crate::Body) -> (Sim, crate::Body) {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            terrain: Vec::new(),
             dummies: Vec::new(),
             tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },
@@ -830,6 +833,7 @@ mod tests {
     fn chunk_at(cell: f32, deg: f64) -> crate::Body {
         let data = GameData::embedded();
         let setup = RangeSetup {
+            terrain: Vec::new(),
             dummies: Vec::new(),
             tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },

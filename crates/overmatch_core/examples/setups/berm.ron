@@ -1,0 +1,15 @@
+// A berm of packed soil, struck square on its sloping face: the shell stops inside, and what it
+// threw up and undercut falls.
+(
+    name: "Soil berm, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        terrain: [
+            Berm(material: "soil", points: [(x: 600.0, y: 0.0), (x: 3000.0, y: 0.0), (x: 2800.0, y: 700.0), (x: 800.0, y: 700.0)]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 760.0, aim: (x: 700.0, y: 350.0))),
+    seed: 1,
+)

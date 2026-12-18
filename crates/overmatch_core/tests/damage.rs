@@ -46,6 +46,7 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
             at: V2::new(1200.0, 0.0),
         };
         let setup = RangeSetup {
+            terrain: Vec::new(),
             resolution: Resolution { cell_mm },
             plates: Vec::new(),
             dummies: vec![gunner],

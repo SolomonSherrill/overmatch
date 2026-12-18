@@ -28,6 +28,7 @@ use crate::range::{PlateSpec, RangeSetup};
 use crate::rng::SimRng;
 use crate::shell::Body;
 use crate::tank::{self, Section, TankSpec, owner};
+use crate::terrain::{GrainRule, Grains, Terrain};
 use serde::{Deserialize, Serialize};
 
 /// Derived per-material constants used in hot loops (SI units).
@@ -73,6 +74,8 @@ pub struct MatProps {
     pub burn_push_j: f32,
     /// Goes off, also after a while next to a fire.
     pub beside_fire: bool,
+    /// For grains (soil, sand): how they fall and slide.
+    pub grain: Option<GrainRule>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,6 +132,12 @@ pub struct Sim {
     pub tanks: Vec<TankSpec>,
     /// The shapes of each tank's solids (see `tank::owner`).
     pub tank_shapes: Vec<Vec<Shape>>,
+    pub terrain: Vec<Terrain>,
+    /// The shapes of each piece of terrain (see `tank::owner`).
+    pub terrain_shapes: Vec<Vec<Shape>>,
+    /// Materials that are grains.
+    pub(crate) grain_mats: Vec<MatId>,
+    pub grains: Grains,
     pub(crate) interiors: Vec<Interior>,
     /// Which cells each tank's modules were made of.
     pub modules: Vec<TankModules>,
@@ -248,6 +257,7 @@ impl Sim {
                 burn_s: burn(|b| b.burn_s),
                 burn_push_j: burn(|b| b.push_share * b.energy_mj_kg * 1e6),
                 beside_fire: goes_off.is_some(),
+                grain: m.granular.as_ref().map(GrainRule::of),
                 rho,
                 resist_pa: params.resist_k * m.yield_mpa * 1e6,
                 yield_pa: m.yield_mpa * 1e6,
@@ -267,6 +277,10 @@ impl Sim {
             });
         }
         let window_mm = params.window_w_mm as f64;
+        let grain_mats = (1..props.len())
+            .filter(|&m| props[m].grain.is_some())
+            .map(|m| m as MatId)
+            .collect();
         let mut sim = Sim {
             data: data.clone(),
             params,
@@ -286,6 +300,10 @@ impl Sim {
             shapes: Vec::new(),
             tanks: Vec::new(),
             tank_shapes: Vec::new(),
+            terrain: Vec::new(),
+            terrain_shapes: Vec::new(),
+            grain_mats,
+            grains: Grains::default(),
             interiors: Vec::new(),
             modules: Vec::new(),
             props,
@@ -313,7 +331,7 @@ impl Sim {
             fire: Fire::default(),
             fuzes: Default::default(),
         };
-        sim.set_armor(&setup.plates, &setup.tanks);
+        sim.set_armor(&setup.terrain, &setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
             sim.set_dummy(k, Some(d.clone()));
         }
@@ -323,6 +341,9 @@ impl Sim {
 
     /// The shape that cells with this owner number were made from.
     pub(crate) fn shape_of(&self, owner: u16) -> Option<&Shape> {
+        if let Some((t, n)) = owner::terrain(owner) {
+            return self.terrain_shapes.get(t)?.get(n);
+        }
         match owner::tank(owner) {
             Some((t, n)) => self.tank_shapes.get(t)?.get(n),
             None => self.shapes.get(owner::plate(owner)?),
@@ -400,12 +421,38 @@ impl Sim {
         }
     }
 
-    /// Put plates and tanks on an empty range.
-    fn set_armor(&mut self, plates: &[PlateSpec], tanks: &[TankSpec]) {
+    /// The solids of piece `t` of terrain, as the grid takes them.
+    fn terrain_raster(&self, t: usize, piece: &Terrain) -> Vec<(Shape, MatId, u16)> {
+        let solids = piece.solids(&self.data).into_iter();
+        let mine = solids.filter(|s| s.2 < crate::terrain::MAX_SOLIDS);
+        mine.map(|(s, m, n)| (s, m, owner::of_terrain(t, n))).collect()
+    }
+
+    /// Grains in what was just put down that have nothing under them fall.
+    fn wake_terrain(&mut self, raster: &[(Shape, MatId, u16)]) {
+        let cell = self.cell_mm;
+        for (s, _, _) in raster {
+            let (lo, hi) = s.bbox();
+            let at = |mm: f64, n: usize| ((mm / cell).max(0.0) as usize).min(n - 1);
+            let (w, h) = (self.grid.w, self.grid.h);
+            for j in (at(lo.y, h)..=at(hi.y, h)).step_by(CHUNK) {
+                for i in (at(lo.x, w)..=at(hi.x, w)).step_by(CHUNK) {
+                    self.wake_grains(i, j);
+                }
+            }
+            let (i, j) = (at(hi.x, w), at(hi.y, h));
+            self.wake_grains(i, j);
+        }
+    }
+
+    /// Put terrain, plates and tanks on an empty range.
+    fn set_armor(&mut self, terrain: &[Terrain], plates: &[PlateSpec], tanks: &[TankSpec]) {
         let (w, h, cell) = (self.grid.w, self.grid.h, self.grid.cell_mm);
         self.grid = Grid::new(w, h, cell);
         self.plates = plates.to_vec();
         self.shapes = plates.iter().map(|p| p.shape()).collect();
+        self.terrain = terrain.iter().take(owner::MAX_TERRAIN).cloned().collect();
+        self.terrain_shapes = Vec::new();
         let mut raster = Vec::new();
         for (i, p) in plates.iter().enumerate() {
             if let Some(m) = self.data.material_id(&p.material) {
@@ -422,7 +469,16 @@ impl Sim {
             self.interiors.push(self.interior(spec));
             raster.extend(all);
         }
+        // (Terrain last: where a plate or a tank stands in it, that keeps its cells.)
+        let grounds = raster.len();
+        for (t, piece) in self.terrain.iter().enumerate() {
+            self.terrain_shapes.push(piece.outlines());
+            raster.extend(self.terrain_raster(t, piece));
+        }
         self.grid.rasterize(&raster);
+        if grounds < raster.len() {
+            self.wake_terrain(&raster[grounds..]);
+        }
         (0..self.plates.len()).for_each(|i| self.grade_plate(i));
         self.modules = Vec::new();
         for t in 0..self.tanks.len() {
@@ -507,6 +563,38 @@ impl Sim {
                         m.renumber(|o| owner::without_tank(o, index));
                     }
                     self.renumber(|o| owner::without_tank(o, index));
+                }
+            }
+        }
+        self.armor_changed();
+    }
+
+    /// The same for a piece of terrain.
+    pub fn set_terrain(&mut self, index: usize, spec: Option<Terrain>) {
+        if index < self.terrain.len() {
+            self.clear_owned(|o| owner::terrain(o).is_some_and(|t| t.0 == index));
+        }
+        match spec {
+            Some(_) if index >= owner::MAX_TERRAIN => {}
+            Some(spec) => {
+                let all = self.terrain_raster(index, &spec);
+                let shapes = spec.outlines();
+                if index < self.terrain.len() {
+                    self.terrain[index] = spec;
+                    self.terrain_shapes[index] = shapes;
+                } else {
+                    self.terrain.push(spec);
+                    self.terrain_shapes.push(shapes);
+                }
+                self.grid.rasterize(&all);
+                self.wake_terrain(&all);
+                self.update_dt_fine();
+            }
+            None => {
+                if index < self.terrain.len() {
+                    self.terrain.remove(index);
+                    self.terrain_shapes.remove(index);
+                    self.renumber(|o| owner::without_terrain(o, index));
                 }
             }
         }
@@ -681,6 +769,7 @@ impl Sim {
             || self.removed_since_islands > 0
             || self.crew.moving()
             || self.fire.burning()
+            || self.grains_moving()
         {
             SimPhase::Settling
         } else {
@@ -739,7 +828,7 @@ impl Sim {
         if self.any_mech_active() {
             return fine;
         }
-        let mut dt = self.crew_dt().min(self.fire_dt()).min(10e-3);
+        let mut dt = self.crew_dt().min(self.fire_dt()).min(self.grain_dt()).min(10e-3);
         if self.any_heat() {
             dt = dt.min(5e-3);
         }
@@ -828,6 +917,7 @@ impl Sim {
         }
         self.step_fire(dt);
         self.step_fuzes();
+        self.step_grains(dt);
         probe.lap(Part::Heat);
         if self.steps.is_multiple_of(32) {
             self.wake_unsupported();
@@ -1408,10 +1498,15 @@ impl Sim {
         if g.mat[k] != AIR || self.fresh_holes.contains(&k) {
             return false;
         }
+        self.free_of_bodies(i, j)
+    }
+
+    /// No dummy and no body is in cell (i, j).
+    pub(crate) fn free_of_bodies(&self, i: usize, j: usize) -> bool {
         if self.crew_in_cell(i, j) {
             return false;
         }
-        let c = g.center_mm(i, j);
+        let c = self.grid.center_mm(i, j);
         let cell = self.cell_mm;
         !self.bodies.iter().any(|b| {
             let r = b.radius() + cell;
@@ -1526,6 +1621,8 @@ impl Sim {
     pub(crate) fn loose_islands(&mut self, min_cells: usize) -> Vec<Vec<usize>> {
         // Where the barrels of each tank start among its solids.
         let barrels: Vec<usize> = self.interiors.iter().map(|i| i.first_barrel).collect();
+        // (Grains are never a loose piece: they fall by themselves, see `terrain`.)
+        let grains = &self.grain_mats;
         let g = &mut self.grid;
         let has_barrels = (barrels.iter().zip(&self.tank_shapes)).any(|(&b, s)| b < s.len());
         let of_barrel =
@@ -1576,6 +1673,7 @@ impl Sim {
                     holds += usize::from(o != 0 && !tube);
                 }
                 big = g.ij(q).1 <= 1
+                    || grains.contains(&g.mat[q])
                     || holds >= min_cells
                     || !has_barrels && cells.len() >= min_cells;
                 for nb in [q - 1, q + 1, q - up, q + up] {
@@ -1971,6 +2069,7 @@ mod tests {
             };
             let resolution = Resolution { cell_mm: 4.0 };
             let range = RangeSetup {
+                terrain: Vec::new(),
                 resolution,
                 plates: Vec::new(),
                 tanks: Vec::new(),

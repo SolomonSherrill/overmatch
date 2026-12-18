@@ -373,6 +373,7 @@ fn range_of(level: &Level, all: &Levels, now: &Range) -> Range {
     r.stock_tanks = now.stock_tanks;
     let resolution = now.setup.resolution;
     r.setup = level.setup(data, resolution).unwrap_or(RangeSetup {
+        terrain: Vec::new(),
         resolution,
         plates: Vec::new(),
         dummies: Vec::new(),

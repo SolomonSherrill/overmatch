@@ -233,8 +233,10 @@ impl Coef {
             let border = i == 0 || j == 0 || i + 1 == self.w || j + 1 == self.h;
             self.bulk[k] = if border { 0.0 } else { q.bulk_mpa };
             self.damping[k] = q.damping;
-            self.spall[k] = q.spall_mpa;
-            self.strain_fail[k] = q.strain_fail;
+            // (Grains carry no tension and flow without breaking: nothing here cracks them.)
+            let grain = q.grain.is_some();
+            self.spall[k] = if grain { f32::INFINITY } else { q.spall_mpa };
+            self.strain_fail[k] = if grain { f32::MAX } else { q.strain_fail };
             self.flow[k] = q.flow_pa() as f32;
         }
     }

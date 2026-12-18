@@ -1,0 +1,14 @@
+// A wall of sandbags, struck in the middle row: cut cloth lets the sand run out.
+(
+    name: "Sandbags, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        terrain: [
+            Sandbags(at: (x: 700.0, y: 0.0), across: 5, high: 3),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 760.0, aim: (x: 700.0, y: 225.0))),
+    seed: 1,
+)

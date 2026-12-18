@@ -130,6 +130,7 @@ fn fragment(data: &GameData) {
             let row = CELLS.map(|cell_mm| {
                 let runs = each(24, |n| {
                     let setup = RangeSetup {
+                        terrain: Vec::new(),
                         resolution: Resolution { cell_mm },
                         plates: Vec::new(),
                         tanks: Vec::new(),

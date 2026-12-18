@@ -28,6 +28,7 @@ fn main() {
     for cell_mm in [4.0, 2.0] {
         let resolution = Resolution { cell_mm };
         let empty = RangeSetup {
+            terrain: Vec::new(),
             resolution,
             plates: Vec::new(),
             dummies: Vec::new(),

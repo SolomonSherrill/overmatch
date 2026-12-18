@@ -32,6 +32,7 @@ fn dummy(x: f64) -> DummySpec {
 
 fn world(cell_mm: f32, plates: Vec<PlateSpec>, dummies: Vec<DummySpec>) -> Sim {
     let setup = RangeSetup {
+        terrain: Vec::new(),
         resolution: Resolution { cell_mm },
         plates,
         dummies,
@@ -460,6 +461,7 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
     let rack = racks.find(|m| m.kind == ModuleKind::AmmoRack).unwrap();
     let (lo, hi) = rack.shape.bbox();
     let setup = RangeSetup {
+        terrain: Vec::new(),
         resolution: Resolution { cell_mm },
         plates: Vec::new(),
         dummies: section.dummies(Facing::Front, at),
@@ -519,6 +521,7 @@ fn a_shell_through_the_engine_compartment_damages_the_engine() {
         let engine = engines.find(|m| m.kind == ModuleKind::Engine).unwrap();
         let (lo, hi) = engine.shape.bbox();
         let setup = RangeSetup {
+            terrain: Vec::new(),
             resolution: Resolution { cell_mm: cell },
             plates: Vec::new(),
             dummies: Vec::new(),

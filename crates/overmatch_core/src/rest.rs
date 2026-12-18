@@ -282,6 +282,7 @@ mod tests {
 
     fn world(cell: f32, plates: Vec<PlateSpec>) -> Sim {
         let setup = RangeSetup {
+            terrain: Vec::new(),
             dummies: Vec::new(),
             tanks: Vec::new(),
             resolution: Resolution { cell_mm: cell },

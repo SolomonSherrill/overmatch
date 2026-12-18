@@ -38,6 +38,7 @@ macro_rules! run {
 const PLATES: (f32, f32) = (1600.0, 900.0);
 const CREW: (f32, f32) = (2400.0, 2000.0);
 const TANKS: (f32, f32) = (12000.0, 4500.0);
+const GROUND: (f32, f32) = (3200.0, 1200.0);
 
 /// A tank with its crew, for long enough that what comes through reaches them.
 macro_rules! tank {
@@ -101,6 +102,13 @@ const SHELLS: &[Run] = &[
     run!("ballistic_cap.ron", 5e-4, PLATES),
     run!("aphe_behind.ron", 3e-3, CREW),
     run!("aphe_stuck.ron", 2e-3, PLATES),
+];
+
+/// Shots into the ground, long enough for what they loosen to fall.
+const TERRAIN: &[Run] = &[
+    run!("berm.ron", 0.05, GROUND),
+    run!("sandbags.ron", 0.05, GROUND),
+    run!("ground_glance.ron", 0.02, GROUND),
 ];
 
 /// What came of a run. Speeds and lengths are stored exactly. The state hash catches everything,
@@ -175,6 +183,7 @@ fn run_all() -> Vec<Fingerprint> {
     let jobs: Vec<(&Run, f32)> = RUNS
         .iter()
         .chain(SHELLS)
+        .chain(TERRAIN)
         .flat_map(|r| Resolution::PRESETS.map(|(_, c)| (r, c)))
         .collect();
     let next = AtomicUsize::new(0);

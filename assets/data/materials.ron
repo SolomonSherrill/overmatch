@@ -205,4 +205,41 @@
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
         melt_k: 1770.0, fusion_kj_kg: 270.0,
     ),
+    // Ground (terrain.rs). Soil and sand are grains: what has nothing under it falls, and what lies
+    // loose slides off slopes steeper than "repose_deg" ("granular", explained in data.rs). Their
+    // strength is what resists a shell boring through them, so it is far above what they bear
+    // standing still: a fast nose has to push the ground aside and pack it (cavity expansion). The
+    // values are placeholders. Grains carry no tension: stress waves do not crack them (wave.rs).
+    // The, set so that 76.2 mm AP at 760 m/s stops in about 1.5 to 1.7 m of packed soil (examples/soil.rs).
+    (
+        id: "soil", name: "Packed soil", short: "SOIL", category: Terrain,
+        description: "Earth, as in a berm. Two metres stop most shells; it slumps where undercut.",
+        density: 1700.0, hardness_bhn: 2.0, yield_mpa: 25.0, uts_mpa: 0.3, elongation: 0.3,
+        wave_speed: 800.0, heat_capacity: 800.0, conductivity: 1.0, damping: 0.2,
+        melt_k: 1400.0, fusion_kj_kg: 400.0,
+        granular: Some((repose_deg: 35.0, fall_m_s: 2.0, loose: 0.4, packs_mpa: 5.0, span_mm: 150.0)),
+    ),
+    (
+        id: "sand", name: "Sand", short: "SAND", category: Terrain,
+        description: "Loose grains of hard quartz. Stops shells in a little less than soil, but runs out of any hole.",
+        density: 1600.0, hardness_bhn: 6.0, yield_mpa: 30.0, uts_mpa: 0.05, elongation: 0.3,
+        wave_speed: 600.0, heat_capacity: 830.0, conductivity: 0.3, damping: 0.2,
+        melt_k: 1900.0, fusion_kj_kg: 400.0,
+        granular: Some((repose_deg: 32.0, fall_m_s: 3.0, loose: 0.5, packs_mpa: 5.0, span_mm: 0.0)),
+    ),
+    (
+        id: "rock", name: "Rock (granite)", short: "ROCK", category: Terrain,
+        description: "Hard and heavy, but brittle: it cracks and shatters where a shell strikes.",
+        density: 2650.0, hardness_bhn: 200.0, yield_mpa: 150.0, uts_mpa: 10.0, elongation: 0.002,
+        wave_speed: 5000.0, heat_capacity: 790.0, conductivity: 2.8, damping: 0.01,
+        melt_k: 1500.0, fusion_kj_kg: 400.0,
+    ),
+    (
+        // Shown twice its thickness, like skin, so half as strong.
+        id: "burlap", name: "Sandbag cloth (jute)", short: "BAG", category: Terrain,
+        description: "The cloth of sandbags. It holds the sand in until something cuts it.",
+        density: 900.0, hardness_bhn: 2.0, yield_mpa: 15.0, uts_mpa: 40.0, elongation: 0.15,
+        wave_speed: 1500.0, heat_capacity: 1300.0, conductivity: 0.06, damping: 0.05,
+        melt_k: 600.0, fusion_kj_kg: 300.0, woven: true,
+    ),
 ]

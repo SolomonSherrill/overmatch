@@ -17,6 +17,7 @@ fn an_empty_range_takes_next_to_no_memory() {
     let data = GameData::embedded();
     for (cell_mm, most) in [(4.0, 2 * MB), (2.0, 4 * MB)] {
         let setup = RangeSetup {
+            terrain: Vec::new(),
             resolution: Resolution { cell_mm },
             plates: Vec::new(),
             dummies: Vec::new(),

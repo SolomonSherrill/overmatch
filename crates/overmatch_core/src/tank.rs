@@ -741,16 +741,38 @@ pub fn shifted(s: &Shape, by: V2) -> Shape {
     }
 }
 
-/// Owner numbers of cells: 0 for loose material, then the plates from 1, then the tanks, each
-/// with a block of its own for its solids.
+/// Owner numbers of cells: 0 for loose material, then the plates from 1, then the pieces of
+/// terrain, then the tanks; each piece of terrain and each tank with a block of its own for its
+/// solids.
 pub mod owner {
+    const TERRAIN: u16 = 0x6000;
     const TANKS: u16 = 0x8000;
     pub const PER_TANK: u16 = 256;
     /// Tanks that fit on the range.
     pub const MAX_TANKS: usize = (TANKS / PER_TANK) as usize;
+    pub const PER_TERRAIN: u16 = 64;
+    /// Pieces of terrain that fit on the range.
+    pub const MAX_TERRAIN: usize = ((TANKS - TERRAIN) / PER_TERRAIN) as usize;
 
     pub fn of_plate(i: usize) -> u16 {
         i as u16 + 1
+    }
+
+    pub fn of_terrain(piece: usize, solid: usize) -> u16 {
+        TERRAIN + piece as u16 * PER_TERRAIN + solid as u16
+    }
+
+    /// The piece of terrain and which of its solids.
+    pub fn terrain(owner: u16) -> Option<(usize, usize)> {
+        let n = owner.checked_sub(TERRAIN).filter(|_| owner < TANKS)?;
+        Some(((n / PER_TERRAIN) as usize, (n % PER_TERRAIN) as usize))
+    }
+
+    pub fn without_terrain(owner: u16, i: usize) -> u16 {
+        match terrain(owner) {
+            Some((t, _)) if t > i => owner - PER_TERRAIN,
+            _ => owner,
+        }
     }
 
     pub fn of_tank(tank: usize, solid: usize) -> u16 {
@@ -759,7 +781,7 @@ pub mod owner {
 
     /// The plate with this number.
     pub fn plate(owner: u16) -> Option<usize> {
-        (owner > 0 && owner < TANKS).then(|| owner as usize - 1)
+        (owner > 0 && owner < TERRAIN).then(|| owner as usize - 1)
     }
 
     /// The tank and which of its solids.

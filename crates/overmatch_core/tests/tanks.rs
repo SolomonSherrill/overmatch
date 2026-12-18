@@ -18,6 +18,7 @@ fn on_range(data: &GameData, tank: &str, facing: Facing, cell_mm: f32) -> RangeS
     let section = data.tank(tank).unwrap().section(facing);
     let dummies = section.dummies(facing, at);
     RangeSetup {
+        terrain: Vec::new(),
         resolution: Resolution { cell_mm },
         plates: Vec::new(),
         tanks: vec![TankSpec {

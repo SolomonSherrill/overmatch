@@ -148,6 +148,7 @@ impl Editor {
         let mut board = Range::new(range.data.clone());
         board.stock_tanks = range.stock_tanks;
         board.setup = RangeSetup {
+            terrain: Vec::new(),
             resolution: range.setup.resolution,
             plates: Vec::new(),
             dummies: Vec::new(),

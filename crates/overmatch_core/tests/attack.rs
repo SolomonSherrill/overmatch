@@ -46,6 +46,7 @@ fn progress(lost: &[(ModuleKind, f64)], cook_off: bool, down: (usize, usize, usi
 /// A level to try things with, whatever there is in levels.ron.
 fn level(budget: u32, par: u32) -> Level {
     Level {
+        terrain: Vec::new(),
         id: "test".into(),
         tank: "mule".into(),
         facing: Facing::Front,

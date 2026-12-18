@@ -60,6 +60,8 @@ pub struct Grid {
     pub chunk_active: Flags,
     /// Chunk has cells above ambient temperature.
     pub chunk_hot: Flags,
+    /// Chunk where material has changed since grains last looked (`terrain`).
+    pub grains: Flags,
     /// Bumped whenever a chunk's visible state changes (renderer bookkeeping only).
     pub chunk_version: Vec<u32>,
     /// Cells of each material.
@@ -101,6 +103,7 @@ impl Grid {
             chunks_h,
             chunk_active: Flags::new(nc),
             chunk_hot: Flags::new(nc),
+            grains: Flags::new(nc),
             chunk_version: vec![0; nc],
             count: vec![0; MatId::MAX as usize + 1],
             disturbed: Vec::new(),
@@ -179,6 +182,9 @@ impl Grid {
             self.count[was as usize] = self.count[was as usize].wrapping_sub(1);
             self.count[m as usize] = self.count[m as usize].wrapping_add(1);
             self.mat[k] = m;
+            let (i, j) = self.ij(k);
+            let c = self.chunk_of(i, j);
+            self.grains.set(c, true);
         }
         self.disturbed.push(k);
     }

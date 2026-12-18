@@ -11,6 +11,7 @@ use crate::params::SimParams;
 use crate::range::{PlateSpec, RangeSetup};
 use crate::sim::{FireCommand, Sim};
 use crate::tank::{TankDef, TankSpec};
+use crate::terrain::Terrain;
 use serde::{Deserialize, Serialize};
 
 /// Something done to the sim from outside.
@@ -47,6 +48,11 @@ pub enum Input {
     },
     /// All that is to be put on the range for now is there: `Sim::seat_crew`.
     SeatCrew,
+    /// `Sim::set_terrain`.
+    SetTerrain {
+        index: usize,
+        spec: Option<Terrain>,
+    },
 }
 
 /// Seed and inputs: all a replay needs besides the data files.
@@ -83,6 +89,7 @@ fn apply(sim: &mut Sim, input: &Input) {
         Input::SetDummy { index, spec } => sim.set_dummy(*index, spec.clone()),
         Input::MoveDummy { index, to } => sim.move_dummy(*index, *to),
         Input::SeatCrew => sim.seat_crew(),
+        Input::SetTerrain { index, spec } => sim.set_terrain(*index, spec.clone()),
         Input::ChangeDummy { index, role, pose } => {
             sim.change_dummy(*index, role.clone(), pose.clone())
         }

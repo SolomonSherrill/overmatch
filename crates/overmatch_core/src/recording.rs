@@ -2072,6 +2072,7 @@ mod tests {
         let (lo, hi) = rack.shape.bbox();
         let at = V2::new(3000.0, 8.0);
         let setup = RangeSetup {
+            terrain: Vec::new(),
             resolution: Resolution { cell_mm: 4.0 },
             plates: Vec::new(),
             dummies: Vec::new(),

@@ -104,6 +104,7 @@ fn main() {
     let mut rack = rack.filter(|m| m.kind == ModuleKind::AmmoRack);
     let (lo, hi) = rack.next().expect("it has no rack").shape.bbox();
     let setup = RangeSetup {
+        terrain: Vec::new(),
         resolution: Resolution { cell_mm },
         plates: Vec::new(),
         dummies: section.dummies(facing, at),

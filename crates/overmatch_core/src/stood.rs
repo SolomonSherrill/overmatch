@@ -151,6 +151,7 @@ mod tests {
                 for facing in [Facing::Front, Facing::Side] {
                     let (lo, _) = tank.section(facing).bounds().unwrap();
                     let setup = RangeSetup {
+                        terrain: Vec::new(),
                         resolution: Resolution { cell_mm },
                         plates: Vec::new(),
                         dummies: Vec::new(),

@@ -25,6 +25,30 @@ pub enum MaterialCategory {
     Tissue,
     /// A layer of a graded one. Made from that, never in the data.
     Grade,
+    /// Ground and what is heaped up from it: soil, sand, rock, sandbags. Offered as terrain.
+    Terrain,
+}
+
+/// How loose grains behave: soil and sand. A grain with nothing under it falls; a loose one also
+/// slides off a slope steeper than its angle of repose. Packed ground (as it is laid down, or
+/// pressed together by a hit) only falls where it is undercut. See `terrain.rs`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Granular {
+    /// Steepest slope a loose heap of it keeps, degrees.
+    pub repose_deg: f32,
+    /// How fast it falls or slides, m/s. (One cell at a time: the speed sets how often.)
+    pub fall_m_s: f32,
+    /// What is left of its strength when it lies loose (fallen, spilled or thrown up), as a share
+    /// of packed. A hit that presses it hard enough packs it again.
+    pub loose: f32,
+    /// Pressure that packs loose grains, MPa.
+    pub packs_mpa: f32,
+    /// How wide a gap packed ground still bridges, mm: a cell of it with nothing under it holds while
+    /// it is joined, along its row, to a cell with something under it no further away than this.
+    /// (Damp packed earth stands over a hole a shell has bored; dry sand runs into it.)
+    #[serde(default)]
+    pub span_mm: f32,
 }
 
 /// One layer of a material that is not the same all through.
@@ -127,6 +151,8 @@ pub struct MaterialDef {
     pub burns: Option<Burns>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detonates: Option<Detonates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granular: Option<Granular>,
 }
 
 impl MaterialDef {

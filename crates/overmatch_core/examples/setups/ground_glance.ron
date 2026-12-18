@@ -1,0 +1,14 @@
+// Flat packed ground, struck at 6 degrees: the shell glances off.
+(
+    name: "Flat ground at 6 degrees, AP",
+    range: (
+        resolution: (cell_mm: 4.0),
+        plates: [],
+        terrain: [
+            Berm(material: "soil", points: [(x: 0.0, y: 0.0), (x: 3200.0, y: 0.0), (x: 3200.0, y: 400.0), (x: 0.0, y: 400.0)]),
+        ],
+    ),
+    shell: "ap",
+    fire: Direct((velocity: 760.0, direction_deg: -6.0, aim: (x: 1200.0, y: 400.0))),
+    seed: 1,
+)

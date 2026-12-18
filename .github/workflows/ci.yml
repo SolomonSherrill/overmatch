@@ -27,6 +27,8 @@ jobs:
             tests: --test attack
           - name: shells
             tests: --test shells
+          - name: ground
+            tests: --test terrain
           - name: threads
             tests: --features native --lib --test golden
     name: core (${{ matrix.name }})

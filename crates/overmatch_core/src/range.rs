@@ -4,6 +4,7 @@ use crate::crew::{Cut, DummySpec};
 use crate::geom::{Depth, Shape, V2};
 use crate::params::Resolution;
 use crate::tank::TankSpec;
+use crate::terrain::Terrain;
 use serde::{Deserialize, Serialize};
 
 /// A rectangular plate. Angle is measured from vertical; positive leans the top away
@@ -107,6 +108,9 @@ pub struct RangeSetup {
     pub dummies: Vec<DummySpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tanks: Vec<TankSpec>,
+    /// Berms, rock and sandbags, where they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terrain: Vec<Terrain>,
 }
 
 /// A setup as it is in a file. Those from before dummies had two cuts do not say which one a
@@ -120,6 +124,8 @@ struct Written {
     dummies: Vec<DummySpec>,
     #[serde(default)]
     tanks: Vec<TankSpec>,
+    #[serde(default)]
+    terrain: Vec<Terrain>,
 }
 
 impl From<Written> for RangeSetup {
@@ -137,6 +143,7 @@ impl From<Written> for RangeSetup {
             plates: w.plates,
             dummies,
             tanks: w.tanks,
+            terrain: w.terrain,
         }
     }
 }
@@ -159,6 +166,7 @@ impl RangeSetup {
             }],
             dummies: Vec::new(),
             tanks: Vec::new(),
+            terrain: Vec::new(),
         }
     }
 }

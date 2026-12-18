@@ -15,6 +15,7 @@ use crate::range::RangeSetup;
 use crate::session::Session;
 use crate::sim::{FireCommand, Sim, SimPhase};
 use crate::tank::{Facing, ModuleKind, TankSpec};
+use crate::terrain::Terrain;
 use serde::{Deserialize, Serialize};
 
 pub const EMBEDDED_LEVELS: &str = include_str!("../../../assets/data/levels.ron");
@@ -88,6 +89,9 @@ pub struct Level {
     /// That way to win, at the default resolution.
     #[serde(default)]
     pub solution: Vec<Aimed>,
+    /// Berms, rock and sandbags in front of the tank, in the tank's own drawing (mm).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terrain: Vec<Terrain>,
 }
 
 /// One shot of a level.
@@ -119,6 +123,9 @@ impl Levels {
             }
             if v.solution.iter().any(|s| data.shell(&s.shell).is_none()) {
                 return wrong("unknown shell");
+            }
+            if let Some(e) = v.terrain.iter().find_map(|t| t.validate(data).err()) {
+                return wrong(&e);
             }
         }
         Ok(l)
@@ -179,6 +186,7 @@ impl Level {
                 crew: (0..dummies.len()).collect(),
             }],
             dummies,
+            terrain: self.terrain.iter().map(|t| t.shifted(at)).collect(),
         })
     }
 

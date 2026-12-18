@@ -108,6 +108,9 @@ impl SavedSetup {
                 return Err(format!("unknown tank {}", t.tank));
             }
         }
+        for t in &self.range.terrain {
+            t.validate(data)?;
+        }
         for d in &self.range.dummies {
             if data.crew.role(&d.role).is_none() {
                 return Err(format!("unknown role {}", d.role));

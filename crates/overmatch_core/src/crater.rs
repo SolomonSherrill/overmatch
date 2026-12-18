@@ -244,8 +244,11 @@ impl Sim {
                     // squeezed sideways out past a free surface: the lip).
                     let order = if ax >= ay { [tx, ty] } else { [ty, tx] };
                     for to in order {
-                        // Only out into free space, never toward the shell's axis.
-                        if self.grid.mat[to] == AIR {
+                        // Only out into free space, never toward the shell's axis, and never
+                        // into the ring of air round the window (ground under a nose).
+                        let (ti, tj) = self.grid.ij(to);
+                        let inner = ti > 0 && tj > 0 && ti + 1 < self.grid.w && tj + 1 < self.grid.h;
+                        if inner && self.grid.mat[to] == AIR {
                             let t = self.grid.center_of(to) - c0;
                             let t_lat = (t - vh * t.dot(vh)).len();
                             if t_lat >= lat - 1e-6

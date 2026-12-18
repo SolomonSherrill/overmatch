@@ -64,6 +64,7 @@ pub mod spall;
 mod state_hash;
 pub mod stood;
 pub mod tank;
+pub mod terrain;
 pub mod tracks;
 mod wave;
 
@@ -90,3 +91,4 @@ pub use setup::SavedSetup;
 pub use shell::{Body, BodyKind};
 pub use sim::{FireCommand, Sim, SimPhase};
 pub use tank::{Facing, Section, TankDef, TankSpec};
+pub use terrain::Terrain;

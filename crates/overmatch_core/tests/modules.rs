@@ -81,6 +81,7 @@ fn with_tank_facing(tank: TankDef, cell_mm: f32, facing: Facing) -> Sim {
     };
     data.tanks.push(tank);
     let setup = RangeSetup {
+        terrain: Vec::new(),
         resolution: Resolution { cell_mm },
         plates: Vec::new(),
         dummies: Vec::new(),
@@ -261,6 +262,7 @@ fn every_ammo_rack_holds_propellant_and_filler() {
                     crew: Vec::new(),
                 };
                 let setup = RangeSetup {
+                    terrain: Vec::new(),
                     resolution: Resolution { cell_mm: cell },
                     plates: Vec::new(),
                     dummies: Vec::new(),

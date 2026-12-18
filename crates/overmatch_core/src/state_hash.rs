@@ -26,6 +26,10 @@ impl Sim {
         let placed = (&self.plates, &self.shapes, &self.tanks);
         let measured = (self.cell_updates, self.diag);
         write!(h, "{given:?};{placed:?};{measured:?}").expect("hashing cannot fail");
+        // (A range without terrain hashes as before there was any.)
+        if !self.terrain.is_empty() {
+            write!(h, "{:?}", self.terrain).expect("hashing cannot fail");
+        }
         h.finish()
     }
 
@@ -60,6 +64,7 @@ impl Sim {
             crew,
             fire,
             fuzes,
+            grains,
             // What it was given (see `state_hash`), and what is derived from that.
             data: _,
             params: _,
@@ -69,6 +74,9 @@ impl Sim {
             shapes: _,
             tanks: _,
             tank_shapes: _,
+            terrain: _,
+            terrain_shapes: _,
+            grain_mats: _,
             interiors: _,
             modules: _,
             props: _,
@@ -114,6 +122,10 @@ impl Sim {
         if !fire.is_none() {
             text(&fire);
         }
+        // (Nor one without grains.)
+        if !grains.is_none() || self.grains_here() {
+            text(&(grains, grid.grains.iter().collect::<Vec<_>>()));
+        }
         h.finish()
     }
 }
@@ -146,6 +158,8 @@ fn hash_grid(h: &mut Fnv, g: &Grid) {
         chunks_h,
         chunk_active,
         chunk_hot,
+        // Hashed with the sim's grains, where there are any (see `result_hash`).
+        grains: _,
         // Counts changes, for whoever wants to know of them (see `state_hash`).
         chunk_version: _,
         // Follows from `mat`.
