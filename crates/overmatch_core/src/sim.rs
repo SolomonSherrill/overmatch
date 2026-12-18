@@ -37,6 +37,10 @@ pub struct MatProps {
     pub rho: f32,
     /// Quasi-static penetration resistance, Pa.
     pub resist_pa: f32,
+    /// What it resists a shell's nose with, Pa: rigid shot, and a long rod that wears away
+    /// (`SimParams::shot_k`, `SimParams::rod_k`).
+    pub shot_pa: f32,
+    pub rod_pa: f32,
     /// Flow (yield) strength, Pa.
     pub yield_pa: f32,
     pub hardness: f32,
@@ -56,6 +60,11 @@ pub struct MatProps {
     pub damping: f32,
     /// 0 = ductile, 1 = shatters.
     pub brittleness: f32,
+    /// What its crushed rubble comes loose as (`MaterialDef::crumbles_to`); AIR if it does not.
+    pub crumbles: MatId,
+    /// See `data::Flow` (0 and 0: the same at any rate and temperature).
+    pub rate_c: f32,
+    pub soften_m: f32,
     /// Melting point, K.
     pub melt_k: f32,
     /// Heat of fusion, J/kg.
@@ -233,6 +242,22 @@ impl Interior {
     }
 }
 
+impl MatProps {
+    /// Its strength deformed `rate` times a second at `temp` K, as a share of the strength in the
+    /// data (`data::Flow`). Never less than a twentieth: what is that hot has melted.
+    pub fn flow(&self, rate: f64, temp: f32) -> f64 {
+        let fast = 1.0 + self.rate_c as f64 * rate.max(1.0).ln();
+        let hot = if self.soften_m > 0.0 {
+            let t = ((temp - crate::grid::AMBIENT_K) / (self.melt_k - crate::grid::AMBIENT_K))
+                .clamp(0.0, 1.0);
+            1.0 - (t as f64).powf(self.soften_m as f64)
+        } else {
+            1.0
+        };
+        (fast * hot).max(0.05)
+    }
+}
+
 impl Sim {
     pub fn new(data: &GameData, params: SimParams, setup: &RangeSetup, seed: u64) -> Self {
         let cell = setup.resolution.cell_mm;
@@ -262,6 +287,8 @@ impl Sim {
                 grain: m.granular.as_ref().map(GrainRule::of),
                 rho,
                 resist_pa: params.resist_k * m.yield_mpa * 1e6,
+                shot_pa: m.flow.map_or(params.resist_k, |_| params.shot_k) * m.yield_mpa * 1e6,
+                rod_pa: m.flow.map_or(params.resist_k, |_| params.rod_k) * m.yield_mpa * 1e6,
                 yield_pa: m.yield_mpa * 1e6,
                 hardness: m.hardness_bhn,
                 uts_pa: m.uts_mpa * 1e6,
@@ -274,6 +301,13 @@ impl Sim {
                 alpha: m.conductivity / (rho * m.heat_capacity),
                 damping: m.damping * 1e6,
                 brittleness: (1.0 - m.elongation / 0.1).clamp(0.0, 1.0),
+                crumbles: m
+                    .crumbles_to
+                    .as_deref()
+                    .and_then(|t| data.material_id(t))
+                    .unwrap_or(AIR),
+                rate_c: m.flow.map_or(0.0, |f| f.rate_c),
+                soften_m: m.flow.map_or(0.0, |f| f.soften_m),
                 melt_k: m.melt_k,
                 fusion_j: m.fusion_kj_kg * 1e3,
             });
@@ -1484,8 +1518,16 @@ impl Sim {
         }
         let cover = cells / want as f32;
         let placed = spots.len();
+        // (Brittle material that settles is crushed already: it comes loose as the grains it crumbles
+        // to by the rule for crushed cells, once it could have fallen a cell and has air beside it,
+        // never standing as a block in the open.)
+        let crumbly = self.props[d.mat as usize].crumbles != AIR;
         for &(ci, cj) in &spots {
             self.grid.place_rubble(ci, cj, d.mat, cover, d.temp);
+            if crumbly {
+                let k = self.grid.idx(ci, cj);
+                self.settled_crushed(k);
+            }
         }
         for (ci, cj) in spots {
             self.grid.recompute_normals(ci, cj, 1);

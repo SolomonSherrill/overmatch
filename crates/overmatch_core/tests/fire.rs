@@ -531,7 +531,8 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
     };
     let mut s = Session::new(&data, SimParams::test_range(), &setup, seed);
     let shot = DirectShot {
-        velocity: 1500.0,
+        // (Uncapped AP much faster than this shatters on the front plate at 2 mm.)
+        velocity: 1000.0,
         direction_deg: 0.0,
         yaw_deg: 0.0,
         // (At a round, not between two.)

@@ -145,8 +145,9 @@ fn an_ap_round_through_the_engine_block_disables_the_engine() {
 #[test]
 fn a_round_through_the_breech_block_disables_the_gun() {
     for cell in sizes() {
-        // Level into the back of the breech, from behind it in the turret.
-        let block = shot("ap", cell, V2::new(2300.0, 2060.0), V2::new(-760.0, 0.0));
+        // Level into the back of the breech, from behind it in the turret. (Slowly: at 760 m/s the
+        // recalibrated shot tears up as much of the breech as the rod in front of it does.)
+        let block = shot("ap", cell, V2::new(2300.0, 2060.0), V2::new(-600.0, 0.0));
         let s = block.tank_state(0);
         let (n, lost) = module(&s, ModuleKind::Breech);
         assert_eq!(vitals(&s, n), ["breech block"], "{cell} mm");

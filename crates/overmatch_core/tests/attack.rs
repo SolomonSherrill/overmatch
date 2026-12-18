@@ -441,13 +441,13 @@ fn a_prediction_follows_a_fire() {
     use overmatch_core::tank::TankSpec;
     let mut data = GameData::embedded();
     let rules = rules();
-    // Straight down into the Panzer IV's fuel tank from under its engine deck. (A capped round:
-    // plain AP no longer sets the fuel alight there by its heat alone, since contact heat warms
-    // a whole cell, as deep as the slice.)
+    // Straight down into the Panzer IV's fuel tank from under its engine deck. (A round with a
+    // burster: since the plate resists a nose as a cavity opens in it, no solid round does enough
+    // work there to set the fuel alight by its heat alone.)
     let shot = overmatch_core::FireCommand {
-        shell: "apcbc".into(),
-        pos_mm: V2::new(2500.0 + 3300.0, 1500.0),
-        vel: V2::new(0.0, -760.0),
+        shell: "aphe".into(),
+        pos_mm: V2::new(2500.0 + 3200.0, 1500.0),
+        vel: V2::new(0.0, -600.0),
         yaw_deg: 0.0,
     };
     let goal = Goal {

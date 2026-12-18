@@ -552,7 +552,7 @@ mod tests {
     /// plate (at once: it is still on its way to the thick one) or stopped; what is left of each
     /// penetrator, kg.
     fn volley(cell: f32, shell: &str, thin: bool, heights: &[f64], wait_s: f64) -> Vec<f64> {
-        let mut plates = vec![plate(220.0, 900.0, V2::new(1300.0, 450.0))];
+        let mut plates = vec![plate(300.0, 900.0, V2::new(1300.0, 450.0))];
         if thin {
             plates.push(plate(20.0, 900.0, V2::new(700.0, 450.0)));
         }

@@ -40,6 +40,10 @@
             (name: "Turret rear", group: Turret, outline: Plate(from: (x: 4380.0, y: 1700.0), to: (x: 4380.0, y: 1600.0), mm: 40.0), fill: Solid("rha")),
             (name: "Ammo bulkhead", group: Turret, outline: Plate(from: (x: 4320.0, y: 1740.0), to: (x: 4320.0, y: 2430.0), mm: 40.0), fill: Solid("rha")),
             (name: "Mantlet", group: Mantlet, outline: Plate(from: (x: 1080.0, y: 1700.0), to: (x: 1100.0, y: 2100.0), mm: 300.0), fill: Recipe("ceramic_steel")),
+            // The steel box the nose block sits in, closed underneath: its lower edge climbs through the
+            // block's thickness, and a shot low on the nose would otherwise come out of the block's
+            // underside into the hull.
+            (name: "Nose block floor", group: Hull, outline: Plate(from: (x: 60.0, y: 560.0), to: (x: 605.0, y: 634.0), mm: 40.0), fill: Solid("rha")),
         ],
         modules: [
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 5000.0, y: 500.0), (x: 6500.0, y: 500.0), (x: 6500.0, y: 1330.0), (x: 5000.0, y: 1330.0)]), critical: [(name: "crankcase", shape: Polygon(points: [(x: 5150.0, y: 600.0), (x: 6350.0, y: 600.0), (x: 6350.0, y: 815.0), (x: 5150.0, y: 815.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 5150.0, y: 815.0), (x: 6350.0, y: 815.0), (x: 6350.0, y: 1050.0), (x: 5150.0, y: 1050.0)]))]),

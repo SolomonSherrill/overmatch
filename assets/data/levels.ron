@@ -82,9 +82,9 @@
             caliber_mm: 76.2,
             objective: Knockout,
             budget: 1720,
-            par: 355,
+            par: 348,
             solution: [
-                (shell: "apc", at: (x: 17.0, y: 750.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 17.0, y: 750.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -97,9 +97,9 @@
             caliber_mm: 76.2,
             objective: Knockout,
             budget: 1720,
-            par: 398,
+            par: 348,
             solution: [
-                (shell: "aphe", at: (x: 3330.0, y: 2750.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -114,7 +114,7 @@
             budget: 1720,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 660.0, y: 600.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 75.0, y: 600.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -141,12 +141,11 @@
             gun_height_m: 2.0,
             caliber_mm: 76.2,
             objective: Knockout,
-            budget: 1770,
-            par: 1174,
+            budget: 1720,
+            par: 796,
             solution: [
-                (shell: "aphe", at: (x: 1300.0, y: 1600.0), gun_height_m: 2.0),
-                (shell: "apcbc", at: (x: 1867.0, y: 2250.0), gun_height_m: 2.0),
-                (shell: "aphe", at: (x: 1867.0, y: 2250.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 698.0, y: 500.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 771.0, y: 450.0), gun_height_m: 2.0),
             ],
         ),
         (

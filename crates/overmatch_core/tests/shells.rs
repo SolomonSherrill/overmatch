@@ -43,12 +43,6 @@ fn calibrated(shells: &[&str], tolerance: f64) {
     assert!(off.is_empty(), "off by more than {tolerance}: {off:#?}");
 }
 
-/// Long rods wear away as they dig: Lanz and Odermatt's formula, not De Marre's.
-#[test]
-fn long_rods_match_lanz_odermatt_head_on() {
-    calibrated(&["apfsds_120", "apfsds_125"], 0.15);
-}
-
 const SHOTS: u64 = 12;
 
 /// Shots at a plate that differ a little in yaw and aim.
@@ -75,9 +69,11 @@ fn broken(runs: &[ShotReport]) -> usize {
     runs.iter().filter(lost).count()
 }
 
+/// Capped shot of which nothing was published (the others are held to their figures in
+/// references.rs): De Marre's estimate, with its constant fitted to the firing trials of the M79.
 #[test]
 fn capped_shot_matches_demarre_head_on() {
-    calibrated(&["apc", "apcbc"], 0.15);
+    calibrated(&["apc"], 0.15);
 }
 
 /// The cap keeps the nose of the shot from breaking, on a hard face and on thick RHA hit fast: in every
@@ -135,11 +131,6 @@ fn a_ballistic_cap_keeps_the_speed_up() {
     println!("left of the speed at 1500 m: AP {ap:.2?}, APC {apc:.2?}, APCBC {apcbc:.2?}");
     assert!(apcbc.0 > 1.05 * apc.0 && apcbc.1 > 1.05 * apc.1);
     assert!(ap.1 > apc.1, "a blunt cap costs speed");
-}
-
-#[test]
-fn filled_shot_matches_demarre_head_on() {
-    calibrated(&["aphe"], 0.15);
 }
 
 /// A shot through a plate with four people behind it, and what it did to them: how many are out of

@@ -17,7 +17,9 @@
         length_mm: 290.0,
         mass_kg: 6.5,
         muzzle_velocity: 760.0,
-        drag_cd: 0.32,
+        // (A blunt solid shot near Mach 2: about 0.4, a judgement, no measured figure. It also sets
+        // how penetration falls off with range.)
+        drag_cd: 0.40,
         legend: [
             (ch: 'S', material: "ap_steel", penetrator: true),
         ],
@@ -100,7 +102,8 @@
         length_mm: 317.2,
         mass_kg: 7.0,
         muzzle_velocity: 732.0,
-        drag_cd: 0.38,
+        // (A blunt cap and no windshield: more drag than the plain shot, about 0.5, a judgement.)
+        drag_cd: 0.50,
         legend: [
             (ch: 'S', material: "ap_steel", penetrator: true),
             (ch: 'C', material: "cap_steel", penetrator: false, cap: true),
@@ -142,7 +145,8 @@
         length_mm: 381.2,
         mass_kg: 7.1,
         muzzle_velocity: 727.0,
-        drag_cd: 0.22,
+        // (The windshield makes it slipperier than the capped shot: about 0.33, a judgement.)
+        drag_cd: 0.33,
         legend: [
             (ch: 'S', material: "ap_steel", penetrator: true),
             (ch: 'C', material: "cap_steel", penetrator: false, cap: true),
@@ -228,8 +232,10 @@
         description: "APFSDS: a thin tungsten dart from a 120 mm gun. Goes through the most armor at any range.",
         caliber_mm: 26.0,
         gun_mm: Some(120.0),
-        length_mm: 460.0,
-        mass_kg: 4.0,
+        // (The dart is shaped on DM33's, about 4.6 kg in flight and a little under 500 mm long:
+        // approximate.)
+        length_mm: 495.0,
+        mass_kg: 4.3,
         muzzle_velocity: 1650.0,
         drag_cd: 0.45,
         legend: [

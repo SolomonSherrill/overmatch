@@ -27,6 +27,9 @@ pub enum MaterialCategory {
     Grade,
     /// Ground and what is heaped up from it: soil, sand, rock, sandbags. Offered as terrain.
     Terrain,
+    /// What crushed brittle material pours out as once it has room (`MaterialDef::crumbles_to`).
+    /// Never offered.
+    Rubble,
 }
 
 /// How loose grains behave: soil and sand. A grain with nothing under it falls; a loose one also
@@ -49,6 +52,19 @@ pub struct Granular {
     /// (Damp packed earth stands over a hole a shell has bored; dry sand runs into it.)
     #[serde(default)]
     pub span_mm: f32,
+}
+
+/// Strength against strain rate and temperature, after G. R. Johnson and W. H. Cook (1983):
+///     Y = Y0 (1 + rate_c ln(rate / 1 per s)) (1 - T*^soften_m),  T* = (T - ambient)/(melt - ambient)
+/// Y0 is the strength in the data (measured slowly, at room temperature). A shell's nose deforms
+/// plate at about its speed over its radius, some ten thousand times a second, which makes steel a
+/// little stronger; the work of cutting heats it, which makes it weaker. Given for the ductile metals,
+/// which also resist a shell's nose as metals do (`SimParams::shot_k`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub rate_c: f32,
+    pub soften_m: f32,
 }
 
 /// One layer of a material that is not the same all through.
@@ -153,6 +169,15 @@ pub struct MaterialDef {
     pub detonates: Option<Detonates>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granular: Option<Granular>,
+    /// How its strength changes with how fast and how hot it is deformed (Johnson and Cook): none
+    /// if not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<Flow>,
+    /// For brittle material: the loose grains (a granular material, as heavy) its crushed rubble
+    /// becomes once open air lies beside it, to pour out from there. Rubble that is boxed in stays
+    /// as it is and still resists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crumbles_to: Option<String>,
 }
 
 impl MaterialDef {
@@ -404,6 +429,22 @@ impl GameData {
     fn validate(&self) -> Result<(), String> {
         if self.materials.len() >= 255 {
             return Err("too many materials (max 254)".into());
+        }
+        for m in &self.materials {
+            let Some(to) = &m.crumbles_to else { continue };
+            let t = self.materials.iter().find(|t| &t.id == to);
+            let Some(t) = t else {
+                return Err(format!("material {}: crumbles to unknown {to}", m.id));
+            };
+            if t.granular.is_none()
+                || t.category != MaterialCategory::Rubble
+                || t.density != m.density
+            {
+                return Err(format!(
+                    "material {}: {to} must be granular rubble as heavy as it",
+                    m.id
+                ));
+            }
         }
         for s in &self.shells {
             if s.layout.is_empty() {

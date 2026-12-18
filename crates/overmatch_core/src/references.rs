@@ -131,6 +131,78 @@ pub fn speed_at(data: &GameData, shell: &str, range_m: f64) -> f64 {
     fly(range_m, 2.0, up, v, m, d, cd).velocity.len()
 }
 
+/// Rounds are like ours if mass and muzzle velocity (where given) differ by less than this share.
+pub const ALIKE: f64 = 0.1;
+/// How far apart figures by different rules can lie: a band is widened by this share each way.
+pub const CRITERION: f64 = 0.1;
+
+/// Is a published round like our shell, by mass and muzzle velocity? (One of which nothing is
+/// known says nothing about ours.)
+pub fn alike(data: &GameData, shell: &str, r: &Reference) -> bool {
+    let Some(s) = data.shell(shell) else {
+        return false;
+    };
+    let near = |ours: f64, real: Option<f64>| real.is_none_or(|r| (r / ours - 1.0).abs() < ALIKE);
+    let known = r.projectile_kg.is_some() || r.muzzle_velocity.is_some();
+    known && near(s.mass_kg, r.projectile_kg) && near(s.muzzle_velocity, r.muzzle_velocity)
+}
+
+/// Figures at no more than this from the normal count as head-on, as they are: at 10 degrees a
+/// plate is 1.5% thicker along the line of fire, well inside `CRITERION`.
+pub const HEAD_ON_DEG: f64 = 10.0;
+
+/// The head-on limits measured in firing trials (figures by striking speed instead of range): each
+/// plate (mm) with the slowest and fastest speed it was found at (by different criteria), m/s.
+pub fn trial_limits(data: &GameData, refs: &[Reference], shell: &str) -> Vec<(f64, f64, f64)> {
+    let head_on = |f: &Figure| {
+        f.from_normal_deg()
+            .is_none_or(|deg| deg.abs() <= HEAD_ON_DEG)
+    };
+    let mut out: Vec<(f64, f64, f64)> = Vec::new();
+    let figures = refs
+        .iter()
+        .filter(|r| r.stands_for.iter().any(|s| s == shell) && alike(data, shell, r))
+        .flat_map(|r| &r.figures)
+        .filter(|f| !f.face_hardened && head_on(f));
+    for f in figures {
+        let Some(v) = f.striking_velocity else {
+            continue;
+        };
+        let mm = f.plate_mm();
+        match out.iter_mut().find(|o| (o.0 - mm).abs() < 0.5) {
+            Some(o) => (o.1, o.2) = (o.1.min(v), o.2.max(v)),
+            None => out.push((mm, v, v)),
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// What the published figures say a round like `shell` gets through head-on (an angle not given
+/// is taken as head-on), in plain homogeneous armor, at about `range_m` (within a tenth): from the
+/// least to the most of them, widened by `CRITERION` each way for the different rules they were
+/// measured by. None where nothing was published.
+pub fn published_band(
+    data: &GameData,
+    refs: &[Reference],
+    shell: &str,
+    range_m: f64,
+) -> Option<(f64, f64)> {
+    let near = |m: f64| (m - range_m).abs() <= 0.1 * m.max(range_m).max(1.0);
+    let head_on = |f: &Figure| {
+        f.from_normal_deg()
+            .is_none_or(|deg| deg.abs() <= HEAD_ON_DEG)
+    };
+    let mm = refs
+        .iter()
+        .filter(|r| r.stands_for.iter().any(|s| s == shell) && alike(data, shell, r))
+        .flat_map(|r| &r.figures)
+        .filter(|f| !f.face_hardened && head_on(f) && f.range_m.is_some_and(near))
+        .map(|f| f.plate_mm());
+    let (lo, hi) = mm.fold((f64::MAX, f64::MIN), |(lo, hi), m| (lo.min(m), hi.max(m)));
+    (lo <= hi).then_some((lo * (1.0 - CRITERION), hi * (1.0 + CRITERION)))
+}
+
 /// Shots at each plate.
 const SHOTS: u64 = 6;
 

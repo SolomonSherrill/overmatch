@@ -2,7 +2,7 @@
 //!
 //! Reference: the De Marre formula, the classic empirical estimate for kinetic
 //! penetrators against rolled homogeneous armor:
-//!     v = K * t^0.7 * d^0.75 / m^0.5   (t, d in dm, m in kg, v in m/s, K = 2400)
+//!     v = K * t^0.7 * d^0.75 / m^0.5   (t, d in dm, m in kg, v in m/s, K = 1800)
 //! applied to the penetrator (the whole shot for AP, the tungsten carbide core for APCR).
 //! The sim's ballistic limit thickness (thickest RHA plate it still perforates) is found
 //! by bisection and compared with the formula.
@@ -13,7 +13,10 @@ use crate::params::{Resolution, SimParams};
 use crate::scenario::{ScenarioSpec, run_with};
 use crate::shell::{build_cells, cap_of};
 
-pub const DEMARRE_K: f64 = 2400.0;
+/// Fitted to the firing trials of the M79 shot (references.ron, Aberdeen 1949, Navy ballistic limits:
+/// 76.2 mm at 461 m/s gives K = 1780, 101.6 mm at 582.5 m/s 1840). Used only where no figures for the
+/// round were published (`tests/references.rs`).
+pub const DEMARRE_K: f64 = 1800.0;
 
 /// Penetrator diameter (mm) and mass (kg) as the formula sees them, with the cap if it has one.
 pub fn penetrator_of(data: &GameData, shell: &str) -> (f64, f64) {

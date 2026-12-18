@@ -402,7 +402,8 @@ fn a_cook_off_makes_no_energy() {
             heat_from_contact: false,
         };
         let shot = DirectShot {
-            velocity: 1500.0,
+            // (Uncapped AP much faster than this shatters on the front plate at 2 mm.)
+            velocity: 1000.0,
             direction_deg: 0.0,
             yaw_deg: 0.0,
             aim: (lo + hi) * 0.5 + at - V2::new(0.0, 60.0),

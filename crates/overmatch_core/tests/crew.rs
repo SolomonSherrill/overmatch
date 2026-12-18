@@ -763,9 +763,11 @@ fn moving_a_dummy_heals_nothing() {
     for res in presets() {
         let (mut setup, cmd) = crewed(res);
         setup.dummies.truncate(1);
-        // (Out of the line of fire; with this seed nothing that flies about hits it either.)
+        // (Out of the line of fire; with this seed nothing that flies about hits it either: with
+        // seed 2, since the recalibration, a piece thrown up by the shot lands on its leg 3.7 s later
+        // at 2 mm.)
         setup.dummies.push(dummy("loader", "seated", 600.0, 2900.0));
-        let mut s = Session::new(&data, SimParams::test_range(), &setup, 2);
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 4);
         s.fire(&cmd);
         settle(&mut s.sim, 0.2);
         let arm = part(PartKind::LowerArm, Side::Left);

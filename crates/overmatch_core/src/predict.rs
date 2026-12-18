@@ -259,6 +259,8 @@ impl Sim {
                 m.yield_mpa *= f;
                 m.uts_mpa *= f;
                 p.resist_pa *= f;
+                p.shot_pa *= f;
+                p.rod_pa *= f;
                 p.yield_pa *= f;
                 p.uts_pa *= f;
                 p.spall_mpa *= f;

@@ -2240,7 +2240,11 @@ mod tests {
             let at = |f: &Frame| format!("{cell_mm} mm at {:.6} s", f.time);
             let frames = &rec.frames;
             assert_eq!(frames[1].rate, FLIGHT, "free flight");
+            // (When the ramp starts; the last frame still short of normal speed, and the first at it:
+            // the sim may take a long step once nothing moves any more, so the crossing lies somewhere
+            // between them.)
             let mut ramp = (None, None);
+            let mut short = None;
             for w in frames.windows(2) {
                 let (a, b) = (&w[0], &w[1]);
                 if b.time < met {
@@ -2258,22 +2262,28 @@ mod tests {
                     ramp.0 = ramp.0.or(Some(a.screen_s));
                     if b.rate >= 0.999 * SETTLING {
                         ramp.1 = ramp.1.or(Some(b.screen_s));
+                    } else {
+                        short = Some(b.screen_s);
                     }
                 }
             }
             // Right before it touches, it is (nearly) at 1/1000 already.
             let before = frames.iter().rfind(|f| f.time < met).unwrap();
             assert!(before.rate < 1.5 * SLOW, "{}: {}", at(before), before.rate);
-            let took = ramp.1.unwrap() - ramp.0.unwrap();
+            let start = ramp.0.unwrap();
+            let took = (short.unwrap_or(start) - start, ramp.1.unwrap() - start);
             assert!(
-                (0.4..=0.55).contains(&took),
-                "{cell_mm} mm: ramp of {took} s"
+                took.0 <= 0.55 && took.1 >= 0.4,
+                "{cell_mm} mm: ramp of {took:?} s"
             );
             assert_eq!(frames.last().unwrap().rate, SETTLING);
             let ease = frames.iter().filter(|f| f.time < met && f.rate < FLIGHT);
             let ease: Vec<f64> = ease.map(|f| f.screen_s).collect();
             let ease_s = ease[ease.len() - 1] - ease[0];
-            println!("{cell_mm} mm: eases for {ease_s:.3} s, ramps for {took:.3} s on screen");
+            println!(
+                "{cell_mm} mm: eases for {ease_s:.3} s, ramps for {:.3}-{:.3} s on screen",
+                took.0, took.1
+            );
         }
     }
 

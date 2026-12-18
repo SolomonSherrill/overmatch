@@ -189,6 +189,9 @@ impl Sim {
                     *integ = integ.max(crate::sim::RUBBLE_INTEG);
                 }
                 let integ_now = *integ;
+                if b > 0.5 && integ_now <= crate::sim::RUBBLE_INTEG + 0.05 {
+                    self.crushed(k);
+                }
                 let crush = &mut self.grid.crush[k];
                 *crush = (*crush + (dd * (1.0 - b)) as f32).min(if in_path { 0.9 } else { 1.0 });
                 let broke = !in_path && (integ_now <= 0.0 || integ_now - *crush <= 0.0);

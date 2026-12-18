@@ -25,12 +25,16 @@ fn share(value: f64, full: f64) -> f64 {
 const IMPACT_M_S: f64 = 750.0;
 
 /// Stopping power: pressure with which it resists a shell at a typical impact speed (its
-/// strength in the sim plus its inertia), per thickness of plate. 5 = 10 GPa.
+/// strength in the sim, as a shell's nose meets it, plus its inertia), per thickness of plate.
+/// 5 = 10 GPa.
 /// Hardness: Brinell, on a log scale as the differences are in effect. 0 = 10, 5 = 1500.
 /// Toughness: how far it stretches before it breaks, helped by tensile strength.
 /// Weight: density. 5 = steel.
 pub fn material(m: &MaterialDef) -> [Rating; 4] {
-    let strength = SimParams::default().resist_k as f64 * m.yield_mpa as f64 * 1e6;
+    let params = SimParams::default();
+    // (As `MatProps::shot_pa`: a ductile metal opens a cavity, anything else is pushed aside.)
+    let k = if m.flow.is_some() { params.shot_k } else { params.resist_k };
+    let strength = k as f64 * m.yield_mpa as f64 * 1e6;
     let inertia = 0.5 * m.density as f64 * IMPACT_M_S * IMPACT_M_S;
     let hardness = (m.hardness_bhn as f64 / 10.0).max(1.0).ln();
     let stretch = (m.elongation as f64).min(0.5) * (m.uts_mpa as f64 / 1000.0).sqrt();

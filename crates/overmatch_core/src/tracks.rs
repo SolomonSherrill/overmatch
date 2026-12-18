@@ -29,6 +29,9 @@ impl Stretch {
 const BEND: f32 = 0.035;
 /// The longest piece, mm: what is flown is to be seen before it ends somewhere far away.
 const LONGEST_MM: f32 = 250.0;
+/// How far the last sighting may lie from where the piece, flown straight and at one speed, puts
+/// it, mm: a fragment that slows down (or turns) a lot within one piece starts a new one.
+const OFF_MM: f32 = 3.0;
 /// Pieces kept of one recording. (A shot into a tank makes a few thousand.)
 const MOST: usize = 60_000;
 
@@ -63,16 +66,24 @@ impl Flight {
         })
     }
 
-    /// Going on to `p`: does it keep its direction?
-    fn straight_to(&self, p: (f32, f32)) -> bool {
+    /// Going on to `p` at `time`: does it keep its direction, and about its speed?
+    fn straight_to(&self, p: (f32, f32), time: f64) -> bool {
         let (ax, ay) = (self.at.0 - self.from.0, self.at.1 - self.from.1);
         let (bx, by) = (p.0 - self.at.0, p.1 - self.at.1);
         let (a, b) = (ax.hypot(ay), bx.hypot(by));
-        a == 0.0
-            || b == 0.0
-            || a + b <= LONGEST_MM
-                && ax * bx + ay * by > 0.0
-                && (ax * by - ay * bx).abs() <= BEND * a * b
+        if a == 0.0 || b == 0.0 {
+            return true;
+        }
+        // (Where the piece from `from` to `p` would have put it when it was last seen.)
+        let share = ((self.time - self.start) / (time - self.start).max(1e-12)) as f32;
+        let (sx, sy) = (
+            self.from.0 + (p.0 - self.from.0) * share,
+            self.from.1 + (p.1 - self.from.1) * share,
+        );
+        a + b <= LONGEST_MM
+            && ax * bx + ay * by > 0.0
+            && (ax * by - ay * bx).abs() <= BEND * a * b
+            && (sx - self.at.0).hypot(sy - self.at.1) <= OFF_MM
     }
 }
 
@@ -121,7 +132,7 @@ impl Tracker {
             guess = n + 1;
             gone[n] = false;
             let mut f = old[n];
-            if !f.straight_to(p) {
+            if !f.straight_to(p, time) {
                 ended(&f, out);
                 (f.from, f.start) = (f.at, f.time);
             }
@@ -173,7 +184,10 @@ mod tests {
         for after_s in [0.0, 5e-3, 0.5] {
             let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);
             if after_s > 0.0 {
-                sim.fire(&spec.fire_command());
+                // (Slower than the next one: at 900 m/s every fragment has left the world by 0.1 s.)
+                let mut first = spec.fire_command();
+                first.vel = first.vel * (600.0 / 900.0);
+                sim.fire(&first);
                 while sim.time < after_s {
                     sim.step();
                 }

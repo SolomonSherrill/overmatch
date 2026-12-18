@@ -43,6 +43,8 @@
         (material: "rock", pattern: Cast, amount: 0.65),
         (material: "burlap", pattern: Weave, amount: 0.60),
         (material: "tungsten_alloy", pattern: Grain, amount: 0.30),
+        (material: "ceramic_rubble", pattern: Grain, amount: 0.70),
+        (material: "rock_rubble", pattern: Grain, amount: 0.70),
     ],
 
     // Hard steps of the data views, from low to high.
@@ -148,6 +150,7 @@
                 (material: "cast_steel", base: (0.35, 0.31, 0.27), dark: Some((0.24, 0.21, 0.18)), light: Some((0.45, 0.40, 0.35))),
                 (material: "rubber", base: (0.12, 0.12, 0.12), dark: Some((0.08, 0.08, 0.08)), light: Some((0.17, 0.17, 0.16))),
                 (material: "ceramic", base: (0.62, 0.60, 0.53), dark: Some((0.50, 0.48, 0.42)), light: Some((0.72, 0.70, 0.63))),
+                (material: "ceramic_rubble", base: (0.53, 0.51, 0.45)),
                 (material: "spall_liner", base: (0.55, 0.48, 0.20), dark: Some((0.43, 0.37, 0.14)), light: Some((0.64, 0.57, 0.27))),
                 (material: "ap_steel", base: (0.70, 0.66, 0.58), dark: Some((0.55, 0.51, 0.44)), light: Some((0.82, 0.78, 0.70))),
                 (material: "tungsten_carbide", base: (0.50, 0.52, 0.58), dark: Some((0.38, 0.40, 0.45)), light: Some((0.62, 0.64, 0.70))),
@@ -172,6 +175,7 @@
                 (material: "soil", base: (0.27, 0.22, 0.17)),
                 (material: "sand", base: (0.47, 0.42, 0.32)),
                 (material: "rock", base: (0.35, 0.34, 0.33)),
+                (material: "rock_rubble", base: (0.30, 0.29, 0.28)),
                 (material: "burlap", base: (0.40, 0.34, 0.24)),
                 (material: "tungsten_alloy", base: (0.47, 0.47, 0.57)),
             ],
@@ -190,6 +194,7 @@
                 (material: "cast_steel", base: (0.46, 0.36, 0.26)),
                 (material: "rubber", base: (0.14, 0.12, 0.11)),
                 (material: "ceramic", base: (0.72, 0.66, 0.54)),
+                (material: "ceramic_rubble", base: (0.61, 0.56, 0.46)),
                 (material: "spall_liner", base: (0.66, 0.52, 0.18)),
                 (material: "ap_steel", base: (0.78, 0.70, 0.56)),
                 (material: "tungsten_carbide", base: (0.56, 0.56, 0.58)),
@@ -214,6 +219,7 @@
                 (material: "soil", base: (0.29, 0.23, 0.17)),
                 (material: "sand", base: (0.50, 0.43, 0.31)),
                 (material: "rock", base: (0.38, 0.36, 0.34)),
+                (material: "rock_rubble", base: (0.32, 0.31, 0.29)),
                 (material: "burlap", base: (0.43, 0.36, 0.24)),
                 (material: "tungsten_alloy", base: (0.49, 0.47, 0.57)),
             ],
@@ -233,6 +239,7 @@
                 (material: "cast_steel", base: (0.43, 0.38, 0.33)),
                 (material: "rubber", base: (0.115, 0.11, 0.11)),
                 (material: "ceramic", base: (0.68, 0.67, 0.62)),
+                (material: "ceramic_rubble", base: (0.58, 0.57, 0.53)),
                 (material: "spall_liner", base: (0.49, 0.45, 0.31)),
                 // Inside a shell these lie side by side, so they differ in brightness as well
                 // as tint: warm mid steel, dark blue-grey tungsten, pale aluminium. (Room is
@@ -260,6 +267,7 @@
                 (material: "soil", base: (0.28, 0.22, 0.16)),
                 (material: "sand", base: (0.49, 0.43, 0.32)),
                 (material: "rock", base: (0.36, 0.35, 0.34)),
+                (material: "rock_rubble", base: (0.31, 0.30, 0.29)),
                 (material: "burlap", base: (0.42, 0.35, 0.24)),
                 (material: "tungsten_alloy", base: (0.47, 0.47, 0.57)),
             ],

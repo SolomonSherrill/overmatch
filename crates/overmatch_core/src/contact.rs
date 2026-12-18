@@ -204,6 +204,20 @@ impl Sim {
             (s.dir(), s.dir().perp(), s.com.x, sf, nose_a)
         };
         let chunk = self.bodies[si].kind == crate::shell::BodyKind::Chunk;
+        // A shell's nose opens a cavity in a metal plate (`SimParams::shot_k`, with the plate's
+        // `MatProps::flow`); anything else that presses on the plate (a loose chunk, a plug, a
+        // broken-off piece of the shell) pushes on it flat, as a fragment does (`resist_pa`).
+        let nose_in = self.bodies[si].kind == crate::shell::BodyKind::Shell;
+        let opens = |tp: &crate::sim::MatProps| -> f64 {
+            if !nose_in {
+                tp.resist_pa
+            } else if flowing {
+                tp.rod_pa
+            } else {
+                tp.shot_pa
+            }
+            .into()
+        };
         let chunk_of_plate = self.bodies[si].shell_id.is_empty();
         let only_knocks = self.drifts(&self.bodies[si]);
         // (A slow loose piece during a fire takes longer steps while it touches something, too: it
@@ -361,7 +375,7 @@ impl Sim {
                     let tp_r = self.props[m as usize];
                     let rt = self.grid.cover[k] as f64
                         * self.grid.integ[k].max(0.0) as f64
-                        * tp_r.resist_pa as f64
+                        * opens(&tp_r)
                         * size_factor;
                     let f = v_i * (-0.5 * rt * carea * 1e-6 / sp);
                     force = force + f;
@@ -396,15 +410,35 @@ impl Sim {
             } else {
                 sp_props.resist_pa
             };
-            let yp = bears as f64 / hard_ratio;
             let rho_p = sp_props.rho as f64;
             let wide = if self.bodies[si].cells[ci].penetrator {
                 self.bodies[si].penetrator_radius()
             } else {
                 0.5 * self.bodies[si].caliber_mm
             };
+            // Both sides deform about as fast as the nose goes in over its radius (`MatProps::flow`).
+            // The plate softens with the heat of the plastic zone that resists the nose, about one
+            // radius ahead of it: in the microseconds of a shot heat spreads a few hundredths of a
+            // millimetre, so that zone is as warm as it was (a fire can have heated it), never the
+            // contact cell's flash heat, which would make finer cells softer. (Through a plate
+            // thinner than that, or where something else lies there, the cell itself.) The heat that softens a nose lies in a skin far
+            // thinner than a cell of it, so the shell's cells, warm all through, would soften it as a
+            // whole: it is taken at room temperature.
+            let rate = vn / (wide.max(1.0) * 1e-3);
+            let yp = bears as f64 / hard_ratio * sp_props.flow(rate, crate::grid::AMBIENT_K);
             let backing = self.backing(k, -n_out, wide);
-            let rt = cover * integ * tp.resist_pa as f64 * size_factor * backing;
+            let soft = if nose_in {
+                let ahead = self.grid.center_of(k) - n_out * wide;
+                let zone = self
+                    .grid
+                    .cell_at(ahead.x, ahead.y)
+                    .map(|(i, j)| self.grid.idx(i, j));
+                let zone = zone.filter(|&z| self.grid.mat[z] == self.grid.mat[k]).unwrap_or(k);
+                tp.flow(rate, self.grid.temp[zone])
+            } else {
+                1.0
+            };
+            let rt = cover * integ * opens(&tp) * size_factor * backing * soft;
             let ct = params.dyn_coeff as f64 * cover * tp.rho as f64;
             let p_rigid = rt + 0.5 * ct * vn * vn;
             let (u, p_iface, p_body, eroding) = if p_rigid <= yp {

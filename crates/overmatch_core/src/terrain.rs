@@ -29,6 +29,9 @@ use serde::{Deserialize, Serialize};
 /// How far to the side a loose grain looks for a slope steeper than its angle of repose, cells.
 pub const CREEP: u8 = 8;
 
+/// How fast crushed brittle material is looked at for coming loose, as if it fell at this many m/s.
+const CRUMBLED_FALL_M_S: f64 = 3.0;
+
 /// A grain with less integrity than this lies loose.
 pub const LOOSE_BELOW: f32 = 0.75;
 
@@ -267,6 +270,13 @@ pub struct Grains {
     pub pass: u64,
     /// Grains moved so far.
     pub moved: u64,
+    /// Crushed brittle cells, boxed in so far, when each was crushed (s), and whether it is debris
+    /// that settled there (crushed, whatever its integrity says): each comes loose as grains of what
+    /// it crumbles to (`MaterialDef::crumbles_to`) once open air lies beside it
+    /// (`Sim::crumble_rubble`).
+    pub rubble: std::collections::BTreeMap<usize, (f64, bool)>,
+    /// Time since rubble was last looked at, s.
+    pub crumble_acc: f64,
 }
 
 impl Grains {
@@ -310,6 +320,14 @@ impl Sim {
 
     /// Let grains fall and slide for `dt`.
     pub(crate) fn step_grains(&mut self, dt: f64) {
+        if !self.grains.rubble.is_empty() || self.crumbly_here() {
+            // (As often as what it crumbles to falls a cell.)
+            self.grains.crumble_acc += dt;
+            if self.grains.crumble_acc >= self.cell_mm * 1e-3 / CRUMBLED_FALL_M_S {
+                self.grains.crumble_acc = 0.0;
+                self.crumble_rubble();
+            }
+        }
         if !self.grains_here() {
             return;
         }
@@ -324,6 +342,86 @@ impl Sim {
         if self.grains.acc >= every {
             // (Behind: what is left waits for the next step.)
             self.grains.acc = every;
+        }
+    }
+
+    /// Is there brittle material that can crumble?
+    fn crumbly_here(&self) -> bool {
+        let crumbly = |m: usize| self.props[m].crumbles != AIR;
+        (1..self.props.len()).any(|m| crumbly(m) && self.grid.has(m as MatId))
+    }
+
+    /// Note a crushed brittle cell, if it can come loose.
+    pub(crate) fn crushed(&mut self, k: usize) {
+        let m = self.grid.mat[k];
+        if m != AIR && self.props[m as usize].crumbles != AIR {
+            self.grains.rubble.entry(k).or_insert((self.time, false));
+        }
+    }
+
+    /// Note brittle debris that has settled in cell `k`: crushed already, it comes loose as the rest
+    /// does.
+    pub(crate) fn settled_crushed(&mut self, k: usize) {
+        self.grains.rubble.insert(k, (self.time, true));
+    }
+
+    /// Crushed brittle material resists only while it is boxed in. Each cell of it with open air
+    /// beside it (air no body fills), and that nothing presses harder than it takes to pack it,
+    /// becomes loose grains of what it crumbles to: as heavy, as warm, as much of the cell. Grains
+    /// fall and pour from there (`grain_pass`), and the layer behind them is next. (Not before it
+    /// could have fallen a cell since it was crushed: grains pour in milliseconds, a shot is
+    /// through in a fraction of one.)
+    fn crumble_rubble(&mut self) {
+        // Crushed cells where anything has just happened (waves still running, grains moving):
+        // however they were crushed, by the nose, by cracks, by fragments or by a blast.
+        let g = &self.grid;
+        let near: Vec<usize> = g.chunk_active.iter().chain(g.grains.iter()).collect();
+        let cw = g.chunks_w;
+        for c in near {
+            let (x0, y0) = ((c % cw) * CHUNK, (c / cw) * CHUNK);
+            for j in y0.max(1)..(y0 + CHUNK).min(self.grid.h - 1) {
+                for i in x0.max(1)..(x0 + CHUNK).min(self.grid.w - 1) {
+                    let k = self.grid.idx(i, j);
+                    if self.grid.integ[k] <= crate::sim::RUBBLE_INTEG + 0.05 {
+                        self.crushed(k);
+                    }
+                }
+            }
+        }
+        let mut loose = Vec::new();
+        let settled = self.cell_mm * 1e-3 / CRUMBLED_FALL_M_S;
+        let all: Vec<(usize, (f64, bool))> =
+            self.grains.rubble.iter().map(|(&k, &t)| (k, t)).collect();
+        for (k, (since, settled_here)) in all {
+            let m = self.grid.mat[k];
+            let to = if m == AIR {
+                AIR
+            } else {
+                self.props[m as usize].crumbles
+            };
+            if to == AIR || !settled_here && self.grid.integ[k] > crate::sim::RUBBLE_INTEG + 0.05 {
+                self.grains.rubble.remove(&k);
+                continue;
+            }
+            let (i, j) = self.grid.ij(k);
+            let (i, j) = (i as isize, j as isize);
+            let open = [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)]
+                .into_iter()
+                .any(|(a, b)| self.open_for_grain(a, b));
+            let Some(rule) = self.props[to as usize].grain else {
+                continue;
+            };
+            if open && self.grid.p[k].abs() <= rule.packs_mpa && self.time - since >= settled {
+                loose.push((k, to, rule.loose));
+            }
+        }
+        for (k, to, integ) in loose {
+            self.grains.rubble.remove(&k);
+            let (i, j) = self.grid.ij(k);
+            self.grid.set_mat(k, to);
+            self.grid.integ.put(k, integ);
+            self.grid.touch(i, j);
+            self.wake_grains(i, j);
         }
     }
 

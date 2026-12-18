@@ -38,7 +38,7 @@ fn asking_is_free_of_consequences() {
     let data = GameData::embedded();
     let res = Resolution { cell_mm: 4.0 };
     // (Close to the limit, so that the runs differ.)
-    let spec = ScenarioSpec::single_plate(res, "rha", 94.0, 10.0, "ap", 760.0);
+    let spec = ScenarioSpec::single_plate(res, "rha", 138.0, 10.0, "ap", 760.0);
     let shot = spec.fire_command();
     let fired = |ask: bool| {
         let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, 1);

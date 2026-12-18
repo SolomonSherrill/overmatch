@@ -19,28 +19,28 @@
         description: "Cheap, soft steel. It bends and tears instead of cracking, but shells go through it easily.",
         density: 7850.0, hardness_bhn: 130.0, yield_mpa: 280.0, uts_mpa: 420.0, elongation: 0.25,
         wave_speed: 5900.0, heat_capacity: 490.0, conductivity: 50.0, damping: 0.0,
-        melt_k: 1790.0, fusion_kj_kg: 270.0,
+        melt_k: 1790.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.022, soften_m: 1.00)),
     ),
     (
         id: "rha", name: "Rolled homogeneous armor", short: "RHA", category: Armor,
         description: "The all-round armor plate: strong, tough and predictable.",
         density: 7850.0, hardness_bhn: 280.0, yield_mpa: 950.0, uts_mpa: 1050.0, elongation: 0.15,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
-        melt_k: 1770.0, fusion_kj_kg: 270.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.014, soften_m: 1.03)),
     ),
     (
         id: "hhs", name: "High-hardness steel", short: "HHS", category: Armor,
         description: "Very hard plate that breaks up or deflects shells. It cracks sooner than softer steel.",
         density: 7850.0, hardness_bhn: 500.0, yield_mpa: 1400.0, uts_mpa: 1700.0, elongation: 0.08,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
-        melt_k: 1760.0, fusion_kj_kg: 270.0,
+        melt_k: 1760.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.010, soften_m: 1.00)),
     ),
     (
         id: "cast_steel", name: "Cast steel armor", short: "CAST", category: Armor,
         description: "Armor cast into curved shapes. Weaker than rolled plate, and it breaks more easily.",
         density: 7800.0, hardness_bhn: 240.0, yield_mpa: 700.0, uts_mpa: 800.0, elongation: 0.07,
         wave_speed: 5800.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
-        melt_k: 1770.0, fusion_kj_kg: 270.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.014, soften_m: 1.00)),
     ),
     (
         id: "rubber", name: "Rubber spacer", short: "RUB", category: Armor,
@@ -54,7 +54,7 @@
         description: "Extremely hard and light. It blunts shells, then shatters, so back it with steel.",
         density: 3800.0, hardness_bhn: 1500.0, yield_mpa: 2600.0, uts_mpa: 300.0, elongation: 0.002,
         wave_speed: 10000.0, heat_capacity: 880.0, conductivity: 30.0, damping: 0.0,
-        melt_k: 2345.0, fusion_kj_kg: 1070.0,
+        melt_k: 2345.0, fusion_kj_kg: 1070.0, crumbles_to: Some("ceramic_rubble"),
     ),
     (
         id: "spall_liner", name: "Spall liner (aramid)", short: "LINER", category: Armor,
@@ -68,7 +68,7 @@
         description: "Hardened steel for solid shot.",
         density: 7850.0, hardness_bhn: 550.0, yield_mpa: 1700.0, uts_mpa: 2000.0, elongation: 0.06,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 40.0, damping: 0.0,
-        melt_k: 1760.0, fusion_kj_kg: 270.0,
+        melt_k: 1760.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.012, soften_m: 1.00)),
     ),
     (
         id: "tungsten_carbide", name: "Tungsten carbide", short: "WC", category: Projectile,
@@ -82,7 +82,7 @@
         description: "Light carrier around a small hard core.",
         density: 2800.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 450.0, elongation: 0.10,
         wave_speed: 6300.0, heat_capacity: 900.0, conductivity: 150.0, damping: 0.0,
-        melt_k: 900.0, fusion_kj_kg: 390.0,
+        melt_k: 900.0, fusion_kj_kg: 390.0, flow: Some((rate_c: 0.015, soften_m: 1.00)),
     ),
     // For tanks. Fuel and propellant burn and filler goes off ("burns" and "detonates", explained in
     // data.rs). All of those values are placeholders.
@@ -93,7 +93,7 @@
         description: "A very hard face on a softer, tougher back. A thick plate breaks the nose of plain solid shot.",
         density: 7850.0, hardness_bhn: 369.0, yield_mpa: 1128.0, uts_mpa: 1310.0, elongation: 0.128,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 42.0, damping: 0.0,
-        melt_k: 1765.0, fusion_kj_kg: 270.0,
+        melt_k: 1765.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.012, soften_m: 1.00)),
         grades: [
             (share: 0.08, hardness_bhn: 600.0, yield_mpa: 1650.0, uts_mpa: 1950.0, elongation: 0.05),
             (share: 0.27, hardness_bhn: 480.0, yield_mpa: 1350.0, uts_mpa: 1630.0, elongation: 0.085),
@@ -143,6 +143,7 @@
         description: "Engine and gearbox castings, hollows included. A thick block of it stops fragments.",
         density: 3400.0, hardness_bhn: 180.0, yield_mpa: 220.0, uts_mpa: 200.0, elongation: 0.02,
         wave_speed: 4300.0, heat_capacity: 520.0, conductivity: 45.0, damping: 0.02,
+        // (No flow: a brittle casting, not a ductile metal a nose opens a cavity in.)
         melt_k: 1450.0, fusion_kj_kg: 240.0,
     ),
     // What the crew dummies are made of (bodies.ron says what is where). Only their resistance and
@@ -203,7 +204,7 @@
         description: "Softer, tougher steel that takes the first shock of a hard face for the nose behind it.",
         density: 7850.0, hardness_bhn: 220.0, yield_mpa: 600.0, uts_mpa: 760.0, elongation: 0.18,
         wave_speed: 5900.0, heat_capacity: 460.0, conductivity: 45.0, damping: 0.0,
-        melt_k: 1770.0, fusion_kj_kg: 270.0,
+        melt_k: 1770.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.014, soften_m: 1.00)),
     ),
     // Ground (terrain.rs). Soil and sand are grains: what has nothing under it falls, and what lies
     // loose slides off slopes steeper than "repose_deg" ("granular", explained in data.rs). Their
@@ -235,7 +236,7 @@
         description: "Hard and heavy, but brittle: it cracks and shatters where a shell strikes.",
         density: 2650.0, hardness_bhn: 200.0, yield_mpa: 150.0, uts_mpa: 10.0, elongation: 0.002,
         wave_speed: 5000.0, heat_capacity: 790.0, conductivity: 2.8, damping: 0.01,
-        melt_k: 1500.0, fusion_kj_kg: 400.0,
+        melt_k: 1500.0, fusion_kj_kg: 400.0, crumbles_to: Some("rock_rubble"),
     ),
     (
         // Shown twice its thickness, like skin, so half as strong.
@@ -245,13 +246,31 @@
         wave_speed: 1500.0, heat_capacity: 1300.0, conductivity: 0.06, damping: 0.05,
         melt_k: 600.0, fusion_kj_kg: 300.0, woven: true,
     ),
+    // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
+    // heavy as what they were, which hold together no better than sand. Placeholder values.
+    (
+        id: "ceramic_rubble", name: "Crushed ceramic", short: "CER-R", category: Rubble,
+        description: "Crushed ceramic that has room to run: hard, loose grains.",
+        density: 3800.0, hardness_bhn: 1500.0, yield_mpa: 60.0, uts_mpa: 0.05, elongation: 0.3,
+        wave_speed: 800.0, heat_capacity: 880.0, conductivity: 1.0, damping: 0.2,
+        melt_k: 2345.0, fusion_kj_kg: 1070.0,
+        granular: Some((repose_deg: 38.0, fall_m_s: 3.0, loose: 0.5, packs_mpa: 20.0, span_mm: 0.0)),
+    ),
+    (
+        id: "rock_rubble", name: "Crushed rock", short: "ROCK-R", category: Rubble,
+        description: "Crushed rock that has room to run: loose gravel.",
+        density: 2650.0, hardness_bhn: 200.0, yield_mpa: 40.0, uts_mpa: 0.05, elongation: 0.3,
+        wave_speed: 600.0, heat_capacity: 790.0, conductivity: 0.5, damping: 0.2,
+        melt_k: 1500.0, fusion_kj_kg: 400.0,
+        granular: Some((repose_deg: 38.0, fall_m_s: 3.0, loose: 0.5, packs_mpa: 10.0, span_mm: 0.0)),
+    ),
     (
         // Tungsten grains in a nickel-iron binder: as dense as the carbide, but tough.
         id: "tungsten_alloy", name: "Tungsten alloy", short: "WHA", category: Projectile,
         description: "Dense and tough. A fast, thin rod of it digs deep while it wears away.",
         density: 17500.0, hardness_bhn: 420.0, yield_mpa: 1100.0, uts_mpa: 1250.0, elongation: 0.12,
         wave_speed: 5200.0, heat_capacity: 140.0, conductivity: 100.0, damping: 0.0,
-        melt_k: 1770.0, fusion_kj_kg: 220.0,
+        melt_k: 1770.0, fusion_kj_kg: 220.0, flow: Some((rate_c: 0.016, soften_m: 1.00)),
     ),
     // For ammunition (rounds in racks and chambers).
     (
@@ -260,7 +279,7 @@
         description: "The cases of rounds. A thin wall that a fragment must break before the powder can burn.",
         density: 8530.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 480.0, elongation: 0.3,
         wave_speed: 4700.0, heat_capacity: 380.0, conductivity: 120.0, damping: 0.0,
-        melt_k: 1188.0, fusion_kj_kg: 168.0,
+        melt_k: 1188.0, fusion_kj_kg: 168.0, flow: Some((rate_c: 0.009, soften_m: 1.68)),
     ),
     (
         // The water (with some glycol) in the jackets of wet ammunition bins. It boils off at
@@ -295,6 +314,6 @@
         description: "Track links: tough cast steel that dents rather than cracks. Shells still go through.",
         density: 7880.0, hardness_bhn: 220.0, yield_mpa: 450.0, uts_mpa: 900.0, elongation: 0.4,
         wave_speed: 5800.0, heat_capacity: 500.0, conductivity: 13.0, damping: 0.0,
-        melt_k: 1670.0, fusion_kj_kg: 270.0,
+        melt_k: 1670.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.020, soften_m: 1.00)),
     ),
 ]

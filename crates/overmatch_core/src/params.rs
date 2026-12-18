@@ -45,8 +45,22 @@ pub struct SimParams {
     /// Size of the simulated window, mm.
     pub window_w_mm: f32,
     pub window_h_mm: f32,
-    /// Quasi-static penetration resistance R = resist_k * yield strength.
+    /// Quasi-static penetration resistance R = resist_k * yield strength: what a material resists
+    /// fragments and blasts with, what a shell's nose bears, and what anything but a ductile metal
+    /// resists a shell's nose with.
     pub resist_k: f32,
+    /// What a plate of ductile metal (one with `data::Flow`) resists the nose of a shell with,
+    /// R = shot_k * yield strength. The head-on calibration constant, against the published
+    /// figures (`tests/references.rs`). Deep in RHA it comes to shot_k * deep_k = 2.9 times the
+    /// yield strength, 3.4 with the strain rate of a nose (`data::Flow`): close to what it takes to
+    /// open a cavity in a thick shell of the steel (Hill: 2/3 (1 + ln(E / 3Y)) = 3.5 to 3.75).
+    /// Only a shell's nose: a loose chunk pressing flat on a plate meets `resist_k`.
+    pub shot_k: f32,
+    /// The same against a long rod that wears away as it goes (`calibration::is_long_rod`): an
+    /// eroding rod meets the plate at twice the speed of full-calibre shot and drives a deeper,
+    /// narrower hole, and Tate's target resistance measured with rods is higher than what stops
+    /// rigid shot. Calibrated on its own, against the rods' references.
+    pub rod_k: f32,
     /// Dynamic resistance term coefficient: P = R + dyn_coeff * 0.5 * rho * v^2.
     pub dyn_coeff: f32,
     /// How fast a shell cell erodes once contact pressure exceeds its own strength.
@@ -155,6 +169,8 @@ impl Default for SimParams {
             window_w_mm: 1600.0,
             window_h_mm: 900.0,
             resist_k: 3.8,
+            shot_k: 1.6,
+            rod_k: 3.0,
             dyn_coeff: 1.0,
             erosion_rate: 0.6,
             spall_factor: 2.5,
@@ -184,7 +200,7 @@ impl Default for SimParams {
             chunk_fracture_k: 1.0,
             snap_crush: 0.25,
             nose_crack_k: 0.011,
-            nose_bears: 0.75,
+            nose_bears: 0.44,
             wear_k: 0.2,
             plastic_bend_rate: 300.0,
             max_plastic_bend: 0.6,

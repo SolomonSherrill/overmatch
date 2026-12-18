@@ -1,6 +1,7 @@
-// Published penetration figures of real rounds, for comparison only: the game does not read them
-// and nothing is tuned to them (see overmatch_core::references, and the example "references" for
-// the comparison).
+// Published penetration figures of real rounds. The game does not read them; the tests do: head-on
+// penetration is calibrated to fall within the bands they give (tests/references.rs, with
+// SimParams::shot_k as the one calibration constant), and nothing at an angle is tuned to them (see
+// overmatch_core::references, and the examples "references" and "recal" for the comparison).
 //
 // They were measured by different rules, so every figure says what its angle is measured from, what
 // its thickness is, what it was fired at and what counted as going through. Armor and criterion are
