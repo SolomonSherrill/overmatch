@@ -168,11 +168,15 @@
             backdrop: Some("desert"),
             tank: "warden",
             facing: Front,
-            range_m: 500.0,
+            range_m: 1500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            caliber_mm: 120.0,
             objective: Knockout,
-            closed: Some("No round for this gun gets through its front. It opens with APFSDS."),
+            budget: 2640,
+            par: 879,
+            solution: [
+                (shell: "apfsds_120", at: (x: 691.0, y: 1200.0), gun_height_m: 2.0),
+            ],
         ),
     ],
 )

@@ -1,6 +1,9 @@
 //! Finds par for the levels of attacker mode: the cheapest rounds that win, by trying them. Prints
 //! the levels as they go into levels.ron, and what the search took.
-//! usage: par [minutes per level] [tank[:front|:side][:ammo]]...
+//! usage: par [minutes per level] [tank[:front|:side][:ammo][:gun=<mm>][:range=<m>]]...
+//!
+//! Range, gun, terrain, backdrop and bonus come from the level of that tank and side in
+//! levels.ron where there is one (76.2 mm at 500 m otherwise); gun= and range= change them.
 //!
 //! One shot first: aim points every 150 mm along the face, then every 50 mm round the best ones,
 //! for each shell, the cheapest first. Then, where that could be cheaper or nothing has won yet, a
@@ -304,7 +307,7 @@ fn sort(v: &mut [Tried]) {
 
 fn main() {
     let data = GameData::embedded();
-    let rules = Levels::embedded(&data).rules;
+    let Levels { rules, levels } = Levels::embedded(&data);
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let minutes = args.first().and_then(|a| a.parse::<f64>().ok());
     if minutes.is_some() {
@@ -329,9 +332,12 @@ fn main() {
             eprintln!("{arg}: no such tank");
             continue;
         };
-        let objective = match parts.contains(&"ammo") {
-            true => Objective::AmmoHunt,
-            false => Objective::Knockout,
+        let ammo = parts.contains(&"ammo");
+        let set = |key: &str| {
+            let v = parts
+                .iter()
+                .find_map(|p| p.strip_prefix(key)?.strip_prefix('='));
+            v.map(|v| v.parse::<f64>().expect("a number"))
         };
         let sides = [("front", Facing::Front), ("side", Facing::Side)];
         let only = sides.iter().any(|s| parts.contains(&s.0));
@@ -339,16 +345,25 @@ fn main() {
             if only && !parts.contains(&name) {
                 continue;
             }
+            let id = format!("{}_{name}", tank.id);
+            let was = levels.iter().find(|l| l.id == id);
+            let objective = match (ammo, was) {
+                (true, _) => Objective::AmmoHunt,
+                (false, Some(l)) => l.objective,
+                _ => Objective::Knockout,
+            };
             let level = Level {
-                terrain: Vec::new(),
-                backdrop: None,
-                bonus: Default::default(),
-                id: format!("{}_{name}", tank.id),
+                terrain: was.map_or(Vec::new(), |l| l.terrain.clone()),
+                backdrop: was.and_then(|l| l.backdrop.clone()),
+                bonus: was.map_or(Default::default(), |l| l.bonus.clone()),
+                id,
                 tank: tank.id.clone(),
                 facing,
-                range_m: RANGE_M,
-                gun_height_m: GUN_HEIGHT_M,
-                caliber_mm: CALIBER_MM,
+                range_m: set("range").or(was.map(|l| l.range_m)).unwrap_or(RANGE_M),
+                gun_height_m: was.map_or(GUN_HEIGHT_M, |l| l.gun_height_m),
+                caliber_mm: set("gun")
+                    .or(was.map(|l| l.caliber_mm))
+                    .unwrap_or(CALIBER_MM),
                 objective,
                 closed: None,
                 budget: 0,
