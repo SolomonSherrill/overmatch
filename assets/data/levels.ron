@@ -66,7 +66,7 @@
             gun_height_m: 2.0,
             caliber_mm: 76.2,
             objective: Knockout,
-            budget: 530,
+            budget: 1720,
             par: 348,
             solution: [
                 (shell: "ap", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
@@ -111,7 +111,7 @@
             gun_height_m: 2.0,
             caliber_mm: 76.2,
             objective: Knockout,
-            budget: 530,
+            budget: 1720,
             par: 348,
             solution: [
                 (shell: "ap", at: (x: 660.0, y: 600.0), gun_height_m: 2.0),
