@@ -6,6 +6,7 @@ use crate::palette::{Rgb, UiCols};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::text::{FontSize, LineBreak};
+use overmatch_core::attack::Stars;
 
 #[derive(Resource)]
 pub struct Fonts {
@@ -300,6 +301,31 @@ impl Kit<'_> {
                     false => (Icon::NoStar, self.cols.text_dim),
                 };
                 p.spawn(self.icon(icon, size, color));
+            }
+        });
+    }
+
+    /// The three stars of a win, each lit if it was earned, with what it is for under it.
+    pub fn stars_of(&self, p: &mut Spawner, s: Stars, size: f32) {
+        p.spawn(row(size * 0.4)).with_children(|p| {
+            for (on, name) in [
+                (s.par, "Par"),
+                (s.no_prediction, "No prediction"),
+                (s.bonus, "Bonus"),
+            ] {
+                let (icon, color) = match on {
+                    true => (Icon::Star, self.cols.brass),
+                    false => (Icon::NoStar, self.cols.text_dim),
+                };
+                let node = Node {
+                    align_items: AlignItems::Center,
+                    ..column(4.0)
+                };
+                p.spawn(node).with_children(|p| {
+                    p.spawn(self.icon(icon, size, color));
+                    let text = if on { self.cols.text } else { self.cols.text_dim };
+                    p.spawn(self.text(name, Face::Text, 11.0, text));
+                });
             }
         });
     }

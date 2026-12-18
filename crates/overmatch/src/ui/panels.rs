@@ -1,7 +1,7 @@
 //! What is in each panel. Each function fills a panel's root from the current state; the
 //! parent module decides when.
 
-use super::act::{Act, Dim, Field};
+use super::act::{Act, Dim, Field, Flag, Setting};
 use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
@@ -1264,6 +1264,69 @@ pub fn odds(k: Kit, p: &mut Spawner, now: &Prediction, goal: Option<&str>) {
                 chance(k, p, name, enough.then(|| o.share(n)), fill);
             }
         });
+}
+
+/// In a level with the prediction off, in the card's place: whether the no-prediction star is in
+/// play, and a way to turn the prediction on.
+pub fn prediction_off(k: Kit, p: &mut Spawner, unseen: bool) {
+    let node = Node {
+        align_items: AlignItems::Center,
+        ..pad(row(8.0), 8.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        let (icon, color) = match unseen {
+            true => (Icon::Star, k.cols.brass),
+            false => (Icon::NoStar, k.cols.text_dim),
+        };
+        p.spawn(k.icon(icon, 14.0, color));
+        let line = match unseen {
+            true => "Prediction off · no-prediction star in play",
+            false => "Prediction off",
+        };
+        p.spawn(k.text(line, Face::Text, 12.0, k.cols.text));
+        p.spawn(Node {
+            flex_grow: 1.0,
+            ..default()
+        });
+        let on = Act::Set(Setting::Flag(Flag::Hardcore, false));
+        let node = Node {
+            height: px(24.0),
+            padding: UiRect::horizontal(px(8.0)),
+            ..default()
+        };
+        k.text_button(p, on, Tone::Normal, "Turn on", node);
+    });
+}
+
+/// Width of the question before the prediction is turned on mid-level.
+pub const CONFIRM_W: f32 = 400.0;
+
+/// Turn the prediction on mid-level? It loses the no-prediction star for this attempt.
+pub fn confirm_prediction(k: Kit, p: &mut Spawner) {
+    let node = Node {
+        width: px(CONFIRM_W),
+        ..pad(column(10.0), 16.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        let head = "Turn the prediction on?";
+        p.spawn(k.text(head, Face::Strong, 16.0, k.cols.text));
+        let why = "You'll lose the no-prediction star for this attempt. The other two stars are \
+                   still open.";
+        p.spawn(k.para(why, 13.0, k.cols.text_dim));
+        p.spawn(Node {
+            justify_content: JustifyContent::FlexEnd,
+            ..fill_row(8.0)
+        })
+        .with_children(|p| {
+            let node = || Node {
+                height: px(32.0),
+                padding: UiRect::horizontal(px(12.0)),
+                ..default()
+            };
+            k.text_button(p, Act::Close, Tone::Brass, "Keep it off", node());
+            k.text_button(p, Act::PredictionOn, Tone::Normal, "Turn on", node());
+        });
+    });
 }
 
 /// The line of the Damage view, and what its colours mean.

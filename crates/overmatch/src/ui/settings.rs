@@ -112,8 +112,11 @@ fn rows(of: &Of) -> Vec<Row> {
                 row(
                     "Shot dispersion in the test range",
                     "",
-                    NOT_YET,
-                    Choices::NotYet(vec!["Off", "On"], s.dispersion as usize),
+                    "On: each shot lands within the gun's spread, which grows with range (always \
+                     so in levels). Off: shots repeat exactly.",
+                    pick(&[false, true], s.dispersion, yes, |on| {
+                        Act::Set(Setting::Dispersion(on))
+                    }),
                 ),
                 row(
                     "Damage stays between shots",

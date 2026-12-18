@@ -67,6 +67,8 @@ pub struct Ask {
     world: World,
     shot: FireCommand,
     goal: Option<Goal>,
+    /// How far shots spread across the path (radius), mm, if they do.
+    spread: Option<f64>,
     seed: u64,
     runs: u32,
 }
@@ -78,6 +80,7 @@ struct Key {
     world: u64,
     shot: FireCommand,
     goal: Option<Goal>,
+    spread: Option<f64>,
     cell_mm: f32,
     seed: u64,
     runs: u32,
@@ -142,6 +145,7 @@ enum What {
         world: Arc<Sim>,
         shot: FireCommand,
         goal: Option<Goal>,
+        spread: Option<f64>,
         seed: u64,
         n: u32,
         attempt: Option<Box<Attempt>>,
@@ -179,12 +183,14 @@ impl Work {
                 world,
                 shot,
                 goal,
+                spread,
                 seed,
                 n,
                 attempt,
             } => {
                 let Some(a) = attempt else {
-                    let new = Attempt::new(world, shot, *seed, *n).going_for(goal.clone());
+                    let new = Attempt::spread(world, shot, *seed, *n, *spread);
+                    let new = new.going_for(goal.clone());
                     *attempt = Some(Box::new(new));
                     return None;
                 };
@@ -222,6 +228,7 @@ impl Desk {
             world: r.hash,
             shot: a.shot.clone(),
             goal: a.goal.clone(),
+            spread: a.spread,
             cell_mm: r.sim.resolution.cell_mm,
             seed: a.seed,
             runs: a.runs,
@@ -255,6 +262,7 @@ impl Desk {
                     world: ready.sim.clone(),
                     shot: ask.shot.clone(),
                     goal: ask.goal.clone(),
+                    spread: ask.spread,
                     seed: ask.seed,
                     n: self.next - 1,
                     attempt: None,
@@ -499,7 +507,13 @@ fn needs_the_machine(player: &Player) -> bool {
 }
 
 /// What firing now would do. None if what it would be fired at is not settled yet.
-fn question(range: &Range, player: &Player, shot: FireCommand, goal: Option<Goal>) -> Option<Ask> {
+fn question(
+    range: &Range,
+    player: &Player,
+    shot: FireCommand,
+    goal: Option<Goal>,
+    spread: Option<f64>,
+) -> Option<Ask> {
     let world = if range.persist_damage {
         World::Left(player.at_rest()?)
     } else {
@@ -514,6 +528,7 @@ fn question(range: &Range, player: &Player, shot: FireCommand, goal: Option<Goal
         world,
         shot,
         goal,
+        spread,
         seed: range.seed,
         runs: range.data.prediction.runs,
     })
@@ -539,7 +554,8 @@ pub fn tick(
         objective: l.objective,
         rules: attacker.levels.rules.clone(),
     });
-    let wanted = shot.and_then(|s| question(&range, &player, s, goal));
+    let spread = attacker.spread_mm(&range, settings.dispersion);
+    let wanted = shot.and_then(|s| question(&range, &player, s, goal, spread));
     prediction.advance(time.delta_secs_f64(), wanted, needs_the_machine(&player));
 }
 
@@ -585,7 +601,7 @@ mod tests {
                 step: false,
             });
             let shot = self.range.shot().filter(|_| ask);
-            let wanted = shot.and_then(|s| question(&self.range, &self.player, s, None));
+            let wanted = shot.and_then(|s| question(&self.range, &self.player, s, None, None));
             self.prediction.advance(DT, wanted, false);
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -621,7 +637,7 @@ mod tests {
                     let runs = g.range.data.prediction.runs;
                     assert_eq!(g.prediction.odds.runs(), runs);
                 }
-                g.range.fire(&mut g.player).unwrap();
+                g.range.fire(&mut g.player, 0.0).unwrap();
             }
             g.finish(ask);
             g.player.at_rest().unwrap().sim.state_hash()
@@ -703,6 +719,7 @@ mod tests {
             },
             shot: range.shot().unwrap(),
             goal: None,
+            spread: None,
             seed: 1,
             runs: 2,
         };
@@ -735,6 +752,7 @@ mod tests {
             world: n,
             shot: shot.clone(),
             goal: None,
+            spread: None,
             cell_mm: 4.0,
             seed: 1,
             runs: 16,

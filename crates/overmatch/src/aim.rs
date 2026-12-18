@@ -6,7 +6,8 @@
 use crate::palette::Rgb;
 use crate::player::Player;
 use crate::render::{CamState, Shapes};
-use crate::state::Range;
+use crate::attacker::Attacker;
+use crate::state::{Range, Settings};
 use bevy::prelude::*;
 use overmatch_core::aim::{FirstContact, Met, first_contact_laid, lay_out};
 use overmatch_core::gun::Gun;
@@ -48,13 +49,17 @@ pub struct AimMarker {
 
 /// Where a shot fired now first meets something, from the picture on screen.
 pub fn update(
-    range: Res<Range>,
-    player: Res<Player>,
+    (range, player, settings, attacker): (Res<Range>, Res<Player>, Res<Settings>, Res<Attacker>),
     time: Res<Time<Real>>,
     mut aim: ResMut<AimMarker>,
 ) {
     aim.march = (time.elapsed_secs() / MARCH_S) as u32;
     aim.since += time.delta_secs();
+    // (The same spread the shot and the prediction use.)
+    let spread = attacker.spread_mm(&range, settings.dispersion);
+    if aim.spread_mm != spread {
+        aim.spread_mm = spread;
+    }
     let asked = Asked {
         gun: range.gun.clone(),
         shell: range.shell_idx,

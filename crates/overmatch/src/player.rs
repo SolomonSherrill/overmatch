@@ -727,7 +727,7 @@ mod tests {
             fire: Fire::Gun(r.gun.clone()),
             seed: r.seed,
         };
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         finish(&mut p);
         let (steps, hash) = end_hash(&p);
         let mut headless = SavedSetup::from_ron(&saved.to_ron())
@@ -748,13 +748,13 @@ mod tests {
     fn replays_are_re_simulated_and_identical() {
         let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         play(&mut p, |p| p.report().is_some_and(|r| r.outcome.is_some()));
         r.setup.plates[0].thickness_mm = 60.0;
         r.edit_plate(0, &mut p);
         finish(&mut p);
         assert!(p.past.is_none() || p.past.as_ref().unwrap().is_shot());
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         play(&mut p, |p| p.start_replay_ready());
         assert!(p.start_replay());
         play(&mut p, |p| p.checked.is_some());
@@ -783,7 +783,7 @@ mod tests {
     fn inputs_apply_to_what_is_shown() {
         let (mut r, mut p) = range(4.0);
         r.persist_damage = true;
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         finish(&mut p);
         // The sim is done; the display is only at first contact.
         play(&mut p, |p| {
@@ -791,7 +791,7 @@ mod tests {
         });
         let shown = p.frame().unwrap().step;
         assert!(shown < end_hash(&p).0);
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         finish(&mut p);
         let at = p.end.as_ref().unwrap().log.inputs.iter().map(|i| i.0);
         assert_eq!(at.collect::<Vec<_>>(), [0, shown]);
@@ -816,7 +816,7 @@ mod tests {
         play(&mut p, |p| !p.computing());
         data.tanks.last_mut().unwrap().front.armor.remove(0);
         r.renew_tanks(data, &["mine".into()], &mut p);
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         play(&mut p, |p| !p.computing() && p.frame().is_some());
         while !p.start_replay() {
             p.advance(Tick {
@@ -834,7 +834,7 @@ mod tests {
     #[test]
     fn a_replay_keeps_the_pace_of_the_shot() {
         let (mut r, mut p) = range(4.0);
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         finish(&mut p);
         // (Display time and sim time in each tick, from contact on.)
         let pace = |p: &mut Player, to: f64| {
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn scrubbing_shows_any_moment_and_returns() {
         let (mut r, mut p) = range(4.0);
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         play(&mut p, |p| p.waiting.is_none() && p.replayable().is_some());
         let live = p.live;
         let (from, to) = p.take.as_ref().unwrap().span();
@@ -904,7 +904,7 @@ mod tests {
         r.gun.aim_mm = 1300.0;
         r.solve_aim();
         finish(&mut p);
-        r.fire(&mut p).unwrap();
+        r.fire(&mut p, 0.0).unwrap();
         (r, p)
     }
 
@@ -922,7 +922,7 @@ mod tests {
                 p.advance(Tick { speed: 0.0, ..TICK });
             }
             let step = p.frame().unwrap().step;
-            r.fire(&mut p).unwrap();
+            r.fire(&mut p, 0.0).unwrap();
             while p.waiting.is_some() {
                 p.advance(TICK);
             }
@@ -952,7 +952,7 @@ mod tests {
                     pause(); // (It begins, but nobody looks.)
                 }
             }
-            r.fire(&mut p).unwrap();
+            r.fire(&mut p, 0.0).unwrap();
             while p.waiting.is_some() {
                 p.advance(TICK);
             }
@@ -989,7 +989,7 @@ mod tests {
                 }
                 let lag = p.worker.shown().lag();
                 let t = Instant::now();
-                r.fire(&mut p).unwrap();
+                r.fire(&mut p, 0.0).unwrap();
                 while p.waiting.is_some() {
                     p.advance(TICK);
                     std::thread::yield_now();

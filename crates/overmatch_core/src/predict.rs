@@ -7,6 +7,7 @@
 use crate::attack::{Objective, Rules};
 use crate::data::MaterialCategory;
 use crate::geom::V2;
+use crate::gun::{dispersed, spread_draw};
 use crate::hash::Fnv;
 use crate::outcome::Outcome;
 use crate::rng::SimRng;
@@ -27,6 +28,9 @@ pub struct Spread {
     pub after_s: f64,
     /// While something burns, a run goes on for up to this long after the outcome, s of sim time.
     pub burning_s: f64,
+    /// How far a gun's shots spread, as an angle (radius), mrad. Where dispersion is on, the
+    /// runs spread the same way across the path instead of by `aim_mm` along the face.
+    pub dispersion_mrad: f64,
 }
 
 /// What there is to win with the shot: a level of attacker mode.
@@ -99,6 +103,18 @@ const LOOK_S: f64 = 1e-3;
 impl Attempt {
     /// Run `n` of a prediction. The same world, shot, seed and number always give the same run.
     pub fn new(world: &Sim, shot: &FireCommand, seed: u64, n: u32) -> Self {
+        Self::spread(world, shot, seed, n, None)
+    }
+
+    /// The same where shots spread `dispersion` mm (radius) to either side of the aim: the run
+    /// goes where shot dispersion might take it.
+    pub fn spread(
+        world: &Sim,
+        shot: &FireCommand,
+        seed: u64,
+        n: u32,
+        dispersion: Option<f64>,
+    ) -> Self {
         let mut h = Fnv::default();
         h.u64(seed);
         h.u64(n as u64);
@@ -108,13 +124,20 @@ impl Attempt {
         let along = within(spread.aim_mm);
         let yaw = within(spread.yaw_deg);
         let strength = 1.0 + within(spread.strength);
+        let aside = dispersion.map(|r| spread_draw(&mut rng, r));
         let mut sim = world.clone();
         sim.rng = SimRng::new(rng.u64());
         sim.scale_strength(strength as f32);
+        let shot = match aside {
+            Some(aside) => dispersed(shot, aside),
+            None => FireCommand {
+                pos_mm: shot.pos_mm + world.along_the_face(shot) * along,
+                ..shot.clone()
+            },
+        };
         sim.fire(&FireCommand {
-            pos_mm: shot.pos_mm + world.along_the_face(shot) * along,
             yaw_deg: shot.yaw_deg + yaw,
-            ..shot.clone()
+            ..shot
         });
         Attempt {
             sim,
@@ -199,9 +222,22 @@ pub fn predict_win(
     seed: u64,
     runs: u32,
 ) -> Odds {
+    predict_spread(world, shot, goal, seed, runs, None)
+}
+
+/// The same where shots spread `dispersion` mm (radius) to either side of the aim.
+pub fn predict_spread(
+    world: &Sim,
+    shot: &FireCommand,
+    goal: Option<&Goal>,
+    seed: u64,
+    runs: u32,
+    dispersion: Option<f64>,
+) -> Odds {
     let mut odds = Odds::default();
     for n in 0..runs {
-        let mut run = Attempt::new(world, shot, seed, n).going_for(goal.cloned());
+        let run = Attempt::spread(world, shot, seed, n, dispersion);
+        let mut run = run.going_for(goal.cloned());
         let fate = loop {
             if let Some(f) = run.advance(1024) {
                 break f;

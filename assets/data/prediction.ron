@@ -15,4 +15,9 @@
     // so a fire that reaches the rounds then counts as a cook-off. (Later ones are not foreseen; a
     // fire costs a run about as much as the shot itself for every 0.1 s.)
     burning_s: 0.3,
+    // Shot dispersion: every shot lands within this angle of the aim to either side (more often
+    // near the middle), mrad; at 500 m that is 150 mm. A placeholder for every gun until guns are
+    // data of their own. Always on in a level; a setting in the test range. Where it is on, the
+    // runs above spread the same way instead of by aim_mm.
+    dispersion_mrad: 0.3,
 )

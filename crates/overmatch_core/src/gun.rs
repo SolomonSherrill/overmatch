@@ -1,6 +1,8 @@
 //! The test range's gun: a tank at some distance firing at the window.
 
-use crate::data::ShellDef;
+use crate::data::{GameData, ShellDef};
+use crate::hash::Fnv;
+use crate::rng::SimRng;
 use crate::flight::{FlightResult, fly, solve_elevation};
 use crate::geom::V2;
 use crate::sim::FireCommand;
@@ -77,5 +79,34 @@ impl Gun {
             vel,
             yaw_deg: 0.0,
         })
+    }
+}
+
+/// How far a gun's shots spread to either side of the aim at `range_m` (the radius), mm:
+/// prediction.ron's `dispersion_mrad`, an angle, at that distance.
+pub fn spread_mm(data: &GameData, range_m: f64) -> f64 {
+    data.prediction.dispersion_mrad * range_m
+}
+
+/// To which side of the aim, and how far, one shot goes: within `radius` either way, more often
+/// near the middle (the sum of two even draws), mm.
+pub fn spread_draw(rng: &mut SimRng, radius: f64) -> f64 {
+    (rng.f64() + rng.f64() - 1.0) * radius
+}
+
+/// The same for shot `n` fired with `seed`: the same every time.
+pub fn shot_spread(seed: u64, n: u32, radius: f64) -> f64 {
+    let mut h = Fnv::default();
+    h.u64(seed);
+    h.u64(0x5370_7265_6164); // (Apart from the prediction's runs of the same seed.)
+    h.u64(n as u64);
+    spread_draw(&mut SimRng::new(h.finish()), radius)
+}
+
+/// The shot moved `aside` mm across its path: where it goes with dispersion.
+pub fn dispersed(cmd: &FireCommand, aside: f64) -> FireCommand {
+    FireCommand {
+        pos_mm: cmd.pos_mm + cmd.vel.norm().perp() * aside,
+        ..cmd.clone()
     }
 }

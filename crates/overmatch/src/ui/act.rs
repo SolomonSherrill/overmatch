@@ -2,7 +2,7 @@
 //! `Ctx::run`, so they cannot drift apart.
 
 use super::{Popup, Tab, UiState};
-use crate::attacker::{Attacker, Screen};
+use crate::attacker::{Attacker, Play, Screen};
 use crate::editor::{EditTab, Editor, Hold, Tool};
 use crate::palette::Palettes;
 use crate::player::Player;
@@ -198,6 +198,8 @@ pub enum Act {
     Height(f64),
     Aim(f64),
     Fire,
+    /// Turn the prediction on in a level after all, losing the no-prediction star.
+    PredictionOn,
     Resolution(usize),
     Pixels,
     Palette(bool),
@@ -503,21 +505,23 @@ impl Ctx<'_> {
     }
 
     /// Fire a round in a level, if there is one.
-    fn fire_round(&mut self) {
+    /// Fire a round of those bought, `aside` mm across the path from the aim.
+    fn fire_round(&mut self, aside: f64) {
         let (range, player) = (&mut *self.range, &mut *self.player);
         let Some(play) = &mut self.attacker.play else {
             return;
         };
+        let hardcore = self.settings.hardcore;
         let (id, short) = (range.shell().id.clone(), range.shell().short.clone());
         if play.attempt.rounds(&id) == 0 {
             (self.ui.popup, self.ui.hidden) = (Some(Popup::Shells), false);
             self.feel.say(format!("no {short} rounds: buy some first"));
         } else if !player.ready() {
             self.feel.say("the range is not ready yet");
-        } else if let Err(e) = range.fire(player) {
+        } else if let Err(e) = range.fire(player, aside) {
             self.feel.say(e);
         } else {
-            play.fire(&id);
+            play.fire(&id, hardcore);
             self.load_what_there_is();
         }
     }
@@ -824,9 +828,10 @@ impl Ctx<'_> {
                 self.feel.replay_in = None;
                 self.ui.popup = None;
                 self.clock.by_hand = false;
+                let aside = self.attacker.next_aside(&self.range, self.settings.dispersion);
                 if self.attacker.play.is_some() {
-                    self.fire_round();
-                } else if let Err(e) = self.range.fire(&mut self.player) {
+                    self.fire_round(aside);
+                } else if let Err(e) = self.range.fire(&mut self.player, aside) {
                     self.feel.say(e);
                 }
             }
@@ -858,9 +863,27 @@ impl Ctx<'_> {
                 self.feel.say(format!("palette: {name}"));
             }
             Act::Home => self.cam.automatic(),
+            // (Turning the prediction on mid-level asks first, while the star is in play.)
+            Act::Flag(Flag::Hardcore)
+                if self.settings.hardcore
+                    && self.attacker.play.as_ref().is_some_and(Play::asks_first) =>
+            {
+                (self.ui.popup, self.ui.hidden) = (Some(Popup::Prediction), false);
+            }
+            Act::PredictionOn => {
+                self.ui.popup = None;
+                if self.settings.hardcore {
+                    self.settings.hardcore = false;
+                    self.attacker.saw_the_prediction();
+                    self.feel.say("prediction on: the no-prediction star is gone for this attempt");
+                }
+            }
             Act::Flag(f) => {
                 let v = f.of_mut(&mut self.settings);
                 *v = !*v;
+                if f == Flag::Hardcore && !*v {
+                    self.attacker.saw_the_prediction();
+                }
                 let on = if *v { "on" } else { "off" };
                 if f == Flag::Follow {
                     self.cam.panned = false;

@@ -177,7 +177,7 @@ pub fn tick(
     if t >= a.next_fire && player.replay.is_none() {
         a.next_fire = t + 8.0;
         a.shots += 1;
-        match range.fire(&mut player) {
+        match range.fire(&mut player, 0.0) {
             Ok(()) => info!("autorun: fired {}", range.shell().id),
             Err(e) => info!("autorun: {e}"),
         }

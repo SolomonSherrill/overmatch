@@ -252,7 +252,7 @@ mod tests {
             assert!(at.y > lo.y + range.setup.tanks[0].at.y);
             (range.gun.aim_x_mm, range.gun.aim_mm) = (at.x, at.y);
             range.solve_aim();
-            range.fire(&mut player).unwrap();
+            range.fire(&mut player, 0.0).unwrap();
         };
         w.run_system_once(fire).unwrap();
         w

@@ -9,7 +9,8 @@ use crate::storage::Store;
 use crate::ui::Popup;
 use crate::ui::act::Act;
 use bevy::prelude::*;
-use overmatch_core::attack::{Aimed, Attempt, Level, Levels, MOST_S, Progress, Watch};
+use overmatch_core::attack::{Aimed, Attempt, Level, Levels, MOST_S, Progress, Stars, Watch};
+use overmatch_core::gun;
 use overmatch_core::recording::Motion;
 use overmatch_core::{GameData, RangeSetup, Resolution};
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,11 @@ pub enum Screen {
 pub struct Best {
     /// `Level::id`.
     pub level: String,
+    /// How many of the three are earned (in this and every earlier win).
     pub stars: u8,
+    /// Which: earned in different wins, they add up.
+    #[serde(default)]
+    pub earned: Stars,
     /// Cell size it was done at.
     pub cell_mm: f32,
     pub spent: u32,
@@ -48,7 +53,7 @@ fn pausing(burning: bool, age_s: f64) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ending {
     pub won: bool,
-    pub stars: u8,
+    pub stars: Stars,
 }
 
 /// A level that is being played.
@@ -61,13 +66,19 @@ pub struct Play {
     /// Once it is over.
     pub ending: Option<Ending>,
     /// It is won: the stars for it, and how long the pause after that has gone on, s.
-    won: Option<(u8, f64)>,
+    won: Option<(Stars, f64)>,
     /// It is lost: how long the pause after that has gone on, s.
     lost: Option<f64>,
     /// Seconds until the tank is looked at again.
     look_s: f64,
     /// Whether the last shot is over.
     watch: Watch,
+    /// The prediction was off for the first shot and has stayed off since: the no-prediction
+    /// star is still in play.
+    pub blind: bool,
+    /// Where this attempt's shots go within the spread. None: exactly where they are aimed
+    /// (only tests that replay a known shot do that).
+    pub spread_seed: Option<u64>,
 }
 
 impl Play {
@@ -81,12 +92,30 @@ impl Play {
             lost: None,
             look_s: 0.0,
             watch: Watch::default(),
+            blind: false,
+            spread_seed: None,
         }
     }
 
-    /// A round is fired. False, and nothing may be, if there is none.
-    pub fn fire(&mut self, shell: &str) -> bool {
+    /// Whether the no-prediction star can still be earned, with the prediction off (`hardcore`)
+    /// or on now. (Before the first shot it can be turned off and on at will.)
+    pub fn star_in_play(&self, hardcore: bool) -> bool {
+        hardcore && (self.attempt.shots.is_empty() || self.blind)
+    }
+
+    /// Turning the prediction on now loses the star: ask first.
+    pub fn asks_first(&self) -> bool {
+        !self.attempt.shots.is_empty() && self.blind && !self.decided()
+    }
+
+    /// A round is fired, with the prediction off (`hardcore`) or on. False, and nothing may be,
+    /// if there is none.
+    pub fn fire(&mut self, shell: &str, hardcore: bool) -> bool {
         self.watch = Watch::default();
+        if self.attempt.shots.is_empty() {
+            self.blind = hardcore;
+        }
+        self.blind &= hardcore;
         self.attempt.fire(shell)
     }
 
@@ -123,6 +152,8 @@ pub struct Attacker {
     away: Option<Box<(Range, Player)>>,
     /// Seconds until the next shot behind the main menu.
     show_s: f64,
+    /// Levels begun so far (since the game started): each attempt spreads its shots its own way.
+    attempts: u64,
 }
 
 impl Default for Attacker {
@@ -137,6 +168,7 @@ impl Default for Attacker {
             store: Store::default(),
             away: None,
             show_s: 0.0,
+            attempts: 0,
         }
     }
 }
@@ -145,6 +177,14 @@ impl Attacker {
     /// Read the player's progress from `store` and keep it there.
     pub fn keep_in(&mut self, store: Store) -> Result<(), String> {
         let read = store.load_list(STARS).map(|best| self.best = best);
+        // (Kept before the stars were earned each on its own: 2 was par, 3 par and one shot.)
+        for b in &mut self.best {
+            if b.earned == Stars::default() && b.stars > 0 {
+                b.earned.par = b.stars >= 2;
+                b.earned.bonus = b.stars >= 3;
+                b.stars = b.earned.count();
+            }
+        }
         self.last = store.load(LAST).ok().flatten();
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
@@ -160,6 +200,41 @@ impl Attacker {
     pub fn level(&self) -> Option<(&Play, &Level)> {
         let play = self.play.as_ref()?;
         Some((play, self.levels.levels.get(play.level)?))
+    }
+
+    /// The prediction was turned on: once a shot is fired, the no-prediction star is gone for
+    /// this attempt.
+    pub fn saw_the_prediction(&mut self) {
+        if let Some(play) = &mut self.play
+            && !play.attempt.shots.is_empty()
+            && !play.decided()
+        {
+            play.blind = false;
+        }
+    }
+
+    /// How far shots spread to either side of the aim (radius), mm: always in a level, and in the
+    /// test range when `dispersion` (the setting) is on. None for no spread.
+    pub fn spread_mm(&self, range: &Range, dispersion: bool) -> Option<f64> {
+        match self.level() {
+            Some((_, level)) => Some(level.spread_mm(&range.data)),
+            None => dispersion.then(|| gun::spread_mm(&range.data, range.gun.range_m)),
+        }
+    }
+
+    /// Where the next shot goes, mm across its path from the aim: the same for the same shot of
+    /// an attempt (or of the test range) every time.
+    pub fn next_aside(&self, range: &Range, dispersion: bool) -> f64 {
+        let Some(r) = self.spread_mm(range, dispersion) else {
+            return 0.0;
+        };
+        match &self.play {
+            Some(play) => {
+                let n = play.attempt.shots.len() as u32;
+                play.spread_seed.map_or(0.0, |seed| gun::shot_spread(seed, n, r))
+            }
+            None => gun::shot_spread(range.seed, range.shots as u32, r),
+        }
     }
 
     pub fn best_of(&self, level: &Level) -> Option<&Best> {
@@ -203,6 +278,10 @@ impl Attacker {
                 | A::Pixels
                 | A::Palette(_)
                 | A::Flag(_)
+                | A::PredictionOn
+                | A::Page(_)
+                | A::Set(_)
+                | A::ResetPage
                 | A::Gore(_)
                 | A::Quit
         );
@@ -285,7 +364,15 @@ impl Attacker {
             return;
         };
         let new = range_of(level, &self.levels, range);
-        self.play = Some(Play::new(n, Attempt::new(level)));
+        // (Each attempt spreads its shots its own way: where a shot goes can't be learnt by
+        // trying again. A replay re-runs the shots as they were fired.)
+        self.attempts += 1;
+        let mut h = overmatch_core::hash::Fnv::default();
+        h.u64(self.levels.rules.seed);
+        h.u64(self.attempts);
+        let mut play = Play::new(n, Attempt::new(level));
+        play.spread_seed = Some(h.finish());
+        self.play = Some(play);
         self.last = Some(level.id.clone());
         if let Err(e) = self.store.save(LAST, &level.id) {
             warn!("the last level: {e}");
@@ -341,11 +428,20 @@ impl Attacker {
     }
 
     /// A win is remembered if it is better than what there was.
+    /// A win: its stars add to those earned before, and it is kept if it is the cheapest yet.
     fn remember(&mut self, new: Best) -> Result<(), String> {
-        let rank = |b: &Best| (b.stars, std::cmp::Reverse((b.spent, b.shots)));
+        let cheaper = |a: &Best, b: &Best| (a.spent, a.shots) < (b.spent, b.shots);
         match self.best.iter_mut().find(|b| b.level == new.level) {
-            Some(b) if rank(&new) > rank(b) => *b = new,
-            Some(_) => return Ok(()),
+            Some(b) => {
+                let earned = b.earned.or(new.earned);
+                if earned == b.earned && !cheaper(&new, b) {
+                    return Ok(());
+                }
+                if cheaper(&new, b) {
+                    *b = new;
+                }
+                (b.earned, b.stars) = (earned, earned.count());
+            }
             None => self.best.push(new),
         }
         self.store.save_list(STARS, &self.best)
@@ -443,7 +539,7 @@ pub fn tick(
         a.show_s -= dt;
         if a.show_s <= 0.0 && !range.setup.tanks.is_empty() {
             a.show_s = SHOW_S;
-            let _ = range.fire(&mut player);
+            let _ = range.fire(&mut player, 0.0);
         }
         return;
     }
@@ -503,11 +599,12 @@ impl Attacker {
         let fired = play.attempt.shots.len() as u32;
         // (Also while a loss waits to be told: a cook-off in the pause still wins.)
         if fired > 0 && play.progress.won(level.objective, rules) {
-            let stars = rules.stars(level, play.attempt.spent, fired);
+            let stars = rules.stars(level, &play.attempt, &play.progress, play.blind);
             (play.won, play.lost) = (Some((stars, 0.0)), None);
             let best = Best {
                 level: level.id.clone(),
-                stars,
+                stars: stars.count(),
+                earned: stars,
                 cell_mm: range.setup.resolution.cell_mm,
                 spent: play.attempt.spent,
                 shots: fired,
@@ -519,7 +616,7 @@ impl Attacker {
             if due {
                 play.ending = Some(Ending {
                     won: false,
-                    stars: 0,
+                    stars: Stars::default(),
                 });
             }
             return Ok(due);
@@ -546,10 +643,16 @@ pub fn cell_label(cell_mm: f32) -> String {
 mod tests {
     use super::*;
     use crate::player::Tick;
-    use crate::ui::act::{Ctx, Dim};
+    use crate::ui::act::{Ctx, Dim, Flag, Setting};
     use crate::ui::world_for_tests;
     use bevy::ecs::system::RunSystemOnce;
     use overmatch_core::attack::price;
+
+    /// Shots go exactly where they are aimed in this attempt: for following a known way to win
+    /// (the spread is tested on its own).
+    fn exactly(w: &mut World) {
+        w.resource_mut::<Attacker>().play.as_mut().unwrap().spread_seed = None;
+    }
 
     fn act(w: &mut World, act: Act) {
         w.run_system_once(move |mut ctx: Ctx| ctx.run(act.clone()))
@@ -612,6 +715,7 @@ mod tests {
         );
 
         let solution = w.resource::<Attacker>().levels.levels[n].solution.clone();
+        exactly(&mut w);
         for shot in &solution {
             act(&mut w, Act::Buy(shot.shell.clone()));
         }
@@ -629,11 +733,14 @@ mod tests {
         }
         let end = play(&w).ending.expect("it is over");
         assert!(end.won, "{:?}", play(&w).progress);
-        assert_eq!(end.stars == 3, solution.len() == 1);
+        // (The prediction was on: the star for it is not earned.)
+        assert!(end.stars.par && !end.stars.no_prediction);
+        assert_eq!(end.stars.bonus, solution.len() == 1);
         let a = w.resource::<Attacker>();
         let best = a.best_of(&a.levels.levels[n]).unwrap();
-        assert_eq!((best.stars, best.cell_mm), (end.stars, 4.0));
-        assert_eq!(a.stars().0, end.stars as u32);
+        assert_eq!((best.earned, best.cell_mm), (end.stars, 4.0));
+        assert_eq!(best.stars, end.stars.count());
+        assert_eq!(a.stars().0, end.stars.count() as u32);
         // It is over: no more shots. And again from the start.
         let shots = play(&w).attempt.shots.len();
         act(&mut w, Act::Buy("ap".into()));
@@ -667,7 +774,7 @@ mod tests {
             watch(&mut w, 60.0);
             let end = play(&w).ending;
             assert_eq!(end.is_some(), over);
-            assert!(end.is_none_or(|e| !e.won && e.stars == 0));
+            assert!(end.is_none_or(|e| !e.won && e.stars == Stars::default()));
         }
         assert!(w.resource::<Attacker>().best.is_empty());
     }
@@ -704,7 +811,7 @@ mod tests {
 
         act(&mut w, Act::HideUi);
         assert!(w.resource::<crate::ui::UiState>().hidden);
-        w.resource_mut::<Attacker>().play.as_mut().unwrap().won = Some((1, PAUSE_S));
+        w.resource_mut::<Attacker>().play.as_mut().unwrap().won = Some((Stars::default(), PAUSE_S));
         for _ in 0..5_000 {
             w.run_system_once(|mut p: ResMut<Player>| {
                 p.advance(Tick {
@@ -731,12 +838,17 @@ mod tests {
         let n = first_open(&w);
         act(&mut w, Act::Play(n));
         watch(&mut w, 2.0);
+        let two = Stars {
+            par: true,
+            no_prediction: false,
+            bonus: true,
+        };
         for won in [true, false] {
             let mut a = w.resource_mut::<Attacker>();
             let p = a.play.as_mut().unwrap();
             p.ending = None;
             (p.won, p.lost) = if won {
-                (Some((2, 0.0)), None)
+                (Some((two, 0.0)), None)
             } else {
                 (None, Some(0.0))
             };
@@ -766,7 +878,8 @@ mod tests {
             }
             assert!(shown >= PAUSE_S - 0.051, "won {won}: told after {shown} s");
             let end = play(&w).ending.unwrap();
-            assert_eq!((end.won, end.stars), (won, if won { 2 } else { 0 }));
+            let stars = if won { two } else { Stars::default() };
+            assert_eq!((end.won, end.stars), (won, stars));
         }
         // What still burns once the shot is past the cap no longer holds it back.
         assert!(!pausing(true, MOST_S - 0.1));
@@ -814,6 +927,7 @@ mod tests {
         let all = w.resource::<Attacker>().levels.levels.clone();
         for (n, l) in all.iter().enumerate().filter(|l| l.1.closed.is_none()) {
             act(&mut w, Act::Play(n));
+            exactly(&mut w);
             watch(&mut w, 2.0);
             for shot in &l.solution {
                 act(&mut w, Act::Buy(shot.shell.clone()));
@@ -889,7 +1003,8 @@ mod tests {
         assert!(w.resource::<Attacker>().play.is_none());
     }
 
-    /// Stars earned in one run are there in the next; only a better result replaces one.
+    /// Stars earned in one run are there in the next. Each is earned on its own, so those of
+    /// different wins add up; the cheapest win is the one kept to show.
     #[cfg(feature = "native")]
     #[test]
     fn stars_are_there_in_the_next_run() {
@@ -898,19 +1013,27 @@ mod tests {
         let mut a = Attacker::default();
         assert_eq!(a.keep_in(Store::in_folder(&dir)), Ok(()));
         let id = a.levels.levels[0].id.clone();
-        let best = |stars, spent, cell_mm| Best {
+        let s = |par, no_prediction, bonus| Stars {
+            par,
+            no_prediction,
+            bonus,
+        };
+        let best = |earned: Stars, spent, cell_mm| Best {
             level: id.clone(),
-            stars,
+            stars: earned.count(),
+            earned,
             cell_mm,
             spent,
             shots: 1,
         };
         for (new, kept) in [
-            (best(2, 400, 4.0), best(2, 400, 4.0)),
-            (best(1, 300, 4.0), best(2, 400, 4.0)),
-            (best(2, 350, 2.0), best(2, 350, 2.0)),
-            // (From when there were 8 mm cells: such stars stay, and keep saying so.)
-            (best(3, 350, 8.0), best(3, 350, 8.0)),
+            (best(s(true, false, false), 400, 4.0), best(s(true, false, false), 400, 4.0)),
+            // (Cheaper, and another star: both.)
+            (best(s(false, true, false), 300, 4.0), best(s(true, true, false), 300, 4.0)),
+            // (Nothing new, and dearer: nothing changes.)
+            (best(s(false, false, false), 350, 2.0), best(s(true, true, false), 300, 4.0)),
+            // (Another star, from a dearer win: the cheaper one is still shown.)
+            (best(s(false, false, true), 350, 8.0), best(s(true, true, true), 300, 4.0)),
         ] {
             a.remember(new).unwrap();
             let mut next = Attacker::default();
@@ -918,6 +1041,108 @@ mod tests {
             assert_eq!(next.best, [kept]);
             assert_eq!(next.stars().0, next.best[0].stars as u32);
         }
+        // Kept before the stars were earned each on its own: 3 was par and one shot.
+        let old = Best {
+            stars: 3,
+            earned: Stars::default(),
+            ..best(Stars::default(), 300, 4.0)
+        };
+        Store::in_folder(&dir).save_list(STARS, &[old]).unwrap();
+        let mut next = Attacker::default();
+        assert_eq!(next.keep_in(Store::in_folder(&dir)), Ok(()));
+        assert_eq!(next.best, [best(s(true, false, true), 300, 4.0)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The no-prediction star: in play only if the prediction is off at the first shot and stays
+    /// off; turning it on mid-level asks first, and then loses it for the attempt.
+    #[test]
+    fn the_no_prediction_star_asks_before_it_is_lost() {
+        let mut w = world_for_tests();
+        let n = first_open(&w);
+        act(&mut w, Act::Play(n));
+        watch(&mut w, 2.0);
+        w.resource_mut::<Settings>().hardcore = false;
+        // Before the first shot it can be turned off and on freely.
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, true)));
+        assert!(w.resource::<Settings>().hardcore);
+        assert!(play(&w).star_in_play(true));
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, false)));
+        assert!(!w.resource::<Settings>().hardcore);
+        assert_eq!(w.resource::<crate::ui::UiState>().popup, None);
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, true)));
+        // Fired with it off: in play.
+        w.resource_mut::<Attacker>().play.as_mut().unwrap().attempt.budget = 10_000;
+        act(&mut w, Act::Buy("ap".into()));
+        act(&mut w, Act::Buy("ap".into()));
+        act(&mut w, Act::Fire);
+        assert_eq!(play(&w).attempt.shots.len(), 1);
+        assert!(play(&w).blind && play(&w).star_in_play(true));
+        // Turning it on asks; keeping it off changes nothing.
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, false)));
+        let popup = |w: &World| w.resource::<crate::ui::UiState>().popup;
+        assert_eq!(popup(&w), Some(Popup::Prediction));
+        assert!(w.resource::<Settings>().hardcore);
+        act(&mut w, Act::Close);
+        assert!(w.resource::<Settings>().hardcore && play(&w).blind);
+        // Turning it on after all loses it, and turning it off again does not bring it back.
+        act(&mut w, Act::Flag(Flag::Hardcore));
+        act(&mut w, Act::PredictionOn);
+        assert!(!w.resource::<Settings>().hardcore && !play(&w).blind);
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, true)));
+        assert_eq!(popup(&w), None);
+        assert!(!play(&w).star_in_play(true));
+        // Fired with it on: not in play from the start.
+        act(&mut w, Act::Retry);
+        w.resource_mut::<Settings>().hardcore = false;
+        watch(&mut w, 2.0);
+        w.resource_mut::<Attacker>().play.as_mut().unwrap().attempt.budget = 10_000;
+        act(&mut w, Act::Buy("ap".into()));
+        act(&mut w, Act::Fire);
+        assert!(!play(&w).blind);
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, true)));
+        assert!(!play(&w).star_in_play(true));
+    }
+
+    /// In a level every shot lands within the spread at its range; the next shot's place is
+    /// the same every time, and the aim ring and the prediction use the same spread.
+    #[test]
+    fn shots_spread_in_a_level_and_in_the_range_by_choice() {
+        let mut w = world_for_tests();
+        let range_spread = |w: &World| {
+            let (a, r, s) = (
+                w.resource::<Attacker>(),
+                w.resource::<Range>(),
+                w.resource::<Settings>(),
+            );
+            (a.spread_mm(r, s.dispersion), a.next_aside(r, s.dispersion))
+        };
+        // The test range: off by default.
+        assert_eq!(range_spread(&w), (None, 0.0));
+        w.resource_mut::<Settings>().dispersion = true;
+        let (spread, aside) = range_spread(&w);
+        let r = spread.unwrap();
+        assert!(r > 0.0 && aside.abs() <= r, "{r} {aside}");
+        w.resource_mut::<Range>().gun.range_m *= 2.0;
+        assert!((range_spread(&w).0.unwrap() - 2.0 * r).abs() < 1e-9, "grows with range");
+        w.resource_mut::<Settings>().dispersion = false;
+        // A level: always on, whatever the setting.
+        let n = first_open(&w);
+        act(&mut w, Act::Play(n));
+        let (spread, aside) = range_spread(&w);
+        let level = &w.resource::<Attacker>().levels.levels[n];
+        let data = &w.resource::<Range>().data;
+        assert_eq!(spread, Some(level.spread_mm(data)));
+        assert_eq!(range_spread(&w).1, aside, "the same every time");
+        let (lo, hi) = (-spread.unwrap(), spread.unwrap());
+        assert!((lo..=hi).contains(&aside));
+        // Another attempt spreads its own way.
+        let mut asides = vec![aside];
+        for _ in 0..4 {
+            act(&mut w, Act::Retry);
+            asides.push(range_spread(&w).1);
+        }
+        asides.dedup();
+        assert!(asides.len() > 1, "{asides:?}");
     }
 }

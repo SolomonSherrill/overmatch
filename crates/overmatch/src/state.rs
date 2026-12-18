@@ -404,12 +404,14 @@ impl Range {
         first.map(|f| f.1)
     }
 
-    pub fn fire(&mut self, player: &mut Player) -> Result<(), String> {
+    /// Fire, `aside` mm across the path from the aim (shot dispersion; 0 without it).
+    pub fn fire(&mut self, player: &mut Player, aside: f64) -> Result<(), String> {
         let Some(cmd) = self.shot() else {
             return Err(
                 "the trajectory misses the window: adjust elevation, height or range".into(),
             );
         };
+        let cmd = overmatch_core::gun::dispersed(&cmd, aside);
         if self.persist_damage {
             player.input(Input::Fire(cmd));
         } else {

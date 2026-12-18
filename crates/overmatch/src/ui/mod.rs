@@ -48,6 +48,8 @@ pub enum Popup {
     Material,
     /// The inspector's list of crew roles.
     Role,
+    /// Turn the prediction on mid-level? (It loses the no-prediction star.)
+    Prediction,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -784,7 +786,13 @@ pub fn refresh(
                     ),
                 )
             }
-            Root::Odds if s.settings.hardcore || ending.is_some() => None,
+            Root::Odds if ending.is_some() => None,
+            Root::Odds if s.settings.hardcore => {
+                // (In a level a chip says so; in the test range the card is simply gone.)
+                let (play, _) = level?;
+                let unseen = play.star_in_play(true);
+                show(place("odds"), format!("{:?}", ("off", unseen)))
+            }
             Root::Odds => {
                 let p = &s.prediction;
                 show(place("odds"), format!("{:?}", (p.possible, p.odds, p.done)))
@@ -853,6 +861,10 @@ pub fn refresh(
                     Popup::Help => free(Vec2::new((window.x - 560.0) * 0.5, body)),
                     Popup::Settings => Rect::from_corners(Vec2::ZERO, window),
                     Popup::Shells => place("picker"),
+                    Popup::Prediction => {
+                        let size = Vec2::new(panels::CONFIRM_W, 170.0);
+                        free((window - size) * 0.5)
+                    }
                     Popup::Material | Popup::Role => return None,
                 };
                 show(
@@ -1033,6 +1045,10 @@ pub fn refresh(
                 let rounds = level.map(|l| l.0.attempt.rounds(&s.range.shell().id));
                 panels::gun(k, p, &s.range, picking, rounds);
             }
+            Root::Odds if s.settings.hardcore => {
+                let unseen = level.is_some_and(|l| l.0.star_in_play(true));
+                panels::prediction_off(k, p, unseen);
+            }
             Root::Odds => {
                 let goal = level.map(|l| l.1.objective.label());
                 panels::odds(k, p, &s.prediction, goal);
@@ -1052,10 +1068,12 @@ pub fn refresh(
                     };
                     settings::fill(k, p, of, window);
                 }
+                Some(Popup::Prediction) => panels::confirm_prediction(k, p),
                 Some(Popup::Shells) => match level {
                     Some((play, l)) => {
                         let row_h = shop_row(window, shells.len());
-                        levels::shop(k, p, &s.range, play, (l, &shells), row_h);
+                        let hardcore = s.settings.hardcore;
+                        levels::shop(k, p, &s.range, (play, hardcore), (l, &shells), row_h);
                     }
                     None => {
                         let grid = picker_grid(window, shells.len());
@@ -1340,11 +1358,17 @@ pub fn check_layout(
         26 => ctx.ui.popup = Some(Popup::Settings),
         27 => ctx.run(Act::Go(Screen::Levels)),
         28 => {
-            let (stars, cell_mm, spent, shots) = (3, 4.0, 348, 1);
+            let (stars, cell_mm, spent, shots) = (2, 4.0, 348, 1);
             let level = ctx.attacker.levels.levels[0].id.clone();
+            let earned = overmatch_core::attack::Stars {
+                par: true,
+                no_prediction: false,
+                bonus: true,
+            };
             ctx.attacker.best = vec![Best {
                 level,
                 stars,
+                earned,
                 cell_mm,
                 spent,
                 shots,
@@ -1362,7 +1386,12 @@ pub fn check_layout(
         32 => ctx.ui.popup = Some(Popup::Menu),
         33 => ctx.ui.popup = Some(Popup::Help),
         34 | 35 => {
-            let (won, stars) = (check.state == 34, if check.state == 34 { 2 } else { 0 });
+            let won = check.state == 34;
+            let stars = overmatch_core::attack::Stars {
+                par: won,
+                no_prediction: false,
+                bonus: won,
+            };
             if let Some(p) = &mut ctx.attacker.play {
                 p.ending = Some(Ending { won, stars });
             }
@@ -1376,10 +1405,18 @@ pub fn check_layout(
         }
         37 => {
             if let Some(p) = &mut ctx.attacker.play {
-                let (won, stars) = (false, 0);
+                let (won, stars) = (false, Default::default());
                 p.ending = Some(Ending { won, stars });
             }
         }
+        // The prediction off in a level: the chip, then the question before turning it on.
+        38 => {
+            if let Some(p) = &mut ctx.attacker.play {
+                p.ending = None;
+            }
+            ctx.settings.hardcore = true;
+        }
+        39 => ctx.ui.popup = Some(Popup::Prediction),
         _ => info!("ui check done: {} problems", check.found),
     }
 }

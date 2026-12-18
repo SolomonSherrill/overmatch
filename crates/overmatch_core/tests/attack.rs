@@ -63,6 +63,7 @@ fn level(budget: u32, par: u32) -> Level {
         par,
         provisional: None,
         solution: Vec::new(),
+        bonus: Default::default(),
     }
 }
 
@@ -124,14 +125,80 @@ fn an_ammo_hunt_takes_a_cook_off_or_a_quarter_of_a_rack() {
     assert!(!hunt(0.24, false));
 }
 
+/// Three stars, each earned on its own: par, no prediction, and the level's bonus (one shot,
+/// unless the level names another).
 #[test]
-fn stars_are_for_winning_for_par_and_for_one_shot() {
+fn the_three_stars_are_earned_each_on_its_own() {
+    use overmatch_core::attack::{Bonus, Stars};
     let (r, l) = (rules(), level(600, 400));
-    assert_eq!(r.stars(&l, 401, 1), 1);
-    assert_eq!(r.stars(&l, 400, 2), 2);
-    assert_eq!(r.stars(&l, 400, 1), 3);
-    // (One shot does not make up for what was spent.)
-    assert_eq!(r.stars(&l, 600, 1), 1);
+    let tried = |spent: u32, shots: &[&str]| {
+        let mut a = Attempt::new(&l);
+        a.spent = spent;
+        a.shots = shots.iter().map(|s| s.to_string()).collect();
+        a
+    };
+    let won = Progress::default();
+    let stars = |l: &Level, spent, shots: &[&str], np, p: &Progress| {
+        r.stars(l, &tried(spent, shots), p, np)
+    };
+    let s = |par, no_prediction, bonus| Stars {
+        par,
+        no_prediction,
+        bonus,
+    };
+    assert_eq!(stars(&l, 401, &["ap"], false, &won), s(false, false, true));
+    assert_eq!(stars(&l, 400, &["ap", "ap"], false, &won), s(true, false, false));
+    assert_eq!(stars(&l, 600, &["ap", "ap"], true, &won), s(false, true, false));
+    assert_eq!(stars(&l, 400, &["ap"], true, &won).count(), 3);
+    // Other bonuses, from the level's data.
+    let only = Level {
+        bonus: Bonus::Only("ap".into()),
+        ..l.clone()
+    };
+    assert!(stars(&only, 600, &["ap", "ap"], false, &won).bonus);
+    assert!(!stars(&only, 600, &["ap", "apcr"], false, &won).bonus);
+    let gun = Level {
+        bonus: Bonus::GunIntact,
+        ..l.clone()
+    };
+    let gun_out = Progress {
+        gun_out: true,
+        ..won
+    };
+    assert!(stars(&gun, 600, &["ap"], false, &won).bonus);
+    assert!(!stars(&gun, 600, &["ap"], false, &gun_out).bonus);
+    let ammo = Level {
+        bonus: Bonus::AmmoUntouched,
+        ..l.clone()
+    };
+    let hit = Progress {
+        ammo_lost: 0.1,
+        ..won
+    };
+    assert!(stars(&ammo, 600, &["ap"], false, &won).bonus);
+    assert!(!stars(&ammo, 600, &["ap"], false, &hit).bonus);
+    // Earned over several wins, they add up.
+    let both = s(true, false, false).or(s(false, true, false));
+    assert_eq!(both, s(true, true, false));
+}
+
+/// The budget is half as much again as par, but never less than the dearest shell for the gun
+/// and two of the cheapest.
+#[test]
+fn the_budget_leaves_a_choice() {
+    let data = GameData::embedded();
+    let r = rules();
+    let l = level(0, 0);
+    let shells = l.shells(&data);
+    let (cheap, dear) = (price(&data, shells[0]), price(&data, shells[shells.len() - 1]));
+    assert!(dear > cheap, "{cheap} {dear}");
+    let floor = l.budget_floor(&data);
+    assert_eq!(floor, dear + 2 * cheap);
+    // (Rounded up to the step.)
+    assert_eq!(r.budget(cheap, floor) % r.budget_step, 0);
+    assert!(r.budget(cheap, floor) >= floor);
+    assert_eq!(r.budget(4 * dear, floor), r.budget(4 * dear, 0));
+    assert!(r.budget(4 * dear, floor) >= 6 * dear);
 }
 
 #[test]
@@ -184,7 +251,8 @@ fn every_level_has_the_budget_its_par_gives() {
             continue;
         }
         assert!(l.budget >= l.par, "{}", l.id);
-        assert_eq!(l.budget, rules.budget(l.par), "{}", l.id);
+        let budget = rules.budget(l.par, l.budget_floor(&data));
+        assert_eq!(l.budget, budget, "{}", l.id);
         let cost = l.solution.iter().map(|a| data.shell(&a.shell).unwrap());
         let cost: u32 = cost.map(|s| price(&data, s)).sum();
         assert_eq!(l.par, cost, "{}: par is what the solution costs", l.id);
@@ -216,10 +284,44 @@ fn every_stored_solution_wins() {
             continue;
         }
         assert!(a.spent <= l.par);
-        let stars = rules.stars(l, a.spent, a.shots.len() as u32);
-        assert_eq!(stars == 3, l.solution.len() == 1, "{}", l.id);
+        let stars = rules.stars(l, &a, &p, false);
+        assert!(stars.par, "{}", l.id);
+        if l.bonus.is_default() {
+            assert_eq!(stars.bonus, l.solution.len() == 1, "{}", l.id);
+        }
     }
     assert!(lost.is_empty(), "solutions that no longer win:\n{}", lost.join("\n"));
+}
+
+/// Par only rests on shots that win in at least `par_wins` of the prediction's runs, spread as
+/// the level's shots spread: the last shot of every stored solution does.
+#[test]
+fn every_stored_solution_is_sure_enough() {
+    use overmatch_core::predict::predict_spread;
+    let data = GameData::embedded();
+    let params = SimParams::test_range();
+    let Levels { rules, levels } = Levels::embedded(&data);
+    let goal = |l: &Level| Goal {
+        objective: l.objective,
+        rules: rules.clone(),
+    };
+    let mut unsure = Vec::new();
+    for l in levels.iter().filter(|l| l.closed.is_none()) {
+        let mut s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
+        let (last, before) = l.solution.split_last().unwrap();
+        for shot in before {
+            let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, shot);
+            shoot(&mut s, &cmd.unwrap(), l.objective, &rules);
+        }
+        let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, last).unwrap();
+        let (runs, spread) = (data.prediction.runs, Some(l.spread_mm(&data)));
+        let odds = predict_spread(&s.sim, &cmd, Some(&goal(l)), rules.seed, runs, spread);
+        println!("{}: wins {} of {runs}", l.id, odds.won);
+        if odds.won < rules.par_wins {
+            unsure.push(format!("{}: {} of {runs}", l.id, odds.won));
+        }
+    }
+    assert!(unsure.is_empty(), "not sure enough:\n{}", unsure.join("\n"));
 }
 
 /// Two shots at a tank, the second while its damage is there still: the log of it gives the same
@@ -371,4 +473,35 @@ fn a_prediction_follows_a_fire() {
         long >= window && long < window + 0.01,
         "followed until {long} s"
     );
+}
+
+/// Shots land within the gun's spread, which grows with range: to either side, more often near
+/// the middle, across the path, and the same for the same shot every time.
+#[test]
+fn shots_spread_more_the_further_away() {
+    use overmatch_core::gun::{dispersed, shot_spread};
+    let data = GameData::embedded();
+    let near = level(0, 0);
+    let far = Level {
+        range_m: 3.0 * near.range_m,
+        ..level(0, 0)
+    };
+    let (r, r3) = (near.spread_mm(&data), far.spread_mm(&data));
+    assert!(r > 0.0 && (r3 - 3.0 * r).abs() < 1e-9, "{r} {r3}");
+    let draws: Vec<f64> = (0..400).map(|n| shot_spread(1, n, r)).collect();
+    assert!(draws.iter().all(|d| d.abs() <= r));
+    assert_eq!(shot_spread(1, 7, r), shot_spread(1, 7, r));
+    assert_ne!(shot_spread(1, 7, r), shot_spread(2, 7, r));
+    let inner = draws.iter().filter(|d| d.abs() < 0.5 * r).count();
+    assert!(inner > 260, "{inner} of 400 in the middle half");
+    assert!(draws.iter().any(|d| *d > 0.5 * r) && draws.iter().any(|d| *d < -0.5 * r));
+    let cmd = overmatch_core::FireCommand {
+        shell: "ap".into(),
+        pos_mm: V2::new(0.0, 1000.0),
+        vel: V2::new(700.0, -10.0),
+        yaw_deg: 0.0,
+    };
+    let moved = dispersed(&cmd, 100.0).pos_mm - cmd.pos_mm;
+    assert!((moved.len() - 100.0).abs() < 1e-9);
+    assert!(moved.dot(cmd.vel).abs() < 1e-6);
 }

@@ -1,7 +1,7 @@
 //! The panels of attacker mode: main menu, list of levels, objective, shop, and how it ended.
 
 use super::Popup;
-use super::act::Act;
+use super::act::{Act, Flag, Setting};
 use super::art::{CUT_PICTURE, Icon};
 use super::kit::*;
 use super::layout::*;
@@ -9,7 +9,7 @@ use super::panels::{badge, fill_row};
 use crate::attacker::{Attacker, Ending, Play, Screen, cell_label};
 use crate::state::Range;
 use bevy::prelude::*;
-use overmatch_core::attack::{Level, Objective, Progress, Rules, Way, price};
+use overmatch_core::attack::{Level, Objective, Progress, Rules, Stars, Way, price};
 use overmatch_core::{Facing, GameData};
 
 fn side(facing: Facing) -> &'static str {
@@ -342,14 +342,16 @@ pub fn detail(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, window: Ve
             return;
         }
         p.spawn(column(4.0)).with_children(|p| {
-            let earned = best.map_or(0, |b| b.stars);
-            let one = count(rules.best_shots, "shot");
-            for (n, rule) in [
-                (1, "Win".to_string()),
-                (2, format!("Win at or under par ({})", level.par)),
-                (3, format!("At or under par, with {one}")),
+            let earned = best.map_or(Stars::default(), |b| b.earned);
+            p.spawn(k.text("Win, and for each star:", Face::Text, 12.0, k.cols.text_dim));
+            for (done, rule) in [
+                (earned.par, format!("At or under par ({})", level.par)),
+                (
+                    earned.no_prediction,
+                    "Prediction off from before the first shot".to_string(),
+                ),
+                (earned.bonus, level.bonus.label(data, rules)),
             ] {
-                let done = earned >= n;
                 let (icon, color, word) = match done {
                     true => (Icon::Star, k.cols.brass, "Done"),
                     false => (Icon::NoStar, k.cols.text_dim, "Not yet"),
@@ -456,7 +458,7 @@ pub fn shop(
     k: Kit,
     p: &mut Spawner,
     range: &Range,
-    play: &Play,
+    (play, hardcore): (&Play, bool),
     (level, shells): (&Level, &[usize]),
     row_h: f32,
 ) {
@@ -557,6 +559,7 @@ pub fn shop(
                 });
             });
         }
+        prediction_row(k, p, play, hardcore);
         p.spawn(Node {
             height: px(40.0),
             margin: UiRect::top(px(4.0)),
@@ -583,6 +586,46 @@ pub fn shop(
             k.button(p, Act::Close, Tone::Brass, node, |p, c| {
                 p.spawn(k.text("DONE", Face::Strong, 15.0, c));
             });
+        });
+    });
+}
+
+/// The shop's Prediction row: On, or Off for the no-prediction star.
+fn prediction_row(k: Kit, p: &mut Spawner, play: &Play, hardcore: bool) {
+    p.spawn(Node {
+        height: px(44.0),
+        margin: UiRect::top(px(4.0)),
+        ..fill_row(8.0)
+    })
+    .with_children(|p| {
+        p.spawn(column(2.0)).with_children(|p| {
+            p.spawn(k.text("Prediction", Face::Strong, 13.0, k.cols.text));
+            let line = match (play.attempt.shots.is_empty(), play.star_in_play(hardcore)) {
+                (true, _) => "Turn it off before your first shot to earn a star.",
+                (false, true) => "Off since the first shot: the star is in play.",
+                (false, false) => "On for a shot: no no-prediction star this attempt.",
+            };
+            p.spawn(k.text(line, Face::Text, 11.0, k.cols.text_dim));
+        });
+        p.spawn(filler());
+        p.spawn(row(0.0)).with_children(|p| {
+            for (off, name) in [(false, "On"), (true, "Off")] {
+                let act = Act::Set(Setting::Flag(Flag::Hardcore, off));
+                let tone = if hardcore == off { Tone::White } else { Tone::Normal };
+                let node = Node {
+                    height: px(26.0),
+                    padding: UiRect::horizontal(px(10.0)),
+                    ..default()
+                };
+                k.button(p, act, tone, node, |p, c| {
+                    p.spawn(row(4.0)).with_children(|p| {
+                        p.spawn(k.text(name, Face::Strong, 12.0, c));
+                        if off {
+                            p.spawn(k.icon(Icon::Star, 11.0, k.cols.brass));
+                        }
+                    });
+                });
+            }
         });
     });
 }
@@ -649,7 +692,7 @@ pub fn result(
         };
         p.spawn(k.text(head, Face::Logo, 32.0, k.cols.text));
         if end.won {
-            k.stars(p, end.stars, 44.0);
+            k.stars_of(p, end.stars, 44.0);
         }
         p.spawn(k.para(what, 14.0, k.cols.text));
         p.spawn(k.rule());
@@ -662,13 +705,8 @@ pub fn result(
                 let spent = format!("{} of {} (par {})", at.spent, at.budget, level.par);
                 fact(k, p, "Spent", spent);
                 let shots = at.shots.len() as u32;
-                let best = rules.best_shots;
-                fact(
-                    k,
-                    p,
-                    "Shots fired",
-                    format!("{shots} (three stars: {best})"),
-                );
+                fact(k, p, "Shots fired", format!("{shots}"));
+                fact(k, p, "Bonus star", level.bonus.label(data, rules));
                 fact(
                     k,
                     p,

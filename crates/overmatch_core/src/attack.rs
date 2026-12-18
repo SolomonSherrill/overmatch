@@ -36,11 +36,15 @@ pub struct Rules {
     pub crew_share: f64,
     /// Share of an ammo rack's cells that has to be gone in an ammo hunt.
     pub ammo_lost: f64,
-    /// Money there is for each part of par, rounded up to a multiple of `budget_step`.
+    /// Money there is for each part of par, rounded up to a multiple of `budget_step`; but never
+    /// less than the dearest shell for the level's gun and two of the cheapest.
     pub budget_per_par: f64,
     pub budget_step: u32,
-    /// Shots with which a win can still earn the third star.
+    /// Shots with which a win earns the one-shot bonus star.
     pub best_shots: u32,
+    /// A shot only counts towards par if it wins in at least so many of the prediction's runs
+    /// (with the level's dispersion), so par never rests on a lucky shot.
+    pub par_wins: u32,
     /// The seed of every level: the same shot does the same each time.
     pub seed: u64,
 }
@@ -95,6 +99,79 @@ pub struct Level {
     /// The scene behind it, by its id in backdrops.ron. Only drawn: the sim never sees it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<String>,
+    /// What earns its bonus star (a knockout with one shot, unless it says otherwise).
+    #[serde(default, skip_serializing_if = "Bonus::is_default")]
+    pub bonus: Bonus,
+}
+
+/// What earns a level's bonus star, besides winning.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bonus {
+    /// Win with `Rules::best_shots` shots (one).
+    #[default]
+    OneShot,
+    /// Win firing nothing but this shell (its id).
+    Only(String),
+    /// Win and leave the gun working.
+    GunIntact,
+    /// Win without touching the ammunition: no rack hit, nothing cooked off.
+    AmmoUntouched,
+}
+
+impl Bonus {
+    pub fn is_default(&self) -> bool {
+        *self == Bonus::OneShot
+    }
+
+    /// What it asks for, in a few words.
+    pub fn label(&self, data: &GameData, rules: &Rules) -> String {
+        match self {
+            Bonus::OneShot if rules.best_shots == 1 => "Win with one shot".into(),
+            Bonus::OneShot => format!("Win with {} shots", rules.best_shots),
+            Bonus::Only(id) => {
+                let name = data.shell(id).map_or(id.as_str(), |s| s.short.as_str());
+                format!("Win with {name} only")
+            }
+            Bonus::GunIntact => "Win and leave the gun working".into(),
+            Bonus::AmmoUntouched => "Win without touching the ammo".into(),
+        }
+    }
+
+    /// Whether a win like this earns it.
+    pub fn met(&self, attempt: &Attempt, progress: &Progress, rules: &Rules) -> bool {
+        match self {
+            Bonus::OneShot => attempt.shots.len() as u32 <= rules.best_shots,
+            Bonus::Only(id) => attempt.shots.iter().all(|s| s == id),
+            Bonus::GunIntact => !progress.gun_out,
+            Bonus::AmmoUntouched => !progress.cook_off && progress.ammo_lost == 0.0,
+        }
+    }
+}
+
+/// The stars of a win: three, each earned on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stars {
+    /// Spent no more than par.
+    pub par: bool,
+    /// With the prediction off from before the first shot to the end.
+    pub no_prediction: bool,
+    /// The level's bonus.
+    pub bonus: bool,
+}
+
+impl Stars {
+    pub fn count(self) -> u8 {
+        self.par as u8 + self.no_prediction as u8 + self.bonus as u8
+    }
+
+    /// Those earned in either.
+    pub fn or(self, o: Stars) -> Stars {
+        Stars {
+            par: self.par || o.par,
+            no_prediction: self.no_prediction || o.no_prediction,
+            bonus: self.bonus || o.bonus,
+        }
+    }
 }
 
 /// One shot of a level.
@@ -140,16 +217,27 @@ impl Levels {
 }
 
 impl Rules {
-    /// What a level with this par gives to spend.
-    pub fn budget(&self, par: u32) -> u32 {
+    /// What a level with this par gives to spend, if it gives no less than `floor`.
+    pub fn budget(&self, par: u32, floor: u32) -> u32 {
         let step = self.budget_step.max(1);
-        ((par as f64 * self.budget_per_par / step as f64).ceil() as u32) * step
+        let up = |m: f64| ((m / step as f64).ceil() as u32) * step;
+        up(par as f64 * self.budget_per_par).max(up(floor as f64))
     }
 
-    /// Stars for a win: for winning, for doing it at or under par, and for doing that with one shot.
-    pub fn stars(&self, level: &Level, spent: u32, shots: u32) -> u8 {
-        let cheap = spent <= level.par;
-        1 + cheap as u8 + (cheap && shots <= self.best_shots) as u8
+    /// The stars of a win: at or under par, without the prediction (`no_prediction`: it was off
+    /// before the first shot and stayed off), and the level's bonus.
+    pub fn stars(
+        &self,
+        level: &Level,
+        attempt: &Attempt,
+        progress: &Progress,
+        no_prediction: bool,
+    ) -> Stars {
+        Stars {
+            par: attempt.spent <= level.par,
+            no_prediction,
+            bonus: level.bonus.met(attempt, progress, self),
+        }
     }
 }
 
@@ -158,6 +246,21 @@ pub fn price(data: &GameData, shell: &ShellDef) -> u32 {
 }
 
 impl Level {
+    /// The least it gives to spend: the dearest shell for its gun and two of the cheapest, so the
+    /// shop always offers a choice.
+    pub fn budget_floor(&self, data: &GameData) -> u32 {
+        let shells = self.shells(data);
+        let (Some(cheap), Some(dear)) = (shells.first(), shells.last()) else {
+            return 0;
+        };
+        price(data, dear) + 2 * price(data, cheap)
+    }
+
+    /// How far its shots spread to either side of the aim (the radius), mm.
+    pub fn spread_mm(&self, data: &GameData) -> f64 {
+        crate::gun::spread_mm(data, self.range_m)
+    }
+
     /// The shells for its gun, the cheapest first.
     pub fn shells<'a>(&self, data: &'a GameData) -> Vec<&'a ShellDef> {
         let fits = |s: &&ShellDef| (s.gun_mm.unwrap_or(s.caliber_mm) - self.caliber_mm).abs() < 0.05;

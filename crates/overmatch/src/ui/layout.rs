@@ -39,7 +39,7 @@ pub const OBJECTIVE_H: f32 = 330.0;
 pub const HINT_H: f32 = 18.0;
 pub const SHOP_W: f32 = 456.0;
 /// What the shop needs besides its rows.
-const SHOP_FRAME: f32 = 100.0;
+const SHOP_FRAME: f32 = 148.0;
 /// In the list of levels: the stars in the corner, and the panel about the one picked.
 pub const STARS_W: f32 = 150.0;
 pub const DETAIL_W: f32 = 384.0;

@@ -5,12 +5,15 @@
 //! One shot first: aim points every 150 mm along the face, then every 50 mm round the best ones,
 //! for each shell, the cheapest first. Then, where that could be cheaper or nothing has won yet, a
 //! second shot after the three best first ones, and a third after the three best pairs. Points are
-//! judged by how near the tank is to being knocked out (`Progress::close`). A tank that cannot be
+//! judged by how near the tank is to being knocked out (`Progress::close`). A win only counts if
+//! its last shot also wins in at least `Rules::par_wins` of the prediction's runs, spread as the
+//! level's dispersion spreads shots, so par never rests on a lucky shot. A tank that cannot be
 //! won from the front is tried from the side. (Built without the `native` feature, as by default,
 //! each run takes one thread, and as many run side by side as the machine has cores, less three,
 //! or as PAR_THREADS says.)
 
 use overmatch_core::attack::{Aimed, Level, Levels, Objective, Progress, Rules, price, shoot};
+use overmatch_core::predict::{Attempt, Goal};
 use overmatch_core::session::Session;
 use overmatch_core::tank::Facing;
 use overmatch_core::{GameData, Resolution, SimParams, V2};
@@ -46,6 +49,8 @@ struct Search<'a> {
     runs: usize,
     late: bool,
     threads: usize,
+    /// Wins that were not sure enough, and the runs that showed it.
+    unsure: usize,
 }
 
 impl Search<'_> {
@@ -91,6 +96,63 @@ impl Search<'_> {
 
     fn won(&self, t: &Tried) -> bool {
         t.progress.won(self.level.objective, self.rules)
+    }
+
+    /// Of the runs of the prediction (spread as the level's shots spread), how many the last shot
+    /// wins, from the world before it.
+    fn sure(&mut self, shots: &[Aimed]) -> u32 {
+        let (data, level) = (self.data, &self.level);
+        let params = SimParams::test_range();
+        let last = shots.last().unwrap();
+        let Some(cmd) = level.fire_command(data, &params, Resolution::DEFAULT, last) else {
+            return 0;
+        };
+        let world = self.after(&shots[..shots.len() - 1]);
+        let goal = Goal {
+            objective: level.objective,
+            rules: self.rules.clone(),
+        };
+        let (spread, runs) = (Some(level.spread_mm(data)), data.prediction.runs);
+        let (next, won) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..self.threads.min(runs as usize) {
+                scope.spawn(|| {
+                    loop {
+                        let n = next.fetch_add(1, Ordering::Relaxed) as u32;
+                        if n >= runs {
+                            break;
+                        }
+                        let run = Attempt::spread(&world.sim, &cmd, self.rules.seed, n, spread);
+                        let mut run = run.going_for(Some(goal.clone()));
+                        let fate = loop {
+                            if let Some(f) = run.advance(1024) {
+                                break f;
+                            }
+                        };
+                        won.fetch_add(fate.won as usize, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        self.runs += runs as usize;
+        won.into_inner() as u32
+    }
+
+    /// The first of these (in their order) that wins, and wins surely enough.
+    fn first_sure(&mut self, tried: &[Tried]) -> Option<Vec<Aimed>> {
+        let won: Vec<&Tried> = tried.iter().filter(|t| self.won(t)).collect();
+        for t in won {
+            if Instant::now() > self.end {
+                self.late = true;
+                return None;
+            }
+            let wins = self.sure(&t.shots);
+            if wins >= self.rules.par_wins {
+                return Some(t.shots.clone());
+            }
+            self.unsure += 1;
+        }
+        None
     }
 
     /// The world after these shots.
@@ -165,9 +227,7 @@ impl Search<'_> {
                 tried.extend(self.try_all(fine.into_iter().map(|s| (&base, s)).collect()));
                 sort(&mut tried);
             }
-            if let Some(t) = tried.iter().find(|t| self.won(t)) {
-                best = Some(t.shots.clone());
-            }
+            best = self.first_sure(&tried);
             singles.extend(tried);
             if best.is_some() {
                 break;
@@ -216,8 +276,8 @@ impl Search<'_> {
                 let now: Vec<_> = jobs.drain(..n).collect();
                 let mut got = self.try_all(now);
                 sort(&mut got);
-                if let Some(t) = got.iter().find(|t| self.won(t)) {
-                    best = Some(t.shots.clone());
+                if let Some(shots) = self.first_sure(&got) {
+                    best = Some(shots);
                     break;
                 }
                 tried.extend(got);
@@ -282,6 +342,7 @@ fn main() {
             let level = Level {
                 terrain: Vec::new(),
                 backdrop: None,
+                bonus: Default::default(),
                 id: format!("{}_{name}", tank.id),
                 tank: tank.id.clone(),
                 facing,
@@ -306,10 +367,11 @@ fn main() {
                 runs: 0,
                 late: false,
                 threads,
+                unsure: 0,
             };
             let found = search.run();
             let took = start.elapsed().as_secs_f64() / 60.0;
-            let (runs, late) = (search.runs, search.late);
+            let (runs, late, unsure) = (search.runs, search.late, search.unsure);
             let Some(shots) = found else {
                 let why = if late { " in the time there was" } else { "" };
                 eprintln!(
@@ -334,8 +396,9 @@ fn main() {
                 "{}: it does not win again",
                 tank.name
             );
+            let sure = search.sure(&shots);
             let level = Level {
-                budget: rules.budget(par),
+                budget: rules.budget(par, search.level.budget_floor(&data)),
                 par,
                 provisional: late
                     .then(|| format!("the search was cut off after {minutes} minutes")),
@@ -343,10 +406,12 @@ fn main() {
                 ..search.level
             };
             eprintln!(
-                "{} {name}: {runs} runs, {took:.1} min, par {par}{}, {} shots, {p:?}",
+                "{} {name}: {runs} runs, {took:.1} min, par {par}{}, {} shots, wins {sure} of {} \
+                 runs, {unsure} wins not sure enough, {p:?}",
                 tank.name,
                 if late { " (provisional)" } else { "" },
-                shots.len()
+                shots.len(),
+                data.prediction.runs,
             );
             println!("        {},", ron::to_string(&level).unwrap());
             break;
