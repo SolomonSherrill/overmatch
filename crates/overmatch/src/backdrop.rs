@@ -46,10 +46,15 @@ struct File {
 pub const EMBEDDED: &str = include_str!("../../../assets/data/backdrops.ron");
 
 /// The scenes there are, in the order of the file.
-pub fn scenes() -> Vec<SceneDef> {
-    ron::from_str::<File>(EMBEDDED)
-        .expect("embedded backdrops.ron must parse")
-        .scenes
+pub fn scenes() -> &'static [SceneDef] {
+    static SCENES: std::sync::OnceLock<Vec<SceneDef>> = std::sync::OnceLock::new();
+    SCENES.get_or_init(|| {
+        let scenes = ron::from_str::<File>(EMBEDDED).expect("embedded backdrops.ron must parse").scenes;
+        for s in &scenes {
+            assert!(s.sky.len() == 8, "backdrops.ron: {} needs 8 sky colours", s.id);
+        }
+        scenes
+    })
 }
 
 /// "#RRGGBB" as sRGB components.
@@ -504,15 +509,18 @@ impl Picture {
                 fx.group(n, grp(BIRD, -27.0));
             }
             "hills" => {
-                let mut roll = |base: f32, amp: f32, per: f32, ph: f32, col: &str| {
-                    let mut pts = vec![(0.0, 150.0)];
+                let mut roll = |base: f64, amp: f64, per: f64, ph: f64, col: &str| {
+                    let mut pts: Vec<(f32, f32)> = vec![(0.0, 150.0)];
                     for x in (0..=240).step_by(2) {
-                        let xf = x as f32;
-                        let tau = std::f32::consts::TAU;
+                        let xf = x as f64;
+                        // (The canvas's own value, not 2 pi: a few points round otherwise.)
+                        #[allow(clippy::approx_constant)]
+                        let tau = 6.283;
                         let v = base
                             - amp * (0.5 + 0.5 * (xf / per * tau + ph).sin())
                             - amp * 0.35 * (xf / (per * 0.43) * tau + ph * 2.0).sin();
-                        pts.push((xf, v.round_ties_up()));
+                        // (Math.round, in f64 as the canvas has it.)
+                        pts.push((xf as f32, (v + 0.5).floor() as f32));
                     }
                     pts.push((240.0, 150.0));
                     back.poly(&pts, c(col), 1.0);
@@ -597,10 +605,9 @@ impl Picture {
                 back.poly(&points("196,115 200,104 212,99 228,97 240,96 240,115"), c("#1A1D28"), 1.0);
                 back.rect(224, 74, 4, 12, c("#2A2E3A"), 1.0);
                 back.rect(223, 72, 6, 2, c("#2A2E3A"), 1.0);
-                let n = back.items.len();
+                // (A lamp, not fire: it blinks but does not glow.)
                 back.rect(220, 72, 12, 3, c("#E8D9A8"), 0.3).anims.push(own(FLASH, 0.0).lasting(4.0));
                 back.rect(225, 72, 2, 2, c("#FFF0C0"), 1.0).anims.push(own(FLASH, 0.0).lasting(4.0));
-                back.glow_since(n);
                 let n = mid.items.len();
                 for (x, y, o) in [(40, 98, 1.0), (280, 98, 1.0), (120, 99, 0.7), (360, 99, 0.7)] {
                     let ship = c("#1C2232");
@@ -845,12 +852,59 @@ impl Picture {
     }
 
     /// What moves, and how, `t` seconds in: changes exactly when the picture does.
+    #[cfg(test)]
     pub fn state(&self, t: f32) -> Vec<(i32, i32, f32)> {
         self.moving.iter().map(|i| place(i, t)).collect()
     }
 
+    /// Where everything that moves is `t` seconds in, into `placed`. True if anything moved.
+    pub fn moved(&self, t: f32, placed: &mut Vec<(i32, i32, f32)>) -> bool {
+        if placed.len() != self.moving.len() {
+            placed.clear();
+            placed.extend(self.moving.iter().map(|i| place(i, t)));
+            return true;
+        }
+        let mut moved = false;
+        for (was, item) in placed.iter_mut().zip(&self.moving) {
+            let now = place(item, t);
+            if *was != now {
+                *was = now;
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// The picture with everything where `placed` has it, straight into the texture's bytes
+    /// (half floats, rows top down). `px` is room to draw in.
+    pub fn texture(&self, placed: &[(i32, i32, f32)], px: &mut Vec<([f32; 3], f32)>, bytes: &mut Vec<u8>) {
+        px.clear();
+        px.extend_from_slice(&self.base_px);
+        for (item, &(dx, dy, a)) in self.moving.iter().zip(placed) {
+            if a > 0.0 {
+                draw(px, item, dx, dy, a);
+            }
+        }
+        bytes.resize(W * H * 8, 0);
+        let mut row = [0.0f32; W * 4];
+        let mut half = [f16::ZERO; W * 4];
+        for (line, out) in px.chunks(W).zip(bytes.chunks_mut(W * 8)) {
+            for (texel, &(c, e)) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                let l = lin(c, &self.table);
+                let k = 1.0 + (GLOW - 1.0) * e;
+                *texel = [l[0] * k, l[1] * k, l[2] * k, 1.0];
+            }
+            // (A row at a time: converting single values checks the CPU's features each call.)
+            half.convert_from_f32_slice(&row);
+            for (o, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(&half) {
+                *o = v.to_le_bytes();
+            }
+        }
+    }
+
     /// The picture `t` seconds in: linear colour (glow brighter than 1) per pixel, rows top
     /// down.
+    #[cfg(test)]
     pub fn frame(&self, t: f32, out: &mut Vec<[f32; 3]>) {
         let mut px = self.base_px.clone();
         for item in &self.moving {
@@ -955,7 +1009,6 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
 use half::{f16, slice::HalfFloatSliceExt};
 use overmatch_core::V2;
-use overmatch_core::tank::Group;
 
 /// Behind the world (the canvas is at 0) and in front of the ground beyond the picture.
 const BACKDROP_Z: f32 = -2.0;
@@ -967,15 +1020,16 @@ const GROUND_BEHIND_Z: f32 = -3.0;
 pub struct Backdrop {
     defs: Vec<SceneDef>,
     picture: Option<Picture>,
-    /// What moved last time the picture was drawn.
-    drawn: Option<Vec<(i32, i32, f32)>>,
     image: Handle<Image>,
     sprite: Option<Entity>,
-    pixels: Vec<[f32; 3]>,
-    /// Where the air stays the dark inside of a tank, not the scene: round each tank's hull and
-    /// turret (world mm, convex), and what they were made from.
-    pub shelters: Vec<Vec<V2>>,
-    sheltered: Vec<(String, overmatch_core::Facing, V2)>,
+    /// Where everything that moves was drawn last, room to draw in, and the texture's bytes.
+    placed: Vec<(i32, i32, f32)>,
+    px: Vec<([f32; 3], f32)>,
+    bytes: Vec<u8>,
+    /// Where the air stays the dark inside of a tank, not the scene (one per tank), and what
+    /// they were made from.
+    pub shelters: Vec<Enclosed>,
+    sheltered: Option<ShelterKey>,
     /// Bumped when `shelters` change.
     pub version: u64,
     /// Time the last frame took here, ms.
@@ -997,14 +1051,15 @@ impl Backdrop {
         );
         image.sampler = ImageSampler::nearest();
         Backdrop {
-            defs: scenes(),
+            defs: scenes().to_vec(),
             picture: None,
-            drawn: None,
             image: images.add(image),
             sprite: None,
-            pixels: Vec::new(),
+            placed: Vec::new(),
+            px: Vec::new(),
+            bytes: Vec::new(),
             shelters: Vec::new(),
-            sheltered: Vec::new(),
+            sheltered: None,
             version: 0,
             ms: 0.0,
         }
@@ -1028,7 +1083,7 @@ impl Backdrop {
         self.picture = id
             .and_then(|id| self.defs.iter().find(|d| d.id == id))
             .map(Picture::build);
-        self.drawn = None;
+        self.placed.clear();
     }
 
     /// Draw the picture `t` seconds in, if anything in it moved. True if it changed.
@@ -1036,91 +1091,190 @@ impl Backdrop {
         let Some(p) = &self.picture else {
             return false;
         };
-        let now = p.state(t);
-        if self.drawn.as_ref() == Some(&now) {
+        // (Fresh pictures have nothing placed: moved.)
+        let fresh = self.placed.is_empty();
+        if !p.moved(t, &mut self.placed) && !fresh {
             return false;
         }
-        p.frame(t, &mut self.pixels);
-        self.drawn = Some(now);
+        p.texture(&self.placed, &mut self.px, &mut self.bytes);
         true
     }
 
-    /// Is the point (world mm) inside a tank, where air keeps its own dark colour?
-    pub fn sheltered(&self, p: V2) -> bool {
-        self.shelters.iter().any(|h| inside_convex(h, p))
+    /// Is the cell (i, j) of the range's grid inside a tank, where air keeps its own dark colour?
+    pub fn sheltered(&self, i: usize, j: usize) -> bool {
+        self.shelters.iter().any(|e| e.inside(i, j))
     }
 
-    /// Hulls round the tanks of the range, made anew when the tanks change.
+    /// The enclosed air of the tanks of the range, worked out anew when the tanks change.
     pub fn shelter(&mut self, range: &Range) {
-        let now: Vec<_> = range
+        let mm = range.cell_mm();
+        let tanks: Vec<_> = range
             .setup
             .tanks
             .iter()
-            .map(|t| (t.tank.clone(), t.facing, t.at))
+            .enumerate()
+            .filter_map(|(t, spec)| {
+                let section = range.section(t)?;
+                let solids: Vec<_> = section
+                    .solids(&range.data)
+                    .into_iter()
+                    .map(|s| (s.shape, s.material != overmatch_core::AIR))
+                    .collect();
+                Some((spec.at, solids))
+            })
             .collect();
-        if now == self.sheltered {
+        let now = ShelterKey { mm, tanks };
+        if self.sheltered.as_ref() == Some(&now) {
             return;
         }
-        self.shelters.clear();
-        for (t, spec) in range.setup.tanks.iter().enumerate() {
-            let Some(section) = range.section(t) else {
-                continue;
-            };
-            for group in [Group::Hull, Group::Turret] {
-                let mut pts = Vec::new();
-                let of = section.armor.iter().filter(|p| match group {
-                    Group::Hull => p.group == Group::Hull,
-                    _ => p.group != Group::Hull,
-                });
-                for piece in of {
-                    match piece.outline.shape() {
-                        overmatch_core::Shape::Polygon { points } => pts.extend(points),
-                        shape => {
-                            let (lo, hi) = shape.bbox();
-                            pts.extend([lo, hi, V2::new(lo.x, hi.y), V2::new(hi.x, lo.y)]);
-                        }
-                    }
-                }
-                let hull = convex_hull(pts.into_iter().map(|p| p + spec.at).collect());
-                if hull.len() >= 3 {
-                    self.shelters.push(hull);
-                }
-            }
-        }
-        self.sheltered = now;
+        self.shelters = now.tanks.iter().map(|(at, solids)| Enclosed::new(solids, *at, mm)).collect();
+        self.sheltered = Some(now);
         self.version += 1;
     }
 }
 
-/// Convex hull, counter-clockwise (monotone chain).
-pub fn convex_hull(mut pts: Vec<V2>) -> Vec<V2> {
-    pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    pts.dedup();
-    if pts.len() < 3 {
-        return pts;
-    }
-    let cross = |o: V2, a: V2, b: V2| (a - o).cross(b - o);
-    let mut hull: Vec<V2> = Vec::with_capacity(2 * pts.len());
-    for pass in 0..2 {
-        let start = hull.len();
-        let seq: Box<dyn Iterator<Item = &V2>> = if pass == 0 {
-            Box::new(pts.iter())
-        } else {
-            Box::new(pts.iter().rev())
-        };
-        for &p in seq {
-            while hull.len() >= start + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
-                hull.pop();
-            }
-            hull.push(p);
-        }
-        hull.pop();
-    }
-    hull
+/// What the shelters were made from: the cell size, and each tank's place and solids (shape,
+/// and whether it is material or a hole through what came before).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShelterKey {
+    mm: f64,
+    tanks: Vec<(V2, Vec<(overmatch_core::Shape, bool)>)>,
 }
 
-fn inside_convex(hull: &[V2], p: V2) -> bool {
-    (0..hull.len()).all(|i| (hull[(i + 1) % hull.len()] - hull[i]).cross(p - hull[i]) >= 0.0)
+/// The air a tank encloses, cell by cell on the range's grid, worked out from its undamaged
+/// shapes (so holes shot into it later don't let the scene in).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Enclosed {
+    i0: usize,
+    j0: usize,
+    w: usize,
+    h: usize,
+    inside: Vec<bool>,
+}
+
+/// Gaps narrower than this don't let the scene in (the gap under a turret, a vision slit),
+/// however long they are, mm.
+const SEAL_MM: f64 = 48.0;
+
+impl Enclosed {
+    /// `solids` in the tank's drawing, the tank at `at` (mm), cells of `mm`.
+    pub fn new(solids: &[(overmatch_core::Shape, bool)], at: V2, mm: f64) -> Self {
+        let outlines: Vec<(Vec<V2>, bool)> =
+            solids.iter().map(|(s, solid)| (s.outline().into_iter().map(|p| p + at).collect(), *solid)).collect();
+        let pts = || outlines.iter().flat_map(|o| o.0.iter());
+        let (mut lo, mut hi) = (V2::new(f64::MAX, f64::MAX), V2::new(f64::MIN, f64::MIN));
+        for p in pts() {
+            lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = V2::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        if lo.x > hi.x {
+            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside: Vec::new() };
+        }
+        // A margin of a block or two of air all round, blocks aligned to the box.
+        let seal = ((SEAL_MM / mm).round() as usize).max(2);
+        let cell = |v: f64| (v / mm).floor().max(0.0) as usize;
+        let i0 = cell(lo.x).saturating_sub(2 * seal);
+        let j0 = cell(lo.y).saturating_sub(2 * seal);
+        let w = (cell(hi.x) + 2 * seal + 1 - i0).div_ceil(seal) * seal;
+        let h = (cell(hi.y) + 2 * seal + 1 - j0).div_ceil(seal) * seal;
+        // Cells whose middle is in a solid, and the cells of every corner, so thin parts are never
+        // lost. A hole counts as solid too: the only ones are gun barrels (the outline of each,
+        // bore included), and a gun's bore is no way in.
+        let mut solid = vec![false; w * h];
+        let mut xs = Vec::new();
+        for (outline, _) in &outlines {
+            let n = outline.len();
+            if n < 3 {
+                continue;
+            }
+            for j in 0..h {
+                let y = ((j0 + j) as f64 + 0.5) * mm;
+                xs.clear();
+                for e in 0..n {
+                    let (a, b) = (outline[e], outline[(e + 1) % n]);
+                    if (a.y <= y) != (b.y <= y) {
+                        xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+                    }
+                }
+                xs.sort_by(f64::total_cmp);
+                for pair in xs.as_chunks::<2>().0 {
+                    let from = ((pair[0] / mm - 0.5).ceil() as isize - i0 as isize).max(0) as usize;
+                    let to = ((pair[1] / mm - 0.5).ceil() as isize - i0 as isize).clamp(0, w as isize) as usize;
+                    if from < to {
+                        solid[j * w + from..j * w + to].fill(true);
+                    }
+                }
+            }
+            for p in outline {
+                let (i, j) = (cell(p.x) - i0, cell(p.y) - j0);
+                if i < w && j < h {
+                    solid[j * w + i] = true;
+                }
+            }
+        }
+        // Blocks of seal x seal cells, solid if any cell is. The air outside is the blocks reached
+        // from the edge through empty ones.
+        let (bw, bh) = (w / seal, h / seal);
+        let mut blocked = vec![false; bw * bh];
+        for j in 0..h {
+            for i in 0..w {
+                if solid[j * w + i] {
+                    blocked[j / seal * bw + i / seal] = true;
+                }
+            }
+        }
+        let mut out = vec![false; bw * bh];
+        let mut todo: Vec<usize> = (0..bw * bh)
+            .filter(|&b| (b % bw == 0 || b % bw == bw - 1 || b / bw == 0 || b / bw == bh - 1) && !blocked[b])
+            .collect();
+        for &b in &todo {
+            out[b] = true;
+        }
+        let near = |k: usize, w: usize, h: usize| {
+            let (x, y) = (k % w, k / w);
+            [
+                (x > 0).then(|| k - 1),
+                (x + 1 < w).then(|| k + 1),
+                (y > 0).then(|| k - w),
+                (y + 1 < h).then(|| k + w),
+            ]
+        };
+        while let Some(b) = todo.pop() {
+            for n in near(b, bw, bh).into_iter().flatten() {
+                if !out[n] && !blocked[n] {
+                    out[n] = true;
+                    todo.push(n);
+                }
+            }
+        }
+        // Then cell by cell: from the air of those blocks into the air of the blocks with material
+        // in them that touch one, and no further (so a gap along a wall can't lead inside).
+        let edge: Vec<bool> = (0..bw * bh)
+            .map(|b| blocked[b] && near(b, bw, bh).into_iter().flatten().any(|n| out[n]))
+            .collect();
+        let block = |k: usize| (k / w) / seal * bw + (k % w) / seal;
+        let mut reached = vec![false; w * h];
+        let mut todo: Vec<usize> = (0..w * h).filter(|&k| out[block(k)] && !solid[k]).collect();
+        for &k in &todo {
+            reached[k] = true;
+        }
+        while let Some(k) = todo.pop() {
+            for n in near(k, w, h).into_iter().flatten() {
+                let b = block(n);
+                if !reached[n] && !solid[n] && (out[b] || edge[b]) {
+                    reached[n] = true;
+                    todo.push(n);
+                }
+            }
+        }
+        Enclosed { i0, j0, w, h, inside: reached.into_iter().map(|r| !r).collect() }
+    }
+
+    /// Is the cell (i, j) of the grid shut in by the tank (or part of it)?
+    pub fn inside(&self, i: usize, j: usize) -> bool {
+        let (x, y) = (i.wrapping_sub(self.i0), j.wrapping_sub(self.j0));
+        x < self.w && y < self.h && self.inside[y * self.w + x]
+    }
 }
 
 /// The camera clears to this colour (only touched when it changes).
@@ -1128,22 +1282,6 @@ fn clear_to(camera: &mut Mut<Camera>, color: Color) {
     if !matches!(camera.clear_color, ClearColorConfig::Custom(c) if c == color) {
         camera.clear_color = ClearColorConfig::Custom(color);
     }
-}
-
-/// The picture as the texture takes it: half floats, rows top down.
-pub fn texels(pixels: &[[f32; 3]]) -> Vec<u8> {
-    let mut row = vec![f16::ZERO; W * 4];
-    let mut bytes = Vec::with_capacity(W * H * 8);
-    let mut texels = Vec::with_capacity(W * 4);
-    for line in pixels.chunks(W) {
-        texels.clear();
-        for c in line {
-            texels.extend([c[0], c[1], c[2], 1.0]);
-        }
-        row.convert_from_f32_slice(&texels);
-        bytes.extend(row.iter().flat_map(|v| v.to_le_bytes()));
-    }
-    bytes
 }
 
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -1208,7 +1346,11 @@ pub fn show(
         if b.draw(time.elapsed_secs())
             && let Some(mut img) = images.get_mut(&b.image)
         {
-            img.data = Some(texels(&b.pixels));
+            // (Swapped, not copied: all of it is drawn anew next time.)
+            match img.data.as_mut() {
+                Some(d) if d.len() == b.bytes.len() => std::mem::swap(d, &mut b.bytes),
+                _ => img.data = Some(b.bytes.clone()),
+            }
         }
     }
     let sprite = b.sprite.and_then(|e| sprites.get_mut(e).ok());
@@ -1307,7 +1449,7 @@ mod tests {
                 let mean: f32 = px.iter().map(|c| (c[0] + c[1] + c[2]) / 3.0).sum::<f32>() / px.len() as f32;
                 assert!(mean < 0.3, "{}: mean {mean}", p.id);
             }
-            let fiery = ["town", "night", "factory", "battle", "coast"].contains(&p.id.as_str());
+            let fiery = ["town", "night", "factory", "battle"].contains(&p.id.as_str());
             assert_eq!(glowing > 0, fiery, "{}: {glowing} glowing pixels", p.id);
             let ok = |item: &Item| !item.glows || item.color.iter().all(|&v| v <= 1.0);
             assert!(p.base.iter().chain(&p.moving).all(ok));
@@ -1339,25 +1481,59 @@ mod tests {
     #[test]
     fn every_level_has_a_backdrop() {
         let levels = overmatch_core::attack::Levels::embedded(&overmatch_core::GameData::embedded());
-        let ids: Vec<String> = scenes().into_iter().map(|d| d.id).collect();
+        let ids: Vec<String> = scenes().iter().map(|d| d.id.clone()).collect();
         for l in &levels.levels {
             let b = l.backdrop.as_ref().unwrap_or_else(|| panic!("{} has none", l.id));
             assert!(ids.contains(b), "{}: no scene {b}", l.id);
         }
     }
 
+    /// How long working out a tank's inside takes (once, when a tank is placed). A timing.
     #[test]
-    fn hulls_hold_what_is_inside() {
-        let h = convex_hull(vec![
-            V2::new(0.0, 0.0),
-            V2::new(10.0, 0.0),
-            V2::new(5.0, 5.0),
-            V2::new(10.0, 10.0),
-            V2::new(0.0, 10.0),
-        ]);
-        assert_eq!(h.len(), 4);
-        assert!(inside_convex(&h, V2::new(5.0, 9.0)));
-        assert!(!inside_convex(&h, V2::new(11.0, 5.0)));
+    #[ignore = "timing: run under the bench lock"]
+    fn insides_are_quick() {
+        let data = overmatch_core::GameData::embedded();
+        for tank in &data.tanks {
+            let solids: Vec<_> = tank
+                .section(overmatch_core::Facing::Front)
+                .solids(&data)
+                .into_iter()
+                .map(|s| (s.shape, s.material != overmatch_core::AIR))
+                .collect();
+            let t0 = std::time::Instant::now();
+            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0));
+            println!("{:10} {:.1} ms at 2 mm", tank.id, t0.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+
+    /// Every crew seat of every tank, in both cuts and at both cell sizes, is inside its tank,
+    /// and the air round the tank is not.
+    #[test]
+    fn tanks_shut_in_their_crew() {
+        let data = overmatch_core::GameData::embedded();
+        for tank in &data.tanks {
+            for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
+                let section = tank.section(facing);
+                let solids: Vec<_> = section
+                    .solids(&data)
+                    .into_iter()
+                    .map(|s| (s.shape, s.material != overmatch_core::AIR))
+                    .collect();
+                for mm in [2.0, 4.0] {
+                    let at = V2::new(3000.0, 0.0);
+                    let e = Enclosed::new(&solids, at, mm);
+                    let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
+                    for seat in &section.crew {
+                        let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
+                        assert!(e.inside(i, j), "{} {facing:?} {mm} mm: {} out in the open", tank.id, seat.role);
+                    }
+                    // The air at the corners of its box is outside, and so is most of the box.
+                    assert!(!e.inside(e.i0, e.j0) && !e.inside(e.i0 + e.w - 1, e.j0 + e.h - 1));
+                    let shut = e.inside.iter().filter(|&&s| s).count() as f64 / e.inside.len() as f64;
+                    assert!(shut < 0.9, "{} {facing:?}: {shut:.2} of its box", tank.id);
+                }
+            }
+        }
     }
 
     /// At most 0.3 ms a frame on average over ten seconds at 120 fps, the texture's bytes included.
@@ -1366,21 +1542,23 @@ mod tests {
     #[ignore = "timing: run under the bench lock"]
     fn backdrops_fit_their_budget() {
         for p in pictures() {
-            let mut px = Vec::new();
-            let mut last = None;
-            let start = std::time::Instant::now();
+            let (mut placed, mut px, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
             let frames = 1200;
+            let (mut each, mut drawn) = (Vec::with_capacity(frames), 0);
+            let start = std::time::Instant::now();
             for n in 0..frames {
-                let t = n as f32 / 120.0;
-                let now = p.state(t);
-                if last.as_ref() != Some(&now) {
-                    p.frame(t, &mut px);
-                    std::hint::black_box(texels(&px));
-                    last = Some(now);
+                let t0 = std::time::Instant::now();
+                if p.moved(n as f32 / 120.0, &mut placed) {
+                    p.texture(&placed, &mut px, &mut bytes);
+                    std::hint::black_box(&bytes);
+                    drawn += 1;
                 }
+                each.push(t0.elapsed().as_secs_f64() * 1e3);
             }
             let ms = start.elapsed().as_secs_f64() * 1e3 / frames as f64;
-            println!("{:8} {ms:.3} ms a frame", p.id);
+            each.sort_by(f64::total_cmp);
+            let (p99, worst) = (each[frames * 99 / 100], each[frames - 1]);
+            println!("{:8} {ms:.3} ms a frame, 99% {p99:.3}, worst {worst:.3} ms, drawn {drawn} of {frames}", p.id);
             assert!(ms <= 0.3, "{}: {ms:.3} ms", p.id);
         }
     }

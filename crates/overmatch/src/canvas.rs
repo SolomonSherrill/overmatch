@@ -518,18 +518,9 @@ impl Painter<'_> {
             let c = y / CHUNK * self.s.chunks_w + x / CHUNK;
             let at = self.s.chunk(c).map_or_else(Default::default, |l| l.at(y % CHUNK * CHUNK + x % CHUNK));
             let held = at.0.mat == AIR && self.stood.is_some_and(|s| s.held(x, y));
-            solid += (at.0.mat != AIR || held) as usize;
+            solid += (at.0.mat != AIR || held || backdrop.sheltered(x, y)) as usize;
         }
-        let n = lod * lod;
-        if solid == n {
-            return 1.0;
-        }
-        let mm = self.s.cell_mm as f64;
-        let mid = V2::new((i as f64 + 0.5 * lod as f64) * mm, (j as f64 + 0.5 * lod as f64) * mm);
-        if backdrop.sheltered(mid) {
-            return 1.0;
-        }
-        solid as f32 / n as f32
+        solid as f32 / (lod * lod) as f32
     }
 
     /// The mean of the `lod` x `lod` cells from (i, j) on.
@@ -631,7 +622,7 @@ pub fn paint(
     let armor = levels.map(|&l| look.armor[l]);
     let stood = (view == View::Damage).then_some(&*s.stood);
     // With a backdrop the air is clear, except inside the tanks (visual only).
-    let clear = backdrop.on();
+    let clear = backdrop.on() && view == View::Normal;
     let key = (view, pal.generation, block, lod, levels, (clear, backdrop.version));
     // Texels and slots along a chunk and along the texture.
     let side = CHUNK / lod;
@@ -836,13 +827,16 @@ pub fn paint(
             for j0 in (0..ey - by).step_by(block) {
                 for i0 in (0..ex - bx).step_by(block) {
                     let (j1, i1) = ((j0 + block).min(ey - by), (i0 + block).min(ex - bx));
-                    let mut sum = [0.0; 3];
-                    for row in &out[j0..j1] {
-                        for v in &row[i0..i1] {
-                            sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
+                    // (Over a backdrop, colour by how much of each texel covers it.)
+                    let (mut sum, mut weight) = ([0.0; 3], 0.0);
+                    for (row, a) in out[j0..j1].iter().zip(&alpha[j0..j1]) {
+                        for (v, a) in row[i0..i1].iter().zip(&a[i0..i1]) {
+                            let a = if clear { *a } else { 1.0 };
+                            sum = [sum[0] + v[0] * a, sum[1] + v[1] * a, sum[2] + v[2] * a];
+                            weight += a;
                         }
                     }
-                    let mean = scale(sum, 1.0 / ((j1 - j0) * (i1 - i0)) as f32);
+                    let mean = scale(sum, 1.0 / weight.max(1e-6));
                     for row in &mut out[j0..j1] {
                         row[i0..i1].fill(mean);
                     }
@@ -1095,6 +1089,8 @@ mod tests {
             w.init_resource::<Assets<Image>>();
             w.init_resource::<CanvasPatches>();
             w.init_resource::<DrawTimes>();
+            let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+            w.insert_resource(backdrop);
             w.run_system_once(setup).unwrap();
             let mut tex = Vec::new();
             act(&mut w, Act::Go(Screen::Range));
@@ -1263,6 +1259,67 @@ mod tests {
                     assert!((got.0[k] - want.0[k]).abs() < 1e-5, "{lod}: texel {n}");
                 }
             }
+        }
+    }
+
+    /// Over a backdrop the air is clear and what is not air is not; so is the air inside a tank,
+    /// which keeps its own dark colour. In the Normal view only.
+    #[test]
+    fn a_backdrop_shows_through_the_air_only() {
+        use crate::attacker::Screen;
+        use crate::ui::act::{Act, Ctx};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Assets<Image>>();
+        w.init_resource::<CanvasPatches>();
+        w.init_resource::<DrawTimes>();
+        let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+        w.insert_resource(backdrop);
+        w.run_system_once(setup).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(Screen::Range))).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
+            .unwrap();
+        settle(&mut w);
+        w.resource_scope(|w, mut b: Mut<crate::backdrop::Backdrop>| {
+            b.choose(Some("night"));
+            b.shelter(w.resource::<Range>());
+        });
+        let (seat, above, mm) = {
+            let r = w.resource::<Range>();
+            let s = r.section(0).unwrap();
+            let (_, hi) = s.bounds().unwrap();
+            let at = r.setup.tanks[0].at;
+            (at + s.crew[0].at + V2::new(0.0, 300.0), at + V2::new(s.crew[0].at.x, hi.y + 400.0), r.cell_mm())
+        };
+        for (view, clear) in [(View::Normal, true), (View::Stress, false)] {
+            let mut tex = Vec::new();
+            let at = Vec2::new(seat.x as f32, seat.y as f32);
+            painted(&mut w, (view, 1.0, PixelSize::Fixed(1)), at, &mut tex);
+            // The alpha of the cell at p, from what was sent.
+            let alpha = |w: &World, p: V2| {
+                let c = w.resource::<Canvas>();
+                let (i, j) = ((p.x / mm) as usize, (p.y / mm) as usize);
+                for &e in &c.sprites {
+                    let (rect, tf) = (w.get::<Sprite>(e).unwrap().rect.unwrap(), w.get::<Transform>(e).unwrap());
+                    let (x0, y0) = ((tf.translation.x as f64 / mm).round() as usize, (tf.translation.y as f64 / mm).round() as usize);
+                    let (rw, rh) = (rect.width() as usize, rect.height() as usize);
+                    if !(x0..x0 + rw).contains(&i) || !(y0..y0 + rh).contains(&j) {
+                        continue;
+                    }
+                    let (tx, ty) = (rect.min.x as usize + i - x0, rect.min.y as usize + (rh - 1 - (j - y0)));
+                    for p in &w.resource::<CanvasPatches>().0 {
+                        let (px, py) = (p.x as usize, p.y as usize);
+                        if (px..px + p.w as usize).contains(&tx) && (py..py + p.h as usize).contains(&ty) {
+                            let n = ((ty - py) * p.w as usize + tx - px) * 8 + 6;
+                            return Some(f16::from_le_bytes([p.bytes[n], p.bytes[n + 1]]).to_f32());
+                        }
+                    }
+                }
+                None
+            };
+            assert_eq!(alpha(&w, seat), Some(1.0), "{view:?}: inside the tank");
+            let open = if clear { 0.0 } else { 1.0 };
+            assert_eq!(alpha(&w, above), Some(open), "{view:?}: above the tank");
         }
     }
 }

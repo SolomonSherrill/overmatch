@@ -235,7 +235,7 @@ mod tests {
             w.insert_resource(backdrop);
             w.resource_mut::<UiState>().hidden = hidden;
             let scenes: Vec<Option<String>> = std::iter::once(None)
-                .chain(crate::backdrop::scenes().into_iter().map(|d| Some(d.id)))
+                .chain(crate::backdrop::scenes().iter().map(|d| Some(d.id.clone())))
                 .collect();
             let mut n = 0;
             let act = |w: &mut World, a: Act| {
