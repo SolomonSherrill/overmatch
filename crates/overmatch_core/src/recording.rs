@@ -103,7 +103,14 @@ fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
         let to = l.at - from;
         to.dot(way) > -l.r && to.dot(way) < reach + r + l.r && to.dot(way.perp()).abs() < l.r + half
     });
-    let loose: Vec<_> = loose.collect();
+    // (Bodies by their cells, once; the crew by point, as the cells are.)
+    let mut crew = Vec::new();
+    for l in loose {
+        match l.body_ahead(from, way, half) {
+            Some(first) => best = first.map_or(best, |d| best.min(d - r)),
+            None => crew.push(l),
+        }
+    }
     let lanes = (2.0 * half / cell).ceil().max(1.0) as usize;
     for lane in 0..=lanes {
         let o = b.com_world() + way.perp() * (2.0 * half * lane as f64 / lanes as f64 - half);
@@ -117,7 +124,7 @@ fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
             let solid = g
                 .cell_at(p.x, p.y)
                 .is_some_and(|(i, j)| g.mat[g.idx(i, j)] != AIR);
-            if solid || loose.iter().any(|l| l.meets(p)) {
+            if solid || crew.iter().any(|l| l.meets(p)) {
                 best = best.min(t - r);
                 break;
             }
@@ -2266,7 +2273,7 @@ mod tests {
         }
     }
 
-    /// A dummy (or anything loose) is seen coming like a plate: playback has eased down to 1/1000
+    /// A dummy or a body at rest is seen coming like a plate: playback has eased down to 1/1000
     /// by the time the shell first touches it.
     #[test]
     fn the_crew_is_seen_coming() {
@@ -2301,6 +2308,38 @@ mod tests {
             }
             assert!(hit(&s), "{cell_mm} mm: the dummy was not hit");
             assert!(rate < 1.5 * SLOW, "{cell_mm} mm: {rate} when it touched");
+            // And a round lying in the way, by its cells.
+            setup.dummies.clear();
+            let data = GameData::embedded();
+            let mut s = Session::new(&data, SimParams::test_range(), &setup, 7);
+            let at = V2::new(3000.0, 1300.0);
+            let shell = data.shell("ap").unwrap();
+            let lying = Body::new(shell, &data, cell_mm as f64, at, V2::ZERO, 0.5);
+            s.sim.bodies.push(lying);
+            s.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(400.0, 1300.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            });
+            let mut recorder = Recorder::new(&s.sim, 0);
+            let mut rate = FLIGHT;
+            while s.sim.report.first_contact_s.is_none() && s.sim.time < 0.01 {
+                let mut b = Batch::default();
+                recorder.observe(&s.sim, &mut b);
+                if let Some(f) = b.frames.last() {
+                    rate = f.rate;
+                }
+                s.sim.step();
+            }
+            assert!(
+                s.sim.report.first_contact_s.is_some(),
+                "{cell_mm} mm: not met"
+            );
+            assert!(
+                rate < 1.5 * SLOW,
+                "{cell_mm} mm: {rate} when it met the round"
+            );
         }
     }
 

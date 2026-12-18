@@ -150,6 +150,21 @@ impl Loose<'_> {
         self.at(p).is_some()
     }
 
+    /// For a body: how far along a band from `from` going `dir`, `half` to either side, its
+    /// first live cell begins, mm, if any is in the band (one pass over its cells). None for the
+    /// crew, which is found by point.
+    pub fn body_ahead(&self, from: V2, dir: V2, half: f64) -> Option<Option<f64>> {
+        let What::Body(b, cell) = &self.what else {
+            return None;
+        };
+        let fr = b.frame();
+        let alive = b.cells.iter().filter(|c| c.alive);
+        let ahead = alive
+            .map(|c| fr.world(c) - from)
+            .filter(|to| to.dot(dir) > -cell && to.dot(dir.perp()).abs() <= half + 0.5 * cell);
+        Some(ahead.map(|to| to.dot(dir) - 0.5 * cell).reduce(f64::min))
+    }
+
     /// How far along a ray from `from` going `dir` it begins, if the ray meets its circle, mm.
     fn ahead(&self, from: V2, dir: V2) -> Option<f64> {
         let to = self.at - from;

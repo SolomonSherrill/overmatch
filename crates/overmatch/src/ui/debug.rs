@@ -240,7 +240,7 @@ pub fn status(
         if clock.paused { " PAUSED" } else { "" },
         sim_time(FLIGHT * k),
         sim_time(SLOW * k),
-        sim_time(SETTLING * k),
+        sim_time(SETTLING * settings.after_shot.factor() * k),
         if clock.paused {
             "0 s".to_string()
         } else {
