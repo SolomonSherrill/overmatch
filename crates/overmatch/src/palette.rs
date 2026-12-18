@@ -121,6 +121,9 @@ pub struct UiCols {
     pub white: Rgb,
     pub fire: Rgb,
     pub danger: Rgb,
+    pub miss: Rgb,
+    pub miss_tag: Rgb,
+    pub miss_line: Rgb,
     /// Body diagram, by condition (see `art::patch`).
     pub fine: Rgb,
     pub wounded: Rgb,

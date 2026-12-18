@@ -3,6 +3,7 @@
 // Bevy system parameters are naturally long and deeply generic.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
+mod aim;
 mod assets;
 mod attacker;
 mod autorun;
@@ -123,6 +124,7 @@ fn main() {
     .init_resource::<attacker::Attacker>()
     .init_resource::<dolls::Blood>()
     .init_resource::<prefs::Kept>()
+    .init_resource::<aim::AimMarker>()
     .insert_resource(full_speed())
     .add_systems(
         Startup,
@@ -152,6 +154,7 @@ fn main() {
                 stepping::feel_tick,
                 predict::tick,
                 damage::look,
+                aim::update,
             )
                 .chain(),
             render::camera,

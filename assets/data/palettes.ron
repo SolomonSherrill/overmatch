@@ -114,6 +114,11 @@
         fire: (0.886, 0.439, 0.184), // #E2702F
         // Delete icons only.
         danger: (0.820, 0.240, 0.210),
+        // The aim marker when the shot would meet something other than the target first, and
+        // its tag: background and inner line.
+        miss: (1.000, 0.478, 0.431), // #FF7A6E
+        miss_tag: (0.102, 0.067, 0.071), // #1A1112
+        miss_line: (0.420, 0.200, 0.188), // #6B3330
         // Body diagram, in greys only: whole parts, wounded ones and the hatching on them, broken
         // ones and the cracks in them, and the outline that is left of a severed one.
         fine: (0.780, 0.780, 0.780),

@@ -128,7 +128,7 @@ pub fn draw(
     editor: Res<crate::editor::Editor>,
     attacker: Res<crate::attacker::Attacker>,
     line_mesh: Res<LineMesh>,
-    prediction: Res<crate::predict::Prediction>,
+    (prediction, aim_marker): (Res<crate::predict::Prediction>, Res<crate::aim::AimMarker>),
     damage: Res<crate::damage::Damage>,
     mut outlines: ResMut<crate::damage::Outlines>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -161,37 +161,49 @@ pub fn draw(
         Some((entry, vel)) => {
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);
+            let ui = &pal.file.ui;
+            let missed = aim_marker.contact.is_some_and(|c| !c.met.is_target());
+            let edge = if missed { ui.miss } else { white };
             marker(
                 &mut lines,
                 at,
                 way,
                 px,
-                [white, cols.flight].map(|c| c.color()),
+                [edge, cols.flight].map(|c| c.color()),
             );
             let label = format!("{:.0} m   {:+.1}°", range.gun.range_m, angle(way));
             let place = at - way * 40.0 * px + Vec2::Y * 30.0 * px;
             text(&mut gizmos, place, &label, 13.0, cols.label.color());
+            // The aim marker: to the first thing the shot meets, and on to the aim point.
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
-            // (Fainter where something is in the way.)
-            let long = (aim - at).dot(way).max(0.0);
-            let solid = |t: f32| {
-                let p = at + way * t;
-                scene.cell_at(p.x, p.y).is_some_and(|k| !scene.is_air(k))
-            };
-            let steps = (long / (0.5 * cell)) as usize;
-            let hit = (0..steps)
-                .map(|n| n as f32 * 0.5 * cell)
-                .find(|&t| solid(t));
-            let hit = at + way * hit.unwrap_or(long);
-            let end = at + way * long;
-            for (a, b, alpha) in [(at, hit, 0.55), (hit, end, 0.2)] {
-                if a.distance(b) > 0.1 {
-                    lines.line((a, faded(white, alpha)), (b, faded(white, alpha)), width);
-                }
-            }
-            for arm in [Vec2::X, Vec2::Y].map(|d| d * 8.0 * px) {
-                let c = faded(white, 0.8);
-                lines.line((aim - arm, c), (aim + arm, c), width);
+            let colours = [white, ui.miss];
+            let tag = crate::aim::draw(
+                &mut lines,
+                &cam,
+                cell,
+                &aim_marker,
+                aim,
+                &range.setup.terrain,
+                colours,
+            );
+            if let Some((hit, words)) = tag {
+                // Its tag, up and to the left of where it meets something, as on the board.
+                let size = 12.0;
+                let half = Vec2::new(
+                    0.5 * 0.6 * size * words.chars().count() as f32 + 8.0,
+                    0.5 * size + 4.0,
+                ) * px;
+                let centre = hit + Vec2::new(-120.0, 58.0) * px + Vec2::new(half.x, -half.y);
+                let rect = |lines: &mut Shapes, h: Vec2, c: Rgb| {
+                    let col = c.color().to_linear().to_f32_array();
+                    let (lo, hi) = (centre - h, centre + h);
+                    let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+                    lines.quad(corners, [col; 4]);
+                };
+                rect(&mut lines, half + Vec2::splat(px), Rgb(0.0, 0.0, 0.0));
+                rect(&mut lines, half, ui.miss_line);
+                rect(&mut lines, half - Vec2::splat(px), ui.miss_tag);
+                text(&mut gizmos, centre, &words, size, ui.miss.color());
             }
         }
         None => text(

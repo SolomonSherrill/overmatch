@@ -229,6 +229,8 @@ pub struct CamState {
     /// middle, mm.
     pub ppc: f32,
     pub at: Vec2,
+    /// Where the camera really is, mm: `at` shaken and snapped to a physical pixel.
+    pub shown: Vec2,
     pub fit_ppc: f32,
     pub scale_factor: f32,
     /// Size of the window, physical pixels.
@@ -247,6 +249,7 @@ impl Default for CamState {
             panned: false,
             ppc: 4.0,
             at: Vec2::ZERO,
+            shown: Vec2::ZERO,
             fit_ppc: 4.0,
             scale_factor: 1.0,
             window: Vec2::new(1440.0, 860.0),
@@ -865,6 +868,7 @@ pub fn camera(
     }
     let mm_per_px = cell / ppc;
     let snapped = (center / mm_per_px).round() * mm_per_px;
+    cam.shown = snapped;
     let (mut tf, mut proj) = q.into_inner();
     tf.translation.x = snapped.x;
     tf.translation.y = snapped.y;

@@ -1538,6 +1538,13 @@ impl Scene {
         x.map_or(CellLook::default(), |x| x[k % PAGE])
     }
 
+    /// Nothing but air in the chunk in chunk column `ci`, row `cj`, as far as is shown.
+    pub fn chunk_is_air(&self, ci: usize, cj: usize) -> bool {
+        self.solid
+            .get(cj * self.chunks_w + ci)
+            .is_none_or(|s| s.as_ref().is_none_or(|s| s.iter().all(|c| c.mat == AIR)))
+    }
+
     fn seen(&self, i: usize, j: usize) -> CellSeen {
         let c = self.look(self.cell(i, j));
         (c.mat != AIR).then(|| (c.owner, c.sound()))
@@ -1588,6 +1595,13 @@ impl Scene {
         let c = self.cell_mm as f64;
         let lo = V2::new(i0 as f64, j0 as f64) * c;
         Some((lo, lo + V2::new(w as f64, h as f64) * c))
+    }
+
+    /// A number that is the same as long as all the cells are.
+    pub fn cells_version(&self) -> u64 {
+        let mut sum = Fnv::default();
+        self.solid_version.iter().for_each(|&v| sum.u64(v as u64));
+        sum.finish()
     }
 
     /// A number that is the same as long as the cells `part_outline` looks at are.
