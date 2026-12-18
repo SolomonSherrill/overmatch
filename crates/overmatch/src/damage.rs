@@ -184,8 +184,14 @@ pub fn draw(
             else {
                 continue;
             };
-            if cut || m.condition != ModuleCondition::Intact {
+            if cut || m.vital || m.condition != ModuleCondition::Intact {
                 let what = if cut { "cut" } else { m.condition.label() };
+                // (A vital part gone is said by name: the share lost still gives the colour.)
+                let vital: Vec<&str> = state.vitals_of(n).collect();
+                let what = match vital.is_empty() {
+                    true => what.to_string(),
+                    false => format!("{what} · {} hit", vital.join(", ")),
+                };
                 let top = Vec2::new(0.5 * (lo.x + hi.x), hi.y);
                 text(top, &format!("{} {what}", m.kind.label()), color.color());
             }

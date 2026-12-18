@@ -275,11 +275,22 @@ impl Progress {
             let of = tank.modules.iter().filter(|m| kinds.contains(&m.kind));
             of.map(|m| m.lost).fold(0.0, f64::max)
         };
+        // (How near a vital part is to going counts too: it stops the module on its own.)
+        let near = |kinds: &[ModuleKind]| {
+            let of = tank.modules.iter().filter(|m| kinds.contains(&m.kind));
+            of.map(|m| m.vital_lost).fold(0.0, f64::max)
+        };
         let share = |kinds: &[ModuleKind], out: bool| match out {
             true => 1.0,
-            false => (worst(kinds) / modules.destroyed).min(0.99),
+            false => (worst(kinds) / modules.destroyed)
+                .max(near(kinds) / modules.vital)
+                .min(0.99),
         };
         p.ammo_lost = worst(&[ModuleKind::AmmoRack]);
+        // A rack whose rounds are gone (a vital part) counts as lost enough.
+        if tank.disabled(ModuleKind::AmmoRack) {
+            p.ammo_lost = p.ammo_lost.max(rules.ammo_lost);
+        }
         let guns = [ModuleKind::Breech, ModuleKind::TurretRing];
         p.gun = share(&guns, p.gun_out);
         p.engine = share(

@@ -2,7 +2,9 @@
 //! knows about the mouse or the screen.
 
 use super::snap::Snap;
-use overmatch_core::tank::{Facing, Fill, Group, Module, ModuleKind, Outline, Piece, Seat, into};
+use overmatch_core::tank::{
+    Facing, Fill, Group, Module, ModuleKind, Outline, Piece, Seat, default_critical, into,
+};
 use overmatch_core::{Section, Shape, TankDef, V2};
 
 /// Something in the cross-section, by its number.
@@ -265,10 +267,12 @@ impl Doc {
             V2::new(a.x.max(b.x), a.y.max(b.y)),
         );
         let points = vec![lo, V2::new(hi.x, lo.y), hi, V2::new(lo.x, hi.y)];
+        let shape = Shape::Polygon { points };
         self.section_mut().modules.push(Module {
             kind,
             material: stuff(kind).into(),
-            shape: Shape::Polygon { points },
+            critical: default_critical(kind, &shape, None),
+            shape,
             barrel: None,
             rack: None,
             loaded: None,
@@ -351,29 +355,7 @@ impl Doc {
         self.copy_picked(|s, p| match p {
             Part::Armor(i) => s.armor[i].outline = s.armor[i].outline.mirrored(x),
             Part::Seat(i) => s.crew[i].at = m(s.crew[i].at),
-            Part::Module(i) => {
-                let barrel = &mut s.modules[i].barrel;
-                *barrel = barrel.as_ref().map(|b| b.mirrored(x));
-                let shape = &mut s.modules[i].shape;
-                *shape = match shape {
-                    Shape::Polygon { points } => Shape::Polygon {
-                        points: points.iter().rev().map(|&p| m(p)).collect(),
-                    },
-                    Shape::Arc {
-                        center,
-                        r_inner,
-                        r_outer,
-                        start_deg,
-                        end_deg,
-                    } => Shape::Arc {
-                        center: m(*center),
-                        r_inner: *r_inner,
-                        r_outer: *r_outer,
-                        start_deg: 180.0 - *end_deg,
-                        end_deg: 180.0 - *start_deg,
-                    },
-                };
-            }
+            Part::Module(i) => s.modules[i] = s.modules[i].mirrored(x),
         });
     }
 
@@ -504,10 +486,13 @@ impl Doc {
         if let Some(piece) = self.piece_mut() {
             pull_outline(&mut piece.outline, h, p, corner, snap);
         } else if let Some(m) = self.module_mut()
-            && let Shape::Polygon { points } = &mut m.shape
             && let Handle::Corner(i) = h
         {
-            points[i] = corner.unwrap_or_else(|| snap.point(p));
+            let before = m.shape.clone();
+            if let Shape::Polygon { points } = &mut m.shape {
+                points[i] = corner.unwrap_or_else(|| snap.point(p));
+            }
+            m.refit(&before);
         }
     }
 
@@ -522,10 +507,14 @@ impl Doc {
     }
 
     pub fn remove_corner(&mut self, i: usize) {
+        let before = self.module_mut().map(|m| m.shape.clone());
         if let Some(points) = self.corners_mut()
             && points.len() > 3
         {
             points.remove(i);
+        }
+        if let (Some(before), Some(m)) = (before, self.module_mut()) {
+            m.refit(&before);
         }
     }
 

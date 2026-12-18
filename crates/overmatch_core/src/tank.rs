@@ -332,6 +332,19 @@ pub struct Module {
     /// Only for a breech with a barrel: the round in its chamber.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loaded: Option<RoundKind>,
+    /// Its vital parts (an engine's cylinder block and crankcase, a breech's breech block): with
+    /// enough of one gone it no longer works, however much of the rest is left. Only its own cells
+    /// inside them count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub critical: Vec<Vital>,
+}
+
+/// A vital part of a module, by name, and where it is (in the same frame as the module).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vital {
+    pub name: String,
+    pub shape: Shape,
 }
 
 /// What a round in a rack or in the breech is. (The rounds of the tank's own gun, not the
@@ -417,6 +430,100 @@ impl Module {
         if let Some(b) = &mut self.barrel {
             b.at = b.at + by;
         }
+        for v in &mut self.critical {
+            v.shape = shifted(&v.shape, by);
+        }
+    }
+
+    /// Its shape was `before`: vital parts laid out by `default_critical` follow it. (Ones drawn by
+    /// hand stay where they are.)
+    pub fn refit(&mut self, before: &Shape) {
+        if self.critical == default_critical(self.kind, before, self.barrel.as_ref()) {
+            self.critical = default_critical(self.kind, &self.shape, self.barrel.as_ref());
+        }
+    }
+
+    /// Mirrored left to right about the line x = `x`.
+    pub fn mirrored(&self, x: f64) -> Module {
+        Module {
+            shape: mirrored(&self.shape, x),
+            barrel: self.barrel.as_ref().map(|b| b.mirrored(x)),
+            critical: (self.critical.iter())
+                .map(|v| Vital {
+                    shape: mirrored(&v.shape, x),
+                    ..v.clone()
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
+}
+
+/// The vital parts a module of `kind` gets when nobody has drawn them, by one rule per kind over
+/// the box round its shape (rounded to 5 mm): an engine's crankcase (10-90% along, 12-38% up) and
+/// cylinder block (above it, to 66%); a gearbox's gears (the middle, 20-80% along, 20-70% up); a
+/// breech block (the half away from the barrel, 15-85% up, or the middle 70% both ways where the
+/// cut sees the gun end on); a turret ring's ring and a rack's rounds (all of it). Fuel tanks have
+/// none. The stock tanks were given theirs by this rule.
+pub fn default_critical(kind: ModuleKind, shape: &Shape, barrel: Option<&Barrel>) -> Vec<Vital> {
+    let (lo, hi) = shape.bbox();
+    let r5 = |v: f64| (v / 5.0).round() * 5.0;
+    let part = |name: &str, (x0, y0): (f64, f64), (x1, y1): (f64, f64)| {
+        let at = |fx: f64, fy: f64| {
+            V2::new(r5(lo.x + (hi.x - lo.x) * fx), r5(lo.y + (hi.y - lo.y) * fy))
+        };
+        let (a, b) = (at(x0, y0), at(x1, y1));
+        Vital {
+            name: name.into(),
+            shape: Shape::Polygon {
+                points: vec![a, V2::new(b.x, a.y), b, V2::new(a.x, b.y)],
+            },
+        }
+    };
+    let all = |name: &str| Vital {
+        name: name.into(),
+        shape: shape.clone(),
+    };
+    match kind {
+        ModuleKind::Engine => vec![
+            part("crankcase", (0.1, 0.12), (0.9, 0.38)),
+            part("cylinder block", (0.1, 0.38), (0.9, 0.66)),
+        ],
+        ModuleKind::Transmission => vec![part("gears", (0.2, 0.2), (0.8, 0.7))],
+        ModuleKind::Breech => vec![match barrel {
+            // (Toward small x, the way every barrel points from its breech, or the other way.)
+            Some(b) if (b.at.x - lo.x).abs() <= (b.at.x - hi.x).abs() => {
+                part("breech block", (0.5, 0.15), (1.0, 0.85))
+            }
+            Some(_) => part("breech block", (0.0, 0.15), (0.5, 0.85)),
+            None => part("breech block", (0.15, 0.15), (0.85, 0.85)),
+        }],
+        ModuleKind::TurretRing => vec![all("ring")],
+        ModuleKind::AmmoRack => vec![all("rounds")],
+        ModuleKind::FuelTank | ModuleKind::Barrel => Vec::new(),
+    }
+}
+
+/// A shape mirrored left to right about the line x = `x`.
+pub fn mirrored(s: &Shape, x: f64) -> Shape {
+    let m = |p: V2| V2::new(2.0 * x - p.x, p.y);
+    match s {
+        Shape::Polygon { points } => Shape::Polygon {
+            points: points.iter().rev().map(|&p| m(p)).collect(),
+        },
+        Shape::Arc {
+            center,
+            r_inner,
+            r_outer,
+            start_deg,
+            end_deg,
+        } => Shape::Arc {
+            center: m(*center),
+            r_inner: *r_inner,
+            r_outer: *r_outer,
+            start_deg: 180.0 - *end_deg,
+            end_deg: 180.0 - *start_deg,
+        },
     }
 }
 
@@ -635,6 +742,18 @@ impl Section {
             }
             if m.loaded.is_some() && m.barrel.is_none() {
                 return Err(format!("{:?}: a round is loaded only into a gun", m.kind));
+            }
+            // (A vital part outside its module has none of its cells: it could never be hit.)
+            let (lo, hi) = m.shape.bbox();
+            for v in &m.critical {
+                let (a, b) = v.shape.bbox();
+                let inside = a.x >= lo.x - 1.0 && a.y >= lo.y - 1.0;
+                if v.name.is_empty() || !(inside && b.x <= hi.x + 1.0 && b.y <= hi.y + 1.0) {
+                    return Err(format!(
+                        "{:?}: vital part {:?} is not in it",
+                        m.kind, v.name
+                    ));
+                }
             }
         }
         for s in &self.crew {

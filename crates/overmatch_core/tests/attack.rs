@@ -20,10 +20,13 @@ fn tank(modules: &ModuleRules, lost: &[(ModuleKind, f64)]) -> TankState {
         index,
         lost,
         condition: modules.condition(lost),
+        vital: false,
+        vital_lost: 0.0,
     };
     TankState {
         modules: lost.iter().enumerate().map(one).collect(),
         barrel_cut: false,
+        vitals: Vec::new(),
     }
 }
 

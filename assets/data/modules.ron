@@ -7,6 +7,10 @@
     destroyed: 0.50,
     // A cell with less than this left of its strength counts as broken.
     broken_below: 0.2,
+    // Share of the cells of a vital part (each tank marks them in its modules: an engine's cylinder
+    // block and crankcase, a gearbox's gears, a breech block, a turret ring, the rounds of a rack)
+    // gone from which it is gone, and its module no longer works however little else is lost.
+    vital: 0.25,
     // Every ammo rack holds rounds lying side by side along its longer side: a brass case of
     // propellant (the rack's own material) with the shot in its mouth, the shot of hardened steel
     // with or without filler. Sizes are in calibres of the tank's gun, placeholders close to WW2
@@ -35,21 +39,25 @@
     ),
     // What the hover card says.
     means: [
-        (kind: Engine, intact: "Runs.", damaged: "Still runs.", destroyed: "The tank cannot move."),
+        (kind: Engine, intact: "Runs.", damaged: "Still runs.", destroyed: "The tank cannot move.",
+            disabled: "The engine stops: the tank cannot move."),
         (kind: Transmission, intact: "Works.", damaged: "Still works.",
-            destroyed: "The tank cannot move: no power to the tracks."),
+            destroyed: "The tank cannot move: no power to the tracks.",
+            disabled: "No power to the tracks: the tank cannot move."),
         (kind: Breech, intact: "The gun can fire.", damaged: "The gun can still fire.",
-            destroyed: "The gun cannot fire."),
+            destroyed: "The gun cannot fire.", disabled: "The gun cannot fire."),
         (kind: Barrel, intact: "The gun can fire.", damaged: "The gun can still fire.",
-            destroyed: "The gun cannot fire."),
+            destroyed: "The gun cannot fire.", disabled: "The gun cannot fire."),
         (kind: TurretRing, intact: "The turret turns.", damaged: "The turret still turns.",
-            destroyed: "The turret is jammed: the gun cannot aim."),
+            destroyed: "The turret is jammed: the gun cannot aim.",
+            disabled: "The turret is jammed: the gun cannot aim."),
         (kind: AmmoRack, intact: "Rounds are safe, until something hot or fast gets in.",
             damaged: "Some rounds are gone. The rest can still cook off.",
-            destroyed: "Most rounds are gone."),
+            destroyed: "Most rounds are gone.",
+            disabled: "Enough rounds are gone for an ammo hunt. The rest can still cook off."),
         (kind: FuelTank, intact: "Holds fuel. Burns if something hot gets in.",
             damaged: "Leaking. Still holds fuel that can burn.",
-            destroyed: "Most fuel is gone."),
+            destroyed: "Most fuel is gone.", disabled: "Most fuel is gone."),
     ],
     barrel_cut: "Cut through. The gun cannot fire.",
 )

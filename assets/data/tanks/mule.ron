@@ -16,10 +16,10 @@
             (name: "Floor", group: Hull, outline: Plate(from: (x: 7200.0, y: 420.0), to: (x: 1300.0, y: 420.0), mm: 6.0), fill: Solid("mild_steel")),
         ],
         modules: [
-            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 3350.0, y: 500.0), (x: 4750.0, y: 500.0), (x: 4750.0, y: 1350.0), (x: 3350.0, y: 1350.0)])),
-            (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5500.0, y: 500.0), (x: 6400.0, y: 500.0), (x: 6400.0, y: 1150.0), (x: 5500.0, y: 1150.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1950.0, y: 440.0), (x: 2650.0, y: 440.0), (x: 2650.0, y: 800.0), (x: 1950.0, y: 800.0)]), rack: Some((holds: [AP, HE]))),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 4100.0, y: 1450.0), (x: 4700.0, y: 1450.0), (x: 4700.0, y: 1680.0), (x: 4100.0, y: 1680.0)]), barrel: Some((at: (x: 4100.0, y: 1565.0), length: 1310.0, bore: 57.0, outer: 110.0)), loaded: Some(AP)),
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 3350.0, y: 500.0), (x: 4750.0, y: 500.0), (x: 4750.0, y: 1350.0), (x: 3350.0, y: 1350.0)]), critical: [(name: "crankcase", shape: Polygon(points: [(x: 3490.0, y: 600.0), (x: 4610.0, y: 600.0), (x: 4610.0, y: 825.0), (x: 3490.0, y: 825.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 3490.0, y: 825.0), (x: 4610.0, y: 825.0), (x: 4610.0, y: 1060.0), (x: 3490.0, y: 1060.0)]))]),
+            (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5500.0, y: 500.0), (x: 6400.0, y: 500.0), (x: 6400.0, y: 1150.0), (x: 5500.0, y: 1150.0)]), critical: [(name: "gears", shape: Polygon(points: [(x: 5680.0, y: 630.0), (x: 6220.0, y: 630.0), (x: 6220.0, y: 955.0), (x: 5680.0, y: 955.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1950.0, y: 440.0), (x: 2650.0, y: 440.0), (x: 2650.0, y: 800.0), (x: 1950.0, y: 800.0)]), rack: Some((holds: [AP, HE])), critical: [(name: "rounds", shape: Polygon(points: [(x: 1950.0, y: 440.0), (x: 2650.0, y: 440.0), (x: 2650.0, y: 800.0), (x: 1950.0, y: 800.0)]))]),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 4100.0, y: 1450.0), (x: 4700.0, y: 1450.0), (x: 4700.0, y: 1680.0), (x: 4100.0, y: 1680.0)]), barrel: Some((at: (x: 4100.0, y: 1565.0), length: 1310.0, bore: 57.0, outer: 110.0)), loaded: Some(AP), critical: [(name: "breech block", shape: Polygon(points: [(x: 4400.0, y: 1485.0), (x: 4700.0, y: 1485.0), (x: 4700.0, y: 1645.0), (x: 4400.0, y: 1645.0)]))]),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 6600.0, y: 900.0), (x: 7150.0, y: 900.0), (x: 7150.0, y: 1450.0), (x: 6600.0, y: 1450.0)])),
         ],
         crew: [
@@ -37,9 +37,9 @@
             (name: "Floor", group: Hull, outline: Plate(from: (x: 2600.0, y: 420.0), to: (x: 0.0, y: 420.0), mm: 6.0), fill: Solid("mild_steel")),
         ],
         modules: [
-            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 1150.0, y: 500.0), (x: 1750.0, y: 500.0), (x: 1750.0, y: 1350.0), (x: 1150.0, y: 1350.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 60.0, y: 1250.0), (x: 460.0, y: 1250.0), (x: 460.0, y: 1480.0), (x: 60.0, y: 1480.0)]), barrel: Some((at: (x: 60.0, y: 1365.0), length: 1310.0, bore: 57.0, outer: 110.0)), loaded: Some(AP)),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)]), rack: Some((holds: [AP, HE]))),
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 1150.0, y: 500.0), (x: 1750.0, y: 500.0), (x: 1750.0, y: 1350.0), (x: 1150.0, y: 1350.0)]), critical: [(name: "crankcase", shape: Polygon(points: [(x: 1210.0, y: 600.0), (x: 1690.0, y: 600.0), (x: 1690.0, y: 825.0), (x: 1210.0, y: 825.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 1210.0, y: 825.0), (x: 1690.0, y: 825.0), (x: 1690.0, y: 1060.0), (x: 1210.0, y: 1060.0)]))]),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 60.0, y: 1250.0), (x: 460.0, y: 1250.0), (x: 460.0, y: 1480.0), (x: 60.0, y: 1480.0)]), barrel: Some((at: (x: 60.0, y: 1365.0), length: 1310.0, bore: 57.0, outer: 110.0)), loaded: Some(AP), critical: [(name: "breech block", shape: Polygon(points: [(x: 260.0, y: 1285.0), (x: 460.0, y: 1285.0), (x: 460.0, y: 1445.0), (x: 260.0, y: 1445.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)]), rack: Some((holds: [AP, HE])), critical: [(name: "rounds", shape: Polygon(points: [(x: 60.0, y: 440.0), (x: 450.0, y: 440.0), (x: 450.0, y: 800.0), (x: 60.0, y: 800.0)]))]),
         ],
         crew: [
             (role: "gunner", pose: "standing", at: (x: 840.0, y: 440.0)),

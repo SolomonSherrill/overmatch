@@ -40,6 +40,29 @@ pub fn summary<'a>(
         let n = count(kind, ModuleCondition::Destroyed);
         say(&mut out, n, kind.label(), "destroyed");
     }
+    // Still in some part, but no longer working: a vital part is gone. (Named.)
+    for kind in kinds() {
+        let mut n = 0;
+        let mut names: Vec<&str> = Vec::new();
+        for t in &tanks {
+            let out = t.modules.iter().enumerate();
+            let out = out.filter(|(_, m)| m.kind == kind && m.vital);
+            for (k, _) in out.filter(|(_, m)| m.condition != ModuleCondition::Destroyed) {
+                n += 1;
+                names.extend(
+                    t.vitals_of(k)
+                        .filter(|v| !names.contains(v))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        // (A rack only loses rounds: it is hit, and says which.)
+        let what = match kind {
+            ModuleKind::AmmoRack => format!("hit ({})", names.join(" and ")),
+            _ => format!("disabled ({} hit)", names.join(" and ")),
+        };
+        say(&mut out, n, kind.label(), &what);
+    }
     let cut = tanks.iter().filter(|t| only_cut(t)).count();
     say(&mut out, cut, ModuleKind::Barrel.label(), "cut");
     for kind in kinds() {
@@ -47,6 +70,7 @@ pub fn summary<'a>(
         let tanks = tanks.iter().filter(|t| !(barrel && t.barrel_cut));
         let all = tanks.flat_map(|t| &t.modules);
         let hit = all.filter(|m| m.kind == kind && m.condition == ModuleCondition::Damaged);
+        let hit = hit.filter(|m| !m.vital);
         let n = hit.count();
         say(&mut out, n, kind.label(), "hit");
     }
@@ -80,6 +104,8 @@ mod tests {
             index: 0,
             lost: 0.0,
             condition,
+            vital: false,
+            vital_lost: 0.0,
         };
         use ModuleCondition::*;
         let mut tank = TankState {
@@ -89,6 +115,7 @@ mod tests {
                 module(ModuleKind::AmmoRack, Intact),
             ],
             barrel_cut: false,
+            vitals: Vec::new(),
         };
         let who = |role: &str, state| (role.to_string(), state);
         let mut crew = vec![who("Gunner", CrewState::Fine)];
@@ -109,9 +136,21 @@ mod tests {
             say(&tank, &[]),
             "engine destroyed, gun barrel cut, 2 ammo racks hit"
         );
+        // A vital part gone: named, and not also "hit".
+        let mut engine = TankState {
+            modules: vec![module(ModuleKind::Engine, Damaged)],
+            barrel_cut: false,
+            vitals: vec![crate::modules::VitalHit {
+                module: 0,
+                name: "crankcase".into(),
+            }],
+        };
+        engine.modules[0].vital = true;
+        assert_eq!(say(&engine, &[]), "engine disabled (crankcase hit)");
         let hit = TankState {
             modules: vec![module(ModuleKind::Barrel, Damaged)],
             barrel_cut: false,
+            vitals: Vec::new(),
         };
         let cut = TankState {
             barrel_cut: true,

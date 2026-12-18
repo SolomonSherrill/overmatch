@@ -27,6 +27,7 @@ fn module(kind: ModuleKind, material: &str, shape: Shape) -> Module {
         barrel: None,
         rack: None,
         loaded: None,
+        critical: Vec::new(),
     }
 }
 

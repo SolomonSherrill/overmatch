@@ -8,7 +8,9 @@
 use crate::data::{AIR, GameData, MatId};
 use crate::geom::{Shape, V2};
 use crate::grid::Grid;
-use crate::tank::{Barrel, Module, ModuleKind, RoundKind, Section, Stowage, TankSpec, owner};
+use crate::tank::{
+    Barrel, Module, ModuleKind, RoundKind, Section, Stowage, TankSpec, Vital, owner, shifted,
+};
 use serde::{Deserialize, Serialize};
 
 /// modules.ron
@@ -20,6 +22,9 @@ pub struct ModuleRules {
     pub destroyed: f64,
     /// How much of a cell has to be whole still; with less it counts as broken.
     pub broken_below: f32,
+    /// Share of the cells of a vital part (`Module::critical`) lost from which it is gone, and its
+    /// module no longer works.
+    pub vital: f64,
     pub rounds: Rounds,
     pub means: Vec<Meaning>,
     /// What it means that the barrel is cut through, however much of it is left.
@@ -74,6 +79,8 @@ pub struct Meaning {
     pub intact: String,
     pub damaged: String,
     pub destroyed: String,
+    /// What it means that a vital part of it is gone, after its name.
+    pub disabled: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,6 +110,14 @@ impl ModuleRules {
         }
     }
 
+    /// What a vital part gone means for the tank, in a few words.
+    pub fn disabled(&self, kind: ModuleKind) -> &str {
+        self.means
+            .iter()
+            .find(|m| m.kind == kind)
+            .map_or("", |m| &m.disabled)
+    }
+
     /// What that means for the tank, in a few words.
     pub fn meaning(&self, kind: ModuleKind, c: ModuleCondition) -> &str {
         let Some(m) = self.means.iter().find(|m| m.kind == kind) else {
@@ -118,6 +133,9 @@ impl ModuleRules {
     pub(crate) fn validate(&self, data: &GameData) -> Result<(), String> {
         if !(0.0 < self.damaged && self.damaged <= self.destroyed && self.destroyed <= 1.0) {
             return Err("modules.ron: damaged must come before destroyed".into());
+        }
+        if !(0.0 < self.vital && self.vital <= 1.0) {
+            return Err("modules.ron: vital must be a share".into());
         }
         let r = &self.rounds;
         let bodies = r.kinds.iter().map(|k| &k.body);
@@ -483,6 +501,24 @@ pub struct ModuleCells {
     /// Which places in the box count: those it was made of and the ones next to them (a plate that
     /// bulges moves its cells along).
     near: Vec<bool>,
+    /// Its vital parts, by the places in the box of the cells it was made of inside each.
+    vitals: Vec<VitalCells>,
+}
+
+/// The cells of a vital part of a module.
+#[derive(Clone, Debug, PartialEq)]
+struct VitalCells {
+    name: String,
+    /// Places in the module's box, by number. (Only these: a part's neighbours are the rest of the
+    /// module, which must not stand in for it.)
+    cells: Vec<u32>,
+}
+
+/// A vital part that is gone: of which of `TankState::modules`, and its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VitalHit {
+    pub module: usize,
+    pub name: String,
 }
 
 /// The modules of one tank on the range.
@@ -501,6 +537,17 @@ pub struct ModuleState {
     /// Share of its cells that is gone or broken.
     pub lost: f64,
     pub condition: ModuleCondition,
+    /// One of its vital parts is gone.
+    pub vital: bool,
+    /// Largest share lost of any of its vital parts (0 if it has none).
+    pub vital_lost: f64,
+}
+
+impl ModuleState {
+    /// It no longer works: destroyed, or a vital part is gone.
+    pub fn disabled(&self) -> bool {
+        self.condition == ModuleCondition::Destroyed || self.vital
+    }
 }
 
 /// One module as its hover card tells about it.
@@ -510,6 +557,8 @@ pub struct ModuleCard {
     pub condition: ModuleCondition,
     /// Share of its cells that is gone or broken.
     pub lost: f64,
+    /// Its vital parts that are gone, by name.
+    pub vital: Vec<String>,
     pub meaning: String,
 }
 
@@ -519,25 +568,40 @@ pub struct TankState {
     pub modules: Vec<ModuleState>,
     /// The barrel is no longer in one piece from the breech to the muzzle.
     pub barrel_cut: bool,
+    /// The vital parts that are gone.
+    pub vitals: Vec<VitalHit>,
 }
 
 impl TankState {
-    /// Is any module of this kind destroyed?
+    /// Is any module of this kind destroyed (by the share of its cells lost)?
     pub fn destroyed(&self, kind: ModuleKind) -> bool {
         let mut all = self.modules.iter();
         all.any(|m| m.kind == kind && m.condition == ModuleCondition::Destroyed)
     }
 
+    /// Has any module of this kind stopped working: destroyed, or a vital part gone?
+    pub fn disabled(&self, kind: ModuleKind) -> bool {
+        self.modules.iter().any(|m| m.kind == kind && m.disabled())
+    }
+
     /// The tank cannot move.
     pub fn engine_disabled(&self) -> bool {
-        self.destroyed(ModuleKind::Engine) || self.destroyed(ModuleKind::Transmission)
+        self.disabled(ModuleKind::Engine) || self.disabled(ModuleKind::Transmission)
     }
 
     /// The tank cannot fire, or not aim.
     pub fn gun_disabled(&self) -> bool {
-        self.destroyed(ModuleKind::Breech)
-            || self.destroyed(ModuleKind::TurretRing)
+        self.disabled(ModuleKind::Breech)
+            || self.disabled(ModuleKind::TurretRing)
             || self.barrel_cut
+    }
+
+    /// The names of the vital parts of module `n` that are gone.
+    pub fn vitals_of(&self, n: usize) -> impl Iterator<Item = &str> {
+        self.vitals
+            .iter()
+            .filter(move |v| v.module == n)
+            .map(|v| v.name.as_str())
     }
 }
 
@@ -559,7 +623,7 @@ impl Grid {
 impl ModuleCells {
     /// Find the cells of this one on the grid, within `lo` to `hi`. None if there are none (it may
     /// all be under armor).
-    fn find(mut self, grid: &Grid, (lo, hi): (V2, V2)) -> Option<Self> {
+    fn find(mut self, grid: &Grid, (lo, hi): (V2, V2), critical: &[Vital], at: V2) -> Option<Self> {
         let c = grid.cell_mm as f64;
         let first = |a: f64| ((a / c).floor() - 2.0).max(0.0) as usize;
         let (i0, j0) = (first(lo.x), first(lo.y));
@@ -583,6 +647,21 @@ impl ModuleCells {
         }
         (self.i0, self.j0, self.w, self.h) = (i0, j0, w, h);
         (self.total, self.near) = (total, near);
+        self.vitals = (critical.iter())
+            .map(|v| {
+                let shape = shifted(&v.shape, at);
+                let cells = (0..w * h).filter(|&q| {
+                    let (i, j) = (i0 + q % w, j0 + q / w);
+                    let mid = V2::new(i as f64 + 0.5, j as f64 + 0.5) * c;
+                    let own = grid.seen(i, j).is_some_and(|s| self.has(s.0));
+                    own && shape.contains(mid)
+                });
+                VitalCells {
+                    name: v.name.clone(),
+                    cells: cells.map(|q| q as u32).collect(),
+                }
+            })
+            .collect();
         (total > 0).then_some(self)
     }
 
@@ -667,6 +746,11 @@ impl ModuleCells {
         out
     }
 
+    /// Its vital parts: name, and how many cells of it were found in each.
+    pub fn vitals(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.vitals.iter().map(|v| (v.name.as_str(), v.cells.len()))
+    }
+
     /// Are the cells of this owner its?
     pub fn has(&self, owner: u16) -> bool {
         owner == self.owner || (self.tube.is_some() && owner == self.owner + 1)
@@ -684,12 +768,49 @@ impl ModuleCells {
 
     fn state(&self, rules: &ModuleRules, seen: &impl Fn(usize, usize) -> CellSeen) -> ModuleState {
         let lost = self.lost(seen, rules.broken_below);
+        let vital_lost = self
+            .vitals_lost(rules, seen)
+            .map(|v| v.1)
+            .fold(0.0, f64::max);
         ModuleState {
             kind: self.kind,
             index: self.index,
             lost,
             condition: rules.condition(lost),
+            vital: self.vitals_gone(rules, seen).next().is_some(),
+            vital_lost,
         }
+    }
+
+    /// Each of its vital parts that has any cells: its name, and the share of them gone or broken.
+    fn vitals_lost<'a>(
+        &'a self,
+        rules: &ModuleRules,
+        seen: &'a impl Fn(usize, usize) -> CellSeen,
+    ) -> impl Iterator<Item = (&'a str, f64)> {
+        let broken_below = rules.broken_below;
+        let parts = self.vitals.iter().filter(|v| !v.cells.is_empty());
+        parts.map(move |v| {
+            let left = v.cells.iter().filter(|&&q| {
+                let q = q as usize;
+                let cell = seen(self.i0 + q % self.w, self.j0 + q / self.w);
+                cell.is_some_and(|(o, sound)| self.has(o) && sound >= broken_below)
+            });
+            let lost = 1.0 - left.count() as f64 / v.cells.len() as f64;
+            (v.name.as_str(), lost)
+        })
+    }
+
+    /// Its vital parts that are gone: those that have lost `ModuleRules::vital` of their cells (or
+    /// more). One that had no cells in the grid (all under armor) is never gone.
+    fn vitals_gone<'a>(
+        &'a self,
+        rules: &ModuleRules,
+        seen: &'a impl Fn(usize, usize) -> CellSeen,
+    ) -> impl Iterator<Item = &'a str> {
+        let share = rules.vital;
+        let lost = self.vitals_lost(rules, seen);
+        lost.filter_map(move |(name, lost)| (lost >= share).then_some(name))
     }
 
     /// If it is a barrel: is there no way left along it, through sound cells, from its breech end to
@@ -779,9 +900,15 @@ impl TankModules {
                 h: 0,
                 total: 0,
                 near: Vec::new(),
+                vitals: Vec::new(),
             };
             let (lo, hi) = shape.bbox();
-            modules.extend(one.find(grid, (lo + spec.at, hi + spec.at)));
+            // (A barrel is not the breech: the breech's vital parts are the breech's.)
+            let critical = match one.tube {
+                None => section.modules[m].critical.as_slice(),
+                Some(_) => &[],
+            };
+            modules.extend(one.find(grid, (lo + spec.at, hi + spec.at), critical, spec.at));
         };
         for (n, s) in solids.iter().enumerate() {
             let crate::tank::Origin::Module(m) = s.from else {
@@ -809,9 +936,18 @@ impl TankModules {
     /// The state of every module, going by the cells as they are now.
     pub fn state(&self, rules: &ModuleRules, seen: impl Fn(usize, usize) -> CellSeen) -> TankState {
         let one = |m: &ModuleCells| m.state(rules, &seen);
+        let vitals = self.modules.iter().enumerate().flat_map(|(n, m)| {
+            let gone = m
+                .vitals_gone(rules, &seen)
+                .map(String::from)
+                .collect::<Vec<_>>();
+            gone.into_iter()
+                .map(move |name| VitalHit { module: n, name })
+        });
         TankState {
             modules: self.modules.iter().map(one).collect(),
             barrel_cut: (self.modules.iter()).any(|m| m.cut(&seen, rules.broken_below)),
+            vitals: vitals.collect(),
         }
     }
 
@@ -833,17 +969,32 @@ impl TankModules {
         let m = self.modules.get(n)?;
         let state = m.state(rules, &seen);
         let cut = m.cut(&seen, rules.broken_below);
+        let vital: Vec<String> = m.vitals_gone(rules, &seen).map(String::from).collect();
+        // (A vital part gone means what destroyed means, whatever the share lost.)
+        let meaning = match (cut, vital.is_empty()) {
+            (true, _) => rules.barrel_cut.clone(),
+            (false, true) => rules.meaning(m.kind, state.condition).into(),
+            (false, false) => format!(
+                "{} hit. {}",
+                capital(&vital.join(" and ")),
+                rules.disabled(m.kind)
+            ),
+        };
         Some(ModuleCard {
             name: m.name,
             condition: state.condition,
             lost: state.lost,
-            meaning: if cut {
-                rules.barrel_cut.clone()
-            } else {
-                rules.meaning(m.kind, state.condition).into()
-            },
+            vital,
+            meaning,
         })
     }
+}
+
+/// With a capital first letter.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 impl crate::sim::Sim {
