@@ -6,6 +6,7 @@
 mod assets;
 mod attacker;
 mod autorun;
+mod backdrop;
 mod canvas;
 mod damage;
 mod dolls;
@@ -132,6 +133,7 @@ fn main() {
             attacker::start,
             canvas::setup,
             render::setup,
+            backdrop::setup,
         )
             .chain(),
     )
@@ -153,6 +155,7 @@ fn main() {
             )
                 .chain(),
             render::camera,
+            backdrop::show,
             canvas::paint,
             render::bodies,
             (dolls::draw, dolls::blood).chain(),

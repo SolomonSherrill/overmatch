@@ -13,6 +13,7 @@
     levels: [
         (
             id: "mule_front",
+            backdrop: Some("battle"),
             tank: "mule",
             facing: Front,
             range_m: 500.0,
@@ -27,6 +28,7 @@
         ),
         (
             id: "hartmann_front",
+            backdrop: Some("bocage"),
             tank: "hartmann",
             facing: Front,
             range_m: 500.0,
@@ -41,6 +43,7 @@
         ),
         (
             id: "zorin_front",
+            backdrop: Some("winter"),
             tank: "zorin",
             facing: Front,
             range_m: 500.0,
@@ -55,6 +58,7 @@
         ),
         (
             id: "sherman_front",
+            backdrop: Some("town"),
             tank: "sherman",
             facing: Front,
             range_m: 500.0,
@@ -69,6 +73,7 @@
         ),
         (
             id: "tiger_front",
+            backdrop: Some("steppe"),
             tank: "tiger",
             facing: Front,
             range_m: 500.0,
@@ -83,6 +88,7 @@
         ),
         (
             id: "is2_front",
+            backdrop: Some("factory"),
             tank: "is2",
             facing: Front,
             range_m: 500.0,
@@ -97,6 +103,7 @@
         ),
         (
             id: "kupol_front",
+            backdrop: Some("hills"),
             tank: "kupol",
             facing: Front,
             range_m: 500.0,
@@ -111,6 +118,7 @@
         ),
         (
             id: "patton_front",
+            backdrop: Some("coast"),
             tank: "patton",
             facing: Front,
             range_m: 500.0,
@@ -125,6 +133,7 @@
         ),
         (
             id: "warden_front",
+            backdrop: Some("desert"),
             tank: "warden",
             facing: Front,
             range_m: 500.0,

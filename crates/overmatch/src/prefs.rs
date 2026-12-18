@@ -198,7 +198,8 @@ mod tests {
     /// What is only drawn never reaches the sim: a shot played frame by frame with every visual
     /// setting changed (the panels hidden, playback slower) ends in the same full state as one
     /// played with the settings the game comes with, and its replay, re-simulated from seed and
-    /// inputs, is identical to it.
+    /// inputs, is identical to it. So does one in the Normal view with the backdrop drawn every
+    /// frame, a different scene each frame (every one of them and none).
     #[test]
     fn visual_settings_never_change_the_shot() {
         use crate::editor::Editor;
@@ -209,7 +210,7 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         use overmatch_core::GameData;
         use std::time::Duration;
-        let shot = |settings: Settings, hidden: bool, speed: Speed| {
+        let shot = |settings: Settings, hidden: bool, speed: Speed, cycle: bool| {
             let mut w = World::new();
             let mut range = Range::new(GameData::embedded());
             range.setup.resolution = Resolution { cell_mm: 4.0 };
@@ -228,15 +229,32 @@ mod tests {
             w.init_resource::<Messages<AppExit>>();
             w.init_resource::<CamState>();
             w.init_resource::<Time>();
+            w.init_resource::<Time<bevy::time::Real>>();
+            w.init_resource::<Assets<Image>>();
+            let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+            w.insert_resource(backdrop);
             w.resource_mut::<UiState>().hidden = hidden;
+            let scenes: Vec<Option<String>> = std::iter::once(None)
+                .chain(crate::backdrop::scenes().into_iter().map(|d| Some(d.id)))
+                .collect();
+            let mut n = 0;
             let act = |w: &mut World, a: Act| {
                 w.run_system_once(move |mut ctx: Ctx| ctx.run(a.clone()))
                     .unwrap();
             };
-            let frame = |w: &mut World| {
+            let mut frame = |w: &mut World| {
                 w.resource_mut::<Time>()
                     .advance_by(Duration::from_millis(8));
                 w.run_system_once(crate::stepping::advance).unwrap();
+                if cycle {
+                    n += 1;
+                    w.resource_mut::<Settings>().backdrop = scenes[n % scenes.len()].clone();
+                    w.resource_mut::<Time<bevy::time::Real>>()
+                        .update_with_duration(Duration::from_millis(8));
+                    w.run_system_once(crate::backdrop::show).unwrap();
+                    let drawn = w.resource::<crate::backdrop::Backdrop>().shown().map(String::from);
+                    assert_eq!(drawn, scenes[n % scenes.len()]);
+                }
             };
             act(&mut w, Act::Fire);
             // Played as the game plays it, a frame at a time.
@@ -266,7 +284,7 @@ mod tests {
             assert_eq!(verified(&w), Some(true));
             end
         };
-        let plain = shot(Settings::default(), false, Speed::X1);
+        let plain = shot(Settings::default(), false, Speed::X1, false);
         let drawn = Settings {
             view: View::Stress,
             pixel_size: PixelSize::Fixed(3),
@@ -283,7 +301,12 @@ mod tests {
             palette: Some("B".into()),
             ..default()
         };
-        assert_eq!(shot(drawn, true, Speed::Quarter), plain);
+        let backdrops = Settings {
+            view: View::Normal,
+            ..drawn.clone()
+        };
+        assert_eq!(shot(drawn, true, Speed::Quarter, false), plain);
+        assert_eq!(shot(backdrops, false, Speed::X1, true), plain);
     }
 
     /// Without a place to keep them they are still saved and read back, as text.

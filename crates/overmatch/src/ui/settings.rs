@@ -204,7 +204,15 @@ fn rows(of: &Of) -> Vec<Row> {
             rows
         }
         Page::Display => {
-            let backdrop = s.backdrop.is_some() as usize;
+            // Plain, or the next scene each time "Pick…" is pressed.
+            let scenes = crate::backdrop::scenes();
+            let now = scenes.iter().position(|d| Some(&d.id) == s.backdrop.as_ref());
+            let next = &scenes[now.map_or(0, |i| (i + 1) % scenes.len())];
+            let backdrop = [
+                ("Plain".to_string(), Act::Set(Setting::Backdrop(None)), now.is_none()),
+                ("Pick…".to_string(), Act::Set(Setting::Backdrop(Some(next.id.clone()))), now.is_some()),
+            ];
+            let shown = now.map_or_else(String::new, |i| format!(" Now: {}.", scenes[i].name));
             vec![
                 row(
                     "Display pixel size",
@@ -225,8 +233,11 @@ fn rows(of: &Of) -> Vec<Row> {
                 row(
                     "Backdrop in the test range",
                     "",
-                    NOT_YET,
-                    Choices::NotYet(vec!["Plain", "Pick…"], backdrop),
+                    &format!(
+                        "A scene behind the range in the Normal view. Visual only. Pick… shows \
+                         the next of the ten.{shown}"
+                    ),
+                    Choices::Pick(backdrop.into()),
                 ),
                 row(
                     "Hide the UI",

@@ -92,6 +92,9 @@ pub struct Level {
     /// Berms, rock and sandbags in front of the tank, in the tank's own drawing (mm).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terrain: Vec<Terrain>,
+    /// The scene behind it, by its id in backdrops.ron. Only drawn: the sim never sees it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
 }
 
 /// One shot of a level.

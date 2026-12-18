@@ -276,6 +276,7 @@ fn main() {
             }
             let level = Level {
                 terrain: Vec::new(),
+                backdrop: None,
                 id: format!("{}_{name}", tank.id),
                 tank: tank.id.clone(),
                 facing,

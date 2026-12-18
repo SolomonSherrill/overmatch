@@ -38,7 +38,7 @@ type Quarters = [f32; Q * Q];
 
 /// What the whole picture depends on: view, palette, display block, cells per texel, plate
 /// colours.
-type Key = (View, u64, usize, usize, Owners<usize>);
+type Key = (View, u64, usize, usize, Owners<usize>, (bool, u64));
 
 /// A place in the texture.
 #[derive(Default)]
@@ -508,6 +508,30 @@ impl Painter<'_> {
         self.color(at, i, j)
     }
 
+    /// How much of the `lod` x `lod` cells from (i, j) on hide a backdrop: what is not air, or
+    /// all of them inside a tank (its inside stays dark, as it is lit).
+    fn cover(&self, i: usize, j: usize, lod: usize, backdrop: &crate::backdrop::Backdrop) -> f32 {
+        let mut solid = 0;
+        for q in 0..lod * lod {
+            let x = (i + q % lod).min(self.s.w - 1);
+            let y = (j + q / lod).min(self.s.h - 1);
+            let c = y / CHUNK * self.s.chunks_w + x / CHUNK;
+            let at = self.s.chunk(c).map_or_else(Default::default, |l| l.at(y % CHUNK * CHUNK + x % CHUNK));
+            let held = at.0.mat == AIR && self.stood.is_some_and(|s| s.held(x, y));
+            solid += (at.0.mat != AIR || held) as usize;
+        }
+        let n = lod * lod;
+        if solid == n {
+            return 1.0;
+        }
+        let mm = self.s.cell_mm as f64;
+        let mid = V2::new((i as f64 + 0.5 * lod as f64) * mm, (j as f64 + 0.5 * lod as f64) * mm);
+        if backdrop.sheltered(mid) {
+            return 1.0;
+        }
+        solid as f32 / n as f32
+    }
+
     /// The mean of the `lod` x `lod` cells from (i, j) on.
     fn texel(&self, i: usize, j: usize, lod: usize) -> (C3, C3) {
         let mut sum = ([0.0; 3], [0.0; 3]);
@@ -561,6 +585,7 @@ pub fn paint(
     settings: Res<Settings>,
     feel: Res<Feel>,
     cam: Res<CamState>,
+    backdrop: Res<crate::backdrop::Backdrop>,
     mut canvas: ResMut<Canvas>,
     mut images: ResMut<Assets<Image>>,
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility)>,
@@ -605,7 +630,9 @@ pub fn paint(
     };
     let armor = levels.map(|&l| look.armor[l]);
     let stood = (view == View::Damage).then_some(&*s.stood);
-    let key = (view, pal.generation, block, lod, levels);
+    // With a backdrop the air is clear, except inside the tanks (visual only).
+    let clear = backdrop.on();
+    let key = (view, pal.generation, block, lod, levels, (clear, backdrop.version));
     // Texels and slots along a chunk and along the texture.
     let side = CHUNK / lod;
     let (nx, ny) = (size.0 / side, size.1 / side);
@@ -771,8 +798,12 @@ pub fn paint(
             .next_multiple_of(block)
             .min(h.div_ceil(lod));
         let mut out = [[[0.0f32; 3]; WIDE]; WIDE];
+        let mut alpha = [[1.0f32; WIDE]; WIDE];
         for j in by..ey {
             for i in bx..ex {
+                if clear {
+                    alpha[j - by][i - bx] = painter.cover(i * lod, j * lod, lod, &backdrop);
+                }
                 let own = i / side == cx && j / side == cy;
                 let (b, e) = match &slot.colors {
                     Some(colors) if own => colors[j % side * side + i % side],
@@ -815,6 +846,14 @@ pub fn paint(
                     for row in &mut out[j0..j1] {
                         row[i0..i1].fill(mean);
                     }
+                    if clear {
+                        let rows = &alpha[j0..j1];
+                        let sum: f32 = rows.iter().flat_map(|r| &r[i0..i1]).sum();
+                        let mean = sum / ((j1 - j0) * (i1 - i0)) as f32;
+                        for row in &mut alpha[j0..j1] {
+                            row[i0..i1].fill(mean);
+                        }
+                    }
                 }
             }
         }
@@ -825,7 +864,7 @@ pub fn paint(
             texels.clear();
             for x in 0..side {
                 let v = out[dy + y][dx + x];
-                texels.extend([v[0], v[1], v[2], 1.0]);
+                texels.extend([v[0], v[1], v[2], alpha[dy + y][dx + x]]);
             }
             // (A row at a time: converting single values checks the CPU's features on
             // each call.)
