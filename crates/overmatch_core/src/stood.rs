@@ -49,7 +49,15 @@ impl Stood {
         for spec in &sim.tanks {
             let section = sim.data.tank(&spec.tank).map(|t| t.section(spec.facing));
             let solids = section.map_or(Vec::new(), |s| s.solids(&sim.data));
-            let solids = solids.iter();
+            // (Not ammo racks: rounds lie in them with room between, so a rack's shape does not
+            // say which cells were filled.)
+            let rack = |s: &&crate::tank::Solid| match s.from {
+                crate::tank::Origin::Module(i) => {
+                    section.and_then(|x| x.modules.get(i)).is_some_and(|m| m.kind == ModuleKind::AmmoRack)
+                }
+                crate::tank::Origin::Armor(_) => false,
+            };
+            let solids = solids.iter().filter(|s| !rack(s));
             (out.shapes)
                 .extend(solids.map(|s| boxed(shifted(&s.shape, spec.at), s.material != AIR)));
             let mut parts = Vec::new();

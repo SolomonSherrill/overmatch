@@ -341,9 +341,11 @@ mod tests {
         play(&mut w, late);
         let (again, pieces) = drawn(&mut w);
         assert!(pieces > 100);
-        let rack =
-            |all: &[(Vec2, String)]| all.iter().find(|s| s.1.starts_with("Ammo rack")).cloned();
-        assert_eq!(rack(&again), rack(&said));
-        assert!(rack(&said).is_some(), "{said:?}");
+        // (A module's mark: the engine's, which this shot hits. It took the ammo rack's before the
+        // racks held rounds with room between them, which this shot's fragments now miss.)
+        let engine =
+            |all: &[(Vec2, String)]| all.iter().find(|s| s.1.starts_with("Engine")).cloned();
+        assert_eq!(engine(&again), engine(&said));
+        assert!(engine(&said).is_some(), "{said:?}");
     }
 }
