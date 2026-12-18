@@ -24,6 +24,8 @@
         shot_long: 3.6,
         shot_in: 0.8,
         gap_mm: 15.0,
+        // (Only for a tank whose gun is not in its data.)
+        calibre_mm: 75.0,
         kinds: [
             (kind: AP, body: "ap_steel"),
             // (Long, wide, and how far behind the nose, in calibres.)

@@ -312,10 +312,17 @@ impl Sim {
     /// The same for a cell of a loose body.
     pub(crate) fn scorch_body(&mut self, si: usize, ci: usize, warm: f64, kinetic: f64) {
         let c = &self.bodies[si].cells[ci];
-        if self.would_light(c.mat, warm, kinetic) {
-            let hot = self.props[c.mat as usize].ignite_k;
-            let b = &mut self.bodies[si];
-            b.cells[ci].temp = b.cells[ci].temp.max(hot);
+        let p = self.props[c.mat as usize];
+        let t = if self.would_light(c.mat, warm, kinetic) {
+            p.ignite_k
+        } else {
+            // (Or it warms as a cell of the grid would, which in time may do it.)
+            let rise = warm / (p.rho as f64 * p.cp as f64 * self.cell_mm * 1e-3);
+            (c.temp as f64 + rise).min(p.melt_k as f64) as f32
+        };
+        let b = &mut self.bodies[si];
+        if t > b.cells[ci].temp {
+            b.cells[ci].temp = t;
             b.hot = true;
         }
     }

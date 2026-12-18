@@ -48,6 +48,8 @@ pub struct Rounds {
     pub shot_in: f64,
     /// Room between rounds and round the edge of a rack, mm.
     pub gap_mm: f64,
+    /// Calibre of the rounds of a tank whose gun is not in its data, mm.
+    pub calibre_mm: f64,
     pub kinds: Vec<RoundDef>,
 }
 
@@ -124,7 +126,7 @@ impl ModuleRules {
                 return Err(format!("modules.ron: unknown material {m}"));
             }
         }
-        let sizes = [r.case_long, r.case_wide, r.shot_long, r.wall_mm, r.base_mm];
+        let sizes = [r.case_long, r.case_wide, r.shot_long, r.wall_mm, r.base_mm, r.calibre_mm];
         if !(sizes.iter().all(|&v| v > 0.0) && r.shot_in < r.shot_long && r.gap_mm >= 0.0) {
             return Err("modules.ron: rounds need a size".into());
         }
@@ -149,8 +151,8 @@ impl ModuleRules {
 
 /// Put rounds into every ammo rack of a section that is on the grid, and one into the chamber of
 /// every gun that is loaded. `owner` gives the number of each solid's cells; `calibre` is the
-/// tank's gun's, mm. (The rounds stay their rack's, or their breech's: what lies between the rounds
-/// becomes air, or water in a wet rack, and is nobody's.)
+/// tank's gun's, mm. (The rounds of a rack stay the rack's; what lies between them becomes air, or
+/// water in a wet rack. That water and the round in a chamber get the number `owner::STOWED`.)
 pub(crate) fn fill_racks(
     grid: &mut Grid,
     data: &GameData,
@@ -174,7 +176,8 @@ pub(crate) fn fill_racks(
         }
         seen.push(m);
         let module = &section.modules[m];
-        let fill = Fill { grid: &mut *grid, owner: owner(n), mats: &mats, rounds, calibre };
+        let stowed = owner(crate::tank::owner::STOWED);
+        let fill = Fill { grid: &mut *grid, owner: owner(n), stowed, mats: &mats, rounds, calibre };
         match module.kind {
             ModuleKind::AmmoRack => fill.rack(module, s.material, at),
             ModuleKind::Breech => fill.chamber(module, at),
@@ -237,6 +240,13 @@ enum Part {
 }
 
 impl Round {
+    /// The corners of the box round it.
+    fn corners(&self) -> [V2; 4] {
+        let side = self.dir.perp() * self.case_r;
+        let end = self.nose + self.dir * self.case_to;
+        [self.nose + side, self.nose - side, end + side, end - side]
+    }
+
     /// What is at `p`, for a cell of `cell` mm there. The cells of the case's edge are its wall
     /// (however thin it is, the powder is shut in by whole cells), the shot closes its mouth.
     fn at(&self, p: V2, cell: f64, r: &Rounds, cased: bool) -> Part {
@@ -253,9 +263,12 @@ impl Round {
             return Part::Powder;
         }
         let thin = |mm: f64| (mm / cell).min(1.0) as f32;
-        if self.case_to - u <= cell {
+        // (Each band a hair wider than it should be: a cell's middle that falls right on its edge
+        // must not leave the powder open.)
+        let band = |mm: f64| cell * (mm / cell).ceil().max(1.0) + 1e-6;
+        if self.case_to - u <= band(r.base_mm) {
             Part::Case(thin(r.base_mm))
-        } else if self.case_r - v <= cell || u - self.case_from <= cell {
+        } else if self.case_r - v <= band(0.0) || u - self.case_from <= band(0.0) {
             Part::Case(thin(r.wall_mm))
         } else {
             Part::Powder
@@ -267,6 +280,8 @@ impl Round {
 struct Fill<'a> {
     grid: &'a mut Grid,
     owner: u16,
+    /// For the water of a wet rack and the round in a chamber.
+    stowed: u16,
     mats: &'a Mats,
     rounds: &'a Rounds,
     calibre: f64,
@@ -331,7 +346,12 @@ impl Fill<'_> {
                 let start = 0.5 * (p_long - full * scale) + a as f64 * p_long;
                 let mid = (b as f64 + 0.5) * p_wide;
                 let nose = lo + dir * start + across * mid;
-                all.push(self.round(kind, nose, dir, scale, thick));
+                let round = self.round(kind, nose, dir, scale, thick);
+                // (Only rounds that lie wholly in the rack: one cut by its edge would leave its
+                // powder open.)
+                if round.corners().iter().all(|&p| module.shape.contains(p - at)) {
+                    all.push(round);
+                }
             }
         }
         let (wet, owner) = (rack.stowage == Stowage::Wet, self.owner);
@@ -364,7 +384,7 @@ impl Fill<'_> {
         // (The base of the case at the breech, the nose toward the muzzle.)
         let dir = b.dir() * -1.0;
         let nose = b.at + at - dir * (full * scale);
-        let fill = Fill { calibre: c, ..self };
+        let fill = Fill { calibre: c, owner: self.stowed, ..self };
         let round = fill.round(kind, nose, dir, scale, b.bore);
         let ends = [nose, nose + dir * (full * scale)];
         let out = V2::new(0.5 * b.bore, 0.5 * b.bore);
@@ -410,7 +430,7 @@ impl Fill<'_> {
                         g.clear_cell(i, j);
                         continue;
                     }
-                    Fit::Water => (self.mats.water, 1.0, 0),
+                    Fit::Water => (self.mats.water, 1.0, self.stowed),
                     Fit::Round(part, body) => match part {
                         Part::Outside => continue,
                         Part::Body => (body, 1.0, self.owner),

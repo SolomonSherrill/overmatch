@@ -298,9 +298,10 @@ fn filler_goes_off_from_a_blow_heat_or_a_long_fire() {
             let mut sim = world(cell, both, Vec::new());
             let (i, j) = sim.grid.cell_at(838.0 - 0.5 * cell as f64, 400.0).unwrap();
             sim.ignite(sim.grid.idx(i, j));
-            run(&mut sim, 0.5);
-            assert!(!exploded(&sim), "{cell} mm, {fuel}: at once");
-            run(&mut sim, 4.5);
+            // (2 s, less a quarter at most.)
+            run(&mut sim, 1.4);
+            assert!(!exploded(&sim), "{cell} mm, {fuel}: too soon");
+            run(&mut sim, 3.6);
             assert_eq!(exploded(&sim), bang, "{cell} mm, {fuel}");
         }
     }

@@ -393,7 +393,7 @@ impl Sim {
         if let Some(def) = self.data.tank(&spec.tank) {
             let section = def.section(spec.facing);
             let number = |n| owner::of_tank(t, n);
-            let calibre = def.calibre();
+            let calibre = def.calibre().unwrap_or(self.data.modules.rounds.calibre_mm);
             modules::fill_racks(&mut self.grid, &self.data, section, spec.at, number, calibre);
         }
         TankModules::find(&self.grid, &self.data, t, spec)
@@ -1629,7 +1629,7 @@ impl Sim {
         let g = &mut self.grid;
         let has_barrels = (barrels.iter().zip(&self.tank_shapes)).any(|(&b, s)| b < s.len());
         let of_barrel =
-            |o: u16| owner::tank(o).is_some_and(|(t, n)| barrels.get(t).is_some_and(|&b| n >= b));
+            |o: u16| owner::tank(o).is_some_and(|(t, n)| barrels.get(t).is_some_and(|&b| n >= b && n != owner::STOWED));
         let up = g.stride();
         let disturbed = std::mem::take(&mut g.disturbed);
         let reshaped = std::mem::take(&mut g.reshaped);

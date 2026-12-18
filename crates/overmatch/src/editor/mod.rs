@@ -354,7 +354,7 @@ impl Editor {
         tank.id = ON_BOARD.into();
         let facing = self.doc.facing;
         let section = tank.section(facing);
-        self.mass_kg = section.mass_kg(&range.data, MASS_CELL);
+        self.mass_kg = section.mass_kg(&range.data, MASS_CELL, tank.calibre());
         range.setup.dummies = section.dummies(facing, ORIGIN);
         range.setup.tanks = vec![TankSpec {
             tank: ON_BOARD.into(),

@@ -334,9 +334,6 @@ pub struct Module {
     pub loaded: Option<RoundKind>,
 }
 
-/// Calibre of rounds in a tank whose gun is nowhere in its data, mm.
-pub const DEFAULT_CALIBRE: f64 = 75.0;
-
 /// What a round in a rack or in the breech is. (The rounds of the tank's own gun, not the
 /// player's: its calibre is the tank's.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -566,9 +563,9 @@ impl TankDef {
     }
 
     /// The calibre of its gun, mm: what its rounds are made for. (Only a cut along the gun shows
-    /// its barrel.)
-    pub fn calibre(&self) -> f64 {
-        self.front.calibre().or(self.side.calibre()).unwrap_or(DEFAULT_CALIBRE)
+    /// its barrel.) None if neither shows one.
+    pub fn calibre(&self) -> Option<f64> {
+        self.front.calibre().or(self.side.calibre())
     }
 
     pub fn section_mut(&mut self, f: Facing) -> &mut Section {
@@ -587,8 +584,9 @@ impl TankDef {
     }
 }
 
-/// Solids a section can have: owner numbers are handed out by tank (see `owner`).
-pub const MAX_SOLIDS: usize = owner::PER_TANK as usize;
+/// Solids a section can have: owner numbers are handed out by tank (see `owner`), and the last
+/// one is `owner::STOWED`.
+pub const MAX_SOLIDS: usize = owner::STOWED;
 
 impl Section {
     pub fn validate(&self, data: &GameData) -> Result<(), String> {
@@ -754,8 +752,9 @@ impl Section {
     }
 
     /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where
-    /// pieces overlap there is material only once, as on the range.)
-    pub fn mass_kg(&self, data: &GameData, cell_mm: f32) -> f64 {
+    /// pieces overlap there is material only once, as on the range.) `calibre`: the tank's gun's,
+    /// which makes its rounds (see `TankDef::calibre`).
+    pub fn mass_kg(&self, data: &GameData, cell_mm: f32, calibre: Option<f64>) -> f64 {
         let Some((lo, hi)) = self.bounds() else {
             return 0.0;
         };
@@ -765,7 +764,7 @@ impl Section {
         let cells = |mm: f64| ((mm + 2.0 * margin) / cell_mm as f64).ceil() as usize;
         let mut g = Grid::new(cells(size.x), cells(size.y), cell_mm);
         g.rasterize(&raster(&self.solids(data), by, |i| i as u16 + 1));
-        let calibre = self.calibre().unwrap_or(DEFAULT_CALIBRE);
+        let calibre = calibre.unwrap_or(data.modules.rounds.calibre_mm);
         crate::modules::fill_racks(&mut g, data, self, by, |i| i as u16 + 1, calibre);
         let cell_m3 = (cell_mm as f64 * 1e-3).powi(2);
         g.solid_cells()
@@ -848,6 +847,10 @@ pub mod owner {
     const TERRAIN: u16 = 0x6000;
     const TANKS: u16 = 0x8000;
     pub const PER_TANK: u16 = 256;
+    /// The number among a tank's that is no solid's: the round in a gun's chamber and the water
+    /// round the rounds of a wet rack. They are the tank's, but no module's (so they count
+    /// neither as the breech nor as a rack).
+    pub const STOWED: usize = PER_TANK as usize - 1;
     /// Tanks that fit on the range.
     pub const MAX_TANKS: usize = (TANKS / PER_TANK) as usize;
     pub const PER_TERRAIN: u16 = 64;

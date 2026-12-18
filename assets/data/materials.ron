@@ -133,7 +133,7 @@
         wave_speed: 2700.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.02,
         melt_k: 480.0, fusion_kj_kg: 120.0,
         detonates: Some((
-            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 2.0, varies: 0.25,
+            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 2.0, varies: 0.25, // (Placeholder: seconds beside fire.)
             energy_mj_kg: 4.2, push_share: 0.7, case_heat_k: 500.0,
         )),
     ),

@@ -390,7 +390,7 @@ fn a_tank_weighs_the_same_at_every_cell_size() {
     for t in &data.tanks {
         for f in FACINGS {
             let s = t.section(f);
-            let [fine, mid] = [2.0, 4.0].map(|c| s.mass_kg(&data, c));
+            let [fine, mid] = [2.0, 4.0].map(|c| s.mass_kg(&data, c, t.calibre()));
             assert!(
                 (mid / fine - 1.0).abs() < 0.01,
                 "{} {f:?}: {mid:.0} kg at 4 mm, {fine:.0} at 2 mm",

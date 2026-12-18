@@ -278,6 +278,20 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                 let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
                 let section = tank.section(facing);
                 let g = &sim.grid;
+                let stowed = overmatch_core::tank::owner::of_tank(0, overmatch_core::tank::owner::STOWED);
+                // Every powder cell of `owner` is shut in by its own round (case or shot) all round,
+                // or by what `walls` takes.
+                let shut_in = |owner: u16, walls: &dyn Fn(usize) -> bool, at: &str| {
+                    let up = g.stride();
+                    let powder = g.solid_cells().filter(|&k| g.owner[k] == owner && g.mat[k] == id("propellant"));
+                    for k in powder {
+                        for q in [k - 1, k + 1, k - up, k + up, k - up - 1, k - up + 1, k + up - 1, k + up + 1] {
+                            let own = g.owner[q] == owner && round.contains(&g.mat[q]);
+                            let ok = (own || walls(q)) && g.mat[q] != id("explosive");
+                            assert!(ok, "{at}: powder at {:?} is open to {}", g.ij(k), data.mat(g.mat[q]).id);
+                        }
+                    }
+                };
                 for m in &sim.modules[0].modules {
                     let def = &section.modules[m.index];
                     let mine: Vec<usize> = g.solid_cells().filter(|&k| g.owner[k] == m.owner).collect();
@@ -293,13 +307,7 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                             assert_eq!(count("explosive") > 0, filled, "{at}: filler");
                             assert_eq!(count("brass") > 0, rack.cased, "{at}: cases");
                             if rack.cased {
-                                let up = g.stride();
-                                for &k in mine.iter().filter(|&&k| g.mat[k] == id("propellant")) {
-                                    for q in [k - 1, k + 1, k - up, k + up, k - up - 1, k - up + 1, k + up - 1, k + up + 1] {
-                                        let ok = g.owner[q] == m.owner && round.contains(&g.mat[q]) && g.mat[q] != id("explosive");
-                                        assert!(ok, "{at}: powder at {:?} is open to {}", g.ij(k), data.mat(g.mat[q]).id);
-                                    }
-                                }
+                                shut_in(m.owner, &|_| false, &at);
                             }
                             let (lo, hi) = def.shape.bbox();
                             let (lo, hi) = (lo + V2::new(3000.0, 100.0), hi + V2::new(3000.0, 100.0));
@@ -307,11 +315,25 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                                 let p = g.center_of(k);
                                 p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y
                             };
-                            let water = g.solid_cells().filter(|&k| inside(k) && g.mat[k] == id("water")).count();
-                            assert_eq!(water > 0, rack.stowage == Stowage::Wet, "{at}: water");
+                            let water = g.solid_cells().filter(|&k| inside(k) && g.mat[k] == id("water"));
+                            let water: Vec<usize> = water.collect();
+                            assert_eq!(!water.is_empty(), rack.stowage == Stowage::Wet, "{at}: water");
+                            // (The tank's, so that it is solid, but not the rack's.)
+                            assert!(water.iter().all(|&k| g.owner[k] == stowed), "{at}: water's owner");
                         }
                         ModuleKind::Breech if def.loaded.is_some() => {
-                            assert!(count("propellant") > 0 && count("brass") > 0, "{at}: nothing in the chamber");
+                            // The round is in the bore, the tank's but not the breech's.
+                            assert!(mine.iter().all(|&k| !round[..3].contains(&g.mat[k])), "{at}: round in the breech");
+                            let chamber = |mat: &str| {
+                                g.solid_cells().filter(|&k| g.owner[k] == stowed && g.mat[k] == id(mat)).count()
+                            };
+                            assert!(chamber("propellant") > 0 && chamber("brass") > 0, "{at}: nothing in the chamber");
+                            // (Its case may lie on the barrel's wall: that shuts it in as well.)
+                            let gun = |q: usize| {
+                                let o = g.owner[q];
+                                g.mat[q] != AIR && (m.has(o) || sim.modules[0].modules.iter().any(|b| b.index == m.index && b.has(o)))
+                            };
+                            shut_in(stowed, &gun, &at);
                         }
                         ModuleKind::FuelTank => assert_eq!(count("fuel"), mine.len(), "{at}"),
                         _ => {}
