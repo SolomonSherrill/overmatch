@@ -35,6 +35,8 @@ pub fn hover(
     hover.plate = free.and_then(|p| range.plate_at(p));
     let free = free.filter(|_| hover.plate.is_none());
     hover.tank = free.and_then(|p| range.tank_at(p));
+    let free = free.filter(|_| hover.tank.is_none());
+    hover.terrain = free.and_then(|p| range.terrain_at(p));
 }
 
 /// What the mouse holds on the range.
@@ -109,6 +111,7 @@ pub fn mouse(
             Pick::Plate(i) => ctx.range.edit_plate(i, &mut ctx.player),
             Pick::Dummy(k) => ctx.range.move_dummy(k, &mut ctx.player),
             Pick::Tank(t) => ctx.range.edit_tank(t, &mut ctx.player),
+            Pick::Terrain(t) => ctx.range.edit_terrain(t, &mut ctx.player),
         }
     }
     let (Some(world), Some(screen)) = (hover.world, hover.screen) else {
@@ -180,12 +183,17 @@ pub fn mouse(
         let n = ctx.range.setup.dummies.len();
         let dummy = hover.dummy.filter(|d| d.0 < n).map(|d| Pick::Dummy(d.0));
         let tank = hover.tank.map(|t| Pick::Tank(t.0));
-        ctx.range.selected = dummy.or(plate).or(tank);
+        let ground = hover.terrain.map(Pick::Terrain);
+        ctx.range.selected = dummy.or(plate).or(tank).or(ground);
         drag.held = ctx.range.selected.map(|p| {
             let at = match p {
                 Pick::Plate(i) => v2(ctx.range.setup.plates[i].center),
                 Pick::Dummy(k) => v2(ctx.grip(k)),
                 Pick::Tank(t) => v2(ctx.range.middle(t)),
+                Pick::Terrain(t) => {
+                    let (lo, hi) = ctx.range.setup.terrain[t].bounds().unwrap_or_default();
+                    v2((lo + hi) * 0.5)
+                }
             };
             (p, world - at)
         });
@@ -226,6 +234,25 @@ pub fn mouse(
             let to = ctx.range.parking(section, from_v2(world - off), 60.0);
             if to != ctx.range.setup.tanks[t].at {
                 ctx.range.shift_tank(t, to);
+            }
+        }
+    }
+    if buttons.pressed(MouseButton::Left)
+        && let Some((Pick::Terrain(t), off)) = drag.held
+        && t < ctx.range.setup.terrain.len()
+    {
+        drag.moved |= (world - drag.from).length() > 10.0;
+        let piece = &ctx.range.setup.terrain[t];
+        if drag.moved
+            && let Some((lo, hi)) = piece.bounds()
+        {
+            // (Its foot stays on the floor if it stood there.)
+            let mut to = from_v2(world - off) - (lo + hi) * 0.5;
+            if lo.y.abs() < 1e-6 {
+                to.y = 0.0;
+            }
+            if to.len() > 1e-6 {
+                ctx.range.setup.terrain[t] = piece.shifted(to);
             }
         }
     }

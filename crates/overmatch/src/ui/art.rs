@@ -47,10 +47,11 @@ pub enum Icon {
     Star,
     NoStar,
     Back,
+    Terrain,
 }
 
 /// In the order of `Icon`.
-const ICONS: [[&str; 12]; 33] = [
+const ICONS: [[&str; 12]; 34] = [
     [
         "............",
         "............",
@@ -513,6 +514,20 @@ const ICONS: [[&str; 12]; 33] = [
         "............",
         "............",
     ],
+    [
+        "............",
+        "............",
+        "............",
+        "............",
+        "....####....",
+        "...######...",
+        "..########..",
+        ".##########.",
+        "############",
+        "#.#.#.#.#.#.",
+        ".#.#.#.#.#.#",
+        "............",
+    ],
 ];
 
 #[derive(Resource)]
@@ -883,7 +898,7 @@ mod tests {
 
     #[test]
     fn icons_are_twelve_by_twelve() {
-        assert_eq!(Icon::Back as usize + 1, ICONS.len());
+        assert_eq!(Icon::Terrain as usize + 1, ICONS.len());
         for (i, rows) in ICONS.iter().enumerate() {
             assert!(rows.iter().all(|r| r.len() == 12), "icon {i}");
             assert!(rows.iter().any(|r| r.contains('#')), "icon {i}");

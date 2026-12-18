@@ -160,6 +160,8 @@ pub enum Act {
     DummyPart,
     /// A tank's slot, by its id, likewise.
     TankPart(String),
+    /// A slot of the Terrain tab, likewise.
+    GroundPart(Ground),
     /// Turn the selected tank.
     Face(Facing),
     Role(String),
@@ -435,6 +437,14 @@ impl Ctx<'_> {
         }
     }
 
+    pub fn place_terrain(&mut self, what: &Ground, at: Vec2) {
+        if self.on_range(at)
+            && let Err(e) = self.range.add_terrain(what, from_v2(at), &mut self.player)
+        {
+            self.feel.say(e);
+        }
+    }
+
     /// Another one behind tank `t`, if there is room.
     fn duplicate_tank(&mut self, t: usize) {
         let spec = self.range.setup.tanks[t].clone();
@@ -578,6 +588,7 @@ impl Ctx<'_> {
             Act::Editor(on) => self.switch(on),
             Act::Part(id) => self.ui.part = Some(id),
             Act::DummyPart => {}
+            Act::GroundPart(g) => self.ui.ground = Some(g),
             Act::TankPart(id) => self.ui.tank = Some(id),
             Act::Face(f) => {
                 if let Some(t) = self.range.tank()
@@ -684,6 +695,9 @@ impl Ctx<'_> {
                 } else if let Some(t) = self.range.tank() {
                     self.range.edit_tank(t, &mut self.player);
                     self.feel.say("tank repaired, its crew reset");
+                } else if let Some(t) = self.range.terrain() {
+                    self.range.edit_terrain(t, &mut self.player);
+                    self.feel.say("terrain put back as it was");
                 }
             }
             Act::Duplicate => {
@@ -707,6 +721,14 @@ impl Ctx<'_> {
                     self.range.edit_dummy(new, &mut self.player);
                 } else if let Some(t) = self.range.tank() {
                     self.duplicate_tank(t);
+                } else if let Some(t) = self.range.terrain() {
+                    let piece = &self.range.setup.terrain[t];
+                    let (lo, hi) = piece.bounds().unwrap_or_default();
+                    let copy = piece.shifted(V2::new(hi.x - lo.x + 100.0, 0.0));
+                    self.range.setup.terrain.push(copy);
+                    let new = self.range.setup.terrain.len() - 1;
+                    self.range.selected = Some(Pick::Terrain(new));
+                    self.range.edit_terrain(new, &mut self.player);
                 }
             }
             Act::Delete => {
@@ -718,6 +740,9 @@ impl Ctx<'_> {
                     self.range.selected = None;
                 } else if let Some(t) = self.range.tank() {
                     self.range.remove_tank(t, &mut self.player);
+                    self.range.selected = None;
+                } else if let Some(t) = self.range.terrain() {
+                    self.range.remove_terrain(t, &mut self.player);
                     self.range.selected = None;
                 }
             }

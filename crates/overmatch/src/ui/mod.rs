@@ -56,6 +56,7 @@ pub enum Tab {
     Armor,
     Crew,
     Tanks,
+    Terrain,
     Setups,
 }
 
@@ -65,6 +66,7 @@ enum Held {
     Material(String),
     Dummy,
     Tank(String),
+    Ground(Ground),
 }
 
 impl Held {
@@ -73,6 +75,7 @@ impl Held {
             Act::Part(id) => Some(Held::Material(id.clone())),
             Act::DummyPart => Some(Held::Dummy),
             Act::TankPart(id) => Some(Held::Tank(id.clone())),
+            Act::GroundPart(g) => Some(Held::Ground(g.clone())),
             _ => None,
         }
     }
@@ -116,6 +119,8 @@ pub struct UiState {
     pub part: Option<String>,
     /// Tank picked there, by its id.
     pub tank: Option<String>,
+    /// Terrain picked there.
+    pub ground: Option<Ground>,
     pub search: String,
     /// Keys go to the search box.
     pub typing: Option<Field>,
@@ -402,6 +407,7 @@ pub fn mouse(
                         Held::Material(id) => ctx.place(Some(id.clone()), w),
                         Held::Dummy => ctx.place_dummy(w),
                         Held::Tank(id) => ctx.place_tank(id, w),
+                        Held::Ground(g) => ctx.place_terrain(g, w),
                     }
                 }
             }
@@ -1072,6 +1078,10 @@ pub fn refresh(
                         let m = data.material_id(id).unwrap_or_default();
                         (k.art.swatch(m), Vec2::splat(36.0))
                     }
+                    Held::Ground(g) => {
+                        let m = data.material_id(g.material()).unwrap_or_default();
+                        (k.art.swatch(m), Vec2::splat(36.0))
+                    }
                     Held::Tank(id) => {
                         let i = data.tanks.iter().position(|t| t.id == *id);
                         let (w, h) = art::TANK_PICTURE;
@@ -1632,6 +1642,28 @@ mod tests {
         assert_ne!(w.resource::<Range>().setup, saved);
         act(&mut w, Act::LoadSetup(0));
         assert_eq!(w.resource::<Range>().setup, saved);
+    }
+
+    #[test]
+    fn terrain_can_be_placed_duplicated_and_deleted() {
+        for what in [Ground::Berm, Ground::Sandbags, Ground::Block("rock".into())] {
+            let mut w = world(Act::GroundPart(what.clone()), 1);
+            w.resource_mut::<Hover>().world = Some(Vec2::new(3000.0, 200.0));
+            point(&mut w, Vec2::new(200.0, 100.0), true);
+            point(&mut w, Vec2::new(800.0, 400.0), true);
+            point(&mut w, Vec2::new(800.0, 400.0), false);
+            let r = w.resource::<Range>();
+            assert_eq!(r.selected, Some(Pick::Terrain(0)), "{what:?}");
+            // (Dropped near the floor, it stands on it.)
+            assert_eq!(r.setup.terrain[0], what.piece(V2::new(3000.0, 0.0)));
+            act(&mut w, Act::Duplicate);
+            let r = w.resource::<Range>();
+            assert_eq!((r.setup.terrain.len(), r.selected), (2, Some(Pick::Terrain(1))));
+            act(&mut w, Act::Delete);
+            act(&mut w, Act::Deselect);
+            let r = w.resource::<Range>();
+            assert_eq!(r.setup.terrain.len(), 1);
+        }
     }
 
     #[test]

@@ -111,6 +111,8 @@ pub struct Hover {
     pub dummy: Option<(usize, usize)>,
     /// Tank, and which of its parts.
     pub tank: Option<(usize, Origin)>,
+    /// Piece of terrain.
+    pub terrain: Option<usize>,
 }
 
 pub fn draw(
@@ -213,6 +215,20 @@ pub fn draw(
             outline(&mut lines, &p.shape(), pal.file.ui.brass.color(), width);
         } else if Some(i) == hover.plate {
             outline(&mut lines, &p.shape(), faded(cols.hover, 0.45), width);
+        }
+    }
+
+    // Terrain: selection and hover outlines.
+    for (t, piece) in range.setup.terrain.iter().enumerate() {
+        let color = if Some(Pick::Terrain(t)) == range.selected {
+            pal.file.ui.brass.color()
+        } else if Some(t) == hover.terrain {
+            faded(cols.hover, 0.45)
+        } else {
+            continue;
+        };
+        for shape in piece.outlines() {
+            outline(&mut lines, &shape, color, width);
         }
     }
 

@@ -145,6 +145,7 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                     (Tab::Armor, Icon::Armor),
                     (Tab::Crew, Icon::Crew),
                     (Tab::Tanks, Icon::Tank),
+                    (Tab::Terrain, Icon::Terrain),
                     (Tab::Setups, Icon::Setups),
                 ] {
                     let tone = if tab == ui.tab {
@@ -179,6 +180,7 @@ pub fn parts(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
                     p.spawn(k.para(text, 12.0, k.cols.text_dim));
                 }
                 Tab::Tanks => tanks_tab(k, p, range, ui),
+                Tab::Terrain => terrain_tab(k, p, range, ui),
                 Tab::Setups => {
                     let wide = || Node {
                         width: percent(100.0),
@@ -276,6 +278,67 @@ pub fn armor_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
     p.spawn(k.rule());
     p.spawn(k.text(m.name.clone(), Face::Strong, 14.0, k.cols.text));
     p.spawn(k.para(m.description.clone(), 12.0, k.cols.text_dim));
+    p.spawn(column(5.0))
+        .with_children(|p| k.ratings(p, &ratings::material(m)));
+}
+
+/// What the Terrain tab offers: a block of each kind of ground, a berm and sandbags.
+pub fn grounds(range: &Range) -> Vec<Ground> {
+    let data = &range.data;
+    let blocks = data.materials.iter().filter(|m| {
+        m.category == overmatch_core::data::MaterialCategory::Terrain && !m.woven
+    });
+    let blocks = blocks.map(|m| Ground::Block(m.id.clone()));
+    blocks.chain([Ground::Berm, Ground::Sandbags]).collect()
+}
+
+fn terrain_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
+    let data = &range.data;
+    let all = grounds(range);
+    p.spawn(Node {
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: px(6.0),
+        row_gap: px(6.0),
+        ..default()
+    })
+    .with_children(|p| {
+        for g in &all {
+            let picked = ui.ground.as_ref() == Some(g);
+            let ring = if picked { k.cols.white } else { k.cols.line };
+            let id = data.material_id(g.material()).unwrap_or_default();
+            let code = match g {
+                Ground::Block(_) => data.mat(id).short.clone(),
+                Ground::Berm => "BERM".into(),
+                Ground::Sandbags => "BAGS".into(),
+            };
+            slot(k, p, ring)
+                .insert(k.hit(Act::GroundPart(g.clone()), Some(k.cols.slot)))
+                .with_children(|p| {
+                    p.spawn((
+                        ImageNode::new(k.art.swatch(id)),
+                        Node {
+                            width: px(42.0),
+                            height: px(42.0),
+                            ..default()
+                        },
+                    ));
+                    p.spawn(k.text(code, Face::Mono, 10.0, k.cols.text));
+                });
+        }
+    });
+    let hovered = match &ui.hot {
+        Some(Act::GroundPart(g)) => Some(g.clone()),
+        _ => None,
+    };
+    let Some(g) = hovered.or_else(|| ui.ground.clone()).or(all.first().cloned()) else {
+        return;
+    };
+    let Some(m) = data.material_id(g.material()).map(|m| data.mat(m)) else {
+        return;
+    };
+    p.spawn(k.rule());
+    p.spawn(k.text(g.name(data), Face::Strong, 14.0, k.cols.text));
+    p.spawn(k.para(g.description(data), 12.0, k.cols.text_dim));
     p.spawn(column(5.0))
         .with_children(|p| k.ratings(p, &ratings::material(m)));
 }
@@ -869,6 +932,15 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
             };
             format!("{name} · {side}")
         }
+        Pick::Terrain(t) => match &range.setup.terrain[t] {
+            overmatch_core::Terrain::Berm { material, .. } => {
+                let m = range.data.material_id(material);
+                m.map_or("?".into(), |m| range.data.mat(m).name.clone())
+            }
+            overmatch_core::Terrain::Sandbags { across, high, .. } => {
+                format!("Sandbags · {across} wide · {high} high")
+            }
+        },
     };
     let turn = [
         (Act::Nudge(Dim::Angle), Icon::Rotate),

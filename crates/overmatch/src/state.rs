@@ -9,7 +9,7 @@ use overmatch_core::setup::Fire;
 use overmatch_core::tank::{Origin, owner};
 use overmatch_core::{
     DummySpec, Facing, FireCommand, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution,
-    SavedSetup, Section, Shape, SimParams, TankSpec, V2,
+    SavedSetup, Section, Shape, SimParams, TankSpec, Terrain, V2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +75,73 @@ pub enum Pick {
     Plate(usize),
     Dummy(usize),
     Tank(usize),
+    Terrain(usize),
+}
+
+/// What the Terrain tab of the parts panel offers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ground {
+    /// A block of one material.
+    Block(String),
+    /// A berm of packed soil.
+    Berm,
+    Sandbags,
+}
+
+impl Ground {
+    /// The material its card is about.
+    pub fn material(&self) -> &str {
+        match self {
+            Ground::Block(m) => m,
+            Ground::Berm => "soil",
+            Ground::Sandbags => "sand",
+        }
+    }
+
+    pub fn name(&self, data: &GameData) -> String {
+        match self {
+            Ground::Block(m) => data
+                .material_id(m)
+                .map_or_else(|| m.clone(), |m| data.mat(m).name.clone()),
+            Ground::Berm => "Earth berm".into(),
+            Ground::Sandbags => "Sandbags".into(),
+        }
+    }
+
+    /// One line for the player.
+    pub fn description(&self, data: &GameData) -> String {
+        match self {
+            Ground::Block(m) => data
+                .material_id(m)
+                .map_or_else(String::new, |m| data.mat(m).description.clone()),
+            Ground::Berm => "A bank of packed soil, as a tank digs in behind. Two metres of it stop most shells; it slumps where it is cut into.".into(),
+            Ground::Sandbags => "Bags of sand laid like bricks. Cheap cover that spills when the cloth is cut.".into(),
+        }
+    }
+
+    /// The piece with the middle of its foot at `at`.
+    pub fn piece(&self, at: V2) -> Terrain {
+        match self {
+            Ground::Block(m) => Terrain::Berm {
+                material: m.clone(),
+                points: vec![
+                    V2::new(at.x - 300.0, at.y),
+                    V2::new(at.x + 300.0, at.y),
+                    V2::new(at.x + 300.0, at.y + 300.0),
+                    V2::new(at.x - 300.0, at.y + 300.0),
+                ],
+            },
+            Ground::Berm => {
+                let berm = Terrain::berm("soil", -900.0, 900.0, 700.0, 500.0);
+                berm.shifted(at)
+            }
+            Ground::Sandbags => Terrain::Sandbags {
+                at: at - V2::new(1.5 * overmatch_core::terrain::BAG_MM.0, 0.0),
+                across: 3,
+                high: 3,
+            },
+        }
+    }
 }
 
 /// Something a shot can be aimed at.
@@ -144,6 +211,52 @@ impl Range {
             Pick::Dummy(k) if k < self.setup.dummies.len() => Some(k),
             _ => None,
         }
+    }
+
+    /// The selected piece of terrain, if it is one.
+    pub fn terrain(&self) -> Option<usize> {
+        match self.selected? {
+            Pick::Terrain(t) if t < self.setup.terrain.len() => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The piece of terrain under a world point (mm).
+    pub fn terrain_at(&self, p: V2) -> Option<usize> {
+        self.setup.terrain.iter().rposition(|t| t.contains(p))
+    }
+
+    /// Put piece `t` of terrain, as it is in the setup, on the range anew.
+    pub fn edit_terrain(&self, t: usize, player: &mut Player) {
+        if let Some(spec) = self.setup.terrain.get(t).cloned() {
+            player.input(Input::SetTerrain {
+                index: t,
+                spec: Some(spec),
+            });
+        }
+    }
+
+    pub fn remove_terrain(&mut self, t: usize, player: &mut Player) {
+        if t < self.setup.terrain.len() {
+            self.setup.terrain.remove(t);
+            player.input(Input::SetTerrain {
+                index: t,
+                spec: None,
+            });
+        }
+    }
+
+    /// A new piece of terrain with the middle of its foot under `at`: on the floor if it is near.
+    pub fn add_terrain(&mut self, what: &Ground, at: V2, player: &mut Player) -> Result<(), String> {
+        if self.setup.terrain.len() >= overmatch_core::tank::owner::MAX_TERRAIN {
+            return Err("the range is full".into());
+        }
+        let foot = if at.y < 400.0 { V2::new(at.x, 0.0) } else { at };
+        self.setup.terrain.push(what.piece(foot));
+        let t = self.setup.terrain.len() - 1;
+        self.selected = Some(Pick::Terrain(t));
+        self.edit_terrain(t, player);
+        Ok(())
     }
 
     /// The selected tank, if it is a tank.
