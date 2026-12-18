@@ -1761,8 +1761,10 @@ pub fn show(
         .zip(range.section(0).and_then(|s| s.bounds()))
         .map_or(0.5 * range.params.window_w_mm as f64, |(t, (lo, hi))| t.at.x + 0.5 * (lo.x + hi.x));
     let pan = (cam_x - home as f32) / px_mm;
-    // (The back wall is drawn with or without a backdrop.)
-    b.shelter(&range);
+    // (The back wall is drawn with or without a backdrop. Its shapes only change with the range.)
+    if range.is_changed() || b.sheltered.is_none() {
+        b.shelter(&range);
+    }
     if b.on() && b.draw(time.elapsed_secs(), pan) {
         // (Swapped, not copied: all of it is drawn anew next time.)
         for (image, bytes) in [(&b.image, &mut b.drawn.back), (&b.front_image, &mut b.drawn.front)] {

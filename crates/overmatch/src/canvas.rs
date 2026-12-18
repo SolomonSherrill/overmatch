@@ -81,6 +81,8 @@ pub struct Canvas {
     /// on, and a buffer for blurring it.
     light: Vec<C3>,
     blur: Vec<C3>,
+    /// What is drawn as cut armor, worked out when the range changes.
+    shells: Option<Owners<C3>>,
 }
 
 /// The texture's size for a window: there is always room for what is in view and a chunk more
@@ -141,6 +143,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ambient: Ambient::default(),
         light: Vec::new(),
         blur: Vec::new(),
+        shells: None,
     });
 }
 
@@ -651,8 +654,11 @@ pub fn paint(
         _ => Owners::default(),
     };
     // (In the Normal view: what is drawn as cut armor.)
-    let armor = match view {
-        View::Normal => crate::render::shells(&range),
+    if range.is_changed() || c.shells.is_none() {
+        c.shells = Some(crate::render::shells(&range));
+    }
+    let armor = match (view, &c.shells) {
+        (View::Normal, Some(shells)) => shells.clone(),
         _ => levels.map(|&l| look.armor[l]),
     };
     let walls: &[crate::backdrop::Enclosed] = match view {
@@ -1340,6 +1346,7 @@ mod tests {
         let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
         w.insert_resource(backdrop);
         w.run_system_once(setup).unwrap();
+        w.run_system_once(crate::contact::setup).unwrap();
         w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(crate::attacker::Screen::Range))).unwrap();
         w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
             .unwrap();
@@ -1371,6 +1378,9 @@ mod tests {
             (cam.window, cam.ppc, cam.at) = (Vec2::new(2560.0, 1440.0), 0.5, middle);
         }
         w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire)).unwrap();
+        // (One schedule for all frames, as in the game: what only changes with the range is kept.)
+        let mut drawing = Schedule::default();
+        drawing.add_systems((crate::backdrop::show, paint, crate::contact::draw).chain());
         // Frame times while something burns, after the first two (which paint everything).
         let mut times = Vec::new();
         for frame in 0..6000 {
@@ -1382,8 +1392,7 @@ mod tests {
             w.resource_mut::<Time<bevy::time::Real>>()
                 .update_with_duration(Duration::from_micros(8333));
             let start = std::time::Instant::now();
-            w.run_system_once(crate::backdrop::show).unwrap();
-            w.run_system_once(paint).unwrap();
+            drawing.run(&mut w);
             let ms = start.elapsed().as_secs_f64() * 1e3;
             let scene = &w.resource::<Player>().scene;
             if frame >= 2 && scene.burning {
