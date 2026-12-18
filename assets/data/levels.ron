@@ -23,8 +23,13 @@
             objective: Knockout,
             budget: 1720,
             par: 348,
+            // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
+            // shot under it (the search found one there without it).
+            terrain: [
+                Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 900.0), (x: -2850.0, y: 900.0)]),
+            ],
             solution: [
-                (shell: "ap", at: (x: 188.0, y: 600.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 61.0, y: 900.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -39,7 +44,7 @@
             budget: 1720,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 1502.0, y: 1800.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 421.0, y: 1200.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -69,7 +74,7 @@
             budget: 1720,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 608.0, y: 1350.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 455.0, y: 1050.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -83,8 +88,13 @@
             objective: Knockout,
             budget: 1720,
             par: 348,
+            // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
+            // shot under it (the search found one there without it).
+            terrain: [
+                Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 1250.0), (x: -2850.0, y: 1250.0)]),
+            ],
             solution: [
-                (shell: "ap", at: (x: 17.0, y: 750.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 378.0, y: 1350.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -113,8 +123,13 @@
             objective: Knockout,
             budget: 1720,
             par: 348,
+            // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
+            // shot under it (the search found one there without it).
+            terrain: [
+                Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 1250.0), (x: -2850.0, y: 1250.0)]),
+            ],
             solution: [
-                (shell: "ap", at: (x: 75.0, y: 600.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 137.0, y: 1350.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -172,10 +187,10 @@
             gun_height_m: 2.0,
             caliber_mm: 120.0,
             objective: Knockout,
-            budget: 2640,
-            par: 879,
+            budget: 2840,
+            par: 945,
             solution: [
-                (shell: "apfsds_120", at: (x: 691.0, y: 1200.0), gun_height_m: 2.0),
+                (shell: "apfsds_120", at: (x: 1437.0, y: 2250.0), gun_height_m: 2.0),
             ],
         ),
     ],

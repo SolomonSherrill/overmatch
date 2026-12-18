@@ -269,10 +269,13 @@ impl Level {
         all
     }
 
-    /// Where the tank stands: near the edge, for the shell's way to it is shown slowly.
+    /// Where the tank stands: near the edge, for the shell's way to it is shown slowly. Terrain in
+    /// front of it (a berm, by the tank's own frame) is kept as far from the edge.
     pub fn place(&self, data: &GameData) -> Option<V2> {
         let (lo, _) = data.tank(&self.tank)?.section(self.facing).bounds()?;
-        Some(V2::new(CLEAR_MM - lo.x, 0.0))
+        let terrain = self.terrain.iter().filter_map(|t| t.bounds());
+        let front = terrain.fold(lo.x, |x, (lo, _)| x.min(lo.x));
+        Some(V2::new(CLEAR_MM - front, 0.0))
     }
 
     /// The range with the tank and its crew on it.

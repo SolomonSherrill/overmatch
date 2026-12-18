@@ -302,6 +302,31 @@ fn every_stored_solution_wins() {
     assert!(lost.is_empty(), "solutions that no longer win:\n{}", lost.join("\n"));
 }
 
+/// A berm in front of a tank lies between it and the edge where the shells come in, as far from
+/// the edge as a tank without one: the tank moves back to make room. Levels without terrain stand
+/// where they did.
+#[test]
+fn a_berm_lies_in_front_of_its_tank() {
+    let data = GameData::embedded();
+    let levels = Levels::embedded(&data).levels;
+    let bermed: Vec<&Level> = levels.iter().filter(|l| !l.terrain.is_empty()).collect();
+    assert!(!bermed.is_empty());
+    for l in bermed {
+        let bare = Level {
+            terrain: Vec::new(),
+            ..l.clone()
+        };
+        let (at, bare_at) = (l.place(&data).unwrap(), bare.place(&data).unwrap());
+        let tank = data.tank(&l.tank).unwrap().section(l.facing).bounds().unwrap();
+        let setup = l.setup(&data, Resolution::DEFAULT).unwrap();
+        let (lo, hi) = setup.terrain[0].bounds().unwrap();
+        // (As far from the edge as the bare tank's front.)
+        assert!((lo.x - (bare_at.x + tank.0.x)).abs() < 1e-9, "{}", l.id);
+        assert!(hi.x < at.x + tank.0.x, "{}: the berm is not in front", l.id);
+        assert!(at.x > bare_at.x, "{}", l.id);
+    }
+}
+
 /// Par only rests on shots that win in at least `par_wins` of the prediction's runs, spread as
 /// the level's shots spread: the last shot of every stored solution does.
 #[test]
