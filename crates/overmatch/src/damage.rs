@@ -36,7 +36,7 @@ fn who(range: &Range, f: &Figure) -> String {
 }
 
 /// Which picture (see `Player::picture`).
-type Picture = (u64, bool, usize);
+type Picture = (u64, u64, bool, usize);
 
 /// What has become of the modules and the crew in the picture on screen.
 #[derive(Resource, Default)]

@@ -1285,6 +1285,21 @@ pub struct Scene {
     pub stood: Arc<Stood>,
     /// Each tank's crew, and whether its ammunition has cooked off by now.
     crews: Vec<(Vec<usize>, bool)>,
+    /// Which scene this is: no two have the same number, so what is painted from one (whose
+    /// chunk versions count from zero like any other's) is never taken for another's.
+    generation: Generation,
+}
+
+/// A number no other scene has, for as long as the program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Generation(u64);
+
+impl Default for Generation {
+    fn default() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Generation(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 /// A chunk's cells, row by row from the bottom.
@@ -1305,6 +1320,12 @@ impl ChunkLook<'_> {
 }
 
 impl Scene {
+    /// Which scene this is (see `generation`). A new one, or one laid out anew for a recording of
+    /// another size, has another number.
+    pub fn generation(&self) -> u64 {
+        self.generation.0
+    }
+
     /// Forget what was shown: the next `show` is of another recording. Keeps the canvas (and
     /// its version counters), so chunks that look the same are not drawn again.
     pub fn switch(&mut self, rec: &Recording) {

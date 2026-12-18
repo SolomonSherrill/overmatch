@@ -65,6 +65,9 @@ pub struct Canvas {
     h: usize,
     cell: f32,
     chunks_w: usize,
+    /// The scene painted (its `generation`): what is painted is kept by chunk and version, and
+    /// another scene's versions are no guide to that.
+    scene: u64,
     /// Cells per display block.
     pub block: u32,
     /// The texture's size in texels.
@@ -129,6 +132,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         h: 0,
         cell: 1.0,
         chunks_w: 0,
+        scene: 0,
         block: 1,
         size: (0, 0),
         slots: Vec::new(),
@@ -572,8 +576,11 @@ pub fn paint(
     }
     let c = &mut *canvas;
     let (w, h) = (s.w, s.h);
-    if (w, h, s.cell_mm) != (c.w, c.h, c.cell) {
+    // Another range, or the same one in another scene (as when a level is put on screen and
+    // the test range kept for later): nothing painted so far is of any use.
+    if (w, h, s.cell_mm, s.generation()) != (c.w, c.h, c.cell, c.scene) {
         (c.w, c.h, c.cell, c.chunks_w) = (w, h, s.cell_mm, s.chunks_w);
+        c.scene = s.generation();
         c.ambient = Ambient::new(s.chunks_w, s.chunks_h);
         c.key = None;
     }
@@ -904,6 +911,187 @@ mod tests {
         for j in 0..64 {
             for i in 1..64 {
                 assert!((at(i, j) - at(i - 1, j)).abs() < 0.08);
+            }
+        }
+    }
+
+    /// Let the player show what it has been given.
+    fn settle(w: &mut World) {
+        use crate::player::Tick;
+        for _ in 0..5000 {
+            let mut p = w.resource_mut::<Player>();
+            p.advance(Tick {
+                dt: 0.05,
+                speed: 1.0,
+                step: false,
+            });
+            if p.ready() && !p.computing() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("the player never got ready");
+    }
+
+    /// Paint the scene on screen as `paint` does, put the texture together from what it sends
+    /// (onto `tex`, as the GPU keeps what it was sent before) and compare each texel the sprites
+    /// show with the cells it stands for. The number of texels that are wrong, and the first.
+    fn painted(
+        w: &mut World,
+        (view, ppc, px): (View, f32, PixelSize),
+        at: Vec2,
+        tex: &mut Vec<C3>,
+    ) -> (usize, Option<(usize, usize, C3, C3)>) {
+        use bevy::ecs::system::RunSystemOnce;
+        {
+            let mut settings = w.resource_mut::<Settings>();
+            (settings.view, settings.pixel_size) = (view, px);
+        }
+        {
+            let mut cam = w.resource_mut::<CamState>();
+            (cam.window, cam.ppc, cam.at) = (Vec2::new(2880.0, 1720.0), ppc, at);
+        }
+        w.resource_mut::<CanvasPatches>().0.clear();
+        w.run_system_once(paint).unwrap();
+        let c = w.resource::<Canvas>();
+        let (tw, th) = c.size;
+        if tex.len() != tw * th {
+            *tex = vec![[f32::NAN; 3]; tw * th];
+        }
+        for p in &w.resource::<CanvasPatches>().0 {
+            for (n, texel) in p.bytes.chunks(8).enumerate() {
+                let (x, y) = (
+                    p.x as usize + n % p.w as usize,
+                    p.y as usize + n / p.w as usize,
+                );
+                let v = |k: usize| f16::from_le_bytes([texel[2 * k], texel[2 * k + 1]]).to_f32();
+                tex[y * tw + x] = [v(0), v(1), v(2)];
+            }
+        }
+        let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
+        let look = Look::new(w.resource::<Palettes>(), &range.data);
+        let painter = Painter {
+            s,
+            look: &look,
+            view,
+            armor: &Owners::default(),
+            stood: None,
+        };
+        let lod = (1.0 / ppc).round().max(1.0) as usize;
+        let block = c.block as usize / lod;
+        let (wt, ht) = (s.w.div_ceil(lod), s.h.div_ceil(lod));
+        let mm = lod as f32 * s.cell_mm;
+        let (mut bad, mut first) = (0, None);
+        for &e in &c.sprites {
+            if w.get::<Visibility>(e) == Some(&Visibility::Hidden) {
+                continue;
+            }
+            let (rect, tf) = (
+                w.get::<Sprite>(e).unwrap().rect.unwrap(),
+                w.get::<Transform>(e).unwrap(),
+            );
+            let x0 = (tf.translation.x / mm).round() as usize;
+            let y0 = (tf.translation.y / mm).round() as usize;
+            let (rw, rh) = (rect.width() as usize, rect.height() as usize);
+            for (u, v) in (0..rh).flat_map(|v| (0..rw).map(move |u| (u, v))) {
+                // (The texture's rows go down, the range's up.)
+                let (ti, tj) = (x0 + u, y0 + rh - 1 - v);
+                let got = tex[(rect.min.y as usize + v) * tw + rect.min.x as usize + u];
+                // The mean of the display block the texel is in.
+                let (bi, bj) = (ti / block * block, tj / block * block);
+                let texels = (bj..(bj + block).min(ht))
+                    .flat_map(|j| (bi..(bi + block).min(wt)).map(move |i| (i, j)));
+                let (mut sum, mut n) = ([0.0f32; 3], 0.0);
+                for (i, j) in texels {
+                    let b = painter.texel(i * lod, j * lod, lod).0;
+                    sum = [sum[0] + b[0], sum[1] + b[1], sum[2] + b[2]];
+                    n += 1.0;
+                }
+                let want = scale(sum, 1.0 / n);
+                let off = match view {
+                    // Lit: the light is the canvas's own business, but not the colour.
+                    View::Normal => {
+                        let hue = |c: C3| scale(c, 1.0 / c[0].max(c[1]).max(c[2]).max(1e-4));
+                        let (a, b) = (hue(got), hue(want));
+                        (0..3).any(|q| !((a[q] - b[q]).abs() <= 0.08))
+                    }
+                    _ => (0..3).any(|q| !((got[q] - want[q]).abs() <= 2e-3 + 2e-3 * want[q])),
+                };
+                if off {
+                    bad += 1;
+                    first = first.or(Some((ti, tj, got, want)));
+                }
+            }
+        }
+        (bad, first)
+    }
+
+    /// What the texture shows is the cells on screen, however it got there: from one world to
+    /// another (a level put on screen with the test range kept for later, the menu, another level,
+    /// back to the range), with the camera moving about, at every level of detail and display
+    /// pixel size, at both cell sizes. (Each world has its own scene, whose chunks are numbered and
+    /// versioned like any other's: once, chunks of the last one stayed on screen where their
+    /// versions matched, which drew tanks in shifted pieces.)
+    #[test]
+    fn the_texture_shows_the_cells_whatever_was_shown_before() {
+        use crate::attacker::{Attacker, Screen};
+        use crate::ui::act::{Act, Ctx};
+        use bevy::ecs::system::RunSystemOnce;
+        let act = |w: &mut World, a: Act| {
+            w.run_system_once(move |mut ctx: Ctx| ctx.run(a.clone()))
+                .unwrap();
+            settle(w);
+        };
+        for cell_mm in [4.0f32, 2.0] {
+            let mut w = crate::ui::world_for_tests();
+            w.resource_mut::<Range>().setup.resolution = overmatch_core::Resolution { cell_mm };
+            w.init_resource::<Assets<Image>>();
+            w.init_resource::<CanvasPatches>();
+            w.init_resource::<DrawTimes>();
+            w.run_system_once(setup).unwrap();
+            let mut tex = Vec::new();
+            act(&mut w, Act::Go(Screen::Range));
+            w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
+                .unwrap();
+            settle(&mut w);
+            let levels = w.resource::<Attacker>().levels.levels.clone();
+            let open: Vec<usize> = (0..levels.len())
+                .filter(|&n| levels[n].closed.is_none())
+                .collect();
+            let worlds = [
+                ("range", None),
+                ("level", Some(Act::Play(open[0]))),
+                ("menu", Some(Act::Go(Screen::Home))),
+                ("another level", Some(Act::Play(open[open.len() / 2]))),
+                ("range again", Some(Act::Go(Screen::Range))),
+            ];
+            for (name, go) in worlds {
+                if let Some(go) = go {
+                    act(&mut w, go);
+                }
+                let middle = {
+                    let r = w.resource::<Range>();
+                    let (lo, hi) = r.section(0).unwrap().bounds().unwrap();
+                    v2(r.setup.tanks[0].at + (lo + hi) * 0.5)
+                };
+                let mut looks = Vec::new();
+                for ppc in [1.0f32, 0.5, 0.25, 0.125, 3.0] {
+                    for n in [1, 2, 3, 4] {
+                        looks.push((View::Stress, ppc, PixelSize::Fixed(n), middle));
+                    }
+                }
+                for d in 0..4 {
+                    let by = Vec2::new(d as f32 * 377.0 - 600.0, (d % 3) as f32 * 211.0 - 200.0);
+                    looks.push((View::Normal, 2.0, PixelSize::Auto, middle + by));
+                    looks.push((View::Stress, 1.0, PixelSize::Auto, middle - by));
+                }
+                for (view, ppc, px, at) in looks {
+                    let (bad, first) = painted(&mut w, (view, ppc, px), at, &mut tex);
+                    assert_eq!(
+                        bad, 0,
+                        "{cell_mm} mm, {name}, {view:?} at {ppc} px per cell, {px:?}: {first:?}"
+                    );
+                }
             }
         }
     }

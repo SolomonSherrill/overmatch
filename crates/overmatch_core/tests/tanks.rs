@@ -39,6 +39,94 @@ fn shot(at: V2) -> FireCommand {
     }
 }
 
+/// A tank stands where its data puts it, wherever it is put (a level puts it by its own bounds, the
+/// test range wherever it is let go, neither on a cell or chunk boundary), and stays there while
+/// nothing is fired: every cell lies in its shape (give or take an edge cell), nothing comes loose
+/// and nothing moves in two seconds.
+#[test]
+fn a_tank_stands_where_its_data_puts_it() {
+    use overmatch_core::attack::Levels;
+    let data = GameData::embedded();
+    let template = Levels::embedded(&data).levels[0].clone();
+    let mut tried = 0;
+    for t in &data.tanks {
+        for facing in FACINGS {
+            let mut level = template.clone();
+            (level.tank, level.facing) = (t.id.clone(), facing);
+            let places = [
+                level.place(&data).unwrap(),
+                V2::new(3001.3, 0.0),
+                V2::new(2777.7, 0.0),
+            ];
+            for cell_mm in [2.0f32, 4.0] {
+                for at in places {
+                    let mut setup = on_range(&data, &t.id, facing, cell_mm);
+                    let by = at - setup.tanks[0].at;
+                    setup.tanks[0].at = at;
+                    setup.dummies.iter_mut().for_each(|d| d.at = d.at + by);
+                    let label = format!("{} {facing:?} {cell_mm} mm at {at:?}", t.id);
+                    let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+                    let solids = t.section(facing).solids(&data);
+                    let g = &sim.grid;
+                    let mut cells = 0;
+                    for k in g.solid_cells() {
+                        let Some((0, s)) = owner::tank(g.owner[k]) else {
+                            continue;
+                        };
+                        cells += 1;
+                        let p = g.center_of(k) - at;
+                        let shape = &solids[s].shape;
+                        let off = if shape.contains(p) {
+                            0.0
+                        } else {
+                            shape.clearance(p).abs()
+                        };
+                        assert!(
+                            off <= 0.75 * cell_mm as f64,
+                            "{label}: cell {:?} is {off:.1} mm out of solid {s}",
+                            g.ij(k)
+                        );
+                    }
+                    assert!(cells > 1000, "{label}");
+                    let look = |sim: &Sim| {
+                        let g = &sim.grid;
+                        let all = g
+                            .solid_cells()
+                            .map(|k| (k, g.mat[k], g.owner[k], g.integ[k].to_bits()));
+                        all.collect::<Vec<_>>()
+                    };
+                    let (before, crew) = (
+                        look(&sim),
+                        (0..sim.crew.dummies.len())
+                            .map(|k| sim.crew.places(k))
+                            .collect::<Vec<_>>(),
+                    );
+                    let end = sim.time + 2.0;
+                    while sim.time < end {
+                        sim.step();
+                    }
+                    assert!(look(&sim) == before, "{label}: cells changed");
+                    assert!(
+                        sim.bodies.iter().all(|b| !b.alive),
+                        "{label}: something came loose"
+                    );
+                    for (k, was) in crew.iter().enumerate() {
+                        let now = sim.crew.places(k);
+                        let moved = now
+                            .iter()
+                            .zip(was)
+                            .map(|(a, b)| (a.pos - b.pos).len())
+                            .fold(0.0, f64::max);
+                        assert!(moved < 0.5, "{label}: dummy {k} moved {moved:.2} mm");
+                    }
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(tried, data.tanks.len() * 2 * 2 * 3);
+}
+
 /// Written out and read again, a tank is the same.
 #[test]
 fn tanks_survive_a_round_trip() {

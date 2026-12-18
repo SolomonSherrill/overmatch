@@ -157,7 +157,7 @@ impl Level {
     }
 
     /// Where the tank stands: near the edge, for the shell's way to it is shown slowly.
-    fn place(&self, data: &GameData) -> Option<V2> {
+    pub fn place(&self, data: &GameData) -> Option<V2> {
         let (lo, _) = data.tank(&self.tank)?.section(self.facing).bounds()?;
         Some(V2::new(CLEAR_MM - lo.x, 0.0))
     }

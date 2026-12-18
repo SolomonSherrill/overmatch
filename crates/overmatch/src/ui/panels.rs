@@ -1061,102 +1061,101 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
         min_width: px(0.0),
         ..pad(fill_row(10.0), 10.0)
     };
-    p.spawn(k.panel(panel))
+    p.spawn(k.panel(panel)).with_children(|p| {
+        let (w, h) = super::guncard::SIZE;
+        p.spawn(k.slot(
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+            k.cols.line,
+        ))
         .with_children(|p| {
-            let (w, h) = super::guncard::SIZE;
-            p.spawn(k.slot(
+            p.spawn((
+                ImageNode::new(k.art.gun_card.clone()),
                 Node {
-                    flex_shrink: 0.0,
+                    width: px(2.0 * w as f32),
+                    height: px(2.0 * h as f32),
                     ..default()
                 },
-                k.cols.line,
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    ImageNode::new(k.art.gun_card.clone()),
-                    Node {
-                        width: px(2.0 * w as f32),
-                        height: px(2.0 * h as f32),
-                        ..default()
-                    },
-                ));
-            });
-            p.spawn(Node {
-                flex_grow: 1.0,
+            ));
+        });
+        p.spawn(Node {
+            flex_grow: 1.0,
+            min_width: px(0.0),
+            height: percent(100.0),
+            justify_content: JustifyContent::SpaceBetween,
+            ..column(8.0)
+        })
+        .with_children(|p| {
+            let tone = if picking { Tone::White } else { Tone::Normal };
+            let node = Node {
+                height: px(34.0),
                 min_width: px(0.0),
-                height: percent(100.0),
-                justify_content: JustifyContent::SpaceBetween,
-                ..column(8.0)
-            })
-            .with_children(|p| {
-                let tone = if picking { Tone::White } else { Tone::Normal };
-                let node = Node {
-                    height: px(34.0),
-                    min_width: px(0.0),
-                    padding: UiRect::horizontal(px(7.0)),
-                    column_gap: px(8.0),
-                    justify_content: JustifyContent::FlexStart,
-                    ..default()
-                };
-                k.button(p, Act::Open(Popup::Shells), tone, node, |p, c| {
-                    badge(k, p, &shell.short);
-                    // (A long name is cut, not the rounds left or the arrow.)
-                    p.spawn(Node {
-                        min_width: px(0.0),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    })
-                    .with_children(|p| {
-                        p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
-                    });
-                    p.spawn(spacer());
-                    if let Some(n) = rounds {
-                        p.spawn(k.text(format!("{n} left"), Face::Mono, 12.0, c));
-                    }
-                    p.spawn(k.icon(Icon::Down, 12.0, c));
-                });
+                padding: UiRect::horizontal(px(7.0)),
+                column_gap: px(8.0),
+                justify_content: JustifyContent::FlexStart,
+                ..default()
+            };
+            k.button(p, Act::Open(Popup::Shells), tone, node, |p, c| {
+                badge(k, p, &shell.short);
+                // (A long name is cut, not the rounds left or the arrow.)
                 p.spawn(Node {
-                    justify_content: JustifyContent::SpaceBetween,
+                    min_width: px(0.0),
+                    overflow: Overflow::clip(),
                     ..default()
                 })
                 .with_children(|p| {
-                    let gun = &range.gun;
-                    let speed = format!("{:.0} m/s", shell.muzzle_velocity);
-                    value(k, p, "Muzzle", speed, None);
-                    let far = format!("{:.0} m", gun.range_m);
-                    if rounds.is_some() {
-                        value(k, p, "Range", format!("{far} (fixed)"), None);
-                    } else {
-                        let acts = (Act::Range(-50.0), Act::Range(50.0));
-                        value(k, p, "Range", far, Some(acts));
-                    }
-                    let acts = (Act::Height(-0.1), Act::Height(0.1));
-                    value(
-                        k,
-                        p,
-                        "Gun height",
-                        format!("{:.1} m", gun.height_m),
-                        Some(acts),
-                    );
+                    p.spawn(k.text(shell.name.clone(), Face::Strong, 13.0, c));
                 });
+                p.spawn(spacer());
+                if let Some(n) = rounds {
+                    p.spawn(k.text(format!("{n} left"), Face::Mono, 12.0, c));
+                }
+                p.spawn(k.icon(Icon::Down, 12.0, c));
             });
-            let node = Node {
-                width: px(84.0),
-                flex_shrink: 0.0,
-                height: percent(100.0),
-                flex_direction: FlexDirection::Column,
+            p.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
                 ..default()
-            };
-            let tone = if rounds == Some(0) {
-                Tone::NoFire
-            } else {
-                Tone::Fire
-            };
-            k.button(p, Act::Fire, tone, node, |p, c| {
-                p.spawn(k.text("FIRE", Face::Strong, 24.0, c));
-                p.spawn(k.text("F", Face::Mono, 11.0, c));
+            })
+            .with_children(|p| {
+                let gun = &range.gun;
+                let speed = format!("{:.0} m/s", shell.muzzle_velocity);
+                value(k, p, "Muzzle", speed, None);
+                let far = format!("{:.0} m", gun.range_m);
+                if rounds.is_some() {
+                    value(k, p, "Range", format!("{far} (fixed)"), None);
+                } else {
+                    let acts = (Act::Range(-50.0), Act::Range(50.0));
+                    value(k, p, "Range", far, Some(acts));
+                }
+                let acts = (Act::Height(-0.1), Act::Height(0.1));
+                value(
+                    k,
+                    p,
+                    "Gun height",
+                    format!("{:.1} m", gun.height_m),
+                    Some(acts),
+                );
             });
         });
+        let node = Node {
+            width: px(84.0),
+            flex_shrink: 0.0,
+            height: percent(100.0),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        };
+        let tone = if rounds == Some(0) {
+            Tone::NoFire
+        } else {
+            Tone::Fire
+        };
+        k.button(p, Act::Fire, tone, node, |p, c| {
+            p.spawn(k.text("FIRE", Face::Strong, 24.0, c));
+            p.spawn(k.text("F", Face::Mono, 11.0, c));
+        });
+    });
 }
 
 /// What would come of firing now, and whether that would win (if there is anything to win).

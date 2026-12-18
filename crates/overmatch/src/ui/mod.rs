@@ -468,7 +468,7 @@ fn seen_marks(player: &Player) -> Option<Vec<(f32, &'static str)>> {
 }
 
 /// What a module's hover card was made from: the picture on screen, the tank, the module.
-type CardOf = ((u64, bool, usize), usize, usize);
+type CardOf = ((u64, u64, bool, usize), usize, usize);
 
 /// Fill each panel anew if what it shows has changed.
 pub fn refresh(

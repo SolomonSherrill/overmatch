@@ -331,11 +331,13 @@ impl Player {
         self.replay.as_ref().map_or(self.live, |r| r.at)
     }
 
-    /// Which picture is on screen: the run, whether it is the shot before it, and the frame.
-    pub fn picture(&self) -> (u64, bool, usize) {
+    /// Which picture is on screen: the scene (another player's runs are numbered from the same
+    /// start), the run, whether it is the shot before it, and the frame.
+    pub fn picture(&self) -> (u64, u64, bool, usize) {
         let past = self.replay.as_ref().is_some_and(|r| r.past);
         let frame = self.shown().map_or(0, |t| t.rec.frame_at(self.at()).0);
-        (self.shown().map_or(0, |t| t.id), past, frame)
+        let run = self.shown().map_or(0, |t| t.id);
+        (self.scene.generation(), run, past, frame)
     }
 
     pub fn frame(&self) -> Option<&Frame> {
