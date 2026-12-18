@@ -337,7 +337,7 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                             };
                             shut_in(stowed, &gun, &at);
                         }
-                        ModuleKind::FuelTank => assert_eq!(count("fuel"), mine.len(), "{at}"),
+                        ModuleKind::FuelTank => assert_eq!(count("fuel") + count("petrol"), mine.len(), "{at}"),
                         _ => {}
                     }
                 }

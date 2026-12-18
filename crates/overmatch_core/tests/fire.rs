@@ -274,6 +274,62 @@ fn diesel_burns_from_fire_and_never_goes_off() {
     }
 }
 
+/// Petrol lights far more easily than diesel: a warm fragment, slow and with little heat in it,
+/// sets petrol alight and not diesel.
+#[test]
+fn petrol_lights_from_a_fragment_that_does_not_light_diesel() {
+    for cell in CELLS {
+        for (fuel, lights) in [("fuel", false), ("petrol", true)] {
+            let mut sim = world(cell, vec![block(fuel, 800.0, 160.0)], Vec::new());
+            fragment(&mut sim, 40.0, 480.0);
+            run(&mut sim, 8e-3);
+            assert_eq!(sim.on_fire(), lights, "{fuel} at {cell} mm");
+        }
+    }
+}
+
+/// Petrol burns faster and hotter than diesel, and never goes off: not from fire, not from the
+/// hardest blow while it burns.
+#[test]
+fn petrol_burns_fast_and_hot_and_never_goes_off() {
+    for cell in CELLS {
+        let burn = |fuel: &str| {
+            let mut sim = world(cell, vec![block(fuel, 800.0, 160.0)], Vec::new());
+            let (i, j) = sim.grid.cell_at(800.0, 400.0).unwrap();
+            sim.ignite(sim.grid.idx(i, j));
+            let m = mat(&sim, fuel);
+            // (The block's cells, found once: the grid is the whole range.)
+            let (lo, hi) = (sim.grid.cell_at(700.0, 260.0).unwrap(), sim.grid.cell_at(900.0, 540.0).unwrap());
+            let block: Vec<usize> = (lo.1..=hi.1).flat_map(|j| (lo.0..=hi.0).map(move |i| (i, j))).map(|(i, j)| sim.grid.idx(i, j)).collect();
+            let mut hottest = 0.0f32;
+            let mut shot = false;
+            while sim.on_fire() && sim.time < 20.0 {
+                sim.step();
+                let mine = block.iter().filter(|&&k| sim.grid.mat[k] == m).map(|&k| sim.grid.temp[k]);
+                hottest = mine.fold(hottest, f32::max);
+                // (Then the fastest shell into it while it burns.)
+                if !shot && sim.time > 0.05 {
+                    let shell = DirectShot {
+                        velocity: 1400.0,
+                        direction_deg: 0.0,
+                        yaw_deg: 0.0,
+                        aim: V2::new(800.0, 400.0),
+                    };
+                    sim.fire(&shell.fire_command("apcr"));
+                    shot = true;
+                }
+            }
+            assert!(!sim.on_fire(), "{fuel} at {cell} mm: still burning");
+            assert!(!exploded(&sim), "{fuel} at {cell} mm: went off");
+            (sim.time, hottest)
+        };
+        let (diesel, petrol) = (burn("fuel"), burn("petrol"));
+        println!("{cell} mm: diesel {diesel:?}, petrol {petrol:?}");
+        assert!(petrol.0 < diesel.0, "{cell} mm: petrol {petrol:?}, diesel {diesel:?}");
+        assert!(petrol.1 > diesel.1, "{cell} mm: petrol {petrol:?}, diesel {diesel:?}");
+    }
+}
+
 #[test]
 fn filler_goes_off_from_a_blow_heat_or_a_long_fire() {
     for cell in CELLS {

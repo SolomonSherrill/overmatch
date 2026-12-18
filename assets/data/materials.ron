@@ -271,4 +271,20 @@
         wave_speed: 1480.0, heat_capacity: 4186.0, conductivity: 0.6, damping: 0.05,
         melt_k: 373.0, fusion_kj_kg: 2257.0,
     ),
+    // For tanks with petrol engines.
+    (
+        // Petrol (gasoline). It boils away at melt_k (the end of its boiling range); what it takes
+        // in above that is the heat of boiling. Its vapour lights far more easily than diesel's
+        // (a much lower flash point), so a cooler fragment with less heat in it sets it alight,
+        // and it burns faster and hotter. It burns, never detonates (no detonation data).
+        id: "petrol", name: "Petrol", short: "PET", category: Internal,
+        description: "Liquid in the tanks of petrol engines. Lights from a warm fragment and burns fast and hot.",
+        density: 740.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 1.0, elongation: 0.5,
+        wave_speed: 1200.0, heat_capacity: 2220.0, conductivity: 0.12, damping: 0.05,
+        melt_k: 470.0, fusion_kj_kg: 350.0,
+        burns: Some((
+            ignition_k: 400.0, pilot_j: 5.0, energy_mj_kg: 44.0,
+            burn_s: 1.5, varies: 0.3, spreads_m_s: 2.0, flame_k: 1800.0, push_share: 0.0,
+        )),
+    ),
 ]
