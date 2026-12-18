@@ -64,6 +64,7 @@ impl Sim {
             crew,
             fire,
             fuzes,
+            loose,
             grains,
             // What it was given (see `state_hash`), and what is derived from that.
             data: _,
@@ -91,6 +92,7 @@ impl Sim {
             coef: _,
             unpacked: _,
             contacts: _,
+            no_filler: _,
         } = self;
         let mut h = Fnv::default();
         hash_grid(&mut h, grid);
@@ -118,6 +120,10 @@ impl Sim {
         text(&(dummies, dolls, acc, pushes, unseated, pressed));
         if !fuzes.is_none() {
             text(fuzes);
+        }
+        // (Nor one where no loose filler has been struck.)
+        if !loose.is_none() {
+            text(loose);
         }
         // (A range where nothing can burn is the same as before there was fire.)
         if !fire.is_none() {

@@ -168,6 +168,8 @@ pub struct Sim {
     /// Waves have run since the grid was last packed.
     pub(crate) unpacked: bool,
     pub(crate) contacts: Vec<(u32, u32, f32)>,
+    /// Bodies known to hold no filler (none ever comes back): see `Sim::blow_loose`.
+    pub(crate) no_filler: std::collections::BTreeSet<u32>,
     pub(crate) fired: bool,
     pub(crate) post_decision_steps: u64,
     /// Total cell updates done by the stress solver (benchmarking).
@@ -189,6 +191,8 @@ pub struct Sim {
     pub crew: Crew,
     pub fire: Fire,
     pub fuzes: crate::fuze::Fuzes,
+    /// Filler in loose pieces: what has struck it and how long it has been beside a fire.
+    pub loose: crate::loose::Loose,
 }
 
 impl MatProps {
@@ -354,6 +358,7 @@ impl Sim {
             fresh_holes: Vec::new(),
             steps_since_islands: 0,
             contacts: Vec::new(),
+            no_filler: Default::default(),
             fired: false,
             post_decision_steps: 0,
             cell_updates: 0,
@@ -367,6 +372,7 @@ impl Sim {
             crew: Crew::new(&data.crew, window_mm, cell as f64),
             fire: Fire::default(),
             fuzes: Default::default(),
+            loose: Default::default(),
         };
         sim.set_armor(&setup.terrain, &setup.plates, &setup.tanks);
         for (k, d) in setup.dummies.iter().enumerate() {
@@ -757,6 +763,7 @@ impl Sim {
         };
         self.last_fire = Some((self.time, cmd.pos_mm));
         self.fire.new_shot();
+        self.loose.new_shot();
         self.fired = true;
         self.stress_source = None;
         self.emit(
@@ -957,6 +964,7 @@ impl Sim {
         }
         self.step_fire(dt);
         self.step_fuzes();
+        self.step_loose();
         self.step_grains(dt);
         probe.lap(Part::Heat);
         if self.steps.is_multiple_of(32) {

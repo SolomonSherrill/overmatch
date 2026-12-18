@@ -76,6 +76,11 @@ pub(crate) enum Striker {
 }
 
 impl Fire {
+    /// Is cell `k` on fire?
+    pub(crate) fn burns_at(&self, k: usize) -> bool {
+        self.spots.contains_key(&(k as u32))
+    }
+
     /// Nothing has ever burnt, or been struck that could.
     pub fn is_none(&self) -> bool {
         *self == Fire::default()
@@ -426,6 +431,7 @@ impl Sim {
             self.fire.acc = (self.fire.acc - TICK_S).max(0.0);
             self.burn_cells(TICK_S as f32);
             self.burn_bodies(TICK_S as f32);
+            self.loose_beside_fire(TICK_S as f32);
             self.burn_particles();
             self.fire.ticks += 1;
             if self.fire.ticks.is_multiple_of(PUFF_TICKS) {
@@ -725,7 +731,7 @@ impl Sim {
     }
 
     /// Filler with nothing round it: an explosion, or for a crumb only a flare.
-    fn go_off(&mut self, at: V2, kg: f64, m: MatId) {
+    pub(crate) fn go_off(&mut self, at: V2, kg: f64, m: MatId) {
         let least = self.data.mat(m).detonates.as_ref().map(|d| d.least_kg);
         if kg >= least.unwrap_or(0.0) as f64 {
             self.explode(at, kg, m, &[]);

@@ -52,6 +52,14 @@ impl Sim {
         next.fold(f64::MAX, f64::min) - self.time
     }
 
+    /// Will body `si`'s own fuze set it off: a shell, or the piece of one with its base, with a fuze
+    /// that has not gone yet (or arms as it first touches something)?
+    pub(crate) fn fuze_will_go(&self, si: usize) -> bool {
+        let b = &self.bodies[si];
+        let has = !b.shell_id.is_empty() && self.data.shell(&b.shell_id).is_some_and(|s| s.fuze.is_some());
+        has && self.fuzes.armed.get(&b.id).is_none_or(|&t| t < f64::MAX)
+    }
+
     /// Body `si` has touched something: arm its fuze, if it has one that has not armed yet.
     pub(crate) fn arm_fuze(&mut self, si: usize) {
         let b = &self.bodies[si];
@@ -83,18 +91,19 @@ impl Sim {
         }
     }
 
-    /// The charge in a shell goes off and takes the shell with it.
-    fn burst(&mut self, si: usize) {
+    /// The charge in a shell goes off and takes the shell with it. False: it has no charge that goes
+    /// off, or it is not a shell with a fuze.
+    pub(crate) fn burst(&mut self, si: usize) -> bool {
         let Some((at, kg, filler)) = self.body_filler(si) else {
-            return;
+            return false;
         };
         let least = self.data.mat(filler).detonates.as_ref();
         if least.is_none_or(|d| kg < d.least_kg as f64) {
-            return;
+            return false;
         }
         let shell = self.data.shell(&self.bodies[si].shell_id);
         let Some(Fuze { fragment_mm, .. }) = shell.and_then(|s| s.fuze) else {
-            return;
+            return false;
         };
         self.note_gone_through(si);
         let b = &self.bodies[si];
@@ -118,6 +127,7 @@ impl Sim {
         self.fuzes.burst.insert(b.id);
         self.bodies[si].alive = false;
         self.explode(at, kg, filler, &case);
+        true
     }
 }
 

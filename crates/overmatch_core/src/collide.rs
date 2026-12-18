@@ -10,6 +10,7 @@
 //! wakes and takes the hit like any other.
 
 use crate::debris::Debris;
+use crate::fire::Striker;
 use crate::geom::V2;
 use crate::params::SLICE_MM;
 use crate::shell::{Body, BodyKind, Frame};
@@ -176,14 +177,17 @@ impl Sim {
         let inv_b = b.inv_mass_at(p, n);
         let free = contact_impulse(vrel, n, 1.0 / m + inv_b, BOUNCE);
         let moves = !boring && (!b.asleep || free.len() * inv_b > self.params.wake_dv as f64);
-        let j = if moves {
+        let (j, inv) = if moves {
             self.wake_body(o.si);
             self.hit_body(o.si, p, -free, false);
             o.frame = self.bodies[o.si].frame();
-            free
+            (free, 1.0 / m + inv_b)
         } else {
-            contact_impulse(vrel, n, 1.0 / m, BOUNCE)
+            (contact_impulse(vrel, n, 1.0 / m, BOUNCE), 1.0 / m)
         };
+        // (What the blow turns from motion into something else: filler in the body may go off.)
+        let lost = -j.dot(vrel) - 0.5 * j.len2() * inv;
+        self.blow_loose(o.si, Striker::Fragment(d.id), lost);
         let v = v + j * (1.0 / m);
         // Knocked by something heavier it can leave faster than that moves (by the bounce).
         let knock = self.bodies[o.si].top_speed() + BOUNCE * vrel.len();
@@ -333,6 +337,11 @@ impl Sim {
                     }
                 }
             }
+            // What the blow turns from motion into something else: filler in either may go off.
+            let lost = -imp.dot(vrel) - 0.5 * imp.len2() * (wa + wb);
+            let ids = (self.bodies[i].id, self.bodies[j].id);
+            self.blow_loose(i, Striker::Body(ids.1), lost);
+            self.blow_loose(j, Striker::Body(ids.0), lost);
             let struck = [i, j]
                 .iter()
                 .all(|&q| self.bodies[q].kind == BodyKind::Shell);

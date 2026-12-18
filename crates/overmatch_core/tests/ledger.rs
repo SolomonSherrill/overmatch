@@ -450,6 +450,46 @@ fn an_aphe_burst_makes_no_energy() {
     }
 }
 
+/// A round without a fuze in mid-air, struck by an AP shot: its filler goes off from the blow.
+#[test]
+fn a_struck_round_makes_no_energy() {
+    let mut data = GameData::embedded();
+    let mut dud = data.shell("aphe").unwrap().clone();
+    dud.id = "aphe_dud".into();
+    dud.fuze = None;
+    data.shells.push(dud);
+    for cell in CELLS {
+        let setup = RangeSetup {
+            terrain: Vec::new(),
+            resolution: Resolution { cell_mm: cell },
+            plates: Vec::new(),
+            dummies: Vec::new(),
+            tanks: Vec::new(),
+        };
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        for (shell, x, speed) in [("aphe_dud", 2000.0, 1e-3), ("ap", 1500.0, 650.0)] {
+            let cmd = overmatch_core::FireCommand {
+                shell: shell.into(),
+                pos_mm: V2::new(x, 1500.0),
+                vel: V2::new(speed, 0.0),
+                yaw_deg: 0.0,
+            };
+            assert!(sim.fire(&cmd));
+        }
+        // (The shot is counted as fired; the round it strikes barely moves.)
+        let mut start = books(&sim);
+        start.bodies = 0.0;
+        let limits = Limits {
+            fuel_j: fuel_j(&sim),
+            heat_from_contact: false,
+        };
+        let what = format!("{cell} mm, a struck round");
+        let r = audit(&what, &mut sim, &start, 0.01, limits);
+        assert!(sim.ledger.blast_j > 0.0, "{what}: it did not go off");
+        report(&what, &sim, &start, r);
+    }
+}
+
 /// Charges in mid-air, with nothing anchored: one in a case heavier on one side, and a bare one
 /// with loose pieces on one side of it; particles lie on the other side of both. Everything that flies off, with the gas
 /// (`Ledger::gas_n_s`: no matter in the sim, but it carries what it does not give away), adds up

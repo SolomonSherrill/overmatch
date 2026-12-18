@@ -20,7 +20,7 @@ jobs:
           - name: physics
             tests: --test physics
           - name: tanks
-            tests: --test tanks --test crew --test solid --test modules --test fire --test damage --test ammo
+            tests: --test tanks --test crew --test solid --test modules --test fire --test damage --test ammo --test loose
           - name: the rest
             tests: --lib --test golden --test debris --test ledger --test world --test prediction
           - name: levels
