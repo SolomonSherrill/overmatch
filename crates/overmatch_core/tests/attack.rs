@@ -1,8 +1,6 @@
 //! Attacker mode: what wins a level, what it costs, and that every level can be won.
 
-use overmatch_core::attack::{
-    Aimed, Attempt, Level, Levels, Objective, Progress, Rules, Way, price, shoot,
-};
+use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Objective, Progress, Rules, Way, price, shoot, MOST_S, Watch};
 use overmatch_core::modules::{ModuleRules, ModuleState, TankState};
 use overmatch_core::predict::{Goal, predict, predict_win};
 use overmatch_core::recording::{Batch, Recorder, Recording, Scene};
@@ -299,4 +297,73 @@ fn the_odds_of_a_win_are_predicted() {
     assert_eq!(odds(&over).won, 0);
     // Without anything to win nothing is won.
     assert_eq!(predict(&s.sim, &shot(aimed), 1, 4).won, 0);
+}
+
+/// A shot is not over while anything burns or moves, up to about ten seconds; then it is, burning
+/// or not.
+#[test]
+fn a_shot_is_followed_while_it_burns() {
+    let mut w = Watch::default();
+    let mut age = 0.0;
+    while age < MOST_S - 0.05 {
+        assert!(!w.over(age, true, false), "over at {age} s while it burns");
+        age += 0.1;
+    }
+    assert!((9.5..=10.5).contains(&MOST_S));
+    assert!(w.over(MOST_S, true, false));
+    // Once nothing burns or moves, a moment later.
+    let mut w = Watch::default();
+    assert!(!w.over(2.0, true, false));
+    assert!(!w.over(2.2, false, false));
+    assert!(w.over(2.6, false, false));
+}
+
+/// A run of the prediction that leaves a fire goes on while it burns, up to `burning_s` after the
+/// outcome (so a fire that reaches the rounds then counts), and no longer.
+#[test]
+fn a_prediction_follows_a_fire() {
+    use overmatch_core::predict::Attempt as Run;
+    use overmatch_core::tank::TankSpec;
+    let mut data = GameData::embedded();
+    let rules = rules();
+    // Straight down into the Panzer IV's fuel tank from under its engine deck.
+    let shot = overmatch_core::FireCommand {
+        shell: "ap".into(),
+        pos_mm: V2::new(2500.0 + 3100.0, 1500.0),
+        vel: V2::new(0.0, -760.0),
+        yaw_deg: 0.0,
+    };
+    let goal = Goal {
+        objective: Objective::Knockout,
+        rules: rules.clone(),
+    };
+    let mut ends = Vec::new();
+    for burning_s in [0.0, data.prediction.burning_s] {
+        data.prediction.burning_s = burning_s;
+        let setup = overmatch_core::RangeSetup {
+            terrain: Vec::new(),
+            resolution: Resolution { cell_mm: 4.0 },
+            plates: Vec::new(),
+            dummies: Vec::new(),
+            tanks: vec![TankSpec {
+                tank: "hartmann".into(),
+                facing: Facing::Front,
+                at: V2::new(2500.0, 0.0),
+                crew: Vec::new(),
+            }],
+        };
+        let world = overmatch_core::Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let mut run = Run::new(&world, &shot, 1, 0).going_for(Some(goal.clone()));
+        let fate = loop {
+            if let Some(f) = run.advance(1024) {
+                break f;
+            }
+        };
+        assert!(!fate.won && run.burning(), "{fate:?}");
+        ends.push(run.time());
+    }
+    let (short, long) = (ends[0], ends[1]);
+    let window = GameData::embedded().prediction.burning_s;
+    assert!(short < 0.05, "without the window it stops at {short} s");
+    assert!(long >= window && long < window + 0.01, "followed until {long} s");
 }

@@ -31,13 +31,91 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
-/// Sim time per display second at 1x: while the shell that was fired is under way, and from then
-/// on. Impacts last microseconds, so they run far slower than what comes after them.
-///
-/// The change between them is one smooth ramp, and there is only one a shot: chunks that hit
-/// something, spall on the crew or falling dummies never slow the display down again.
+/// Sim time per display second at 1x, for each part of a shot (placeholders, all here):
+/// - `FLIGHT` while the fired shell flies freely (1/250 of real time);
+/// - easing down to `SLOW` over the last `EASE_S` of sim time before its first contact, which the
+///   recorder sees coming in the cells ahead of it;
+/// - `SLOW` from then until it has stopped, gone out of the range or broken up (1/1000);
+/// - then one smooth ramp up to `SETTLING`, normal speed, over `RAMP_S` of display time, which
+///   holds until the next shot. Chunks that hit something, spall on the crew or falling dummies
+///   never slow the display down again.
+pub const FLIGHT: f64 = 1.0 / 250.0;
 pub const SLOW: f64 = 1e-3;
-pub const SETTLING: f64 = 0.2;
+pub const SETTLING: f64 = 1.0;
+/// How long before its first contact the display begins to slow down, s of sim time. (At 1/250
+/// to 1/1000 that is about a third of a second on screen.)
+pub const EASE_S: f64 = 0.6e-3;
+/// How long the ramp up to normal speed takes on screen, s.
+pub const RAMP_S: f64 = 0.5;
+
+/// 0 to 1 and back, with no corner at either end.
+fn smooth(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// The rate with the first contact `tau` s of sim time ahead: `FLIGHT` far from it, `SLOW` there,
+/// in between evenly on a log scale (as the eye sees speed).
+pub fn approach_rate(tau: f64) -> f64 {
+    SLOW * (FLIGHT / SLOW).powf(smooth(tau / EASE_S))
+}
+
+/// The rate `u` s into the ramp up from `from`.
+pub fn ramp_rate(from: f64, u: f64) -> f64 {
+    from * (SETTLING / from).powf(smooth(u / RAMP_S))
+}
+
+/// Display time that `dt` s of sim time take on the ramp up from `from`, `u` s into it. Moves
+/// `u` on. (Past its end, at `SETTLING`.)
+fn ramp_time(from: f64, u: &mut f64, mut dt: f64) -> f64 {
+    let mut s = 0.0;
+    while dt > 0.0 && *u < RAMP_S {
+        let h = (1e-3f64).min(RAMP_S - *u);
+        let r = ramp_rate(from, *u + 0.5 * h);
+        if r * h >= dt {
+            let h = dt / r;
+            (*u, s) = (*u + h, s + h);
+            return s;
+        }
+        (*u, s, dt) = (*u + h, s + h, dt - r * h);
+    }
+    s + dt / SETTLING
+}
+
+/// How long until the fired shell `b` first touches anything, s of sim time, looking no further
+/// than `most`: along its path, across its width, through the cells and down to the ground.
+fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
+    let speed = b.speed();
+    if speed < 1.0 {
+        return 0.0;
+    }
+    let way = b.vel * (1.0 / speed);
+    let (cell, r) = (sim.cell_mm, b.radius());
+    let half = b.half_width().max(0.5 * cell);
+    let reach = speed * most * 1e3;
+    let g = &sim.grid;
+    let mut best = reach;
+    let lanes = (2.0 * half / cell).ceil().max(1.0) as usize;
+    for lane in 0..=lanes {
+        let o = b.com_world() + way.perp() * (2.0 * half * lane as f64 / lanes as f64 - half);
+        let mut t = 0.0;
+        while t - r < best {
+            let p = o + way * t;
+            if p.y <= 0.0 {
+                best = best.min(t - r);
+                break;
+            }
+            if let Some((i, j)) = g.cell_at(p.x, p.y)
+                && g.mat[g.idx(i, j)] != AIR
+            {
+                best = best.min(t - r);
+                break;
+            }
+            t += 0.5 * cell;
+        }
+    }
+    (best.max(0.0) * 1e-3 / speed).min(most)
+}
 
 /// A shell slower than this has stopped, as far as there is anything to see of it, m/s. (Into
 /// steel, it has 1 % of its energy left and less than a millimetre to go.)
@@ -152,18 +230,7 @@ const LONGEST_WAIT_S: f64 = 0.05;
 /// During an impact, how far the fastest body goes between two looks at the cells, in cells.
 const LOOK_EVERY_CELLS: f64 = 0.25;
 
-/// How long the display takes to speed up by a factor e, s. (It slows down at once.)
-const SPEED_UP_S: f64 = 0.35;
 
-/// Display time taken by `dt` of sim time, when the display runs at `rate` and is speeding
-/// up toward `target`. Updates `rate`.
-fn screen_time(rate: &mut f64, target: f64, dt: f64) -> f64 {
-    *rate = rate.min(target);
-    let ramp = (dt / SPEED_UP_S).min(target - *rate);
-    let s = SPEED_UP_S * (ramp / *rate).ln_1p();
-    *rate += ramp;
-    s + (dt - ramp * SPEED_UP_S).max(0.0) / target
-}
 
 /// How a grid cell looks, apart from stress and heat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -738,6 +805,10 @@ pub struct Recorder {
     motion: Motion,
     /// The fired shell is under way (or was at the last frame).
     slow: bool,
+    /// It has touched something.
+    met: bool,
+    /// Once it is done: the rate the ramp up began at, and how far into it the display is, s.
+    ramp: Option<(f64, f64)>,
     /// Where it last touched something, or came in.
     last: Option<V2>,
     /// Display rate reached (sim s per display s).
@@ -784,7 +855,9 @@ impl Recorder {
             motion: Motion::of(sim),
             last: None,
             slow,
-            rate: if slow { SLOW } else { SETTLING },
+            met: false,
+            ramp: None,
+            rate: if slow { FLIGHT } else { SETTLING },
             screen_s: 0.0,
             moved_mm: 0.0,
             time: sim.time,
@@ -857,13 +930,21 @@ impl Recorder {
         let f = self.frame;
         self.frame += 1;
         let dt = sim.time - self.time;
-        let target = if self.slow { SLOW } else { SETTLING };
-        let screen = screen_time(&mut self.rate, target, dt);
-        if screen > LONGEST_WAIT_S {
-            // Where the sim itself takes long steps, nothing fast is going on. Speed up as if
-            // that had been known (and stay there: the ramp goes one way).
-            self.rate = self.rate.max((dt / LONGEST_WAIT_S).min(target));
-        }
+        // (Since the last frame, at the rate it set.)
+        let screen = match &mut self.ramp {
+            Some((from, u)) => {
+                let mut on = *u;
+                let s = ramp_time(*from, &mut on, dt);
+                // (A long step of the sim is shown in no more than the longest gap: the ramp goes
+                // on from where the display is, so the speed never jumps.)
+                *u = if s > LONGEST_WAIT_S { *u + LONGEST_WAIT_S } else { on };
+                self.rate = ramp_rate(*from, *u);
+                s
+            }
+            None => dt / self.rate,
+        };
+        // (Where the sim itself takes long steps nothing fast is going on: no gap on screen is
+        // longer than this, and the ramp is that much further on.)
         self.screen_s += screen.min(LONGEST_WAIT_S);
         self.time = sim.time;
         self.motion = motion;
@@ -872,10 +953,19 @@ impl Recorder {
         let fired = sim.events[self.events..].iter().rfind(|e| fired(e));
         if let Some(e) = fired {
             self.last = Some(e.pos);
+            (self.met, self.ramp) = (false, None);
         }
+        let was = self.slow;
         self.slow = (self.slow || fired.is_some()) && under_way(sim, self.last);
         if self.slow {
-            self.rate = SLOW;
+            let shell = sim.bodies.iter().rfind(|b| b.primary && b.alive);
+            self.met |= sim.report.first_contact_s.is_some() || shell.is_some_and(|b| b.in_contact);
+            self.rate = match (self.met, shell) {
+                (false, Some(b)) => approach_rate(contact_in(sim, b, EASE_S)),
+                _ => SLOW,
+            };
+        } else if was {
+            self.ramp = Some((self.rate, 0.0));
         }
         self.next = sim.time + self.rate / motion.density() * 0.999;
         // (The first is a complete picture: everything counts as changed.)
@@ -1998,18 +2088,31 @@ mod tests {
         }
     }
 
-    /// Speeding up from impact to settling takes the same display time in one go as in many
-    /// small steps, and the sum is the integral it should be.
+    /// The ramp up takes `RAMP_S` on screen from 1/1000 to normal speed, the same in one go as in
+    /// many small steps; the ease before contact goes from 1/250 to 1/1000 and only down.
     #[test]
-    fn speeding_up_is_smooth() {
-        let (from, to) = (SLOW, SETTLING);
-        let (mut a, mut b) = (from, from);
-        let whole = screen_time(&mut a, to, 0.1);
-        let parts: f64 = (0..1000).map(|_| screen_time(&mut b, to, 1e-4)).sum();
-        assert!((whole - parts).abs() < 1e-9 && (a - b).abs() < 1e-12 && a == to);
-        let ramp = SPEED_UP_S * (to / from).ln();
-        assert!((whole - (ramp + (0.1 - SPEED_UP_S * (to - from)) / to)).abs() < 1e-9);
-        assert_eq!(screen_time(&mut a, from, 1e-3), 1.0, "slows down at once");
+    fn the_rates_are_smooth() {
+        // Sim time the whole ramp covers.
+        let n = 100_000;
+        let h = RAMP_S / n as f64;
+        let covered: f64 = (0..n).map(|k| ramp_rate(SLOW, (k as f64 + 0.5) * h) * h).sum();
+        let (mut a, mut b) = (0.0, 0.0);
+        let whole = ramp_time(SLOW, &mut a, covered);
+        let parts: f64 = (0..1000).map(|_| ramp_time(SLOW, &mut b, covered / 1000.0)).sum();
+        assert!((whole - RAMP_S).abs() < 1e-3, "{whole}");
+        assert!((whole - parts).abs() < 1e-3 && (a - b).abs() < 1e-3);
+        assert!((ramp_rate(SLOW, RAMP_S) - SETTLING).abs() < 1e-12);
+        assert_eq!(ramp_rate(SLOW, 0.0), SLOW);
+        // Past its end, normal speed.
+        let mut c = RAMP_S;
+        assert!((ramp_time(SLOW, &mut c, 0.25) - 0.25 / SETTLING).abs() < 1e-12);
+        assert_eq!((approach_rate(0.0), approach_rate(EASE_S)), (SLOW, FLIGHT));
+        let mut last = SLOW;
+        for k in 1..=100 {
+            let r = approach_rate(EASE_S * k as f64 / 100.0);
+            assert!(r >= last && r < 1.2 * last, "a jump at {k}%");
+            last = r;
+        }
     }
 
     /// The display is slow from firing until the shell has gone through, stopped or glanced off
@@ -2055,14 +2158,14 @@ mod tests {
                 for w in frames.windows(2) {
                     let (a, b) = (&w[0], &w[1]);
                     if b.time < gone {
-                        assert!(b.slow && b.rate == SLOW, "{at}: fast at {}", b.time);
+                        assert!(b.slow && b.rate <= FLIGHT, "{at}: fast at {}", b.time);
                     } else {
                         assert!(b.rate >= a.rate, "{at}: slower again at {}", b.time);
                         assert!(b.rate < 1.5 * a.rate.max(0.05), "{at}: a jump");
                     }
-                    // The clock goes by the rate.
+                    // The clock goes by the rate (which only falls while the shell comes in).
                     let took = b.screen_s - a.screen_s;
-                    let (lo, hi) = (took * a.rate, took * b.rate);
+                    let (lo, hi) = (took * a.rate.min(b.rate), took * a.rate.max(b.rate));
                     let dt = b.time - a.time;
                     assert!(dt > 0.99 * lo, "{at}: {dt} s in {took} s at {}", a.time);
                     if took < LONGEST_WAIT_S * 0.99 {
@@ -2072,6 +2175,70 @@ mod tests {
                 assert_eq!(frames.last().unwrap().rate, SETTLING, "{at}");
                 s.fire(&cmd);
             }
+        }
+    }
+
+    /// A shot plays at 1/250 while the shell flies freely, eases down to 1/1000 just before it
+    /// first touches the plate, stays there until it is through and away, then speeds up to normal
+    /// speed in one smooth ramp of about half a second on screen, and never slows down again.
+    #[test]
+    fn playback_follows_the_shot() {
+        for cell_mm in [2.0f32, 4.0] {
+            let mut setup = RangeSetup::single_plate(Resolution { cell_mm }, "rha", 40.0, 0.0);
+            // (Three metres of free flight before it.)
+            setup.plates[0].center = V2::new(3400.0, 450.0);
+            let mut s = Session::new(&GameData::embedded(), SimParams::test_range(), &setup, 7);
+            s.fire(&FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(400.0, 450.0),
+                vel: V2::new(760.0, 0.0),
+                yaw_deg: 0.0,
+            });
+            let mut rec = Recording::new(&s.sim);
+            let mut recorder = Recorder::new(&s.sim, 0);
+            let (mut met, mut gone) = (None, None);
+            while gone.is_none_or(|t| s.sim.time < t + 0.3) {
+                let mut b = Batch::default();
+                recorder.observe(&s.sim, &mut b);
+                rec.extend(b);
+                s.sim.step();
+                if met.is_none() && s.sim.report.first_contact_s.is_some() {
+                    met = Some(s.sim.time);
+                }
+                if gone.is_none() && !under_way(&s.sim, recorder.last) {
+                    gone = Some(s.sim.time);
+                }
+            }
+            let (met, gone) = (met.unwrap(), gone.unwrap());
+            let at = |f: &Frame| format!("{cell_mm} mm at {:.6} s", f.time);
+            let frames = &rec.frames;
+            assert_eq!(frames[1].rate, FLIGHT, "free flight");
+            let mut ramp = (None, None);
+            for w in frames.windows(2) {
+                let (a, b) = (&w[0], &w[1]);
+                if b.time < met {
+                    assert!(b.rate <= a.rate && b.rate >= SLOW, "{}: not easing down", at(b));
+                } else if b.slow {
+                    assert!(b.time < gone + 1e-9, "{}: slow after the shell", at(b));
+                    assert_eq!(b.rate, SLOW, "{}", at(b));
+                } else {
+                    assert!(b.rate >= a.rate, "{}: slower again", at(b));
+                    assert!(b.rate < 1.2 * a.rate, "{}: a jump", at(b));
+                    ramp.0 = ramp.0.or(Some(a.screen_s));
+                    if b.rate >= 0.999 * SETTLING {
+                        ramp.1 = ramp.1.or(Some(b.screen_s));
+                    }
+                }
+            }
+            // Right before it touches, it is (nearly) at 1/1000 already.
+            let before = frames.iter().rfind(|f| f.time < met).unwrap();
+            assert!(before.rate < 1.5 * SLOW, "{}: {}", at(before), before.rate);
+            let took = ramp.1.unwrap() - ramp.0.unwrap();
+            assert!((0.4..=0.55).contains(&took), "{cell_mm} mm: ramp of {took} s");
+            assert_eq!(frames.last().unwrap().rate, SETTLING);
+            let ease = frames.iter().filter(|f| f.time < met && f.rate < FLIGHT);
+            let ease_s = ease.clone().last().unwrap().screen_s - ease.clone().next().unwrap().screen_s;
+            println!("{cell_mm} mm: eases for {ease_s:.3} s, ramps for {took:.3} s on screen");
         }
     }
 
@@ -2117,7 +2284,8 @@ mod tests {
         let cook = rec.events.iter();
         let cook = cook.filter(|e| matches!(e.kind, EventKind::CookOff { .. }));
         assert!(s.sim.cooked_off(0) && cook.count() > 0);
-        for w in rec.frames.windows(2) {
+        // (Once the shell is done.)
+        for w in rec.frames.windows(2).filter(|w| !w[0].slow) {
             assert!(w[1].rate >= w[0].rate, "slower again at {} s", w[1].time);
         }
         assert_eq!(rec.frames.last().unwrap().rate, SETTLING);

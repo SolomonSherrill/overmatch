@@ -25,6 +25,8 @@ pub struct Spread {
     pub strength: f64,
     /// How long a run goes on once its outcome is decided if there is something to win, s.
     pub after_s: f64,
+    /// While something burns, a run goes on for up to this long after the outcome, s of sim time.
+    pub burning_s: f64,
 }
 
 /// What there is to win with the shot: a level of attacker mode.
@@ -130,6 +132,16 @@ impl Attempt {
         self
     }
 
+    /// Sim time of this run, s.
+    pub fn time(&self) -> f64 {
+        self.sim.time
+    }
+
+    /// Something is burning in this run.
+    pub fn burning(&self) -> bool {
+        self.sim.on_fire()
+    }
+
     /// Take up to `steps` steps. What came of it, once that is decided.
     pub fn advance(&mut self, steps: usize) -> Option<Fate> {
         let without = |outcome| {
@@ -155,9 +167,12 @@ impl Attempt {
                 return without(outcome);
             };
             let now = self.sim.time;
-            let after = self.sim.data.prediction.after_s;
+            let p = &self.sim.data.prediction;
+            let (after, burning) = (p.after_s, p.burning_s);
             let end = *self.end.get_or_insert(now + after);
-            let over = now >= end || self.sim.phase() == SimPhase::Idle;
+            // (A fire can still reach the rounds: it is followed for a while longer.)
+            let burns = self.sim.on_fire() && now < end - after + burning;
+            let over = (now >= end && !burns) || self.sim.phase() == SimPhase::Idle;
             if now >= self.look || over {
                 self.look = now + LOOK_S;
                 let progress = self.sim.progress(&goal.rules, 0);

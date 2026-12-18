@@ -11,4 +11,8 @@
     // In attacker mode a run goes on for so long after the shell has stopped, left or broken up, to
     // see whether the tank is knocked out, s of sim time: a fragment at 100 m/s crosses 2 m.
     after_s: 0.02,
+    // While anything burns it goes on for up to this long after the outcome instead, s of sim time:
+    // so a fire that reaches the rounds then counts as a cook-off. (Later ones are not foreseen; a
+    // fire costs a run about as much as the shot itself for every 0.1 s.)
+    burning_s: 0.3,
 )

@@ -9,7 +9,7 @@ use crate::storage::Store;
 use crate::ui::Popup;
 use crate::ui::act::Act;
 use bevy::prelude::*;
-use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Progress, Watch};
+use overmatch_core::attack::{Aimed, Attempt, Level, Levels, MOST_S, Progress, Watch};
 use overmatch_core::recording::Motion;
 use overmatch_core::{GameData, RangeSetup, Resolution};
 use serde::{Deserialize, Serialize};
@@ -54,8 +54,10 @@ pub struct Play {
     pub progress: Progress,
     /// Once it is over.
     pub ending: Option<Ending>,
-    /// It is won: the stars for it, and how long that has been on screen, s.
+    /// It is won: the stars for it, and how long the pause after that has gone on, s.
     won: Option<(u8, f64)>,
+    /// It is lost: how long the pause after that has gone on, s.
+    lost: Option<f64>,
     /// Seconds until the tank is looked at again.
     look_s: f64,
     /// Whether the last shot is over.
@@ -70,6 +72,7 @@ impl Play {
             progress: Progress::default(),
             ending: None,
             won: None,
+            lost: None,
             look_s: 0.0,
             watch: Watch::default(),
         }
@@ -83,13 +86,13 @@ impl Play {
 
     /// Nothing more is bought or fired.
     pub fn decided(&self) -> bool {
-        self.won.is_some() || self.ending.is_some()
+        self.won.is_some() || self.lost.is_some() || self.ending.is_some()
     }
 }
 
-/// The tank goes on burning for this long before the player is told, s (at whatever speed it is
-/// shown).
-const ENJOY_S: f64 = 2.0;
+/// Once the deciding moment has been shown and nothing burns any more, the end screen comes this
+/// much later, s on screen (at whatever speed it is shown). Placeholder.
+const PAUSE_S: f64 = 1.0;
 /// How often the state of the tank is looked at, s.
 const LOOK_S: f64 = 0.1;
 /// Between two shots at the tank behind the main menu, s.
@@ -457,12 +460,26 @@ impl Attacker {
             return Ok(false);
         }
         let slow = player.frame().is_some_and(|f| f.slow);
+        // (What burns past the cap no longer holds the end back.)
+        let age = player.shot_age_s().unwrap_or(0.0);
+        let burning = player.scene.burning && age < MOST_S;
+        // The pause only begins once the fired shell is done and nothing burns.
+        let pause = if slow || burning { 0.0 } else { dt };
         if let Some((stars, for_s)) = &mut play.won {
-            *for_s += if slow { 0.0 } else { dt };
-            if *for_s >= ENJOY_S {
+            *for_s += pause;
+            if *for_s >= PAUSE_S {
                 play.ending = Some(Ending {
                     won: true,
                     stars: *stars,
+                });
+            }
+        }
+        if let Some(for_s) = &mut play.lost {
+            *for_s += pause;
+            if *for_s >= PAUSE_S {
+                play.ending = Some(Ending {
+                    won: false,
+                    stars: 0,
                 });
             }
         }
@@ -493,14 +510,9 @@ impl Attacker {
         // Lost: nothing left to fire or to buy, and the last shot has done what it does.
         let still = matches!(scene.motion, Some(Motion::Idle | Motion::Cooling));
         let at_rest = scene.motion == Some(Motion::Idle);
-        let age = player.shot_age_s().unwrap_or(0.0);
         let over = play.watch.over(age, !still || scene.burning, at_rest);
         if fired > 0 && !slow && over && play.attempt.out_of_rounds(&range.data, level) {
-            play.ending = Some(Ending {
-                won: false,
-                stars: 0,
-            });
-            return Ok(true);
+            play.lost = Some(0.0);
         }
         Ok(false)
     }
@@ -674,7 +686,7 @@ mod tests {
 
         act(&mut w, Act::HideUi);
         assert!(w.resource::<crate::ui::UiState>().hidden);
-        w.resource_mut::<Attacker>().play.as_mut().unwrap().won = Some((1, ENJOY_S));
+        w.resource_mut::<Attacker>().play.as_mut().unwrap().won = Some((1, PAUSE_S));
         for _ in 0..5_000 {
             w.run_system_once(|mut p: ResMut<Player>| {
                 p.advance(Tick {
@@ -692,6 +704,47 @@ mod tests {
         }
         assert!(play(&w).ending.is_some_and(|e| e.won));
         assert!(!w.resource::<crate::ui::UiState>().hidden);
+    }
+
+    /// Won or lost, the end screen waits while anything burns, then for a short pause.
+    #[test]
+    fn the_end_waits_for_the_fire_and_a_pause() {
+        let mut w = world_for_tests();
+        let n = first_open(&w);
+        act(&mut w, Act::Play(n));
+        watch(&mut w, 2.0);
+        for won in [true, false] {
+            let mut a = w.resource_mut::<Attacker>();
+            let p = a.play.as_mut().unwrap();
+            p.ending = None;
+            (p.won, p.lost) = if won {
+                (Some((2, 0.0)), None)
+            } else {
+                (None, Some(0.0))
+            };
+            let mut judge = |burning: bool, dt: f64| {
+                w.run_system_once(
+                    move |mut a: ResMut<Attacker>, range: Res<Range>, mut p: ResMut<Player>| {
+                        p.scene.burning = burning;
+                        a.judge(dt, &range, &p).unwrap()
+                    },
+                )
+                .unwrap()
+            };
+            // Burning for a minute on screen: no end yet.
+            for _ in 0..600 {
+                assert!(!judge(true, 0.1), "won {won}: told while it burns");
+            }
+            // Then the pause, and then the end.
+            let mut shown = 0.0;
+            while !judge(false, 0.05) {
+                shown += 0.05;
+                assert!(shown < 2.0 * PAUSE_S, "won {won}: never told");
+            }
+            assert!(shown >= PAUSE_S - 0.051, "won {won}: told after {shown} s");
+            let end = play(&w).ending.unwrap();
+            assert_eq!((end.won, end.stars), (won, if won { 2 } else { 0 }));
+        }
     }
 
     #[test]

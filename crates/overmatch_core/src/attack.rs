@@ -226,7 +226,7 @@ impl Level {
         let setup = self.setup(data, resolution)?;
         let mut s = Session::new(data, params, &setup, seed);
         s.sim.step();
-        while s.sim.phase() != SimPhase::Idle && s.sim.time < MOST_S {
+        while s.sim.phase() != SimPhase::Idle && s.sim.time < SETTLE_S {
             s.sim.step();
         }
         Some(s)
@@ -472,8 +472,11 @@ impl Attempt {
 
 /// A shot is over when nothing has burnt or moved for this long, s.
 const STILL_S: f64 = 0.5;
-/// No shot is followed for longer than this, s. What burns then no longer counts.
-const MOST_S: f64 = 3.0;
+/// No shot is followed for longer than this, s of sim time: a level is not lost while anything
+/// still burns or cooks off, up to here. What burns then no longer counts.
+pub const MOST_S: f64 = 10.0;
+/// A level begins once everything has come to rest, or after this long, s.
+const SETTLE_S: f64 = 3.0;
 /// How often to look whether it is won, s. (It counts every cell of every module.)
 const LOOK_S: f64 = 1e-3;
 
