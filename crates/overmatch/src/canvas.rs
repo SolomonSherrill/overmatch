@@ -1264,6 +1264,103 @@ mod tests {
 
     /// Over a backdrop the air is clear and what is not air is not; so is the air inside a tank,
     /// which keeps its own dark colour. In the Normal view only.
+    /// Time spent drawing (the backdrop, then the cell texture) per frame at Fine while a Panzer
+    /// IV's ammo rack cooks off: the Normal view, a backdrop, the whole tank on a 2560 x 1440
+    /// window. A measurement, not a check (it depends on the machine and what else runs on it):
+    /// run it by hand, under the benchmark lock, with
+    /// `cargo test --release -p overmatch drawing_a_cook_off -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement: run by hand"]
+    fn drawing_a_cook_off() {
+        use crate::player::Tick;
+        use crate::ui::act::{Act, Ctx};
+        use bevy::ecs::system::RunSystemOnce;
+        use std::time::Duration;
+        let mut w = crate::ui::world_for_tests();
+        {
+            // (Without the test plate in front of the gun.)
+            let mut r = w.resource_mut::<Range>();
+            r.setup.resolution = overmatch_core::Resolution { cell_mm: 2.0 };
+            r.setup.plates.clear();
+            r.selected = None;
+        }
+        w.init_resource::<Assets<Image>>();
+        w.init_resource::<CanvasPatches>();
+        w.init_resource::<DrawTimes>();
+        w.init_resource::<Time<bevy::time::Real>>();
+        let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+        w.insert_resource(backdrop);
+        w.run_system_once(setup).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(crate::attacker::Screen::Range))).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
+            .unwrap();
+        settle(&mut w);
+        let middle = {
+            let mut r = w.resource_mut::<Range>();
+            let s = r.section(0).unwrap().clone();
+            let at = r.setup.tanks[0].at;
+            let rack = s.modules.iter().find(|m| m.kind == overmatch_core::tank::ModuleKind::AmmoRack).unwrap();
+            let (lo, hi) = rack.shape.bbox();
+            // (APCR from close by, through the front and low into the rack, where the shot meets
+            // rounds and not the gap between two rows.)
+            r.shell_idx = r.data.shells.iter().position(|s| s.id == "apcr").unwrap();
+            r.gun.range_m = 100.0;
+            r.gun.aim_x_mm = at.x + 0.5 * (lo.x + hi.x);
+            r.gun.aim_mm = at.y + lo.y + 0.4 * (hi.y - lo.y);
+            r.solve_aim();
+            let (lo, hi) = s.bounds().unwrap();
+            v2(at + (lo + hi) * 0.5)
+        };
+        {
+            let mut settings = w.resource_mut::<Settings>();
+            settings.view = View::Normal;
+            settings.pixel_size = PixelSize::Fixed(1);
+            settings.backdrop = Some("night".into());
+        }
+        {
+            let mut cam = w.resource_mut::<CamState>();
+            (cam.window, cam.ppc, cam.at) = (Vec2::new(2560.0, 1440.0), 0.5, middle);
+        }
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire)).unwrap();
+        // Frame times while something burns, after the first two (which paint everything).
+        let mut times = Vec::new();
+        for frame in 0..6000 {
+            w.resource_mut::<Player>().advance(Tick {
+                dt: 1.0 / 120.0,
+                speed: 1.0,
+                step: false,
+            });
+            w.resource_mut::<Time<bevy::time::Real>>()
+                .update_with_duration(Duration::from_micros(8333));
+            let start = std::time::Instant::now();
+            w.run_system_once(crate::backdrop::show).unwrap();
+            w.run_system_once(paint).unwrap();
+            let ms = start.elapsed().as_secs_f64() * 1e3;
+            let scene = &w.resource::<Player>().scene;
+            if frame >= 2 && scene.burning {
+                times.push(ms);
+            }
+            if times.len() >= 600 || scene.time > 3.0 {
+                break;
+            }
+            w.resource_mut::<CanvasPatches>().0.clear();
+            // (Room for the sim to run ahead, as it does beside the frames in the game.)
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let lit = w.resource::<Player>().scene.debris().count();
+        assert!(times.len() > 100, "only {} frames with fire", times.len());
+        times.sort_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let at = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
+        println!(
+            "drawing a cook-off at 2 mm: mean {mean:.2} ms, median {:.2}, 95% {:.2}, worst {:.2} ({} frames with fire, {lit} pieces of debris at the end)",
+            at(0.5),
+            at(0.95),
+            at(1.0),
+            times.len()
+        );
+    }
+
     #[test]
     fn a_backdrop_shows_through_the_air_only() {
         use crate::attacker::Screen;
