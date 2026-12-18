@@ -1473,6 +1473,8 @@ mod tests {
         w.init_resource::<Messages<AppExit>>();
         w.insert_resource(Palettes::embedded());
         w.init_resource::<crate::render::CamState>();
+        w.init_resource::<crate::cinematic::Cine>();
+        w.init_resource::<crate::aim::AimMarker>();
         w.spawn(Window::default());
         let laid = |size: Vec2| {
             let node = ComputedNode { size, ..default() };

@@ -212,6 +212,7 @@ mod tests {
         use overmatch_core::GameData;
         use std::time::Duration;
         let shot = |settings: Settings, hidden: bool, speed: Speed, cycle: bool| {
+            let settings_cinematic = settings.cinematic;
             let mut w = World::new();
             let mut range = Range::new(GameData::embedded());
             range.setup.resolution = Resolution { cell_mm: 4.0 };
@@ -241,6 +242,9 @@ mod tests {
             w.init_resource::<crate::upload::CanvasPatches>();
             w.init_resource::<DrawTimes>();
             w.init_resource::<crate::cinematic::Cine>();
+            w.init_resource::<crate::aim::AimMarker>();
+            let cinematic = settings_cinematic;
+            let mut held = false;
             w.run_system_once(crate::canvas::setup).unwrap();
             w.run_system_once(crate::contact::setup).unwrap();
             let camera = w.spawn((Camera2d, Transform::default())).id();
@@ -258,6 +262,7 @@ mod tests {
                     .advance_by(Duration::from_millis(8));
                 w.run_system_once(crate::stepping::advance).unwrap();
                 w.run_system_once(crate::cinematic::tick).unwrap();
+                held |= w.resource::<crate::cinematic::Cine>().holds();
                 if cycle {
                     n += 1;
                     let views = [View::Normal, View::Stress, View::Normal, View::Temperature, View::Armor, View::Damage];
@@ -303,6 +308,8 @@ mod tests {
                 std::thread::sleep(Duration::from_micros(200));
             }
             assert_eq!(verified(&w), Some(true));
+            // (The cinematic shot did play where it was asked to, and nowhere else.)
+            assert_eq!(held, cinematic == Cinematic::Everywhere);
             end
         };
         let plain = shot(Settings::default(), false, Speed::X1, false);

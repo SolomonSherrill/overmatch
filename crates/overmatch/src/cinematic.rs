@@ -7,6 +7,7 @@
 //! bottom, and any key or click skips to the hit. Visual only: the sim runs ahead underneath and
 //! nothing here reaches it; replays never play it.
 
+use crate::aim::AimMarker;
 use crate::attacker::{Attacker, Screen};
 use crate::backdrop;
 use crate::player::Player;
@@ -47,8 +48,9 @@ const SMOKE_STEPS: f32 = 12.0;
 const SMOKE_S: f32 = 1.3;
 /// The gap from the firing tank to the range, drawn shortened to so many screen widths.
 const GAP_SCREENS: f32 = 1.5;
-/// Where the muzzle is across the screen while the camera is on the tank (0 left, 1 right).
-const MUZZLE_ACROSS: f32 = 0.75;
+/// Where the muzzle is across the screen while the camera is on the tank (0 left, 1 right): near
+/// the right edge, for as much of the tank to show as fits (it is wider than the screen).
+const MUZZLE_ACROSS: f32 = 0.9;
 /// Each letterbox bar, as a share of the window's height.
 const BAR: f32 = 0.07;
 /// In front of the backdrop and its ground, behind the range's cells; the shell over everything.
@@ -161,8 +163,10 @@ pub struct Plan {
     /// The top left corner of the firing tank's picture, and its muzzle.
     pub corner: Vec2,
     pub muzzle: Vec2,
-    /// Where the shell comes into the range.
+    /// Where the shell comes into the range, and where its nose first touches something (as far
+    /// as the aim marker's first contact knows; the entry if nothing).
     pub entry: Vec2,
+    pub nose: Vec2,
     /// A sprite pixel (as big as a backdrop pixel on the screen), mm.
     pub px: f32,
 }
@@ -186,23 +190,27 @@ fn smooth(x: f32) -> f32 {
 }
 
 impl Plan {
-    /// For a shot that enters the range at `entry`, aimed from a view whose middle is `aim`;
-    /// sprite pixels of `px` mm, a screen `screen_w` mm wide.
-    pub fn new(aim: Vec2, entry: Vec2, tank: &PlayerTank, px: f32, screen_w: f32) -> Plan {
+    /// For a shot that enters the range at `entry` and first touches something at `nose`, aimed
+    /// from a view whose middle is `aim`; sprite pixels of `px` mm, a screen `screen_w` mm wide.
+    pub fn new(aim: Vec2, entry: Vec2, nose: Option<Vec2>, tank: &PlayerTank, px: f32, screen_w: f32) -> Plan {
         let snap = |v: f32| (v / px).round() * px;
+        // (The camera stays on the aiming view's pixel grid, so it moves in whole pixels and
+        // comes back to that view exactly.)
+        let from_aim = |v: Vec2| aim + ((v - aim) / px).round() * px;
         let muzzle_x = snap(entry.x - GAP_SCREENS * screen_w);
         let corner = Vec2::new(muzzle_x - tank.muzzle.0 as f32 * px, tank.ground as f32 * px);
         // (The top edge of the muzzle's row of pixels: the tracer is drawn down from there.)
         let muzzle = Vec2::new(muzzle_x, (tank.ground as f32 - tank.muzzle.1 as f32) * px);
         // (The whole backdrop on the screen: its horizon on the ground the tank stands on.)
         let middle = (0.5 * backdrop::H as f32 - (backdrop::H - backdrop::HORIZON) as f32) * px;
-        let tank_view = Vec2::new(snap(muzzle_x - (MUZZLE_ACROSS - 0.5) * screen_w), snap(middle));
+        let tank_view = from_aim(Vec2::new(muzzle_x - (MUZZLE_ACROSS - 0.5) * screen_w, middle));
         Plan {
             aim,
             tank_view,
             corner,
             muzzle,
             entry,
+            nose: nose.unwrap_or(entry),
             px,
         }
     }
@@ -210,7 +218,8 @@ impl Plan {
     /// What is shown `t` s into it.
     pub fn at(&self, t: f32) -> Moment {
         let lerp = |a: Vec2, b: Vec2, s: f32| a + (b - a) * s;
-        let snap = |v: Vec2| (v / self.px).round() * self.px;
+        let px = self.px;
+        let snap = |v: Vec2| self.aim + ((v - self.aim) / px).round() * px;
         let done = t >= END_S;
         let flown = smooth((t - LAUNCH_S) / FLY_S);
         let camera = if done {
@@ -240,7 +249,16 @@ impl Plan {
             let step = ((fired - FLASH_S - RECOIL_S) / SMOKE_S * SMOKE_STEPS).floor();
             (Vec2::new(-step, step), 1.0 - step / SMOKE_STEPS)
         });
-        let shell = (t >= LAUNCH_S && !done).then(|| snap(lerp(self.muzzle, self.entry, flown)));
+        let shell = (t >= LAUNCH_S && !done).then(|| {
+            // (Along the shortened gap to the range, then the real path in it, at one speed.)
+            let (gap, inside) = (self.entry.distance(self.muzzle), self.nose.distance(self.entry));
+            let along = flown * (gap + inside);
+            let at = match along < gap {
+                true => lerp(self.muzzle, self.entry, along / gap.max(1e-3)),
+                false => lerp(self.entry, self.nose, (along - gap) / inside.max(1e-3)),
+            };
+            self.muzzle + ((at - self.muzzle) / px).round() * px
+        });
         Moment {
             camera: camera + shake,
             frame,
@@ -284,8 +302,6 @@ struct Looks {
 pub struct Cine {
     pub tanks: Vec<PlayerTank>,
     run: Option<Run>,
-    /// The last shot seen, so that each plays it once at most.
-    seen: Option<u64>,
     looks: Option<Looks>,
 }
 
@@ -294,7 +310,6 @@ impl Default for Cine {
         Cine {
             tanks: PlayerTank::embedded(),
             run: None,
-            seen: None,
             looks: None,
         }
     }
@@ -312,8 +327,9 @@ impl Cine {
         Some((r.plan.at(r.t).camera, r.ppc))
     }
 
-    fn begin(&self, range: &Range, attacker: &Attacker, cam: &CamState) -> Option<Run> {
+    fn begin(&self, range: &Range, attacker: &Attacker, cam: &CamState, aim: &AimMarker) -> Option<Run> {
         let (entry, _) = range.entry()?;
+        let nose = aim.contact.as_ref().map(|c| Vec2::new(c.nose.x as f32, c.nose.y as f32));
         let gun_mm = match (attacker.screen, attacker.level()) {
             (Screen::Level, Some((_, level))) => level.caliber_mm,
             _ => {
@@ -327,14 +343,18 @@ impl Cine {
         let (pw, ph) = (cam.window.x.max(1.0), cam.window.y.max(1.0));
         let k = (pw / backdrop::W as f32).ceil().max((ph / backdrop::H as f32).ceil()).max(1.0);
         let entry = Vec2::new(entry.x as f32, entry.y as f32);
-        let plan = Plan::new(cam.at, entry, &self.tanks[tank], k * mm_px, pw * mm_px);
+        let plan = Plan::new(cam.at, entry, nose, &self.tanks[tank], k * mm_px, pw * mm_px);
         Some(Run { t: 0.0, plan, tank, ppc })
     }
 
-    /// Stop playing it, and show the shot from just before its hit.
-    fn finish(&mut self, player: &mut Player) {
-        if self.run.take().is_some() {
-            player.skip_flight();
+    /// Once its pictures are over (or skipped), hand over to playback just before the hit: as soon
+    /// as the sim has got that far (it may not have yet, early on or on the web), or once the shot
+    /// is all recorded without slowing down for anything.
+    fn hand_over(&mut self, player: &mut Player) {
+        let Some(r) = &self.run else { return };
+        let gone = player.replay.is_some() || !player.take.as_ref().is_some_and(|t| t.is_shot());
+        if gone || (r.t >= END_S && (player.skip_flight() || player.take.as_ref().is_some_and(|t| t.complete))) {
+            self.run = None;
         }
     }
 }
@@ -350,14 +370,16 @@ pub fn skip(
         return;
     }
     let pressed = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
-    if pressed {
-        cine.finish(&mut player);
+    if pressed && let Some(r) = &mut cine.run {
+        r.t = r.t.max(END_S);
+        cine.hand_over(&mut player);
     }
     keys.reset_all();
     mouse.reset_all();
 }
 
-/// Start it when a shot is fired (once for each shot, never in a replay), move it on, and end it.
+/// Start it when a fired shot begins to be shown live (once for each shot, never in a replay),
+/// move it on, and end it.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     time: Res<Time>,
@@ -366,24 +388,20 @@ pub fn tick(
     editor: Res<crate::editor::Editor>,
     range: Res<Range>,
     cam: Res<CamState>,
+    aim: Res<AimMarker>,
     mut player: ResMut<Player>,
     mut cine: ResMut<Cine>,
     mut ui: ResMut<crate::ui::UiState>,
 ) {
     let c = &mut *cine;
-    let shot = player.take.as_ref().filter(|t| t.is_shot()).map(|t| t.id);
-    if shot.is_some() && shot != c.seen {
-        c.seen = shot;
-        let start = player.replay.is_none() && c.run.is_none();
-        if start && wanted(settings.cinematic, attacker.screen, editor.is_open()) {
-            c.run = c.begin(&range, &attacker, &cam);
-        }
+    let fired = (player.news.iter()).any(|e| matches!(e.kind, overmatch_core::EventKind::Fired { .. }));
+    let start = fired && player.replay.is_none() && c.run.is_none();
+    if start && wanted(settings.cinematic, attacker.screen, editor.is_open()) {
+        c.run = c.begin(&range, &attacker, &cam, &aim);
     }
     if let Some(r) = &mut c.run {
-        r.t += time.delta_secs();
-        if r.t >= END_S || player.replay.is_some() {
-            c.finish(&mut player);
-        }
+        r.t = (r.t + time.delta_secs()).min(END_S);
+        c.hand_over(&mut player);
     }
     let on = c.holds();
     if ui.cinematic != on {
@@ -567,12 +585,14 @@ mod tests {
 
     fn plan() -> Plan {
         let all = PlayerTank::embedded();
-        Plan::new(Vec2::new(3400.0, 900.0), Vec2::new(0.0, 1210.0), &all[0], 12.0, 2880.0)
+        let nose = Some(Vec2::new(1503.0, 1131.0));
+        Plan::new(Vec2::new(3405.0, 903.0), Vec2::new(0.0, 1210.0), nose, &all[0], 12.0, 2880.0)
     }
 
     /// The whole of it fits in about 3 s; it begins and ends on the view the player aimed from;
-    /// the camera is on the tank after the whip pan, and the shell flies from its muzzle to where
-    /// it comes into the range. Everything moves in whole pixels.
+    /// the camera is on the tank after the whip pan, and the shell flies from its muzzle through
+    /// where it comes into the range to where it first touches something. Everything moves in
+    /// whole pixels.
     #[test]
     fn it_ends_on_the_aiming_view_within_three_seconds() {
         let p = plan();
@@ -582,19 +602,23 @@ mod tests {
         assert_eq!(p.at(WHIP_S + 0.01).camera, p.tank_view);
         assert_eq!(p.at(LAUNCH_S).shell, Some(p.muzzle));
         let last = p.at(END_S - 1e-4).shell.unwrap();
-        assert!((last - p.entry).abs().max_element() <= p.px);
+        assert!((last - p.nose).abs().max_element() <= p.px, "{last} {}", p.nose);
+        let gap = p.entry.distance(p.muzzle);
+        let half = (0..1000).map(|n| p.at(LAUNCH_S + n as f32 * 0.002)).find_map(|m| m.shell.filter(|s| s.x >= p.entry.x));
+        assert!(half.is_some_and(|s| (s - p.entry).length() <= 2.0 * p.px + gap * 0.01), "{half:?}");
         // The muzzle is on the screen while the camera is on the tank; the gap is shortened.
         assert!((p.muzzle.x - p.tank_view.x).abs() < 0.5 * 2880.0);
         assert!(p.entry.x - p.muzzle.x < 2.0 * 2880.0);
-        let whole = |v: f32| ((v / p.px) - (v / p.px).round()).abs() < 1e-3;
+        let whole = |v: Vec2| {
+            let v = v / p.px;
+            (v - v.round()).abs().max_element() < 1e-2
+        };
         let mut frames = Vec::new();
         for n in 0..300 {
             let m = p.at(n as f32 * 0.01);
-            if !m.done {
-                assert!(whole(m.camera.x) && whole(m.camera.y), "{m:?}");
-            }
+            assert!(whole(m.camera - p.aim), "{m:?}");
             if let Some(s) = m.shell {
-                assert!(whole(s.x) && whole(s.y));
+                assert!(whole(s - p.corner), "{s}");
             }
             if frames.last() != Some(&m.frame) {
                 frames.push(m.frame);
@@ -692,6 +716,22 @@ mod tests {
             frame(&mut w, 1.0 / 60.0);
             assert!(!w.resource::<Cine>().holds());
         }
+        // A level begun again has a new player, whose runs are numbered from the start again: its
+        // first shot plays it all the same.
+        let mut player = Player::new(&w.resource::<Range>().data);
+        w.resource_scope(|_, range: Mut<Range>| range.rebuild(&mut player));
+        w.insert_resource(player);
+        for _ in 0..30 {
+            frame(&mut w, 1.0 / 60.0);
+            assert!(!w.resource::<Cine>().holds(), "the old shot played again");
+        }
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire)).unwrap();
+        let mut n = 0;
+        while !w.resource::<Cine>().holds() {
+            frame(&mut w, 1.0 / 120.0);
+            n += 1;
+            assert!(n < 5000, "the new player's first shot did not play it");
+        }
     }
 
     /// Any key skips it at once to just before the hit, and nothing else sees that key.
@@ -710,15 +750,45 @@ mod tests {
             w.resource_mut::<Player>().advance(Tick { dt: 0.0, speed: 0.0, step: false });
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        // Pressed on the first frame it plays, with the sim not yet as far as the slow-down
+        // before the hit (as it can be early on, or on the web: here the rest of the recording is
+        // taken away for a while): it waits on the aiming view, and hands over just before the
+        // hit once the sim has got that far.
+        let rest = {
+            let mut p = w.resource_mut::<Player>();
+            let live = p.live;
+            let t = p.take.as_mut().unwrap();
+            // (In the test range the shell comes into the window already slowing down, so that is
+            // the frame after the one on screen.)
+            let ahead = |f: &overmatch_core::recording::Frame| f.screen_s > live;
+            let slow = (t.rec.frames.iter()).position(|f| ahead(f) && f.rate < overmatch_core::recording::FLIGHT);
+            t.complete = false;
+            t.rec.frames.split_off(slow.unwrap())
+        };
         let at_start = w.resource::<Player>().live;
         w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyF);
         w.run_system_once(skip).unwrap();
-        assert!(!w.resource::<Cine>().holds());
         assert!(w.resource::<ButtonInput<KeyCode>>().get_just_pressed().next().is_none());
+        for _ in 0..10 {
+            assert!(w.resource::<Cine>().holds());
+            assert_eq!(w.resource::<Cine>().view().map(|v| v.0), Some(w.resource::<CamState>().at));
+            frame(&mut w, 1.0 / 60.0);
+            // (Not forward; the cut recording can pull it back to its last frame.)
+            assert!(w.resource::<Player>().live <= at_start, "playback moved before the hand-over");
+        }
+        {
+            let mut p = w.resource_mut::<Player>();
+            let t = p.take.as_mut().unwrap();
+            t.rec.frames.extend(rest);
+            t.complete = true;
+        }
+        frame(&mut w, 1.0 / 60.0);
+        assert!(!w.resource::<Cine>().holds());
         let p = w.resource::<Player>();
         let take = p.take.as_ref().unwrap();
         let hit = take.rec.frames.iter().position(|f| f.motion == overmatch_core::recording::Motion::Impact);
         assert!(p.live > at_start);
         assert!(take.rec.frame_at(p.live).0 <= hit.unwrap());
+        assert!(take.rec.frames[take.rec.frame_at(p.live).0].rate < overmatch_core::recording::FLIGHT);
     }
 }

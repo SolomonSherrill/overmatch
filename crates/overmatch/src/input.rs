@@ -93,6 +93,7 @@ pub fn mouse(
     mut ctx: Ctx,
     mut drag: Local<DragState>,
     mut scroll: Local<Scroll>,
+    cine: Res<crate::cinematic::Cine>,
 ) {
     let (mut pan, mut turns) = (Vec2::ZERO, 0.0);
     for ev in wheel.read() {
@@ -100,6 +101,10 @@ pub fn mouse(
         (pan, turns) = (pan + p, turns + t);
     }
     let pinched: f32 = pinch.read().map(|p| 1.0 + p.0).product();
+    // (The cinematic shot has the camera: scrolling and pinching then go nowhere.)
+    if cine.holds() {
+        return;
+    }
     let left = buttons.pressed(MouseButton::Left);
     if !left
         && let Some((held, _)) = drag.held.take()
