@@ -585,6 +585,10 @@ impl Ctx<'_> {
             Act::Open(p) => {
                 self.ui.popup = (self.ui.popup != Some(p)).then_some(p);
             }
+            // (The prediction question goes back to where it was asked from.)
+            Act::Close if self.ui.popup == Some(Popup::Prediction) => {
+                self.ui.popup = self.ui.asked_from.take();
+            }
             Act::Close => self.ui.popup = None,
             Act::View(v) => self.settings.view = v,
             Act::Tab(t) => self.ui.tab = t,
@@ -870,10 +874,11 @@ impl Ctx<'_> {
                 if self.settings.hardcore
                     && self.attacker.play.as_ref().is_some_and(Play::asks_first) =>
             {
+                self.ui.asked_from = self.ui.popup.filter(|p| *p != Popup::Prediction);
                 (self.ui.popup, self.ui.hidden) = (Some(Popup::Prediction), false);
             }
             Act::PredictionOn => {
-                self.ui.popup = None;
+                self.ui.popup = self.ui.asked_from.take();
                 if self.settings.hardcore {
                     self.settings.hardcore = false;
                     self.attacker.saw_the_prediction();

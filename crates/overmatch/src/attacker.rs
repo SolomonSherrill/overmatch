@@ -37,10 +37,31 @@ pub struct Best {
     /// Which: earned in different wins, they add up.
     #[serde(default)]
     pub earned: Stars,
+    /// The cell size each was earned at (par, no prediction, bonus), where it is not the
+    /// default: stars still count at other sizes, tagged with theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<[Option<f32>; 3]>,
     /// Cell size it was done at.
     pub cell_mm: f32,
     pub spent: u32,
     pub shots: u32,
+}
+
+/// The cell size each star of `b` and `new` together was earned at, where not the default: a
+/// star earned at the default size anywhere counts as earned there.
+fn merge_tags(b: &Best, new: &Best) -> Option<[Option<f32>; 3]> {
+    let flags = |s: Stars| [s.par, s.no_prediction, s.bonus];
+    let (old, now) = (flags(b.earned), flags(new.earned));
+    let was = b.tags.unwrap_or([None; 3]);
+    let default = Resolution::DEFAULT.cell_mm;
+    let tag = |k: usize| match (old[k], now[k]) {
+        (true, true) if was[k].is_none() || new.cell_mm == default => None,
+        (true, _) => was[k],
+        (false, true) => (new.cell_mm != default).then_some(new.cell_mm),
+        (false, false) => None,
+    };
+    let tags = [tag(0), tag(1), tag(2)];
+    tags.iter().any(Option::is_some).then_some(tags)
 }
 
 /// Whether the pause before the end screen may run: not while anything burns, unless the shot is
@@ -103,9 +124,14 @@ impl Play {
         hardcore && (self.attempt.shots.is_empty() || self.blind)
     }
 
+    /// Not won yet: a cook-off while a loss waits to be told still wins.
+    fn open(&self) -> bool {
+        self.won.is_none() && self.ending.is_none()
+    }
+
     /// Turning the prediction on now loses the star: ask first.
     pub fn asks_first(&self) -> bool {
-        !self.attempt.shots.is_empty() && self.blind && !self.decided()
+        !self.attempt.shots.is_empty() && self.blind && self.open()
     }
 
     /// A round is fired, with the prediction off (`hardcore`) or on. False, and nothing may be,
@@ -136,6 +162,7 @@ const SHOW_S: f64 = 9.0;
 /// Names the progress is kept under.
 const STARS: &str = "stars";
 const LAST: &str = "last-level";
+const ATTEMPTS: &str = "attempts";
 
 #[derive(Resource)]
 pub struct Attacker {
@@ -152,7 +179,7 @@ pub struct Attacker {
     away: Option<Box<(Range, Player)>>,
     /// Seconds until the next shot behind the main menu.
     show_s: f64,
-    /// Levels begun so far (since the game started): each attempt spreads its shots its own way.
+    /// Levels begun so far (kept between sessions): each attempt spreads its shots its own way.
     attempts: u64,
 }
 
@@ -186,6 +213,8 @@ impl Attacker {
             }
         }
         self.last = store.load(LAST).ok().flatten();
+        let attempts = store.load(ATTEMPTS).ok().flatten();
+        self.attempts = attempts.and_then(|n| n.trim().parse().ok()).unwrap_or(0);
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
         self.store = store;
@@ -207,7 +236,7 @@ impl Attacker {
     pub fn saw_the_prediction(&mut self) {
         if let Some(play) = &mut self.play
             && !play.attempt.shots.is_empty()
-            && !play.decided()
+            && play.open()
         {
             play.blind = false;
         }
@@ -368,9 +397,13 @@ impl Attacker {
         // (Each attempt spreads its shots its own way: where a shot goes can't be learnt by
         // trying again. A replay re-runs the shots as they were fired.)
         self.attempts += 1;
+        if let Err(e) = self.store.save(ATTEMPTS, &self.attempts.to_string()) {
+            warn!("the count of attempts: {e}");
+        }
         let mut h = overmatch_core::hash::Fnv::default();
         h.u64(self.levels.rules.seed);
         h.u64(self.attempts);
+        h.bytes(level.id.as_bytes());
         let mut play = Play::new(n, Attempt::new(level));
         play.spread_seed = Some(h.finish());
         self.play = Some(play);
@@ -435,15 +468,25 @@ impl Attacker {
         match self.best.iter_mut().find(|b| b.level == new.level) {
             Some(b) => {
                 let earned = b.earned.or(new.earned);
-                if earned == b.earned && !cheaper(&new, b) {
+                let tags = merge_tags(b, &new);
+                if earned == b.earned && tags == b.tags && !cheaper(&new, b) {
                     return Ok(());
                 }
                 if cheaper(&new, b) {
                     *b = new;
                 }
-                (b.earned, b.stars) = (earned, earned.count());
+                (b.earned, b.stars, b.tags) = (earned, earned.count(), tags);
             }
-            None => self.best.push(new),
+            None => {
+                let tags = merge_tags(
+                    &Best {
+                        earned: Stars::default(),
+                        ..new.clone()
+                    },
+                    &new,
+                );
+                self.best.push(Best { tags, ..new })
+            }
         }
         self.store.save_list(STARS, &self.best)
     }
@@ -606,6 +649,7 @@ impl Attacker {
                 level: level.id.clone(),
                 stars: stars.count(),
                 earned: stars,
+                tags: None,
                 cell_mm: range.setup.resolution.cell_mm,
                 spent: play.attempt.spent,
                 shots: fired,
@@ -1027,9 +1071,14 @@ mod tests {
             level: id.clone(),
             stars: earned.count(),
             earned,
+            tags: None,
             cell_mm,
             spent,
             shots: 1,
+        };
+        let tagged = |b: Best, tags| Best {
+            tags: Some(tags),
+            ..b
         };
         for (new, kept) in [
             (
@@ -1046,9 +1095,21 @@ mod tests {
                 best(s(false, false, false), 350, 2.0),
                 best(s(true, true, false), 300, 4.0),
             ),
-            // (Another star, from a dearer win: the cheaper one is still shown.)
+            // (Another star, from a dearer win at other cells: the cheaper one is still shown,
+            // and the star says where it was earned. From when there were 8 mm cells, such
+            // stars stay, and keep saying so.)
             (
                 best(s(false, false, true), 350, 8.0),
+                tagged(best(s(true, true, true), 300, 4.0), [None, None, Some(8.0)]),
+            ),
+            // (Earned again at the default size: no longer tagged.)
+            (
+                best(s(false, false, true), 900, 4.0),
+                best(s(true, true, true), 300, 4.0),
+            ),
+            // (At 2 mm, where it is earned already: nothing changes.)
+            (
+                best(s(true, false, false), 900, 2.0),
                 best(s(true, true, true), 300, 4.0),
             ),
         ] {
@@ -1061,7 +1122,6 @@ mod tests {
         // Kept before the stars were earned each on its own: 3 was par and one shot.
         let old = Best {
             stars: 3,
-            earned: Stars::default(),
             ..best(Stars::default(), 300, 4.0)
         };
         Store::in_folder(&dir).save_list(STARS, &[old]).unwrap();
@@ -1107,6 +1167,14 @@ mod tests {
         assert!(w.resource::<Settings>().hardcore);
         act(&mut w, Act::Close);
         assert!(w.resource::<Settings>().hardcore && play(&w).blind);
+        assert_eq!(popup(&w), None);
+        // Asked from the settings: back to them.
+        act(&mut w, Act::Open(Popup::Settings));
+        act(&mut w, Act::Set(Setting::Flag(Flag::Hardcore, false)));
+        assert_eq!(popup(&w), Some(Popup::Prediction));
+        act(&mut w, Act::Close);
+        assert_eq!(popup(&w), Some(Popup::Settings));
+        act(&mut w, Act::Close);
         // Turning it on after all loses it, and turning it off again does not bring it back.
         act(&mut w, Act::Flag(Flag::Hardcore));
         act(&mut w, Act::PredictionOn);
@@ -1174,5 +1242,46 @@ mod tests {
         }
         asides.dedup();
         assert!(asides.len() > 1, "{asides:?}");
+    }
+
+    /// A shot in a level goes where its spread takes it: the sim is given the dispersed shot,
+    /// across its path, so a replay from seed and inputs re-runs the same shot.
+    #[test]
+    fn a_dispersed_shot_is_what_is_recorded() {
+        let mut w = world_for_tests();
+        let n = first_open(&w);
+        act(&mut w, Act::Play(n));
+        watch(&mut w, 2.0);
+        w.resource_mut::<Attacker>()
+            .play
+            .as_mut()
+            .unwrap()
+            .attempt
+            .budget = 10_000;
+        act(&mut w, Act::Buy("ap".into()));
+        let (aimed, aside) = {
+            let (a, r) = (w.resource::<Attacker>(), w.resource::<Range>());
+            (r.shot().unwrap(), a.next_aside(r, false))
+        };
+        assert!(aside != 0.0);
+        act(&mut w, Act::Fire);
+        let mut fired = None;
+        for _ in 0..200 {
+            watch(&mut w, 0.05);
+            fired = w
+                .resource::<Player>()
+                .shown()
+                .and_then(|t| t.fired().cloned());
+            if fired.is_some() {
+                break;
+            }
+        }
+        let fired = fired.expect("a shot");
+        let moved = fired.pos_mm - aimed.pos_mm;
+        assert!(
+            (moved.len() - aside.abs()).abs() < 1e-6,
+            "{moved:?} {aside}"
+        );
+        assert!(moved.dot(aimed.vel).abs() < 1e-6);
     }
 }

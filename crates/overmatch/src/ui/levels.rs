@@ -343,18 +343,24 @@ pub fn detail(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, window: Ve
         }
         p.spawn(column(4.0)).with_children(|p| {
             let earned = best.map_or(Stars::default(), |b| b.earned);
+            let tags = best.and_then(|b| b.tags).unwrap_or([None; 3]);
             p.spawn(k.text("Win, and for each star:", Face::Text, 12.0, k.cols.text_dim));
-            for (done, rule) in [
+            for ((done, rule), tag) in [
                 (earned.par, format!("At or under par ({})", level.par)),
                 (
                     earned.no_prediction,
                     "Prediction off from before the first shot".to_string(),
                 ),
                 (earned.bonus, level.bonus.label(data, rules)),
-            ] {
-                let (icon, color, word) = match done {
-                    true => (Icon::Star, k.cols.brass, "Done"),
-                    false => (Icon::NoStar, k.cols.text_dim, "Not yet"),
+            ]
+            .into_iter()
+            .zip(tags)
+            {
+                // (Earned at another cell size: it says which.)
+                let (icon, color, word) = match (done, tag) {
+                    (true, None) => (Icon::Star, k.cols.brass, "Done".to_string()),
+                    (true, Some(c)) => (Icon::Star, k.cols.brass, format!("Done · {c} mm")),
+                    (false, _) => (Icon::NoStar, k.cols.text_dim, "Not yet".to_string()),
                 };
                 p.spawn(fill_row(8.0)).with_children(|p| {
                     p.spawn(k.icon(icon, 14.0, color));
@@ -709,8 +715,13 @@ pub fn result(
                 let spent = format!("{} of {} (par {})", at.spent, at.budget, level.par);
                 fact(k, p, "Spent", spent);
                 let shots = at.shots.len() as u32;
-                fact(k, p, "Shots fired", format!("{shots}"));
-                fact(k, p, "Bonus star", level.bonus.label(data, rules));
+                let bonus = level.bonus.label(data, rules);
+                fact(
+                    k,
+                    p,
+                    "Shots fired",
+                    format!("{shots} (bonus star: {bonus})"),
+                );
                 fact(
                     k,
                     p,

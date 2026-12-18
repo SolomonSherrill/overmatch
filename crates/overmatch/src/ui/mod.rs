@@ -136,6 +136,8 @@ pub struct UiState {
     pub hot: Option<Act>,
     /// The mouse is over a panel, or holds something from one: keep it from the range.
     pub over: bool,
+    /// What was open when the prediction question came up: it comes back after it.
+    pub asked_from: Option<Popup>,
     drag: Option<Drag>,
 }
 
@@ -1369,6 +1371,7 @@ pub fn check_layout(
                 level,
                 stars,
                 earned,
+                tags: Some([None, Some(2.0), None]),
                 cell_mm,
                 spent,
                 shots,

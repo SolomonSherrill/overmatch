@@ -32,6 +32,15 @@ pub struct Take {
 }
 
 impl Take {
+    /// The last shot fired in it, as the sim was given it.
+    #[cfg(test)]
+    pub fn fired(&self) -> Option<&overmatch_core::FireCommand> {
+        self.log.inputs.iter().rev().find_map(|(_, i)| match i {
+            Input::Fire(cmd) => Some(cmd),
+            _ => None,
+        })
+    }
+
     fn event_s(&self, is: impl Fn(&EventKind) -> bool) -> Option<f64> {
         let n = self.rec.events.iter().position(|e| is(&e.kind))?;
         let f = self.rec.frames.get(self.rec.frame_of_event(n))?;
