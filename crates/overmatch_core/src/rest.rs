@@ -19,6 +19,11 @@ pub const LARGE_CHUNK_MM2: f64 = 200.0;
 const STILL_M_S: f64 = 0.3;
 /// How long it has to be still before it sleeps, s.
 const STILL_S: f64 = 5e-3;
+/// Below this speed it counts as still even in a step where nothing touched it: in free fall
+/// gravity takes it past this within `STILL_S` (9.81 m/s² x 5 ms = 0.049 m/s, twice this and
+/// more), so one that stays this slow for that long is held by something. (A piece leaning on a
+/// dummy is eased out of it and drops back, touching only every other step.)
+const HELD_M_S: f64 = 0.02;
 /// ...and when it is balanced on a point (it would otherwise tip over), s.
 const BALANCED_S: f64 = 0.5;
 /// Loose pieces at least this big are lengths of a gun barrel (nothing else that size comes
@@ -70,7 +75,7 @@ impl Sim {
         let in_plate = judged
             && b.in_contact
             && ((edge < 5.0 && b.contact_time > 2e-4) || (b.contact_time > 3e-3 && edge < 30.0));
-        let still = b.touching && edge < STILL_M_S;
+        let still = edge < STILL_M_S && (b.touching || edge < HELD_M_S);
         let b = &mut self.bodies[si];
         b.rest_time = if still { b.rest_time + dt } else { 0.0 };
         let rest_time = b.rest_time;

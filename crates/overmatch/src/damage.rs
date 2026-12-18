@@ -296,10 +296,9 @@ mod tests {
         w.run_system_once(system).unwrap()
     }
 
-    /// It does not, hence ignored: a splinter of 13 g lies still but never sleeps, so the shot is not over
-    /// until the sim gives up on it, and the prediction waits for that.
+    /// Every piece goes to sleep in the end, even one leaning on a dummy (which is eased out of it
+    /// and drops back, touching it only every other step), so the shot is over.
     #[test]
-    #[ignore = "at 4 mm cells one splinter never goes to sleep"]
     fn a_splinter_goes_to_sleep() {
         let mut w = engine_shot(View::Normal, 0.0);
         play(&mut w, |p| p.at_rest().is_some());
