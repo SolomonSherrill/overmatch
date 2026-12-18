@@ -15,6 +15,7 @@ mod overlay;
 mod palette;
 mod player;
 mod predict;
+mod prefs;
 mod render;
 mod shadow;
 mod state;
@@ -120,12 +121,14 @@ fn main() {
     .init_resource::<editor::Editor>()
     .init_resource::<attacker::Attacker>()
     .init_resource::<dolls::Blood>()
+    .init_resource::<prefs::Kept>()
     .insert_resource(full_speed())
     .add_systems(
         Startup,
         (
             editor::load_tanks,
             autorun::configure,
+            prefs::start,
             attacker::start,
             canvas::setup,
             render::setup,
@@ -161,6 +164,7 @@ fn main() {
             ui::check_layout,
             autorun::tick,
             palette::apply,
+            prefs::keep,
         )
             .chain(),
     );

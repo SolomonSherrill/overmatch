@@ -7,10 +7,12 @@ mod art;
 mod debug;
 mod editpanels;
 pub mod guncard;
+mod keys;
 mod kit;
 mod layout;
 mod levels;
 mod panels;
+mod settings;
 
 use crate::attacker::{Attacker, Best, Ending, Screen};
 use crate::canvas::Canvas;
@@ -107,6 +109,8 @@ enum Drag {
 pub struct UiState {
     pub hidden: bool,
     pub popup: Option<Popup>,
+    /// The page the settings window shows.
+    pub page: act::Page,
     pub tab: Tab,
     /// Material picked in the parts panel.
     pub part: Option<String>,
@@ -834,7 +838,7 @@ pub fn refresh(
                 let place = match ui.popup? {
                     Popup::Menu => free(Vec2::new(GAP, body)),
                     Popup::Help => free(Vec2::new((window.x - 560.0) * 0.5, body)),
-                    Popup::Settings => free(Vec2::new(window.x - GAP - 340.0, body)),
+                    Popup::Settings => Rect::from_corners(Vec2::ZERO, window),
                     Popup::Shells => place("picker"),
                     Popup::Material | Popup::Role => return None,
                 };
@@ -846,9 +850,12 @@ pub fn refresh(
                             ui.popup,
                             s.range.shell_idx,
                             s.range.persist_damage,
-                            s.settings.pixel_size,
-                            s.settings.gore,
-                            act::Flag::ALL.map(|f| f.of(&s.settings)),
+                            (
+                                &*s.settings,
+                                ui.page,
+                                s.range.setup.resolution.cell_mm,
+                                window
+                            ),
                             picking.then(|| picker_grid(window, shells.len())),
                             (ui.popup == Some(Popup::Settings))
                                 .then(|| s.frames.note(s.range.setup.resolution)),
@@ -1022,10 +1029,14 @@ pub fn refresh(
                 Some(Popup::Menu) => panels::menu(k, p, level.is_some()),
                 Some(Popup::Help) => panels::help(k, p, editing, level.is_some()),
                 Some(Popup::Settings) => {
-                    let name = &s.pal.cur().name;
-                    let on_range = a.screen == Screen::Range;
-                    let of = (&*s.range, &*s.settings, &*s.frames, name.as_str());
-                    panels::settings(k, p, of, on_range);
+                    let of = settings::Of {
+                        settings: &s.settings,
+                        frames: &s.frames,
+                        page: ui.page,
+                        cell_mm: s.range.setup.resolution.cell_mm,
+                        in_level: level.is_some(),
+                    };
+                    settings::fill(k, p, of, window);
                 }
                 Some(Popup::Shells) => match level {
                     Some((play, l)) => {

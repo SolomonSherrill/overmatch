@@ -6,7 +6,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor};
 use overmatch_core::EventKind;
-use overmatch_core::recording::Motion;
+use overmatch_core::recording::{Motion, SETTLING, SLOW};
 
 /// A wait for what was ordered (a shot, an edit) that is long enough to wonder about, s.
 const LONG_WAIT_S: f64 = 0.1;
@@ -18,6 +18,7 @@ pub fn advance(
     mut range: ResMut<Range>,
     mut feel: ResMut<Feel>,
     mut frames: ResMut<FrameTimes>,
+    settings: Res<Settings>,
     monitor: Query<&Monitor, With<PrimaryMonitor>>,
 ) {
     let dt = time.delta_secs_f64();
@@ -36,6 +37,9 @@ pub fn advance(
         .is_some_and(|f| !matches!(f.motion, Motion::Idle | Motion::Cooling));
     if moving && !clock.paused {
         frames.add(player.scene.cell_mm, dt * 1e3);
+        if player.frame().is_some_and(|f| f.motion == Motion::Impact) {
+            frames.add_impact(player.scene.cell_mm, dt * 1e3);
+        }
     }
     if let Some(t) = feel.replay_in.as_mut() {
         *t -= dt;
@@ -50,7 +54,8 @@ pub fn advance(
     let speed = if clock.paused {
         0.0
     } else {
-        clock.speed.factor()
+        let rate = player.frame().map(|f| f.rate);
+        clock.speed.factor() * after_shot(rate, settings.after_shot)
     };
     let replaying = player.replay.is_some();
     player.advance(Tick { dt, speed, step });
@@ -73,6 +78,14 @@ pub fn advance(
             feel.say("WARNING: re-simulating this shot gave a different result");
         }
     }
+}
+
+/// How much faster or slower than recorded playback goes at a frame recorded at `rate` (of real
+/// time): as chosen once the fired shell is done, as recorded while it is not, and in between while
+/// the recording ramps up.
+pub fn after_shot(rate: Option<f64>, after: AfterShot) -> f64 {
+    let done = rate.map_or(1.0, |r| ((r - SLOW) / (SETTLING - SLOW)).clamp(0.0, 1.0));
+    1.0 + (after.factor() - 1.0) * done
 }
 
 pub fn start_replay(player: &mut Player, feel: &mut Feel) {

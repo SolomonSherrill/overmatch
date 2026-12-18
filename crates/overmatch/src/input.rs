@@ -348,31 +348,15 @@ fn editor_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, shift: bool) {
     }
 }
 
-pub fn keyboard(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut text: MessageReader<KeyboardInput>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    hover: Res<Hover>,
-    mut ctx: Ctx,
-) {
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    // (Cmd+S and the like also work while a name is typed.)
-    if ctx.editor.is_open() && command(&keys) {
-        text.clear();
-        return editor_keys(&mut ctx, &keys, shift);
-    }
-    if typing(&mut ctx, &mut text) {
-        return;
-    }
-    if ctx.editor.is_open() {
-        return editor_keys(&mut ctx, &keys, shift);
-    }
+/// What each key does (Shift: the other way, or in finer steps). V, N, Esc and the on/off keys
+/// are read on their own (see `keyboard`).
+fn table(shift: bool) -> [(KeyCode, Act); 36] {
     let way = if shift { -1 } else { 1 };
     let fine = if shift { 0.2 } else { 1.0 };
     let aim = if shift { 50.0 } else { 5.0 };
     let far = if shift { 250.0 } else { 50.0 };
     use KeyCode as K;
-    let table = [
+    [
         (K::Digit1, Act::View(View::Normal)),
         (K::Digit2, Act::View(View::Stress)),
         (K::Digit3, Act::View(View::Temperature)),
@@ -409,7 +393,39 @@ pub fn keyboard(
         (K::KeyB, Act::Pixels),
         (K::Home, Act::Home),
         (K::KeyH, Act::HideUi),
-    ];
+    ]
+}
+
+/// Every key the game listens to outside the editor.
+#[cfg(test)]
+pub fn bindings() -> Vec<KeyCode> {
+    let mut all: Vec<KeyCode> = table(false).iter().map(|k| k.0).collect();
+    all.extend([KeyCode::KeyV, KeyCode::KeyN, KeyCode::Escape]);
+    all.extend(Flag::ALL.map(|f| f.about().2));
+    all
+}
+
+pub fn keyboard(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut text: MessageReader<KeyboardInput>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    hover: Res<Hover>,
+    mut ctx: Ctx,
+) {
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // (Cmd+S and the like also work while a name is typed.)
+    if ctx.editor.is_open() && command(&keys) {
+        text.clear();
+        return editor_keys(&mut ctx, &keys, shift);
+    }
+    if typing(&mut ctx, &mut text) {
+        return;
+    }
+    if ctx.editor.is_open() {
+        return editor_keys(&mut ctx, &keys, shift);
+    }
+    let table = table(shift);
+    use KeyCode as K;
     let left = MouseButton::Left;
     let dragging = buttons.pressed(left) || buttons.just_released(left);
     for (key, act) in table {

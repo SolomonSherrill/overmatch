@@ -38,6 +38,46 @@ pub enum Field {
     TankName,
 }
 
+/// The pages of the settings window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Gameplay,
+    Simulation,
+    Display,
+    Controls,
+}
+
+impl Page {
+    pub const ALL: [Page; 4] = [
+        Page::Gameplay,
+        Page::Simulation,
+        Page::Display,
+        Page::Controls,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Gameplay => "Gameplay",
+            Page::Simulation => "Simulation",
+            Page::Display => "Display",
+            Page::Controls => "Controls",
+        }
+    }
+}
+
+/// A setting given a value (from the settings window; keys flip them instead).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    Cinematic(Cinematic),
+    Dispersion(bool),
+    DamageStays(bool),
+    AfterShot(AfterShot),
+    Pixels(PixelSize),
+    Backdrop(Option<String>),
+    Flag(Flag, bool),
+}
+
 /// On/off settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
@@ -160,6 +200,11 @@ pub enum Act {
     Home,
     Flag(Flag),
     Gore(Gore),
+    /// A page of the settings window.
+    Page(Page),
+    Set(Setting),
+    /// Every setting on the page that is open back to how the game comes.
+    ResetPage,
     Quit,
     /// Open or close the armor editor. What follows is done there.
     Editor(bool),
@@ -215,6 +260,59 @@ pub struct Ctx<'w> {
 }
 
 impl Ctx<'_> {
+    fn set_setting(&mut self, s: Setting) {
+        let set = &mut self.settings;
+        match s {
+            Setting::Cinematic(c) => set.cinematic = c,
+            Setting::Dispersion(on) => set.dispersion = on,
+            Setting::DamageStays(on) => {
+                set.damage_stays = on;
+                // (In a level it always stays.)
+                if self.attacker.play.is_none() {
+                    self.range.persist_damage = on;
+                }
+            }
+            Setting::AfterShot(a) => set.after_shot = a,
+            Setting::Pixels(p) => set.pixel_size = p,
+            Setting::Backdrop(b) => set.backdrop = b,
+            Setting::Flag(f, on) => {
+                if f.of(set) != on {
+                    self.run(Act::Flag(f));
+                }
+            }
+        }
+    }
+
+    fn reset_page(&mut self) {
+        let new = Settings::default();
+        let flags: &[Flag] = match self.ui.page {
+            Page::Gameplay => {
+                self.set_setting(Setting::Cinematic(new.cinematic));
+                self.set_setting(Setting::Dispersion(new.dispersion));
+                self.set_setting(Setting::DamageStays(new.damage_stays));
+                self.set_setting(Setting::AfterShot(new.after_shot));
+                &[Flag::Hardcore, Flag::AutoReplay, Flag::Labels]
+            }
+            Page::Simulation => {
+                let at = Resolution::PRESETS.iter().position(|p| p.1 == new.cell_mm);
+                if self.range.setup.resolution.cell_mm != new.cell_mm {
+                    self.run(Act::Resolution(at.unwrap_or(0)));
+                }
+                &[Flag::Perf, Flag::Debug]
+            }
+            Page::Display => {
+                self.set_setting(Setting::Pixels(new.pixel_size));
+                self.set_setting(Setting::Backdrop(new.backdrop.clone()));
+                self.settings.gore = new.gore;
+                &[Flag::Shake, Flag::Follow, Flag::Snap]
+            }
+            Page::Controls => &[],
+        };
+        for &f in flags {
+            self.set_setting(Setting::Flag(f, f.of(&new)));
+        }
+    }
+
     /// The selected plate, if any.
     pub fn plate(&self) -> Option<usize> {
         self.range.plate()
@@ -373,6 +471,9 @@ impl Ctx<'_> {
     fn turn_to(&mut self, f: impl FnOnce(&mut Attacker, &mut Range, &mut Player)) {
         self.switch(false);
         f(&mut self.attacker, &mut self.range, &mut self.player);
+        if self.attacker.screen == Screen::Range {
+            self.range.persist_damage = self.settings.damage_stays;
+        }
         (self.ui.popup, self.ui.typing, self.ui.hidden) = (None, None, false);
         *self.feel = Feel::default();
         self.clock.paused = false;
@@ -489,6 +590,9 @@ impl Ctx<'_> {
                 }
             }
             Act::Gore(g) => self.settings.gore = g,
+            Act::Page(page) => self.ui.page = page,
+            Act::Set(s) => self.set_setting(s),
+            Act::ResetPage => self.reset_page(),
             Act::SaveSetup => {
                 let setup = SavedSetup {
                     name: self.ui.next_setup_name(),
@@ -615,11 +719,12 @@ impl Ctx<'_> {
             }
             Act::NewPlate(at) => self.place(None, at),
             Act::Persist => {
-                self.range.persist_damage = !self.range.persist_damage;
-                self.feel.say(if self.range.persist_damage {
-                    "damage persists between shots"
-                } else {
-                    "plates reset before each shot"
+                let on = !self.settings.damage_stays;
+                self.set_setting(Setting::DamageStays(on));
+                self.feel.say(match on {
+                    _ if self.attacker.play.is_some() => "damage always stays in a level",
+                    true => "damage stays between shots",
+                    false => "plates reset before each shot",
                 });
             }
             Act::Pause => self.clock.paused = !self.clock.paused,
@@ -685,6 +790,7 @@ impl Ctx<'_> {
             }
             Act::Resolution(i) => {
                 let res = Resolution::preset(i);
+                self.settings.cell_mm = res.cell_mm;
                 if res != self.range.setup.resolution {
                     self.range.setup.resolution = res;
                     self.range.rebuild(&mut self.player);
@@ -706,6 +812,7 @@ impl Ctx<'_> {
             Act::Palette(back) => {
                 self.pal.cycle(back);
                 let name = self.pal.cur().name.clone();
+                self.settings.palette = Some(name.clone());
                 self.feel.say(format!("palette: {name}"));
             }
             Act::Home => self.cam.automatic(),

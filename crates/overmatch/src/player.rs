@@ -388,6 +388,13 @@ impl Player {
     }
 
     /// The sim is still running.
+    /// Steps the last run took, and the hash of its full state at its end.
+    #[cfg(test)]
+    pub fn end_state(&self) -> Option<(u64, u64)> {
+        let s = &self.end.as_ref()?.sim;
+        Some((s.steps, s.state_hash()))
+    }
+
     pub fn computing(&self) -> bool {
         self.waiting.is_some() || self.end.is_none()
     }

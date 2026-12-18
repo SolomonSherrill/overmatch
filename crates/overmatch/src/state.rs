@@ -11,9 +11,11 @@ use overmatch_core::{
     DummySpec, Facing, FireCommand, GameData, Gun, Input, PlateSpec, RangeSetup, Resolution,
     SavedSetup, Section, Shape, SimParams, TankSpec, V2,
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View {
+    #[default]
     Normal,
     Stress,
     Temperature,
@@ -620,7 +622,7 @@ impl Range {
 }
 
 /// How hits on the crew are drawn. Never changes what they do.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Gore {
     Off,
     #[default]
@@ -640,14 +642,93 @@ impl Gore {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum PixelSize {
     Auto,
     Fixed(u32),
 }
 
-#[derive(Resource)]
+impl PixelSize {
+    pub const ALL: [PixelSize; 5] = [
+        PixelSize::Auto,
+        PixelSize::Fixed(1),
+        PixelSize::Fixed(2),
+        PixelSize::Fixed(3),
+        PixelSize::Fixed(4),
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            PixelSize::Auto => "Auto".into(),
+            PixelSize::Fixed(n) => format!("{n}×"),
+        }
+    }
+}
+
+/// Where the cinematic shot plays (the camera's trip to the firing tank and along the shell). It is
+/// only shown: the sim runs ahead underneath either way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Cinematic {
+    #[default]
+    AttackerOnly,
+    Everywhere,
+    Off,
+}
+
+impl Cinematic {
+    pub const ALL: [Cinematic; 3] = [
+        Cinematic::AttackerOnly,
+        Cinematic::Everywhere,
+        Cinematic::Off,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Cinematic::AttackerOnly => "Attacker only",
+            Cinematic::Everywhere => "Everywhere",
+            Cinematic::Off => "Off",
+        }
+    }
+}
+
+/// How fast playback goes once the fired shell is done, as a share of the pace the recording
+/// settles to. Only shown: the time controls still slow it down further.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum AfterShot {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+impl AfterShot {
+    pub const ALL: [AfterShot; 3] = [AfterShot::Full, AfterShot::Half, AfterShot::Quarter];
+
+    pub fn factor(self) -> f64 {
+        match self {
+            AfterShot::Full => 1.0,
+            AfterShot::Half => 0.5,
+            AfterShot::Quarter => 0.25,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AfterShot::Full => "1×",
+            AfterShot::Half => "0.5×",
+            AfterShot::Quarter => "0.25×",
+        }
+    }
+}
+
+/// Every setting the player can make, kept between sessions (see `prefs`). All of them but the
+/// cell size, shot dispersion and damage staying only change what is drawn; those three are
+/// inputs to the sim and reach it through the range (`Range::setup`, `Range::persist_damage`).
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
+    /// (Not kept: a session starts in the Normal view.)
+    #[serde(skip)]
     pub view: View,
     pub pixel_size: PixelSize,
     pub snap_chunks: bool,
@@ -660,6 +741,21 @@ pub struct Settings {
     pub follow: bool,
     pub auto_replay: bool,
     pub gore: Gore,
+    pub cinematic: Cinematic,
+    /// The test range's backdrop, by scene id; none is plain. (Levels choose their own.)
+    pub backdrop: Option<String>,
+    /// Shots in the test range land within the gun's spread. (Always so in a level.)
+    pub dispersion: bool,
+    /// Damage stays between shots in the test range. (Always so in a level.)
+    pub damage_stays: bool,
+    pub after_shot: AfterShot,
+    /// The sim's cell size, mm: one of `Resolution::PRESETS`.
+    pub cell_mm: f32,
+    /// The palette, by name.
+    pub palette: Option<String>,
+    /// Frame time measured on this machine during impacts at the finest cell size, ms; none
+    /// until it has run here.
+    pub fine_impact_ms: Option<f64>,
 }
 
 impl Default for Settings {
@@ -676,6 +772,14 @@ impl Default for Settings {
             follow: false,
             auto_replay: false,
             gore: Gore::default(),
+            cinematic: Cinematic::default(),
+            backdrop: None,
+            dispersion: false,
+            damage_stays: false,
+            after_shot: AfterShot::default(),
+            cell_mm: Resolution::default().cell_mm,
+            palette: None,
+            fine_impact_ms: None,
         }
     }
 }
@@ -715,6 +819,8 @@ pub struct DrawTimes {
 #[derive(Resource, Default)]
 pub struct FrameTimes {
     recent: [std::collections::VecDeque<f32>; Resolution::PRESETS.len()],
+    /// Those while a shell was going through something.
+    impacts: [std::collections::VecDeque<f32>; Resolution::PRESETS.len()],
     /// Time between two refreshes of the display, ms (if known).
     pub refresh_ms: Option<f64>,
 }
@@ -724,6 +830,14 @@ pub const FRAME_BUDGET_MS: f64 = 1000.0 / 120.0;
 /// Frames looked back on, and needed for a first statement.
 const FRAMES_KEPT: usize = 1200;
 const FRAMES_NEEDED: usize = 120;
+const IMPACT_FRAMES_NEEDED: usize = 30;
+
+/// What the sim's work for one frame of an impact is expected to take at each cell size
+/// (`Resolution::PRESETS`), ms: from `examples/profile` (80 mm RHA at 30° and the Panzer IV's
+/// nose, AP) on the development Mac, December 2026, threads on. Shown before the player's own
+/// Mac has measured it.
+/// (Mean of the two: Fine 19.8 and 37.3, Standard 2.5 and 5.5.)
+pub const IMPACT_ESTIMATE_MS: [f64; Resolution::PRESETS.len()] = [28.6, 4.0];
 
 impl FrameTimes {
     fn preset(cell_mm: f32) -> Option<usize> {
@@ -738,6 +852,35 @@ impl FrameTimes {
                 q.pop_front();
             }
         }
+    }
+
+    /// A frame shown during an impact.
+    pub fn add_impact(&mut self, cell_mm: f32, ms: f64) {
+        if let Some(i) = Self::preset(cell_mm) {
+            let q = &mut self.impacts[i];
+            q.push_back(ms as f32);
+            if q.len() > FRAMES_KEPT {
+                q.pop_front();
+            }
+        }
+    }
+
+    /// Typical frame time during impacts at this cell size, ms; none until enough of them
+    /// have been seen.
+    pub fn impact_ms(&self, cell_mm: f32) -> Option<f64> {
+        let q = &self.impacts[Self::preset(cell_mm)?];
+        if q.len() < IMPACT_FRAMES_NEEDED {
+            return None;
+        }
+        let mut v: Vec<f32> = q.iter().copied().collect();
+        v.sort_by(f32::total_cmp);
+        Some(v[v.len() / 2] as f64)
+    }
+
+    /// Frames take noticeably longer than 120 fps allows. (A slower display cannot show
+    /// that; there, longer than one refresh.)
+    pub fn over_budget(&self, ms: f64) -> bool {
+        ms > FRAME_BUDGET_MS.max(self.refresh_ms.unwrap_or(0.0)) * 1.2
     }
 
     /// Typical frame time and that of the slowest twentieth, ms; none until enough has

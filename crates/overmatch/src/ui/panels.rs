@@ -1,7 +1,7 @@
 //! What is in each panel. Each function fills a panel's root from the current state; the
 //! parent module decides when.
 
-use super::act::{Act, Dim, Field, Flag};
+use super::act::{Act, Dim, Field};
 use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
@@ -18,7 +18,7 @@ use overmatch_core::modules::{ModuleCard, ModuleCondition};
 use overmatch_core::outcome::{Interaction, InteractionKind, Outcome};
 use overmatch_core::range::{ANGLE_DEG, LENGTH_MM, THICKNESS_MM};
 use overmatch_core::tank::{Group, Origin, owner};
-use overmatch_core::{Cut, Facing, Resolution, TankDef, V2, ratings};
+use overmatch_core::{Cut, Facing, TankDef, V2, ratings};
 
 pub fn scale(dim: Dim) -> Scale {
     let ((min, max), step) = match dim {
@@ -1374,186 +1374,7 @@ pub fn menu(k: Kit, p: &mut Spawner, in_level: bool) {
     });
 }
 
-pub fn settings(
-    k: Kit,
-    p: &mut Spawner,
-    (range, settings, frames, palette): (&Range, &Settings, &FrameTimes, &str),
-    on_range: bool,
-) {
-    let head = |p: &mut Spawner, s: &str| {
-        p.spawn(k.text(s, Face::Strong, 12.0, k.cols.text_dim));
-    };
-    p.spawn(k.panel(Node {
-        width: px(340.0),
-        ..pad(column(8.0), 10.0)
-    }))
-    .with_children(|p| {
-        p.spawn(Node {
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn(k.text("SETTINGS", Face::Strong, 15.0, k.cols.text));
-            k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
-        });
-        head(p, "SIM RESOLUTION (V): FINER CELLS ARE SLOWER");
-        let res = range.setup.resolution;
-        p.spawn(row(4.0)).with_children(|p| {
-            for (i, (name, cell)) in Resolution::PRESETS.into_iter().enumerate() {
-                let on = cell == res.cell_mm;
-                let tone = if on { Tone::White } else { Tone::Normal };
-                let node = Node {
-                    flex_grow: 1.0,
-                    ..default()
-                };
-                k.text_button(
-                    p,
-                    Act::Resolution(i),
-                    tone,
-                    &format!("{name} {cell} mm"),
-                    node,
-                );
-            }
-        });
-        let warn = frames.too_slow(res.cell_mm);
-        let color = if warn { k.cols.text } else { k.cols.text_dim };
-        p.spawn(k.para(frames.note(res), 12.0, color));
-        p.spawn(k.rule());
-        let wide = || Node {
-            width: percent(100.0),
-            justify_content: JustifyContent::FlexStart,
-            ..default()
-        };
-        let pixels = match settings.pixel_size {
-            PixelSize::Auto => "auto".to_string(),
-            PixelSize::Fixed(n) => format!("{n}x"),
-        };
-        k.text_button(
-            p,
-            Act::Pixels,
-            Tone::Normal,
-            &format!("Display pixels: {pixels} (B)"),
-            wide(),
-        );
-        k.text_button(
-            p,
-            Act::Palette(false),
-            Tone::Normal,
-            &format!("Palette {palette} (P)"),
-            wide(),
-        );
-        p.spawn(k.rule());
-        head(p, "GORE (LOOKS ONLY)");
-        p.spawn(row(4.0)).with_children(|p| {
-            for g in Gore::ALL {
-                let on = g == settings.gore;
-                let tone = if on { Tone::White } else { Tone::Normal };
-                let node = Node {
-                    flex_grow: 1.0,
-                    flex_basis: px(0.0),
-                    ..default()
-                };
-                k.text_button(p, Act::Gore(g), tone, g.label(), node);
-            }
-        });
-        p.spawn(k.rule());
-        let tick = |p: &mut Spawner, act: Act, on: bool, name: String| {
-            let node = Node {
-                height: px(26.0),
-                padding: UiRect::horizontal(px(7.0)),
-                column_gap: px(9.0),
-                ..wide()
-            };
-            k.button(p, act, Tone::Normal, node, |p, c| {
-                let box_ = Node {
-                    width: px(12.0),
-                    height: px(12.0),
-                    ..default()
-                };
-                let mut b = p.spawn(k.slot(box_, k.cols.text_dim));
-                if on {
-                    b.insert(BackgroundColor(k.cols.white.color()));
-                }
-                p.spawn(k.text(name, Face::Text, 13.0, c));
-            });
-        };
-        // (In a level it always does.)
-        if on_range {
-            let name = "Damage stays between shots (G)".to_string();
-            tick(p, Act::Persist, range.persist_damage, name);
-        }
-        for f in Flag::ALL {
-            let (name, key, _) = f.about();
-            tick(p, Act::Flag(f), f.of(settings), format!("{name} ({key})"));
-        }
-    });
-}
-
-/// The same in a level.
-const LEVEL_HELP: [(&str, &str); 5] = [
-    (
-        "Fire",
-        "F fire   Tab shell   click or drag on the tank to aim, Up/Down for finer steps   PgUp/PgDn gun height",
-    ),
-    (
-        "Rounds",
-        "the shell button opens the shop: buy at any time while the budget lasts   rounds not fired can be given back   damage stays",
-    ),
-    (
-        "Time",
-        "Space pause   . next frame   Z 1x   X 0.25x   C 0.05x   T replay the last shot   [ ] scrub   Esc back to now",
-    ),
-    (
-        "View",
-        "1 Normal   2 Stress   3 Heat   4 Armor   L label the armor   wheel or pinch zoom   middle-drag or two fingers pan   Home whole tank",
-    ),
-    (
-        "Other",
-        "H hide the panels   V sim resolution (starts the level again)   F3 performance   F9 hardcore",
-    ),
-];
-
-const HELP: [(&str, &str); 9] = [
-    (
-        "Fire",
-        "F fire   Tab shell   Up/Down aim   Left/Right range   PgUp/PgDn gun height   right-click: aim through the cursor",
-    ),
-    (
-        "Plates",
-        "drag a material onto the range   click selects, drag moves   Q/E angle   W/S thickness   A/D length   M material   N new at the cursor   Del delete   R repair all   G damage stays",
-    ),
-    (
-        "Tanks",
-        "drag a tank onto the range: its crew comes with it   front or side on in its panel   Del delete   R repair all",
-    ),
-    (
-        "Crew",
-        "drag a dummy onto the range   click selects, drag moves   role and pose in its panel   Del delete   R reset all",
-    ),
-    (
-        "Time",
-        "Space pause   . next frame   Z 1x   X 0.25x   C 0.05x",
-    ),
-    (
-        "Replay",
-        "T replay the last shot   [ ] scrub (or drag the timeline)   Esc back to now",
-    ),
-    (
-        "View",
-        "1 Normal   2 Stress   3 Heat   4 Armor   5 Damage   L label all plates   P palette   B display pixels   K snap chunks",
-    ),
-    (
-        "Camera",
-        "wheel or pinch zoom   middle-drag or two fingers pan   Home automatic view   F7 follow the shell",
-    ),
-    (
-        "Other",
-        "H hide the panels   V sim resolution   F3 performance   F6 shake   F8 automatic replay   F9 hardcore   O debug   Shift: the other way, or finer steps",
-    ),
-];
-
-/// The same for the editor.
+/// The help window in the editor.
 const EDITOR_HELP: [(&str, &str); 7] = [
     (
         "Tools",
@@ -1586,10 +1407,9 @@ const EDITOR_HELP: [(&str, &str); 7] = [
 ];
 
 pub fn help(k: Kit, p: &mut Spawner, editing: bool, in_level: bool) {
-    let lines: &[(&str, &str)] = match (editing, in_level) {
-        (true, _) => &EDITOR_HELP,
-        (_, true) => &LEVEL_HELP,
-        _ => &HELP,
+    let lines: Vec<(&str, String)> = match editing {
+        true => EDITOR_HELP.map(|(n, l)| (n, l.to_string())).into(),
+        false => super::keys::help(in_level),
     };
     p.spawn(k.panel(Node {
         width: px(560.0),
@@ -1605,7 +1425,7 @@ pub fn help(k: Kit, p: &mut Spawner, editing: bool, in_level: bool) {
             p.spawn(k.text("HELP", Face::Strong, 15.0, k.cols.text));
             k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
         });
-        for &(name, keys) in lines {
+        for (name, keys) in lines {
             p.spawn(k.rule());
             p.spawn(Node {
                 column_gap: px(12.0),
