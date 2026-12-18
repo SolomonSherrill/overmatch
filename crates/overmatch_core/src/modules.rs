@@ -298,6 +298,13 @@ impl ModuleCells {
         (total > 0).then_some(self)
     }
 
+    /// Across it, mm: a barrel's outer diameter (anything else is never thinner than its box).
+    pub fn width_mm(&self) -> f64 {
+        self.tube
+            .as_ref()
+            .map_or((self.w.min(self.h)) as f64 * self.cell_mm, |b| b.outer)
+    }
+
     /// Where its cells were looked for (they cannot be anywhere else in the grid): first column and
     /// row, columns and rows.
     pub fn place(&self) -> (usize, usize, usize, usize) {
@@ -311,6 +318,28 @@ impl ModuleCells {
         let mut own = vec![false; w * h];
         for (q, o) in own.iter_mut().enumerate() {
             *o = seen(self.i0 + q % w, self.j0 + q / w).is_some_and(|s| self.has(s.0));
+        }
+        // A barrel is one tube: its bore is inside it where there is wall on both sides.
+        if let Some(b) = &self.tube {
+            let across = b.dir().perp();
+            let walls = own.clone();
+            let wall = |p: V2| {
+                let (x, y) = (
+                    (p.x / c).floor() - self.i0 as f64,
+                    (p.y / c).floor() - self.j0 as f64,
+                );
+                let inside = x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h;
+                inside && walls[y as usize * w + x as usize]
+            };
+            let reach = (b.outer / c).ceil() as usize;
+            for (q, o) in own.iter_mut().enumerate().filter(|o| !*o.1) {
+                let p = V2::new(
+                    (self.i0 + q % w) as f64 + 0.5,
+                    (self.j0 + q / w) as f64 + 0.5,
+                ) * c;
+                let side = |s: f64| (1..=reach).any(|n| wall(p + across * (s * n as f64 * c)));
+                *o = side(1.0) && side(-1.0);
+            }
         }
         let at = |x: usize, y: usize| V2::new((self.i0 + x) as f64, (self.j0 + y) as f64) * c;
         let mine = |x: isize, y: isize| {

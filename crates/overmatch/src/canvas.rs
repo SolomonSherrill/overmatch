@@ -970,12 +970,18 @@ mod tests {
         }
         let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
         let look = Look::new(w.resource::<Palettes>(), &range.data);
+        // (As `paint` has them.)
+        let levels = match view {
+            View::Armor => effective(range).map(|&mm| armor_level(mm)),
+            _ => Owners::default(),
+        };
+        let armor = levels.map(|&l| look.armor[l]);
         let painter = Painter {
             s,
             look: &look,
             view,
-            armor: &Owners::default(),
-            stood: None,
+            armor: &armor,
+            stood: (view == View::Damage).then_some(&*s.stood),
         };
         let lod = (1.0 / ppc).round().max(1.0) as usize;
         let block = c.block as usize / lod;
@@ -1081,6 +1087,13 @@ mod tests {
                     for n in [1, 2, 3, 4] {
                         looks.push((View::Stress, ppc, PixelSize::Fixed(n), middle));
                     }
+                }
+                for (view, ppc) in [
+                    (View::Temperature, 1.0),
+                    (View::Armor, 0.5),
+                    (View::Damage, 2.0),
+                ] {
+                    looks.push((view, ppc, PixelSize::Fixed(1), middle));
                 }
                 for d in 0..4 {
                     let by = Vec2::new(d as f32 * 377.0 - 600.0, (d % 3) as f32 * 211.0 - 200.0);

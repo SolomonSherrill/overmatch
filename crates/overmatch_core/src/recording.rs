@@ -1267,6 +1267,8 @@ pub struct Scene {
     /// Bumped whenever something in the chunk changes: look and heat, and stress.
     pub version: Vec<u32>,
     pub stress_version: Vec<u32>,
+    /// Bumped only when the chunk's cells change (not their heat).
+    pub solid_version: Vec<u32>,
     /// Version shown of each chunk's solid, stress and heat tracks (0: none, blank).
     shown: Vec<[usize; 3]>,
     /// The next frame shown is the first of its recording.
@@ -1345,6 +1347,7 @@ impl Scene {
                 heat: vec![None; c],
                 version: vec![0; c],
                 stress_version: vec![0; c],
+                solid_version: vec![0; c],
                 ..Default::default()
             };
         }
@@ -1373,7 +1376,9 @@ impl Scene {
             ];
             self.shown[c] = now;
             if a != now[0] {
-                self.version[c] += turn_to(&mut self.solid[c], &rec.solid[c], now[0]) as u32;
+                let changed = turn_to(&mut self.solid[c], &rec.solid[c], now[0]) as u32;
+                self.version[c] += changed;
+                self.solid_version[c] += changed;
             }
             if b != now[1] {
                 self.stress_version[c] +=
@@ -1594,7 +1599,7 @@ impl Scene {
         let mut sum = Fnv::default();
         for cy in j0 / CHUNK..(j0 + h).div_ceil(CHUNK).min(self.chunks_h) {
             for cx in i0 / CHUNK..(i0 + w).div_ceil(CHUNK).min(self.chunks_w) {
-                sum.u64(self.version[cy * self.chunks_w + cx] as u64);
+                sum.u64(self.solid_version[cy * self.chunks_w + cx] as u64);
             }
         }
         sum.finish()
@@ -1608,9 +1613,45 @@ impl Scene {
         };
         let mut out = Vec::new();
         for b in &self.bodies {
-            let mine = b.cells.iter().filter(|c| c.alive && m.has(c.owner));
-            let places: BTreeMap<(i32, i32), (f64, f64)> =
+            let mine = |c: &&ShellCell| c.alive && m.has(c.owner);
+            // (Most pieces have nothing of it.)
+            if !b.cells.iter().any(|c| mine(&c)) {
+                continue;
+            }
+            let mine = b.cells.iter().filter(mine);
+            let mut places: BTreeMap<(i32, i32), (f64, f64)> =
                 mine.map(|c| ((c.ka, c.kb), (c.a, c.b))).collect();
+            // A piece of barrel is a piece of tube: its bore is inside it.
+            if m.kind == crate::tank::ModuleKind::Barrel {
+                let reach = (m.width_mm() / b.cell_mm).ceil() as i32;
+                let (lo, hi) = places.keys().fold(
+                    ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN)),
+                    |(l, h), &(a, b)| ((l.0.min(a), l.1.min(b)), (h.0.max(a), h.1.max(b))),
+                );
+                let has = |p: &BTreeMap<(i32, i32), (f64, f64)>, k| p.contains_key(&k);
+                // (Body-frame places go with lattice places, from any one cell.)
+                let (&(ka0, kb0), &(a0, b0)) = places.iter().next().expect("it has cells");
+                let mut bore = Vec::new();
+                for ka in lo.0..=hi.0 {
+                    for kb in lo.1..=hi.1 {
+                        let both = |da: i32, db: i32| {
+                            let side = |s: i32| {
+                                (1..=reach)
+                                    .any(|n| has(&places, (ka + s * n * da, kb + s * n * db)))
+                            };
+                            side(1) && side(-1)
+                        };
+                        if !has(&places, (ka, kb)) && (both(1, 0) || both(0, 1)) {
+                            let at = (
+                                a0 + (ka - ka0) as f64 * b.cell_mm,
+                                b0 + (kb - kb0) as f64 * b.cell_mm,
+                            );
+                            bore.push(((ka, kb), at));
+                        }
+                    }
+                }
+                places.extend(bore);
+            }
             let half = 0.5 * b.cell_mm;
             let world = |a: f64, bb: f64| b.pos + b.body_to_world_vec(V2::new(a, bb));
             for (&(ka, kb), &(a, bb)) in &places {

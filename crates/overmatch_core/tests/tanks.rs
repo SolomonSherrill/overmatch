@@ -142,102 +142,118 @@ fn a_module_outline_goes_with_its_cells() {
         .iter()
         .find_map(|m| m.barrel.as_ref())
         .unwrap();
-    let mut setup = on_range(&data, &t.id, Facing::Front, 4.0);
-    (setup.dummies, setup.tanks[0].crew) = (Vec::new(), Vec::new());
-    let at = setup.tanks[0].at;
-    let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
-    let scene = |sim: &Sim| {
-        let rec = Recording::still(sim);
-        let mut s = Scene::default();
-        s.switch(&rec);
-        s.show(&rec, 0, 0.0);
-        s
-    };
-    let around = |lines: &[(V2, V2)]| {
-        let all = lines.iter().flat_map(|l| [l.0, l.1]);
-        all.fold(None, |b: Option<(V2, V2)>, p| {
-            let (lo, hi) = b.unwrap_or((p, p));
-            Some((
-                V2::new(lo.x.min(p.x), lo.y.min(p.y)),
-                V2::new(hi.x.max(p.x), hi.y.max(p.y)),
-            ))
-        })
-    };
-    let whole = scene(&sim);
-    let parts = whole.module_parts(0).to_vec();
-    assert!(parts.len() >= 4);
-    let barrel = parts
-        .iter()
-        .position(|p| p.kind == ModuleKind::Barrel)
-        .unwrap();
-    for (n, p) in parts.iter().enumerate() {
-        let m = &t.front.modules[p.index];
-        let shape = match p.kind {
-            ModuleKind::Barrel => m.barrel.as_ref().unwrap().outline(),
-            _ => m.shape.clone(),
+    for cell_mm in [2.0f32, 4.0] {
+        let mut setup = on_range(&data, &t.id, Facing::Front, cell_mm);
+        (setup.dummies, setup.tanks[0].crew) = (Vec::new(), Vec::new());
+        let at = setup.tanks[0].at;
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        let scene = |sim: &Sim| {
+            let rec = Recording::still(sim);
+            let mut s = Scene::default();
+            s.switch(&rec);
+            s.show(&rec, 0, 0.0);
+            s
         };
-        let (lo, hi) = shape.bbox();
-        let lines = whole.part_outline(0, n);
-        let (a, z) = around(&lines).unwrap();
-        // (Armor over a module hides that part of it.)
-        let near = |p: V2, q: V2| (p.x - q.x).abs() <= 8.0 && (p.y - q.y).abs() <= 8.0;
-        let inside = a.x >= lo.x + at.x - 8.0 && a.y >= lo.y + at.y - 8.0;
-        assert!(
-            inside && z.x <= hi.x + at.x + 8.0 && z.y <= hi.y + at.y + 8.0,
-            "{:?} {n}: {a:?} {z:?}",
-            p.kind
-        );
-        if p.kind == ModuleKind::Barrel {
+        let around = |lines: &[(V2, V2)]| {
+            let all = lines.iter().flat_map(|l| [l.0, l.1]);
+            all.fold(None, |b: Option<(V2, V2)>, p| {
+                let (lo, hi) = b.unwrap_or((p, p));
+                Some((
+                    V2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    V2::new(hi.x.max(p.x), hi.y.max(p.y)),
+                ))
+            })
+        };
+        let whole = scene(&sim);
+        let parts = whole.module_parts(0).to_vec();
+        assert!(parts.len() >= 4);
+        let barrel = parts
+            .iter()
+            .position(|p| p.kind == ModuleKind::Barrel)
+            .unwrap();
+        for (n, p) in parts.iter().enumerate() {
+            let m = &t.front.modules[p.index];
+            let shape = match p.kind {
+                ModuleKind::Barrel => m.barrel.as_ref().unwrap().outline(),
+                _ => m.shape.clone(),
+            };
+            let (lo, hi) = shape.bbox();
+            let lines = whole.part_outline(0, n);
+            let (a, z) = around(&lines).unwrap();
+            // (Armor over a module hides that part of it.)
+            let near = |p: V2, q: V2| (p.x - q.x).abs() <= 8.0 && (p.y - q.y).abs() <= 8.0;
+            let inside = a.x >= lo.x + at.x - 8.0 && a.y >= lo.y + at.y - 8.0;
             assert!(
-                near(z, hi + at),
-                "the barrel's outline ends at its muzzle: {z:?}"
+                inside && z.x <= hi.x + at.x + 8.0 && z.y <= hi.y + at.y + 8.0,
+                "{:?} {n}: {a:?} {z:?}",
+                p.kind
+            );
+            if p.kind == ModuleKind::Barrel {
+                assert!(
+                    near(z, hi + at),
+                    "the barrel's outline ends at its muzzle: {z:?}"
+                );
+                // One tube: nothing is drawn along its bore.
+                let c = cell_mm as f64;
+                for (u, v) in &lines {
+                    let mid = (*u + *v) * 0.5 - (at + b.at);
+                    let (along, off) = (mid.dot(b.dir()), mid.dot(b.dir().perp()).abs());
+                    if along > 4.0 * c && along < b.length - 4.0 * c {
+                        assert!(
+                            off >= 0.5 * b.outer - 1.5 * c,
+                            "{cell_mm} mm: a line in the bore, {off:.1} mm off its axis"
+                        );
+                    }
+                }
+            }
+            assert!(whole.part_loose_outline(0, n).is_empty());
+        }
+        let cut = at + b.muzzle() - b.dir() * 500.0;
+        sim.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: cut + V2::new(0.0, 0.5 * b.outer + 250.0),
+            vel: V2::new(0.0, -760.0),
+            yaw_deg: 0.0,
+        });
+        overmatch_core::scenario::finish(&mut sim, 5e-3);
+        let shot = scene(&sim);
+        // What is left in the gun ends where it was cut.
+        let along = |p: V2| (p - cut).dot(b.dir());
+        let stump = shot.part_outline(0, barrel);
+        let end = stump
+            .iter()
+            .map(|l| along(l.0).max(along(l.1)))
+            .fold(f64::MIN, f64::max);
+        assert!(end < 60.0, "the stump reaches {end:.0} mm past the cut");
+        // The piece that came off has its outline where its cells are (round its walls, and across
+        // the ends of its bore).
+        let loose = shot.part_loose_outline(0, barrel);
+        assert!(loose.len() > 20, "{}", loose.len());
+        let cells: Vec<V2> = sim
+            .bodies
+            .iter()
+            .filter(|b| b.alive && !b.exited)
+            .flat_map(|b| {
+                let fr = b.frame();
+                let mine = b
+                    .cells
+                    .iter()
+                    .filter(|c| c.alive && parts[barrel].has(c.owner));
+                mine.map(|c| fr.world(c)).collect::<Vec<_>>()
+            })
+            .collect();
+        for (p, q) in loose {
+            let mid = (p + q) * 0.5;
+            let by = cells
+                .iter()
+                .map(|c| (*c - mid).len())
+                .fold(f64::MAX, f64::min);
+            let most = 0.5 * b.outer;
+            assert!(
+                by <= most,
+                "{cell_mm} mm: an edge {by:.1} mm from the nearest cell of the barrel"
             );
         }
-        assert!(whole.part_loose_outline(0, n).is_empty());
-    }
-    let cut = at + b.muzzle() - b.dir() * 500.0;
-    sim.fire(&FireCommand {
-        shell: "ap".into(),
-        pos_mm: cut + V2::new(0.0, 0.5 * b.outer + 250.0),
-        vel: V2::new(0.0, -760.0),
-        yaw_deg: 0.0,
-    });
-    overmatch_core::scenario::finish(&mut sim, 5e-3);
-    let shot = scene(&sim);
-    // What is left in the gun ends where it was cut.
-    let along = |p: V2| (p - cut).dot(b.dir());
-    let stump = shot.part_outline(0, barrel);
-    let end = stump
-        .iter()
-        .map(|l| along(l.0).max(along(l.1)))
-        .fold(f64::MIN, f64::max);
-    assert!(end < 60.0, "the stump reaches {end:.0} mm past the cut");
-    // The piece that came off has its outline where its cells are.
-    let loose = shot.part_loose_outline(0, barrel);
-    assert!(loose.len() > 20, "{}", loose.len());
-    let cells: Vec<V2> = sim
-        .bodies
-        .iter()
-        .filter(|b| b.alive && !b.exited)
-        .flat_map(|b| {
-            let fr = b.frame();
-            let mine = b
-                .cells
-                .iter()
-                .filter(|c| c.alive && owner::tank(c.owner).is_some());
-            mine.map(|c| fr.world(c)).collect::<Vec<_>>()
-        })
-        .collect();
-    for (p, q) in loose {
-        let mid = (p + q) * 0.5;
-        let by = cells
-            .iter()
-            .map(|c| (*c - mid).len())
-            .fold(f64::MAX, f64::min);
-        assert!(
-            by < 3.0,
-            "an edge {by:.1} mm from the nearest cell of the piece"
-        );
     }
 }
 

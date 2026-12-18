@@ -115,19 +115,20 @@ pub struct Outlines {
 }
 
 impl Outlines {
-    /// Part `n` of tank `t`'s modules, as lines, mm.
-    pub fn of(&mut self, scene: &Scene, t: usize, n: usize) -> Vec<(Vec2, Vec2)> {
+    /// Part `n` of tank `t`'s modules, as lines, mm: where it is in the grid, and in loose pieces.
+    pub fn of(&mut self, scene: &Scene, t: usize, n: usize) -> [Vec<(Vec2, Vec2)>; 2] {
         let now = (scene.generation(), scene.part_version(t, n));
         let kept = self.kept.entry((t, n)).or_default();
         if (kept.0, kept.1) != now {
             *kept = (now.0, now.1, scene.part_outline(t, n));
         }
         let loose = scene.part_loose_outline(t, n);
-        let all = kept.2.iter().chain(&loose);
-        all.map(|&(a, b)| (v2(a), v2(b))).collect()
+        let mm = |l: &[(V2, V2)]| l.iter().map(|&(a, b)| (v2(a), v2(b))).collect();
+        [mm(&kept.2), mm(&loose)]
     }
 
-    /// Draw part `n` of tank `t`'s modules; the box round it, if anything is left of it.
+    /// Draw part `n` of tank `t`'s modules; the box round what is left of it in its place (or
+    /// else round its loose pieces), if anything is.
     pub fn draw(
         &mut self,
         lines: &mut Shapes,
@@ -136,14 +137,15 @@ impl Outlines {
         color: Color,
         width: f32,
     ) -> Option<(Vec2, Vec2)> {
-        let all = self.of(scene, t, n);
-        let mut around: Option<(Vec2, Vec2)> = None;
-        for (a, b) in all {
-            lines.line((a, color), (b, color), width);
-            let (lo, hi) = around.unwrap_or((a, a));
-            around = Some((lo.min(a).min(b), hi.max(a).max(b)));
+        let mut around = [None, None];
+        for (all, around) in self.of(scene, t, n).into_iter().zip(&mut around) {
+            for (a, b) in all {
+                lines.line((a, color), (b, color), width);
+                let (lo, hi): (Vec2, Vec2) = around.unwrap_or((a, a));
+                *around = Some((lo.min(a).min(b), hi.max(a).max(b)));
+            }
         }
-        around
+        around[0].or(around[1])
     }
 }
 
