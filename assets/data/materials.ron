@@ -133,7 +133,7 @@
         wave_speed: 2700.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.02,
         melt_k: 480.0, fusion_kj_kg: 120.0,
         detonates: Some((
-            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 0.15, varies: 0.4,
+            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 2.0, varies: 0.25,
             energy_mj_kg: 4.2, push_share: 0.7, case_heat_k: 500.0,
         )),
     ),
@@ -252,5 +252,23 @@
         density: 17500.0, hardness_bhn: 420.0, yield_mpa: 1100.0, uts_mpa: 1250.0, elongation: 0.12,
         wave_speed: 5200.0, heat_capacity: 140.0, conductivity: 100.0, damping: 0.0,
         melt_k: 1770.0, fusion_kj_kg: 220.0,
+    ),
+    // For ammunition (rounds in racks and chambers).
+    (
+        // Cartridge brass (70/30), half hard as a drawn case wall: about ASTM B129 / C26000.
+        id: "brass", name: "Cartridge brass", short: "BRS", category: Internal,
+        description: "The cases of rounds. A thin wall that a fragment must break before the powder can burn.",
+        density: 8530.0, hardness_bhn: 120.0, yield_mpa: 350.0, uts_mpa: 480.0, elongation: 0.3,
+        wave_speed: 4700.0, heat_capacity: 380.0, conductivity: 120.0, damping: 0.0,
+        melt_k: 1188.0, fusion_kj_kg: 168.0,
+    ),
+    (
+        // The water (with some glycol) in the jackets of wet ammunition bins. It boils off at
+        // melt_k: what it takes in above that is the heat of boiling.
+        id: "water", name: "Water jacket", short: "H2O", category: Internal,
+        description: "Water round the rounds in a wet rack. It slows fragments and soaks up heat.",
+        density: 1000.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 1.0, elongation: 0.5,
+        wave_speed: 1480.0, heat_capacity: 4186.0, conductivity: 0.6, damping: 0.05,
+        melt_k: 373.0, fusion_kj_kg: 2257.0,
     ),
 ]

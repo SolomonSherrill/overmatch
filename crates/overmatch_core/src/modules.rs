@@ -8,7 +8,7 @@
 use crate::data::{AIR, GameData, MatId};
 use crate::geom::{Shape, V2};
 use crate::grid::Grid;
-use crate::tank::{Barrel, ModuleKind, Section, TankSpec, owner};
+use crate::tank::{Barrel, Module, ModuleKind, RoundKind, Section, Stowage, TankSpec, owner};
 use serde::{Deserialize, Serialize};
 
 /// modules.ron
@@ -26,16 +26,42 @@ pub struct ModuleRules {
     pub barrel_cut: String,
 }
 
-/// How rounds lie in an ammo rack.
+/// What rounds are made of and how big they are, in calibres of their gun (so the same for every
+/// tank): a case of propellant with the shot in its mouth. They lie side by side along the longer
+/// side of a rack, shortened alike where a rack is too short for them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rounds {
-    /// Material of the filler.
+    /// Materials of the case, of the filler and of the water in a wet rack, and of the propellant
+    /// in a gun's chamber. (In a rack it is the rack's own material.)
+    pub case: String,
+    pub propellant: String,
     pub filler: String,
-    /// From one to the next, mm.
-    pub pitch: (f64, f64),
-    /// Of the filler of each, mm.
-    pub size: (f64, f64),
+    pub water: String,
+    /// The case: long and wide, calibres; its wall and its base, mm.
+    pub case_long: f64,
+    pub case_wide: f64,
+    pub wall_mm: f64,
+    pub base_mm: f64,
+    /// The shot: long, and how much of that is inside the case, calibres.
+    pub shot_long: f64,
+    pub shot_in: f64,
+    /// Room between rounds and round the edge of a rack, mm.
+    pub gap_mm: f64,
+    pub kinds: Vec<RoundDef>,
+}
+
+/// One kind of round.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoundDef {
+    pub kind: RoundKind,
+    /// Material of the shot.
+    pub body: String,
+    /// Its filler, if it has any: long and wide in calibres, and how far behind the nose it
+    /// starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler: Option<(f64, f64, f64)>,
 }
 
 /// What the condition of a module means for the tank.
@@ -92,11 +118,23 @@ impl ModuleRules {
             return Err("modules.ron: damaged must come before destroyed".into());
         }
         let r = &self.rounds;
-        if data.material_id(&r.filler).is_none() {
-            return Err(format!("modules.ron: unknown material {}", r.filler));
+        let bodies = r.kinds.iter().map(|k| &k.body);
+        for m in [&r.case, &r.filler, &r.water, &r.propellant].into_iter().chain(bodies) {
+            if data.material_id(m).is_none() {
+                return Err(format!("modules.ron: unknown material {m}"));
+            }
         }
-        if !(r.pitch.0 > 0.0 && r.pitch.1 > 0.0) {
-            return Err("modules.ron: rounds need room".into());
+        let sizes = [r.case_long, r.case_wide, r.shot_long, r.wall_mm, r.base_mm];
+        if !(sizes.iter().all(|&v| v > 0.0) && r.shot_in < r.shot_long && r.gap_mm >= 0.0) {
+            return Err("modules.ron: rounds need a size".into());
+        }
+        for k in [RoundKind::Ap, RoundKind::Aphe, RoundKind::He] {
+            let Some(d) = r.kinds.iter().find(|d| d.kind == k) else {
+                return Err(format!("modules.ron: nothing says what a round of {k:?} is"));
+            };
+            if d.filler.is_some_and(|(long, wide, nose)| nose + long > r.shot_long || wide >= 1.0) {
+                return Err(format!("modules.ron: the filler of {k:?} is bigger than its shot"));
+            }
         }
         match ModuleKind::ALL
             .iter()
@@ -109,57 +147,305 @@ impl ModuleRules {
     }
 }
 
-impl Rounds {
-    /// Where the filler is in a rack of this shape. The same places whatever the cell size.
-    pub fn fillers(&self, rack: &Shape) -> Vec<(V2, V2)> {
-        let (lo, hi) = rack.bbox();
-        let size = hi - lo;
-        let count = |mm: f64, pitch: f64| (mm / pitch).round().max(1.0);
-        let (nx, ny) = (count(size.x, self.pitch.0), count(size.y, self.pitch.1));
-        let half = V2::new(self.size.0, self.size.1) * 0.5;
-        let mut out = Vec::new();
-        for y in 0..ny as usize {
-            for x in 0..nx as usize {
-                let share = V2::new((x as f64 + 0.5) / nx, (y as f64 + 0.5) / ny);
-                let mid = lo + V2::new(size.x * share.x, size.y * share.y);
-                out.push((mid - half, mid + half));
-            }
-        }
-        out
-    }
-}
-
-/// Put the filler into the rounds of every ammo rack of a section that is on the grid. `owner`
-/// gives the number of each solid's cells. (They stay the rack's: only the material changes.)
+/// Put rounds into every ammo rack of a section that is on the grid, and one into the chamber of
+/// every gun that is loaded. `owner` gives the number of each solid's cells; `calibre` is the
+/// tank's gun's, mm. (The rounds stay their rack's, or their breech's: what lies between the rounds
+/// becomes air, or water in a wet rack, and is nobody's.)
 pub(crate) fn fill_racks(
     grid: &mut Grid,
     data: &GameData,
     section: &Section,
     at: V2,
     owner: impl Fn(usize) -> u16,
+    calibre: f64,
 ) {
     let rounds = &data.modules.rounds;
-    let Some(filler) = data.material_id(&rounds.filler) else {
+    let Some(mats) = Mats::of(data, rounds) else {
         return;
     };
+    let mut seen = Vec::new();
     for (n, s) in section.solids(data).iter().enumerate() {
         let crate::tank::Origin::Module(m) = s.from else {
             continue;
         };
-        if section.modules[m].kind != ModuleKind::AmmoRack {
+        // (A breech's first solid is the block, the barrel comes after it.)
+        if seen.contains(&m) {
             continue;
         }
-        for (lo, hi) in rounds.fillers(&s.shape) {
-            let (lo, hi) = (lo + at, hi + at);
-            grid.refill(owner(n), s.material, lo, hi, filler);
+        seen.push(m);
+        let module = &section.modules[m];
+        let fill = Fill { grid: &mut *grid, owner: owner(n), mats: &mats, rounds, calibre };
+        match module.kind {
+            ModuleKind::AmmoRack => fill.rack(module, s.material, at),
+            ModuleKind::Breech => fill.chamber(module, at),
+            _ => {}
         }
     }
+}
+
+/// The materials rounds are made of.
+struct Mats {
+    /// (The propellant of a gun's chamber; a rack's is its own material.)
+    propellant: MatId,
+    case: MatId,
+    filler: MatId,
+    water: MatId,
+    /// The shot of each kind, as in `Rounds::kinds`.
+    bodies: Vec<(RoundKind, MatId)>,
+}
+
+impl Mats {
+    fn of(data: &GameData, r: &Rounds) -> Option<Mats> {
+        let id = |m: &str| data.material_id(m);
+        let bodies = r.kinds.iter().map(|k| Some((k.kind, id(&k.body)?))).collect::<Option<_>>()?;
+        Some(Mats {
+            propellant: id(&r.propellant)?,
+            case: id(&r.case)?,
+            filler: id(&r.filler)?,
+            water: id(&r.water)?,
+            bodies,
+        })
+    }
+}
+
+/// One round laid out: from its nose along `dir`, `v` across it from its axis. (mm)
+#[derive(Clone, Copy, Debug)]
+struct Round {
+    nose: V2,
+    dir: V2,
+    /// Lengths along it: the shot, where the case starts, where it ends.
+    shot: f64,
+    case_from: f64,
+    case_to: f64,
+    /// Half widths: the case, the shot.
+    case_r: f64,
+    shot_r: f64,
+    /// The filler: from, to (along), half width.
+    filler: Option<(f64, f64, f64)>,
+    body: MatId,
+}
+
+/// What a round has at a place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    Outside,
+    Body,
+    Filler,
+    /// The case wall, and how much of the cell it fills.
+    Case(f32),
+    Powder,
+}
+
+impl Round {
+    /// What is at `p`, for a cell of `cell` mm there. The cells of the case's edge are its wall
+    /// (however thin it is, the powder is shut in by whole cells), the shot closes its mouth.
+    fn at(&self, p: V2, cell: f64, r: &Rounds, cased: bool) -> Part {
+        let d = p - self.nose;
+        let (u, v) = (d.dot(self.dir), d.dot(self.dir.perp()).abs());
+        if (0.0..self.shot).contains(&u) && v < self.shot_r {
+            let filled = self.filler.is_some_and(|(a, b, w)| (a..b).contains(&u) && v < w);
+            return if filled { Part::Filler } else { Part::Body };
+        }
+        if !((self.case_from..self.case_to).contains(&u) && v < self.case_r) {
+            return Part::Outside;
+        }
+        if !cased {
+            return Part::Powder;
+        }
+        let thin = |mm: f64| (mm / cell).min(1.0) as f32;
+        if self.case_to - u <= cell {
+            Part::Case(thin(r.base_mm))
+        } else if self.case_r - v <= cell || u - self.case_from <= cell {
+            Part::Case(thin(r.wall_mm))
+        } else {
+            Part::Powder
+        }
+    }
+}
+
+/// Putting rounds into one module.
+struct Fill<'a> {
+    grid: &'a mut Grid,
+    owner: u16,
+    mats: &'a Mats,
+    rounds: &'a Rounds,
+    calibre: f64,
+}
+
+impl Fill<'_> {
+    /// A round of `kind` with its nose at `nose`, pointing back along `dir`, `scale` times as
+    /// long as it should be, at most `wide` across.
+    fn round(&self, kind: RoundKind, nose: V2, dir: V2, scale: f64, wide: f64) -> Round {
+        let (r, c) = (self.rounds, self.calibre);
+        let def = r.kinds.iter().find(|d| d.kind == kind);
+        let body = self.mats.bodies.iter().find(|b| b.0 == kind).map_or(self.mats.case, |b| b.1);
+        let shot = r.shot_long * c * scale;
+        let case_from = (r.shot_long - r.shot_in) * c * scale;
+        let case_r = 0.5 * (r.case_wide * c).min(wide);
+        let shot_r = (0.5 * c).min(case_r);
+        let filler = def.and_then(|d| d.filler).map(|(long, w, from)| {
+            let a = from * c * scale;
+            (a, a + long * c * scale, (0.5 * w * c).min(shot_r))
+        });
+        Round {
+            nose,
+            dir,
+            shot,
+            case_from,
+            case_to: case_from + r.case_long * c * scale,
+            case_r,
+            shot_r,
+            filler,
+            body,
+        }
+    }
+
+    /// Lay the rounds out in the rack: rows of them along its longer side, the same places at
+    /// every cell size.
+    fn rack(self, module: &Module, powder: MatId, at: V2) {
+        let rack = module.rack.clone().unwrap_or_default();
+        let (r, c) = (self.rounds, self.calibre);
+        let (lo, hi) = module.shape.bbox();
+        let (lo, hi) = (lo + at, hi + at);
+        let size = hi - lo;
+        let along_x = size.x >= size.y;
+        let (long, wide) = if along_x { (size.x, size.y) } else { (size.y, size.x) };
+        let full = (r.shot_long - r.shot_in + r.case_long) * c;
+        let room = (long - 2.0 * r.gap_mm).max(0.25 * full);
+        let scale = (room / full).min(1.0);
+        let thick = (r.case_wide * c).min((wide - 2.0 * r.gap_mm).max(0.5 * c));
+        let count = |space: f64, each: f64| ((space - r.gap_mm) / (each + r.gap_mm)).floor().max(1.0);
+        let (n_long, n_wide) = (count(long, full * scale), count(wide, thick));
+        let pitch = |space: f64, n: f64| space / n;
+        let (p_long, p_wide) = (pitch(long, n_long), pitch(wide, n_wide));
+        // (Noses toward small x or small y.)
+        let (dir, across) = if along_x {
+            (V2::new(1.0, 0.0), V2::new(0.0, 1.0))
+        } else {
+            (V2::new(0.0, 1.0), V2::new(1.0, 0.0))
+        };
+        let mut all = Vec::new();
+        for b in 0..n_wide as usize {
+            for a in 0..n_long as usize {
+                let kind = rack.holds[all.len() % rack.holds.len()];
+                let start = 0.5 * (p_long - full * scale) + a as f64 * p_long;
+                let mid = (b as f64 + 0.5) * p_wide;
+                let nose = lo + dir * start + across * mid;
+                all.push(self.round(kind, nose, dir, scale, thick));
+            }
+        }
+        let (wet, owner) = (rack.stowage == Stowage::Wet, self.owner);
+        self.paint(
+            lo,
+            hi,
+            |g, k| g.owner[k] == owner && g.mat[k] == powder,
+            |p, cell| {
+                let mut parts = all.iter().map(|round| (round, round.at(p, cell, r, rack.cased)));
+                match parts.find(|(_, part)| *part != Part::Outside) {
+                    Some((round, part)) => Fit::Round(part, round.body),
+                    None if wet => Fit::Water,
+                    None => Fit::Air,
+                }
+            },
+            powder,
+        );
+    }
+
+    /// A round in the chamber of a loaded gun: in the bore, from the breech on, at most half the
+    /// barrel long.
+    fn chamber(self, module: &Module, at: V2) {
+        let (Some(kind), Some(b)) = (module.loaded, module.barrel.as_ref()) else {
+            return;
+        };
+        let r = self.rounds;
+        let c = self.calibre.min(b.bore);
+        let full = (r.shot_long - r.shot_in + r.case_long) * c;
+        let scale = (0.5 * b.length / full).min(1.0);
+        // (The base of the case at the breech, the nose toward the muzzle.)
+        let dir = b.dir() * -1.0;
+        let nose = b.at + at - dir * (full * scale);
+        let fill = Fill { calibre: c, ..self };
+        let round = fill.round(kind, nose, dir, scale, b.bore);
+        let ends = [nose, nose + dir * (full * scale)];
+        let out = V2::new(0.5 * b.bore, 0.5 * b.bore);
+        let lo = V2::new(ends[0].x.min(ends[1].x), ends[0].y.min(ends[1].y)) - out;
+        let hi = V2::new(ends[0].x.max(ends[1].x), ends[0].y.max(ends[1].y)) + out;
+        let propellant = fill.mats.propellant;
+        fill.paint(
+            lo,
+            hi,
+            |g, k| g.mat[k] == AIR && g.owner[k] == 0,
+            |p, cell| match round.at(p, cell, r, true) {
+                Part::Outside => Fit::Keep,
+                part => Fit::Round(part, round.body),
+            },
+            propellant,
+        );
+    }
+
+    /// Paint the cells in `lo`..`hi` that `which` takes with what `what` says is at their
+    /// middle (given the cell size).
+    fn paint(
+        self,
+        lo: V2,
+        hi: V2,
+        which: impl Fn(&Grid, usize) -> bool,
+        what: impl Fn(V2, f64) -> Fit,
+        powder: MatId,
+    ) {
+        let g = self.grid;
+        let cell = g.cell_mm as f64;
+        let first = |v: f64| (v / cell).floor().max(0.0) as usize;
+        let (i0, j0) = (first(lo.x), first(lo.y));
+        let (i1, j1) = ((first(hi.x) + 1).min(g.w), (first(hi.y) + 1).min(g.h));
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let k = g.idx(i, j);
+                if !which(g, k) {
+                    continue;
+                }
+                let (mat, cover, owner) = match what(g.center_mm(i, j), cell) {
+                    Fit::Keep => continue,
+                    Fit::Air => {
+                        g.clear_cell(i, j);
+                        continue;
+                    }
+                    Fit::Water => (self.mats.water, 1.0, 0),
+                    Fit::Round(part, body) => match part {
+                        Part::Outside => continue,
+                        Part::Body => (body, 1.0, self.owner),
+                        Part::Filler => (self.mats.filler, 1.0, self.owner),
+                        Part::Case(f) => (self.mats.case, f, self.owner),
+                        Part::Powder => (powder, 1.0, self.owner),
+                    },
+                };
+                g.set_mat(k, mat);
+                g.owner[k] = owner;
+                g.cover[k] = cover;
+                g.integ[k] = 1.0;
+            }
+        }
+        if i1 > i0 && j1 > j0 {
+            let (ci, cj) = ((i0 + i1) / 2, (j0 + j1) / 2);
+            g.recompute_normals(ci, cj, (i1 - i0).max(j1 - j0) / 2 + 2);
+        }
+    }
+}
+
+/// What a cell becomes.
+enum Fit {
+    Keep,
+    Air,
+    Water,
+    Round(Part, MatId),
 }
 
 /// The cells a module was made of when it was placed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModuleCells {
     pub kind: ModuleKind,
+    /// What the hover card calls it.
+    pub name: &'static str,
     /// Which of the section's modules.
     pub index: usize,
     /// Owner number of its cells. (A barrel has two walls: the second has the next one.)
@@ -247,24 +533,6 @@ impl Grid {
     pub fn seen(&self, i: usize, j: usize) -> CellSeen {
         let k = self.idx(i, j);
         (self.mat[k] != AIR).then(|| (self.owner[k], self.sound_code(k) as f32 / 255.0))
-    }
-
-    /// Cells of `owner` made of `from` with their middle in a box become `to`.
-    pub(crate) fn refill(&mut self, owner: u16, from: MatId, lo: V2, hi: V2, to: MatId) {
-        let c = self.cell_mm as f64;
-        let range = |a: f64, b: f64, n: usize| {
-            let first = (a / c - 0.5).ceil().max(0.0) as usize;
-            let last = (b / c - 0.5).ceil().max(0.0) as usize;
-            first..last.min(n)
-        };
-        for j in range(lo.y, hi.y, self.h) {
-            for i in range(lo.x, hi.x, self.w) {
-                let k = self.idx(i, j);
-                if self.owner[k] == owner && self.mat[k] == from {
-                    self.set_mat(k, to);
-                }
-            }
-        }
     }
 }
 
@@ -477,6 +745,10 @@ impl TankModules {
                     Some(_) => ModuleKind::Barrel,
                     None => section.modules[m].kind,
                 },
+                name: match tube {
+                    Some(_) => ModuleKind::Barrel.label(),
+                    None => section.modules[m].name(),
+                },
                 index: m,
                 owner: owner::of_tank(t, n),
                 tube,
@@ -542,7 +814,7 @@ impl TankModules {
         let state = m.state(rules, &seen);
         let cut = m.cut(&seen, rules.broken_below);
         Some(ModuleCard {
-            name: m.kind.label(),
+            name: m.name,
             condition: state.condition,
             lost: state.lost,
             meaning: if cut {

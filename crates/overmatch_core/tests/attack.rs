@@ -194,6 +194,8 @@ fn every_stored_solution_wins() {
     let data = GameData::embedded();
     let params = SimParams::test_range();
     let Levels { rules, levels } = Levels::embedded(&data);
+    // (All of them, then what failed: a change to tanks or physics can break several.)
+    let mut lost = Vec::new();
     for l in levels.iter().filter(|l| l.closed.is_none()) {
         let mut a = Attempt::new(l);
         for shot in &l.solution {
@@ -206,11 +208,15 @@ fn every_stored_solution_wins() {
             let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, shot);
             p = shoot(&mut s, &cmd.unwrap(), l.objective, &rules);
         }
-        assert!(p.won(l.objective, &rules), "{}: {p:?}", l.id);
+        if !p.won(l.objective, &rules) {
+            lost.push(format!("{}: {p:?}", l.id));
+            continue;
+        }
         assert!(a.spent <= l.par);
         let stars = rules.stars(l, a.spent, a.shots.len() as u32);
         assert_eq!(stars == 3, l.solution.len() == 1, "{}", l.id);
     }
+    assert!(lost.is_empty(), "solutions that no longer win:\n{}", lost.join("\n"));
 }
 
 /// Two shots at a tank, the second while its damage is there still: the log of it gives the same

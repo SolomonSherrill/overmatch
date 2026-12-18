@@ -6,6 +6,8 @@
 //   https://www.theshermantank.com/wp-content/uploads/M4A3-75d-mid.pdf
 //   https://www.theshermantank.com/wp-content/uploads/M4A3-75w-spec-sheet.pdf
 //   https://handwiki.org/wiki/Engineering:M4_Sherman
+// Ammunition: wet stowage in the hull, as in the M4A3(75)W of the spec sheet above (water jackets
+// round the bins).
 (
     id: "sherman", name: "M4 Sherman", short: "M4",
     description: "A tall hull with a steep front plate and a round cast turret. Fair armor in front, little at the sides, where the ammunition is. Armor values are approximate and simplified for the game.",
@@ -34,10 +36,10 @@
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 330.0, y: 560.0), (x: 850.0, y: 560.0), (x: 850.0, y: 1120.0), (x: 330.0, y: 1120.0)])),
             (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 3720.0, y: 480.0), (x: 3960.0, y: 480.0), (x: 3960.0, y: 1300.0), (x: 3720.0, y: 1300.0)])),
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 4060.0, y: 480.0), (x: 5250.0, y: 480.0), (x: 5250.0, y: 1350.0), (x: 4060.0, y: 1350.0)])),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2400.0, y: 2135.0), (x: 2800.0, y: 2135.0), (x: 2800.0, y: 2335.0), (x: 2400.0, y: 2335.0)]), barrel: Some((at: (x: 2400.0, y: 2235.0), length: 2400.0, bore: 75.0, outer: 120.0))),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2400.0, y: 2135.0), (x: 2800.0, y: 2135.0), (x: 2800.0, y: 2335.0), (x: 2400.0, y: 2335.0)]), barrel: Some((at: (x: 2400.0, y: 2235.0), length: 2400.0, bore: 75.0, outer: 120.0)), loaded: Some(APHE)),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1880.0, y: 1805.0), (x: 1980.0, y: 1805.0), (x: 1980.0, y: 1843.0), (x: 1880.0, y: 1843.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3590.0, y: 1805.0), (x: 3690.0, y: 1805.0), (x: 3690.0, y: 1843.0), (x: 3590.0, y: 1843.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3440.0, y: 460.0), (x: 3660.0, y: 460.0), (x: 3660.0, y: 1030.0), (x: 3440.0, y: 1030.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3440.0, y: 460.0), (x: 3660.0, y: 460.0), (x: 3660.0, y: 1030.0), (x: 3440.0, y: 1030.0)]), rack: Some((holds: [APHE, HE], stowage: Wet))),
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1800.0, y: 460.0)),
@@ -65,8 +67,8 @@
             (name: "Far turret side", group: Turret, outline: Arc(center: (x: -260.0, y: 1849.9), radius: 2500.0, mm: 51.0, start_deg: 0.2, end_deg: 16.3), fill: Solid("cast_steel")),
         ],
         modules: [
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 1210.0), (x: 400.0, y: 1210.0), (x: 400.0, y: 1560.0), (x: 60.0, y: 1560.0)])),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2220.0, y: 1210.0), (x: 2560.0, y: 1210.0), (x: 2560.0, y: 1560.0), (x: 2220.0, y: 1560.0)])),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 60.0, y: 1210.0), (x: 400.0, y: 1210.0), (x: 400.0, y: 1560.0), (x: 60.0, y: 1560.0)]), rack: Some((holds: [APHE, HE], stowage: Wet))),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2220.0, y: 1210.0), (x: 2560.0, y: 1210.0), (x: 2560.0, y: 1560.0), (x: 2220.0, y: 1560.0)]), rack: Some((holds: [APHE, HE], stowage: Wet))),
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1190.0, y: 2135.0), (x: 1390.0, y: 2135.0), (x: 1390.0, y: 2335.0), (x: 1190.0, y: 2335.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 460.0, y: 1805.0), (x: 560.0, y: 1805.0), (x: 560.0, y: 1858.0), (x: 460.0, y: 1858.0)])),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2060.0, y: 1805.0), (x: 2160.0, y: 1805.0), (x: 2160.0, y: 1858.0), (x: 2060.0, y: 1858.0)])),

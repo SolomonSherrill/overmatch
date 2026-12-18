@@ -270,6 +270,8 @@ impl Doc {
             material: stuff(kind).into(),
             shape: Shape::Polygon { points },
             barrel: None,
+            rack: None,
+            loaded: None,
         });
         self.picked = vec![Part::Module(self.section().modules.len() - 1)];
     }

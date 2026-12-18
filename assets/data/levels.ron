@@ -38,7 +38,7 @@
             budget: 530,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 26.0, y: 750.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 421.0, y: 1200.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -98,7 +98,7 @@
             budget: 530,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 295.0, y: 450.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 1660.0, y: 1650.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -110,10 +110,10 @@
             gun_height_m: 2.0,
             caliber_mm: 76.2,
             objective: Knockout,
-            budget: 530,
-            par: 348,
+            budget: 1540,
+            par: 1021,
             solution: [
-                (shell: "ap", at: (x: 771.0, y: 450.0), gun_height_m: 2.0),
+                (shell: "apcr", at: (x: 901.0, y: 1500.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -128,7 +128,7 @@
             budget: 530,
             par: 348,
             solution: [
-                (shell: "ap", at: (x: 2534.0, y: 2550.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 3150.0, y: 2650.0), gun_height_m: 2.0),
             ],
         ),
         (

@@ -3,7 +3,7 @@
 use overmatch_core::data::GameData;
 use overmatch_core::geom::{Shape, V2};
 use overmatch_core::modules::{ModuleCondition, TankState};
-use overmatch_core::tank::{Barrel, Facing, Module, ModuleKind, Section, TankDef, TankSpec};
+use overmatch_core::tank::{Barrel, Facing, Module, ModuleKind, Section, TankDef, TankSpec, RoundKind, Stowage};
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
 const CELLS: [f32; 2] = [2.0, 4.0];
@@ -25,6 +25,8 @@ fn module(kind: ModuleKind, material: &str, shape: Shape) -> Module {
         material: material.into(),
         shape,
         barrel: None,
+        rack: None,
+        loaded: None,
     }
 }
 
@@ -248,10 +250,15 @@ fn the_barrel_of_every_tank_can_be_cut() {
     assert!(guns >= CELLS.len() * 9, "{guns}");
 }
 
+/// Every rack holds rounds: brass cases of propellant shut in all round, by their walls and by the
+/// shot in their mouth, so nothing reaches the powder without breaking one of them first; filler in
+/// the shots that have it; water between them in a wet rack, air in a dry one. Every loaded gun has
+/// a round in its chamber.
 #[test]
-fn every_ammo_rack_holds_propellant_and_filler() {
+fn every_ammo_rack_holds_rounds_in_their_cases() {
     let data = GameData::embedded();
     let id = |m: &str| data.material_id(m).unwrap();
+    let round = ["brass", "propellant", "explosive", "ap_steel", "mild_steel"].map(id);
     for cell in CELLS {
         for tank in &data.tanks {
             for facing in [Facing::Front, Facing::Side] {
@@ -269,22 +276,44 @@ fn every_ammo_rack_holds_propellant_and_filler() {
                     tanks: vec![spec],
                 };
                 let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+                let section = tank.section(facing);
+                let g = &sim.grid;
                 for m in &sim.modules[0].modules {
-                    let share = |mat: &str| {
-                        let cells = sim.grid.solid_cells();
-                        let mine: Vec<usize> =
-                            cells.filter(|&k| sim.grid.owner[k] == m.owner).collect();
-                        let of = mine.iter().filter(|&&k| sim.grid.mat[k] == id(mat)).count();
-                        of as f64 / mine.len() as f64
-                    };
-                    let at = format!("{} {facing:?} {:?} at {cell} mm", tank.id, m.kind);
+                    let def = &section.modules[m.index];
+                    let mine: Vec<usize> = g.solid_cells().filter(|&k| g.owner[k] == m.owner).collect();
+                    let count = |mat: &str| mine.iter().filter(|&&k| g.mat[k] == id(mat)).count();
+                    let at = format!("{} {facing:?} {:?} {} at {cell} mm", tank.id, m.kind, m.index);
+                    let rack = def.rack.clone().unwrap_or_default();
                     match m.kind {
                         ModuleKind::AmmoRack => {
-                            let (filler, powder) = (share("explosive"), share("propellant"));
-                            assert!(filler > 0.02 && filler < 0.3, "{at}: {filler} filler");
-                            assert!((filler + powder - 1.0).abs() < 1e-9, "{at}");
+                            assert!(mine.iter().all(|&k| round.contains(&g.mat[k])), "{at}: not a round");
+                            let powder = count("propellant") as f64 / mine.len() as f64;
+                            assert!(powder > 0.2, "{at}: {powder} propellant");
+                            let filled = rack.holds.iter().any(|k| *k != RoundKind::Ap);
+                            assert_eq!(count("explosive") > 0, filled, "{at}: filler");
+                            assert_eq!(count("brass") > 0, rack.cased, "{at}: cases");
+                            if rack.cased {
+                                let up = g.stride();
+                                for &k in mine.iter().filter(|&&k| g.mat[k] == id("propellant")) {
+                                    for q in [k - 1, k + 1, k - up, k + up, k - up - 1, k - up + 1, k + up - 1, k + up + 1] {
+                                        let ok = g.owner[q] == m.owner && round.contains(&g.mat[q]) && g.mat[q] != id("explosive");
+                                        assert!(ok, "{at}: powder at {:?} is open to {}", g.ij(k), data.mat(g.mat[q]).id);
+                                    }
+                                }
+                            }
+                            let (lo, hi) = def.shape.bbox();
+                            let (lo, hi) = (lo + V2::new(3000.0, 100.0), hi + V2::new(3000.0, 100.0));
+                            let inside = |k: usize| {
+                                let p = g.center_of(k);
+                                p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y
+                            };
+                            let water = g.solid_cells().filter(|&k| inside(k) && g.mat[k] == id("water")).count();
+                            assert_eq!(water > 0, rack.stowage == Stowage::Wet, "{at}: water");
                         }
-                        ModuleKind::FuelTank => assert_eq!(share("fuel"), 1.0, "{at}"),
+                        ModuleKind::Breech if def.loaded.is_some() => {
+                            assert!(count("propellant") > 0 && count("brass") > 0, "{at}: nothing in the chamber");
+                        }
+                        ModuleKind::FuelTank => assert_eq!(count("fuel"), mine.len(), "{at}"),
                         _ => {}
                     }
                 }
@@ -292,4 +321,58 @@ fn every_ammo_rack_holds_propellant_and_filler() {
         }
     }
     assert_eq!(AIR, 0);
+}
+
+/// A rack as letters, to look at.
+#[test]
+#[ignore = "prints a rack"]
+fn show_a_rack() {
+    let data = GameData::embedded();
+    let tank = std::env::var("TANK").unwrap_or("hartmann".into());
+    let cell: f32 = std::env::var("CELL").map_or(4.0, |c| c.parse().unwrap());
+    let facing = if std::env::var("SIDE").is_ok() { Facing::Side } else { Facing::Front };
+    let n: usize = std::env::var("N").map_or(0, |c| c.parse().unwrap());
+    let spec = TankSpec { tank: tank.clone(), facing, at: V2::new(3000.0, 100.0), crew: Vec::new() };
+    let setup = RangeSetup {
+        terrain: Vec::new(),
+        resolution: Resolution { cell_mm: cell },
+        plates: Vec::new(),
+        dummies: Vec::new(),
+        tanks: vec![spec],
+    };
+    let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+    let section = data.tank(&tank).unwrap().section(facing);
+    let kind = if std::env::var("BREECH").is_ok() { ModuleKind::Breech } else { ModuleKind::AmmoRack };
+    let def = section.modules.iter().filter(|m| m.kind == kind).nth(n).unwrap();
+    let (lo, hi) = def.shape.bbox();
+    let (lo, hi) = if kind == ModuleKind::Breech {
+        let b = def.barrel.as_ref().unwrap();
+        let m = b.muzzle();
+        (V2::new(m.x.min(b.at.x), b.at.y - 80.0), V2::new(m.x.max(b.at.x).min(b.at.x + 100.0), b.at.y + 80.0))
+    } else {
+        (lo, hi)
+    };
+    let g = &sim.grid;
+    let (lo, hi) = (lo + V2::new(3000.0 - 20.0, 80.0), hi + V2::new(3000.0 + 20.0, 120.0));
+    let (i0, j0) = g.cell_at(lo.x, lo.y).unwrap();
+    let (i1, j1) = g.cell_at(hi.x, hi.y).unwrap();
+    for j in (j0..j1).rev() {
+        let row: String = (i0..i1.min(i0 + 400))
+            .map(|i| match g.mat[g.idx(i, j)] {
+                AIR => ".",
+                m => data.mat(m).id.as_str(),
+            })
+            .map(|id| match id {
+                "." => '.',
+                "brass" => 'b',
+                "propellant" => 'p',
+                "explosive" => 'X',
+                "ap_steel" => 'S',
+                "mild_steel" => 's',
+                "water" => '~',
+                _ => '#',
+            })
+            .collect();
+        println!("{row}");
+    }
 }

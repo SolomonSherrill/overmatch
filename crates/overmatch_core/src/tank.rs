@@ -326,6 +326,71 @@ pub struct Module {
     /// The gun's, of the same material and part of the module.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub barrel: Option<Barrel>,
+    /// Only for an ammo rack: what it holds and how. (None: `Rack::default`.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<Rack>,
+    /// Only for a breech with a barrel: the round in its chamber.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaded: Option<RoundKind>,
+}
+
+/// Calibre of rounds in a tank whose gun is nowhere in its data, mm.
+pub const DEFAULT_CALIBRE: f64 = 75.0;
+
+/// What a round in a rack or in the breech is. (The rounds of the tank's own gun, not the
+/// player's: its calibre is the tank's.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoundKind {
+    /// Solid shot.
+    #[serde(rename = "AP")]
+    Ap,
+    /// Shot with a little filler near its base.
+    #[serde(rename = "APHE")]
+    Aphe,
+    /// A thin-walled shell full of filler.
+    #[serde(rename = "HE")]
+    He,
+}
+
+/// How a rack keeps its rounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stowage {
+    /// In bins or clips, with air round them.
+    #[default]
+    Dry,
+    /// In bins with water jackets: water round every round.
+    Wet,
+}
+
+/// What an ammo rack holds, and how.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rack {
+    /// The rounds in it, one after the other, over again as long as there is room.
+    pub holds: Vec<RoundKind>,
+    #[serde(default)]
+    pub stowage: Stowage,
+    /// A ready rack by the gun, rather than rounds stowed away.
+    #[serde(default)]
+    pub ready: bool,
+    /// Brass cases (false: combustible ones, with nothing round the propellant).
+    #[serde(default = "cased")]
+    pub cased: bool,
+}
+
+fn cased() -> bool {
+    true
+}
+
+impl Default for Rack {
+    fn default() -> Self {
+        Rack {
+            holds: vec![RoundKind::Ap, RoundKind::He],
+            stowage: Stowage::Dry,
+            ready: false,
+            cased: true,
+        }
+    }
 }
 
 impl Module {
@@ -333,6 +398,20 @@ impl Module {
     pub fn shapes(&self) -> Vec<Shape> {
         let barrel = self.barrel.iter().flat_map(|b| b.walls());
         std::iter::once(self.shape.clone()).chain(barrel).collect()
+    }
+
+    /// What it is called: an ammo rack says whether it is a ready rack and whether it is wet.
+    pub fn name(&self) -> &'static str {
+        if self.kind != ModuleKind::AmmoRack {
+            return self.kind.label();
+        }
+        let rack = self.rack.clone().unwrap_or_default();
+        match (rack.ready, rack.stowage) {
+            (false, Stowage::Dry) => "Ammo rack",
+            (false, Stowage::Wet) => "Ammo rack, wet",
+            (true, Stowage::Dry) => "Ready rack",
+            (true, Stowage::Wet) => "Ready rack, wet",
+        }
     }
 
     /// Move it.
@@ -486,6 +565,12 @@ impl TankDef {
         }
     }
 
+    /// The calibre of its gun, mm: what its rounds are made for. (Only a cut along the gun shows
+    /// its barrel.)
+    pub fn calibre(&self) -> f64 {
+        self.front.calibre().or(self.side.calibre()).unwrap_or(DEFAULT_CALIBRE)
+    }
+
     pub fn section_mut(&mut self, f: Facing) -> &mut Section {
         match f {
             Facing::Front => &mut self.front,
@@ -543,6 +628,15 @@ impl Section {
             let tube = |b: &Barrel| b.length > 0.0 && b.bore > 0.0 && b.bore < b.outer;
             if !m.barrel.as_ref().is_none_or(tube) {
                 return Err(format!("{:?}: its barrel is no tube", m.kind));
+            }
+            if m.rack.is_some() && m.kind != ModuleKind::AmmoRack {
+                return Err(format!("{:?}: only an ammo rack holds rounds", m.kind));
+            }
+            if m.rack.as_ref().is_some_and(|r| r.holds.is_empty()) {
+                return Err("an ammo rack that holds nothing".into());
+            }
+            if m.loaded.is_some() && m.barrel.is_none() {
+                return Err(format!("{:?}: a round is loaded only into a gun", m.kind));
             }
         }
         for s in &self.crew {
@@ -632,6 +726,11 @@ impl Section {
             .unwrap_or(solids.len())
     }
 
+    /// The bore of the first barrel in it, mm.
+    pub fn calibre(&self) -> Option<f64> {
+        self.modules.iter().find_map(|m| m.barrel.as_ref().map(|b| b.bore))
+    }
+
     /// Box round everything in it but the crew.
     pub fn bounds(&self) -> Option<(V2, V2)> {
         let armor = self.armor.iter().map(|p| p.outline.shape());
@@ -666,7 +765,8 @@ impl Section {
         let cells = |mm: f64| ((mm + 2.0 * margin) / cell_mm as f64).ceil() as usize;
         let mut g = Grid::new(cells(size.x), cells(size.y), cell_mm);
         g.rasterize(&raster(&self.solids(data), by, |i| i as u16 + 1));
-        crate::modules::fill_racks(&mut g, data, self, by, |i| i as u16 + 1);
+        let calibre = self.calibre().unwrap_or(DEFAULT_CALIBRE);
+        crate::modules::fill_racks(&mut g, data, self, by, |i| i as u16 + 1, calibre);
         let cell_m3 = (cell_mm as f64 * 1e-3).powi(2);
         g.solid_cells()
             .map(|k| data.mat(g.mat[k]).density as f64 * g.cover[k] as f64 * cell_m3)

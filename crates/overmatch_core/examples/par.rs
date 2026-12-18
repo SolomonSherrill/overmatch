@@ -7,7 +7,8 @@
 //! second shot after the three best first ones, and a third after the three best pairs. Points are
 //! judged by how near the tank is to being knocked out (`Progress::close`). A tank that cannot be
 //! won from the front is tried from the side. (Built without the `native` feature, as by default,
-//! each run takes one thread, and as many run side by side as the machine has cores, less three.)
+//! each run takes one thread, and as many run side by side as the machine has cores, less three,
+//! or as PAR_THREADS says.)
 
 use overmatch_core::attack::{Aimed, Level, Levels, Objective, Progress, Rules, price, shoot};
 use overmatch_core::session::Session;
@@ -250,8 +251,12 @@ fn main() {
         args.remove(0);
     }
     let minutes = minutes.unwrap_or(15.0);
+    // (PAR_THREADS sets how many, for a machine shared with other work.)
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let threads = cores.saturating_sub(3).max(1);
+    let threads = std::env::var("PAR_THREADS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(cores.saturating_sub(3).max(1));
     if args.is_empty() {
         args = data.tanks.iter().map(|t| t.id.clone()).collect();
     }

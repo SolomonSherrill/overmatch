@@ -393,7 +393,8 @@ impl Sim {
         if let Some(def) = self.data.tank(&spec.tank) {
             let section = def.section(spec.facing);
             let number = |n| owner::of_tank(t, n);
-            modules::fill_racks(&mut self.grid, &self.data, section, spec.at, number);
+            let calibre = def.calibre();
+            modules::fill_racks(&mut self.grid, &self.data, section, spec.at, number, calibre);
         }
         TankModules::find(&self.grid, &self.data, t, spec)
     }

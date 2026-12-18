@@ -270,7 +270,8 @@ impl Sim {
     /// it, to set that alight?
     pub(crate) fn touch_hot(&mut self, k: usize, m: MatId, kg: f64, of: MatId, kelvin: f32) {
         let p = &self.props[m as usize];
-        if p.ignite_k <= 0.0 || kelvin < p.ignite_k {
+        // (Filler takes heat right through it, or a hard blow: a touch does not set it off.)
+        if p.ignite_k <= 0.0 || kelvin < p.ignite_k || p.beside_fire {
             return;
         }
         let heat = kg * self.props[of as usize].cp as f64 * (kelvin - p.ignite_k) as f64;
@@ -302,7 +303,9 @@ impl Sim {
     fn would_light(&self, m: MatId, warm: f64, kinetic: f64) -> bool {
         let p = &self.props[m as usize];
         let film = AMBIENT_K as f64 + warm / (p.rho as f64 * p.cp as f64 * FILM_M);
-        (p.ignite_k > 0.0 && film >= p.ignite_k as f64)
+        // (Filler is not set off by a hot skin: it takes heat right through it, which it gets
+        // below, or a hard blow.)
+        (p.ignite_k > 0.0 && film >= p.ignite_k as f64 && !p.beside_fire)
             || (p.ignite_j > 0.0 && kinetic * BLOW_M2 > p.ignite_j as f64)
     }
 
@@ -436,8 +439,9 @@ impl Sim {
             self.fire.gas.1 += kg * p.burn_push_j as f64;
             s.left -= dt;
             let around = [k - 1, k + 1, k - up, k + up];
+            // (Any flame: burning fuel heats filler as burning powder does.)
             for q in around {
-                if self.props[self.grid.mat[q] as usize].beside_fire && p.burn_push_j > 0.0 {
+                if self.props[self.grid.mat[q] as usize].beside_fire {
                     beside.push(q);
                 }
             }

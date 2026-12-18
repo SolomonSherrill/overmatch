@@ -7,15 +7,29 @@
     destroyed: 0.50,
     // A cell with less than this left of its strength counts as broken.
     broken_below: 0.2,
-    // Every ammo rack holds rounds lying side by side: its own material (propellant) all over, and
-    // in the middle of each round the filler of its shell. The spacing gives way a little so that
-    // the rounds fill the rack evenly.
+    // Every ammo rack holds rounds lying side by side along its longer side: a brass case of
+    // propellant (the rack's own material) with the shot in its mouth, the shot of hardened steel
+    // with or without filler. Sizes are in calibres of the tank's gun, placeholders close to WW2
+    // rounds of 75 to 88 mm (the case 5 to 9 calibres long, about 1.4 wide at the base). What lies
+    // between the rounds is air, or water in a wet rack. A loaded gun has one more in its chamber.
     rounds: (
+        case: "brass",
+        propellant: "propellant",
         filler: "explosive",
-        // From one round to the next, mm: along it, across it.
-        pitch: (500.0, 120.0),
-        // The filler of one round, mm.
-        size: (130.0, 32.0),
+        water: "water",
+        case_long: 6.0,
+        case_wide: 1.4,
+        wall_mm: 2.0,
+        base_mm: 8.0,
+        shot_long: 3.6,
+        shot_in: 0.8,
+        gap_mm: 15.0,
+        kinds: [
+            (kind: AP, body: "ap_steel"),
+            // (Long, wide, and how far behind the nose, in calibres.)
+            (kind: APHE, body: "ap_steel", filler: Some((0.7, 0.35, 2.2))),
+            (kind: HE, body: "mild_steel", filler: Some((2.4, 0.72, 0.6))),
+        ],
     ),
     // What the hover card says.
     means: [

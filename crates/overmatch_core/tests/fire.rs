@@ -291,18 +291,18 @@ fn filler_goes_off_from_a_blow_heat_or_a_long_fire() {
         sim.grid.heat_flag(i, j);
         run(&mut sim, 1e-3);
         assert!(exploded(&sim), "{cell} mm: hot enough");
-        // A fire beside it takes its time.
-        let both = vec![
-            block("propellant", 800.0, 80.0),
-            block("explosive", 880.0, 80.0),
-        ];
-        let mut sim = world(cell, both, Vec::new());
-        let (i, j) = sim.grid.cell_at(838.0 - 0.5 * cell as f64, 400.0).unwrap();
-        sim.ignite(sim.grid.idx(i, j));
-        run(&mut sim, 0.06);
-        assert!(!exploded(&sim), "{cell} mm: at once");
-        run(&mut sim, 0.5);
-        assert!(exploded(&sim), "{cell} mm: never");
+        // A fire beside it takes seconds: a powder fire, over in a fraction of one, does not set
+        // it off; a fuel fire, burning for seconds, does.
+        for (fuel, bang) in [("propellant", false), ("fuel", true)] {
+            let both = vec![block(fuel, 800.0, 80.0), block("explosive", 880.0, 80.0)];
+            let mut sim = world(cell, both, Vec::new());
+            let (i, j) = sim.grid.cell_at(838.0 - 0.5 * cell as f64, 400.0).unwrap();
+            sim.ignite(sim.grid.idx(i, j));
+            run(&mut sim, 0.5);
+            assert!(!exploded(&sim), "{cell} mm, {fuel}: at once");
+            run(&mut sim, 4.5);
+            assert_eq!(exploded(&sim), bang, "{cell} mm, {fuel}");
+        }
     }
 }
 
@@ -560,3 +560,4 @@ fn a_shell_through_the_engine_compartment_damages_the_engine() {
         );
     }
 }
+

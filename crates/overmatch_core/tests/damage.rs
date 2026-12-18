@@ -26,6 +26,8 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
                 points: points.map(|(x, y)| V2::new(x, y)).to_vec(),
             },
             barrel: None,
+            rack: None,
+            loaded: None,
         };
         let front = Section {
             modules: vec![engine],

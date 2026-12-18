@@ -1745,7 +1745,7 @@ mod tests {
                 assert_eq!(range.tank_at(at), Some((0, Origin::Module(m))));
                 let n = p.scene.module_at(0, m, at).unwrap();
                 let card = p.scene.module_card(rules, 0, n).unwrap();
-                assert_eq!(card.name, module.kind.label());
+                assert_eq!(card.name, module.name());
                 assert_eq!((card.condition, card.lost), (ModuleCondition::Intact, 0.0));
                 if module.kind == ModuleKind::Engine {
                     assert_eq!(card.meaning, "Runs.");
