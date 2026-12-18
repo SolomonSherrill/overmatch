@@ -1,5 +1,7 @@
 // Level backdrops (backdrop.rs), ported from the design canvas: each scene's colours, sRGB.
 // What lies in each scene (mesas, ruins, ships...) is drawn by backdrop.rs from the scene's id.
+// Haze (backdrop.rs) mixes the sky's lowest colour into what lies above the horizon, more the
+// further off it is; the ground stays the darkest and furthest from the sky.
 (
     scenes: [
         (id: "steppe", name: "Dusk steppe", sky: ["#1A1C2A", "#202336", "#292B41", "#34334A", "#463E54", "#5C4A5A", "#73575C", "#7E5F5C"],
@@ -7,7 +9,7 @@
         (id: "town", name: "Ruined town in rain", sky: ["#1C1F23", "#212428", "#262A2E", "#2C3034", "#32363B", "#383C41", "#3D4146", "#42464B"],
             cloud: "#34383D", cloud2: "#3E4247", mountain: "#2A2E33", hill: "#222529", ground: "#27241F", ground_top: "#3B362D", grass: "#3E3F2E"),
         (id: "winter", name: "Winter forest", sky: ["#18202A", "#1C2531", "#212B38", "#27323F", "#2E3A48", "#364352", "#3F4C5B", "#465464"],
-            cloud: "#2E3A49", cloud2: "#3A4757", mountain: "#263140", hill: "#1E2833", ground: "#3A424B", ground_top: "#8A96A3", grass: "#5D6873"),
+            cloud: "#2E3A49", cloud2: "#3A4757", mountain: "#263140", hill: "#1E2833", ground: "#1C2129", ground_top: "#8A96A3", grass: "#5D6873"),
         (id: "desert", name: "Desert at noon", sky: ["#3A4A5A", "#45535F", "#515C63", "#5E6667", "#6C706A", "#7C7A6C", "#8C846E", "#9A8C70"],
             cloud: "#7A7C76", cloud2: "#8A8A80", mountain: "#7A5E44", hill: "#8A6E4C", ground: "#7A6244", ground_top: "#A88A62", grass: "#8A7A50"),
         (id: "hills", name: "Rolling hills", sky: ["#2E4A6A", "#33527A", "#3A5B84", "#42658D", "#4C7096", "#577B9E", "#6386A6", "#6F90AC"],
@@ -17,10 +19,10 @@
         (id: "bocage", name: "Hedgerows at dawn", sky: ["#252D38", "#2B343F", "#323B46", "#39434D", "#414B54", "#4A545B", "#535D62", "#5B6567"],
             cloud: "#424C56", cloud2: "#4E5860", mountain: "#2C3630", hill: "#232D26", ground: "#2A2E22", ground_top: "#465036", grass: "#4E5A34"),
         (id: "factory", name: "Burning factory", sky: ["#1A1618", "#201A1C", "#28201F", "#322622", "#3E2C25", "#4C3328", "#5A3A2B", "#66412D"],
-            cloud: "#3A2C2A", cloud2: "#463430", mountain: "#2A2222", hill: "#211B1C", ground: "#262220", ground_top: "#3C342E", grass: "#3A3428"),
+            cloud: "#3A2C2A", cloud2: "#463430", mountain: "#2A2222", hill: "#211B1C", ground: "#1C1817", ground_top: "#3C342E", grass: "#3A3428"),
         (id: "battle", name: "Battlefield at dusk", sky: ["#1E1C20", "#24211F", "#2C2622", "#352C25", "#3F3228", "#4A382B", "#54402F", "#5C4632"],
             cloud: "#3A3230", cloud2: "#463C36", mountain: "#2A2624", hill: "#221F1E", ground: "#2A2520", ground_top: "#3E362C", grass: "#3A3428"),
         (id: "coast", name: "Coast at dawn", sky: ["#26304A", "#2E3854", "#38405C", "#454A62", "#555468", "#665E6C", "#78686E", "#86716F"],
-            cloud: "#4E5068", cloud2: "#5E5C70", mountain: "#2A3040", hill: "#232838", ground: "#4E4636", ground_top: "#7A6E54", grass: "#5A5A3A"),
+            cloud: "#4E5068", cloud2: "#5E5C70", mountain: "#2A3040", hill: "#232838", ground: "#342F25", ground_top: "#7A6E54", grass: "#5A5A3A"),
     ],
 )

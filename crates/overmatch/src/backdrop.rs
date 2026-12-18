@@ -222,6 +222,38 @@ enum Shape {
     Spans(Vec<(i32, i32, i32)>),
 }
 
+/// Over its last `SEAM` pixels, a profile that runs the picture's width (from x = 0 to x = W, the
+/// ends at the bottom) ramps back to the height it starts at, so that it tiles without a step.
+const SEAM: f32 = 16.0;
+
+fn seamless(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let w = W as f32;
+    let top = |p: &&(f32, f32)| p.1 < H as f32;
+    let spans = pts.iter().any(|p| p.0 <= 0.0) && pts.iter().any(|p| p.0 >= w);
+    let Some(&(_, y0)) = pts.iter().filter(top).find(|p| p.0 <= 0.0) else {
+        return pts.to_vec();
+    };
+    if !spans {
+        return pts.to_vec();
+    }
+    let mut out = Vec::with_capacity(pts.len());
+    for &p in pts {
+        if top(&&p) && p.0 > w - SEAM && p.0 < w {
+            continue;
+        }
+        if top(&&p) && p.0 >= w {
+            out.push((w, y0));
+            continue;
+        }
+        // (No point of the profile at the right edge: one goes in before the bottom corner.)
+        if !top(&&p) && p.0 >= w && !out.iter().any(|q: &(f32, f32)| q.0 >= w && q.1 < H as f32) {
+            out.push((w, y0));
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// A polygon's pixels: those whose middle is inside it.
 fn polygon(points: &[(f32, f32)]) -> Shape {
     let (lo, hi) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
@@ -267,6 +299,12 @@ struct Item {
     alpha: f32,
     glows: bool,
     anims: Vec<Anim>,
+    /// How far it moves with the world when the camera pans: 0 stays on the screen (the sky,
+    /// weather), 1 moves with the world (the ground the tank stands on), what lies between is
+    /// parallax (far ridges barely move, near hills more).
+    depth: f32,
+    /// In front of the ground: weather, birds, flares.
+    front: bool,
 }
 
 /// One scene, built: what is drawn, in order.
@@ -275,23 +313,41 @@ pub struct Picture {
     /// sRGB of the topmost sky and of the ground: what lies beyond the picture.
     pub sky0: [f32; 3],
     pub ground: [f32; 3],
-    /// Drawn once: everything under the first thing that moves.
+    /// Drawn once: everything under the first thing that moves or pans.
     base: Vec<Item>,
-    moving: Vec<Item>,
-    base_px: Vec<([f32; 3], f32)>,
+    /// Drawn anew whenever anything in them moves or pans: what lies behind the ground band
+    /// (above the horizon, panning by its depth), what is in front of it (weather, birds,
+    /// flares: on the screen), and the band (in the world).
+    back: Vec<Item>,
+    front: Vec<Item>,
+    near: Vec<Item>,
+    base_px: Vec<Px>,
     table: Vec<f32>,
 }
 
-/// Who adds what, in paint order.
+/// Who adds what, in paint order, and at what depth (see `Item::depth`).
 struct Build {
     items: Vec<Item>,
+    depth: f32,
+    front: bool,
 }
 
 impl Build {
+    fn new() -> Build {
+        Build {
+            items: Vec::new(),
+            depth: 0.0,
+            front: false,
+        }
+    }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: [f32; 3], alpha: f32) -> &mut Item {
         self.push(Shape::Rect { x, y, w, h }, c, alpha)
     }
     fn poly(&mut self, pts: &[(f32, f32)], c: [f32; 3], alpha: f32) -> &mut Item {
+        // (A layer that pans wraps round: one that runs the picture's width must meet itself.)
+        if self.depth > 0.0 && self.depth < 1.0 {
+            return self.push(polygon(&seamless(pts)), c, alpha);
+        }
         self.push(polygon(pts), c, alpha)
     }
     fn push(&mut self, shape: Shape, color: [f32; 3], alpha: f32) -> &mut Item {
@@ -301,6 +357,8 @@ impl Build {
             alpha,
             glows: false,
             anims: Vec::new(),
+            depth: self.depth,
+            front: self.front,
         });
         self.items.last_mut().expect("just pushed")
     }
@@ -336,6 +394,15 @@ impl Build {
 }
 
 const BLACK: [f32; 3] = [0.0; 3];
+
+/// Depths (see `Item::depth`): the far ridges and the sea, hills, a town's or a factory's
+/// skyline, treelines, the band just beyond the ground, and the ground itself.
+const D_FAR: f32 = 0.06;
+const D_HILLS: f32 = 0.14;
+const D_SKYLINE: f32 = 0.24;
+const D_TREES: f32 = 0.3;
+const D_NEAR: f32 = 0.4;
+const D_GROUND: f32 = 1.0;
 
 /// The 2 x 2 dither: two dark pixels of four.
 fn dither(b: &mut Build, x: i32, y: i32, w: i32, h: i32, alpha: f32) {
@@ -413,23 +480,30 @@ impl Picture {
 
         // Scene pieces behind the near clouds (back), between them and the ground (mid), and in
         // front of everything but the weather (fx).
-        let mut back = Build { items: Vec::new() };
-        let mut mid = Build { items: Vec::new() };
-        let mut fx = Build { items: Vec::new() };
-        let mut birds = Build { items: Vec::new() };
+        let mut back = Build::new();
+        let mut mid = Build::new();
+        let mut fx = Build::new();
+        let mut birds = Build::new();
+        (fx.front, birds.front) = (true, true);
         let own = |k: Keys, d: f32| Anim::new(k, d, true);
         let grp = |k: Keys, d: f32| Anim::new(k, d, false);
         match scene {
             "desert" => {
-                for (p, f) in [
-                    ("14,105 18,88 22,86 40,86 44,88 47,105", "#8A6A4C"),
-                    ("150,105 154,80 158,78 170,78 173,81 176,105", "#7E6046"),
-                    ("186,105 189,92 204,92 207,105", "#866648"),
+                for (n, (p, f)) in [
+                    ("14,105 18,88 22,86 40,86 44,88 47,105", "#8E7864"),
+                    ("150,105 154,80 158,78 170,78 173,81 176,105", "#887260"),
+                    ("186,105 189,92 204,92 207,105", "#8C7662"),
                     ("0,150 0,106 24,103 52,106 84,101 118,105 150,100 182,104 214,100 240,103 240,150", "#9C805A"),
                     ("0,150 0,111 36,108 72,112 108,108 144,112 180,107 216,111 240,109 240,150", "#8E7350"),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    // (Three mesas far off, then two rows of dunes.)
+                    back.depth = [D_FAR, D_FAR, D_FAR, D_HILLS, D_SKYLINE][n];
                     back.poly(&points(p), c(f), 1.0);
                 }
+                mid.depth = D_HILLS;
                 let n = mid.items.len();
                 mid.rect(0, 108, 240, 1, c("#8A7054"), 0.35);
                 mid.group(n, grp(SHIMMER, 0.0));
@@ -447,6 +521,7 @@ impl Picture {
                 }
                 back.rect(196, 18, 7, 7, c("#9AA4BA"), 0.8);
                 back.rect(198, 19, 4, 4, c("#B8C0D0"), 0.8);
+                back.depth = D_TREES;
                 let mut x = -3;
                 while x < 244 {
                     let h = 6 + rnd.below(7);
@@ -471,6 +546,11 @@ impl Picture {
             }
             "bocage" => {
                 for (y, col, count) in [(104, "#26302A", 16), (110, "#1C2620", 14), (115, "#18201A", 12)] {
+                    back.depth = match y {
+                        104 => D_HILLS,
+                        110 => D_TREES,
+                        _ => D_NEAR,
+                    };
                     for _ in 0..count {
                         let x = rnd.below(250) - 6;
                         let w = 10 + rnd.below(18);
@@ -479,16 +559,17 @@ impl Picture {
                         back.rect(x + 2, y - h - 2, w - 4, 2, c(col), 1.0);
                     }
                 }
+                // (Once across: a layer that pans wraps round by itself.)
                 let mist = |b: &mut Build, y: i32, o: f32| {
-                    for dx in [0, 240] {
-                        b.rect(dx + 10, y, 90, 2, c("#8A949A"), o);
-                        b.rect(dx + 120, y + 1, 70, 2, c("#8A949A"), o * 0.8);
-                        b.rect(dx + 200, y - 1, 30, 1, c("#8A949A"), o * 0.7);
-                    }
+                    b.rect(10, y, 90, 2, c("#8A949A"), o);
+                    b.rect(120, y + 1, 70, 2, c("#8A949A"), o * 0.8);
+                    b.rect(200, y - 1, 30, 1, c("#8A949A"), o * 0.7);
                 };
+                mid.depth = D_HILLS;
                 let n = mid.items.len();
                 mist(&mut mid, 100, 0.16);
                 mid.group(n, grp(FAR, 0.0));
+                mid.depth = D_TREES;
                 let n = mid.items.len();
                 mist(&mut mid, 108, 0.12);
                 mid.group(n, grp(NEAR, -30.0));
@@ -509,7 +590,7 @@ impl Picture {
                 fx.group(n, grp(BIRD, -27.0));
             }
             "hills" => {
-                let mut roll = |base: f64, amp: f64, per: f64, ph: f64, col: &str| {
+                let mut roll = |base: f64, amp: f64, per: f64, ph: f64, col: &str, depth: f32| {
                     let mut pts: Vec<(f32, f32)> = vec![(0.0, 150.0)];
                     for x in (0..=240).step_by(2) {
                         let xf = x as f64;
@@ -523,12 +604,14 @@ impl Picture {
                         pts.push((xf as f32, (v + 0.5).floor() as f32));
                     }
                     pts.push((240.0, 150.0));
+                    back.depth = depth;
                     back.poly(&pts, c(col), 1.0);
                 };
-                roll(98.0, 9.0, 150.0, 0.6, "#4A6A64");
-                roll(104.0, 8.0, 110.0, 2.1, "#3E5E4E");
-                roll(109.0, 6.0, 80.0, 4.0, "#34523F");
-                roll(113.0, 4.0, 60.0, 1.3, "#2C4934");
+                roll(98.0, 9.0, 150.0, 0.6, "#4A6A64", D_FAR);
+                roll(104.0, 8.0, 110.0, 2.1, "#3E5E4E", 0.1);
+                roll(109.0, 6.0, 80.0, 4.0, "#34523F", D_HILLS);
+                roll(113.0, 4.0, 60.0, 1.3, "#2C4934", D_SKYLINE);
+                back.depth = 0.1;
                 for (x, y) in [(30, 101), (96, 100), (176, 103)] {
                     back.rect(x, y - 4, 3, 4, c("#24402C"), 1.0);
                     back.rect(x - 1, y - 6, 5, 3, c("#2A4832"), 1.0);
@@ -538,6 +621,9 @@ impl Picture {
                 }
             }
             "battle" => {
+                // (A far ridge with burnt-out tanks and the flashes beyond it; then the churned
+                // band nearer by.)
+                back.depth = D_FAR;
                 back.poly(&points("0,150 0,104 30,103 70,105 110,103 150,104 190,102 240,104 240,150"), c("#2A2624"), 1.0);
                 let dark = c("#171516");
                 for (x, y, tilt) in [(22, 104, false), (172, 103, true), (212, 104, false)] {
@@ -571,6 +657,7 @@ impl Picture {
                         back.rect(x - 1 + k, y - 3 - k, 3, 3, c("#4A3E38"), 0.6).anims.push(own(PUFF, d).lasting(t));
                     }
                 }
+                back.depth = D_NEAR;
                 back.poly(&points("0,115 0,108 50,107 100,109 150,107 200,108 240,107 240,115"), c("#2F2925"), 1.0);
                 for (x, y, w) in [(36, 110, 9), (104, 111, 7), (150, 109, 10), (196, 111, 6)] {
                     back.rect(x, y, w, 1, c("#1E1A17"), 1.0);
@@ -583,11 +670,10 @@ impl Picture {
                 for x in (4..240).step_by(2) {
                     back.rect(x, 106 + if x % 4 == 0 { 0 } else { 1 }, 1, 1, c("#242020"), 1.0);
                 }
+                mid.depth = 0.1;
                 let n = mid.items.len();
-                for dx in [0, 240] {
-                    mid.rect(dx + 20, 97, 80, 3, c("#6A5644"), 0.14);
-                    mid.rect(dx + 140, 99, 60, 2, c("#6A5644"), 0.14 * 0.8);
-                }
+                mid.rect(20, 97, 80, 3, c("#6A5644"), 0.14);
+                mid.rect(140, 99, 60, 2, c("#6A5644"), 0.14 * 0.8);
                 mid.group(n, grp(FAR, -40.0));
                 for (x, y, w, o, d) in [(210, 80, 4, 0.7, -1.0), (236, 88, 3, 0.6, -5.0)] {
                     let n = fx.items.len();
@@ -597,10 +683,12 @@ impl Picture {
                 }
             }
             "coast" => {
+                back.depth = D_FAR;
                 back.rect(0, 99, 240, 16, c("#2A374A"), 1.0);
                 back.rect(0, 99, 240, 1, c("#8A8A94"), 0.45);
                 back.rect(0, 104, 240, 5, c("#26324A"), 1.0);
                 back.rect(0, 109, 240, 6, c("#22304A"), 1.0);
+                back.depth = D_SKYLINE;
                 back.poly(&points("186,115 190,100 196,94 206,90 220,88 232,86 240,85 240,115"), c("#1E2230"), 1.0);
                 back.poly(&points("196,115 200,104 212,99 228,97 240,96 240,115"), c("#1A1D28"), 1.0);
                 back.rect(224, 74, 4, 12, c("#2A2E3A"), 1.0);
@@ -608,8 +696,9 @@ impl Picture {
                 // (A lamp, not fire: it blinks but does not glow.)
                 back.rect(220, 72, 12, 3, c("#E8D9A8"), 0.3).anims.push(own(FLASH, 0.0).lasting(4.0));
                 back.rect(225, 72, 2, 2, c("#FFF0C0"), 1.0).anims.push(own(FLASH, 0.0).lasting(4.0));
+                mid.depth = D_FAR;
                 let n = mid.items.len();
-                for (x, y, o) in [(40, 98, 1.0), (280, 98, 1.0), (120, 99, 0.7), (360, 99, 0.7)] {
+                for (x, y, o) in [(40, 98, 1.0), (120, 99, 0.7)] {
                     let ship = c("#1C2232");
                     mid.rect(x, y, 14, 2, ship, o);
                     mid.rect(x + 4, y - 2, 5, 2, ship, o);
@@ -622,16 +711,19 @@ impl Picture {
                         let w = 3 + rnd.below(6);
                         let y1 = y + rnd.below(4);
                         b.rect(x, y1, w, 1, c("#7488A0"), o);
-                        let y2 = y + rnd.below(4);
-                        b.rect(x + 240, y2, w, 1, c("#7488A0"), o);
+                        // (Its copy a picture's width on is the wrap's now; the draw stays, so
+                        // that the numbers after it fall the same.)
+                        let _ = rnd.below(4);
                     }
                 };
                 let n = mid.items.len();
                 waves(&mut mid, &mut rnd, 101, 0.35, 10);
                 mid.group(n, grp(FAR, 0.0));
+                mid.depth = 0.1;
                 let n = mid.items.len();
                 waves(&mut mid, &mut rnd, 106, 0.45, 9);
                 mid.group(n, grp(NEAR, -20.0));
+                mid.depth = D_NEAR;
                 let n = mid.items.len();
                 mid.rect(0, 114, 240, 1, c("#A8B4C0"), 0.5);
                 mid.group(n, grp(SWAY_A, 0.0));
@@ -643,6 +735,7 @@ impl Picture {
                 }
             }
             "factory" => {
+                back.depth = D_SKYLINE;
                 let dark = c("#171315");
                 for (x, y, w, h) in [(6, 84, 30, 31), (40, 92, 22, 23), (64, 78, 36, 37), (104, 90, 18, 25), (150, 82, 34, 33), (188, 94, 20, 21), (212, 86, 28, 29)] {
                     back.rect(x, y, w, h, dark, 1.0);
@@ -701,7 +794,7 @@ impl Picture {
         let far = clouds(&mut rnd, 5, 20.0, 60.0, true);
         let near = clouds(&mut rnd, 3, 30.0, 70.0, false);
 
-        let mut b = Build { items: Vec::new() };
+        let mut b = Build::new();
         for (i, &col) in fine.iter().enumerate() {
             b.rect(0, i as i32 * 8, 240, 8, col, 1.0);
         }
@@ -733,16 +826,19 @@ impl Picture {
             b.rect(x, y, w, h, c(&def.cloud), 1.0);
         }
         b.group(n, grp(FAR, 0.0));
+        b.depth = D_FAR;
         if !mountains.is_empty() {
             b.poly(&mountains, c(&def.mountain), 1.0);
         }
         if scene == "winter" {
             b.poly(&points("42,76 46,72 50,76 112,74 116,70 120,74 186,78 190,74 194,78"), c("#5A6878"), 1.0);
         }
+        b.depth = D_HILLS;
         if !hills.is_empty() {
             b.poly(&hills, c(&def.hill), 1.0);
         }
         b.items.append(&mut back.items);
+        b.depth = D_SKYLINE;
         if scene == "town" {
             for (x, y, w, h) in [(4, 80, 12, 35), (18, 90, 7, 25), (27, 74, 10, 41), (39, 86, 14, 29), (70, 82, 10, 33), (82, 70, 7, 45), (91, 88, 16, 27), (146, 84, 12, 31), (160, 76, 6, 39), (198, 86, 14, 29), (214, 78, 8, 37), (226, 92, 10, 23)] {
                 b.rect(x, y, w, h, c("#191B1E"), 1.0);
@@ -758,17 +854,21 @@ impl Picture {
                 b.rect(x, y, s, s, c("#4A4E55"), 1.0).anims.push(own(RISE, d));
             }
         }
+        b.depth = D_TREES;
         if scene == "winter" {
             for p in &pines {
                 b.poly(p, c("#151C24"), 1.0);
             }
         }
+        b.depth = 0.0;
         let n = b.items.len();
         for (x, y, w, h) in near {
             b.rect(x, y, w, h, c(&def.cloud2), 1.0);
         }
         b.group(n, grp(NEAR, 0.0));
         b.items.append(&mut mid.items);
+        // The ground the tank stands on: it moves with the world.
+        b.depth = D_GROUND;
         b.rect(0, HORIZON as i32, 240, 35, c(&def.ground), 1.0);
         b.rect(0, HORIZON as i32, 240, 1, c(&def.ground_top), 1.0);
         dither(&mut b, 0, HORIZON as i32 + 1, 240, 34, 1.0);
@@ -787,6 +887,7 @@ impl Picture {
             }
             b.group(n, grp(SWAY_B, 0.0));
         }
+        (b.depth, b.front) = (0.0, true);
         b.items.append(&mut birds.items);
         b.items.append(&mut fx.items);
         if scene == "desert" {
@@ -833,39 +934,62 @@ impl Picture {
             b.group(n, grp(SNOW3, 0.0));
         }
         let mut items = b.items;
-        let moving = items.split_off(base);
+        // Haze: what lies further off takes on more of the sky at the horizon.
+        let horizon = fine[fine.len() - 1];
+        for item in items.iter_mut().filter(|i| !i.glows) {
+            item.color = mix(item.color, horizon, haze(item.depth));
+        }
+        let rest = items.split_off(base);
+        debug_assert!(items.iter().all(|i| i.depth == 0.0 && i.anims.is_empty() && !i.front));
+        let (near, rest): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.depth >= D_GROUND);
+        let (front, back): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.front);
         let mut scene = Picture {
             id: def.id.clone(),
             sky0: fine[0],
             ground: c(&def.ground),
             base: items,
-            moving,
+            back,
+            front,
+            near,
             base_px: Vec::new(),
             table: lin_table(),
         };
-        let mut px = vec![(scene.sky0, 0.0); W * H];
+        let mut px = vec![Px::solid(scene.sky0); W * H];
         for item in &scene.base {
-            draw(&mut px, item, 0, 0, item.alpha);
+            draw(&mut px, W, item, 0, 0, item.alpha);
         }
         scene.base_px = px;
         scene
     }
 
+    /// Everything that is drawn anew, in the order `placed` has it.
+    fn redrawn(&self) -> impl Iterator<Item = &Item> {
+        self.back.iter().chain(&self.front).chain(&self.near)
+    }
+
+    /// How far each item behind the band is shifted, whole pixels, with the camera `pan` pixels of
+    /// the picture to the right of where the picture was made to be seen from.
+    pub fn shifts(&self, pan: f32, out: &mut Vec<i32>) {
+        out.clear();
+        out.extend(self.back.iter().map(|i| shift(i.depth, pan)));
+    }
+
     /// What moves, and how, `t` seconds in: changes exactly when the picture does.
     #[cfg(test)]
     pub fn state(&self, t: f32) -> Vec<(i32, i32, f32)> {
-        self.moving.iter().map(|i| place(i, t)).collect()
+        self.redrawn().map(|i| place(i, t)).collect()
     }
 
     /// Where everything that moves is `t` seconds in, into `placed`. True if anything moved.
     pub fn moved(&self, t: f32, placed: &mut Vec<(i32, i32, f32)>) -> bool {
-        if placed.len() != self.moving.len() {
+        let n = self.back.len() + self.front.len() + self.near.len();
+        if placed.len() != n {
             placed.clear();
-            placed.extend(self.moving.iter().map(|i| place(i, t)));
+            placed.extend(self.redrawn().map(|i| place(i, t)));
             return true;
         }
         let mut moved = false;
-        for (was, item) in placed.iter_mut().zip(&self.moving) {
+        for (was, item) in placed.iter_mut().zip(self.redrawn()) {
             let now = place(item, t);
             if *was != now {
                 *was = now;
@@ -875,52 +999,143 @@ impl Picture {
         moved
     }
 
-    /// The picture with everything where `placed` has it, straight into the texture's bytes
-    /// (half floats, rows top down). `px` is room to draw in.
-    pub fn texture(&self, placed: &[(i32, i32, f32)], px: &mut Vec<([f32; 3], f32)>, bytes: &mut Vec<u8>) {
-        px.clear();
-        px.extend_from_slice(&self.base_px);
-        for (item, &(dx, dy, a)) in self.moving.iter().zip(placed) {
+    /// The three layers with everything where `placed` has it and what pans shifted by
+    /// `shifts`: straight into the textures' bytes (half floats, rows top down).
+    pub fn texture(&self, placed: &[(i32, i32, f32)], shifts: &[i32], out: &mut Drawn) {
+        let (back, rest) = placed.split_at(self.back.len());
+        let (front, near) = rest.split_at(self.front.len());
+        out.px.clear();
+        out.px.extend_from_slice(&self.base_px);
+        for ((item, &(dx, dy, a)), &by) in self.back.iter().zip(back).zip(shifts) {
             if a > 0.0 {
-                draw(px, item, dx, dy, a);
+                draw_panned(&mut out.px, item, dx, dy, a, by);
             }
         }
-        bytes.resize(W * H * 8, 0);
-        let mut row = [0.0f32; W * 4];
-        let mut half = [f16::ZERO; W * 4];
-        for (line, out) in px.chunks(W).zip(bytes.chunks_mut(W * 8)) {
-            for (texel, &(c, e)) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
-                let l = lin(c, &self.table);
-                let k = 1.0 + (GLOW - 1.0) * e;
-                *texel = [l[0] * k, l[1] * k, l[2] * k, 1.0];
-            }
-            // (A row at a time: converting single values checks the CPU's features each call.)
-            half.convert_from_f32_slice(&row);
-            for (o, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(&half) {
-                *o = v.to_le_bytes();
+        to_bytes(&out.px, W, &self.table, &mut out.back);
+        out.px.clear();
+        out.px.resize(W * H, Px::CLEAR);
+        for (item, &(dx, dy, a)) in self.front.iter().zip(front) {
+            if a > 0.0 {
+                draw(&mut out.px, W, item, dx, dy, a);
             }
         }
+        to_bytes(&out.px, W, &self.table, &mut out.front);
+        out.px.clear();
+        out.px.resize(W * BAND_H, Px::CLEAR);
+        for (item, &(dx, dy, a)) in self.near.iter().zip(near) {
+            if a > 0.0 {
+                // (The band repeats along the world: what runs off one end comes in at the other.)
+                draw_panned(&mut out.px, item, dx, dy - BAND_TOP as i32, a, 0);
+            }
+        }
+        to_bytes(&out.px, W, &self.table, &mut out.near);
     }
 
-    /// The picture `t` seconds in: linear colour (glow brighter than 1) per pixel, rows top
-    /// down.
+    /// The picture `t` seconds in, seen with the camera `pan` pixels of the picture to the right,
+    /// all three layers in one, the band put where it is on the screen: linear colour (glow
+    /// brighter than 1) per pixel, rows top down.
     #[cfg(test)]
-    pub fn frame(&self, t: f32, out: &mut Vec<[f32; 3]>) {
-        let mut px = self.base_px.clone();
-        for item in &self.moving {
-            let (dx, dy, a) = place(item, t);
-            if a > 0.0 {
-                draw(&mut px, item, dx, dy, a);
+    pub fn frame(&self, t: f32, pan: f32, out: &mut Vec<[f32; 3]>) {
+        let mut placed = Vec::new();
+        self.moved(t, &mut placed);
+        let mut shifts = Vec::new();
+        self.shifts(pan, &mut shifts);
+        let mut d = Drawn::default();
+        self.texture(&placed, &shifts, &mut d);
+        let px = |bytes: &[u8], n: usize| {
+            let v = |k: usize| f16::from_le_bytes([bytes[n * 8 + 2 * k], bytes[n * 8 + 2 * k + 1]]).to_f32();
+            ([v(0), v(1), v(2)], v(3))
+        };
+        out.clear();
+        let band_x = |x: usize| (x as i64 + (pan.round() as i64)).rem_euclid(W as i64) as usize;
+        for y in 0..H {
+            for x in 0..W {
+                let (mut c, _) = px(&d.back, y * W + x);
+                let mut over = |(o, a): ([f32; 3], f32)| {
+                    c = [0, 1, 2].map(|k| c[k] + (o[k] - c[k]) * a);
+                };
+                if y >= BAND_TOP {
+                    over(px(&d.near, (y - BAND_TOP) * W + band_x(x)));
+                }
+                over(px(&d.front, y * W + x));
+                out.push(c);
             }
         }
-        out.clear();
-        out.extend(px.iter().map(|&(c, e)| {
-            let l = lin(c, &self.table);
-            let k = 1.0 + (GLOW - 1.0) * e;
-            [l[0] * k, l[1] * k, l[2] * k]
-        }));
     }
+}
 
+/// Rows of the picture from the top of the ground band (room for the grass on it) to the bottom.
+const BAND_TOP: usize = HORIZON - 4;
+const BAND_H: usize = H - BAND_TOP;
+
+/// How much of the sky at the horizon a layer at `depth` takes on: most for the far ridges, less
+/// for nearer layers, none for the sky itself or the ground.
+fn haze(depth: f32) -> f32 {
+    if depth <= 0.0 || depth >= 1.0 {
+        0.0
+    } else if depth <= 0.1 {
+        0.45
+    } else {
+        0.2 * (1.0 - depth / 0.5).max(0.0)
+    }
+}
+
+/// How far a layer at `depth` is shifted with the camera `pan` pixels of the picture to the right.
+fn shift(depth: f32, pan: f32) -> i32 {
+    if depth > 0.0 && depth < 1.0 {
+        -(pan * depth).round() as i32
+    } else {
+        0
+    }
+}
+
+/// A pixel being drawn: colour and glow (weighted by how much is covered, as layers go over each
+/// other) and how much of it is covered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Px {
+    c: [f32; 3],
+    e: f32,
+    a: f32,
+}
+
+impl Px {
+    const CLEAR: Px = Px { c: [0.0; 3], e: 0.0, a: 0.0 };
+    fn solid(c: [f32; 3]) -> Px {
+        Px { c, e: 0.0, a: 1.0 }
+    }
+}
+
+/// The layers' texture bytes, and room to draw in.
+#[derive(Default)]
+pub struct Drawn {
+    px: Vec<Px>,
+    pub back: Vec<u8>,
+    pub front: Vec<u8>,
+    pub near: Vec<u8>,
+}
+
+/// Pixels as half floats, linear colour with glow, straight alpha.
+fn to_bytes(px: &[Px], w: usize, table: &[f32], bytes: &mut Vec<u8>) {
+    bytes.resize(px.len() * 8, 0);
+    let mut row = vec![0.0f32; w * 4];
+    let mut half = vec![f16::ZERO; w * 4];
+    for (line, out) in px.chunks(w).zip(bytes.chunks_mut(w * 8)) {
+        for (texel, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+            if p.a <= 0.0 {
+                *texel = [0.0; 4];
+                continue;
+            }
+            let c = [p.c[0] / p.a, p.c[1] / p.a, p.c[2] / p.a];
+            let l = lin(c, table);
+            let k = 1.0 + (GLOW - 1.0) * (p.e / p.a).min(1.0);
+            *texel = [l[0] * k, l[1] * k, l[2] * k, p.a.min(1.0)];
+        }
+        // (A row at a time: converting single values checks the CPU's features each call.)
+        half.convert_from_f32_slice(&row);
+        for (o, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(&half) {
+            *o = v.to_le_bytes();
+        }
+    }
 }
 
 /// A flock of birds that flap: wings up, then flat, crossing at their own pace.
@@ -963,34 +1178,49 @@ fn place(item: &Item, t: f32) -> (i32, i32, f32) {
     (dx, dy, a)
 }
 
-fn draw(px: &mut [([f32; 3], f32)], item: &Item, dx: i32, dy: i32, a: f32) {
-    let mut put = |x: i32, y: i32| {
-        if x < 0 || y < 0 || x >= W as i32 || y >= H as i32 {
+/// Draw `item` moved by (dx, dy) with opacity `a` onto `px`, rows of `w`.
+fn draw(px: &mut [Px], w: usize, item: &Item, dx: i32, dy: i32, a: f32) {
+    let h = (px.len() / w) as i32;
+    let w = w as i32;
+    let mut row = |y: i32, x0: i32, x1: i32| {
+        if y < 0 || y >= h {
             return;
         }
-        let (c, e) = &mut px[y as usize * W + x as usize];
-        for k in 0..3 {
-            c[k] += (item.color[k] - c[k]) * a;
+        let (x0, x1) = (x0.max(0), x1.min(w));
+        if x0 >= x1 {
+            return;
         }
-        *e = if item.glows { *e + (1.0 - *e) * a } else { *e * (1.0 - a) };
+        for p in &mut px[(y * w + x0) as usize..(y * w + x1) as usize] {
+            for k in 0..3 {
+                p.c[k] += (item.color[k] - p.c[k]) * a;
+            }
+            p.e = p.e * (1.0 - a) + if item.glows { a } else { 0.0 };
+            p.a += (1.0 - p.a) * a;
+        }
     };
     match &item.shape {
         Shape::Rect { x, y, w, h } => {
-            let (x0, y0) = ((x + dx).max(0), (y + dy).max(0));
-            let (x1, y1) = ((x + dx + w).min(W as i32), (y + dy + h).min(H as i32));
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    put(x, y);
-                }
+            for y in (y + dy)..(y + dy + h) {
+                row(y, x + dx, x + dx + w);
             }
         }
         Shape::Spans(spans) => {
             for &(y, a0, b0) in spans {
-                for x in a0..b0 {
-                    put(x + dx, y + dy);
-                }
+                row(y + dy, a0 + dx, b0 + dx);
             }
         }
+    }
+}
+
+/// The same for a layer that wraps round along the picture's width, shifted by `by` as well.
+fn draw_panned(px: &mut [Px], item: &Item, dx: i32, dy: i32, a: f32, by: i32) {
+    if item.depth <= 0.0 {
+        draw(px, W, item, dx, dy, a);
+        return;
+    }
+    let at = (dx + by).rem_euclid(W as i32);
+    for x in [at - W as i32, at, at + W as i32] {
+        draw(px, W, item, x, dy, a);
     }
 }
 
@@ -1012,6 +1242,26 @@ use overmatch_core::V2;
 
 /// Behind the world (the canvas is at 0) and in front of the ground beyond the picture.
 const BACKDROP_Z: f32 = -2.0;
+/// The ground band, and what goes in front of it (weather, birds): both still behind the world.
+const BAND_Z: f32 = -1.6;
+const FRONT_Z: f32 = -1.3;
+
+/// A texture for a layer, `w` x `h` pixels, empty.
+fn layer_image(w: usize, h: usize) -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0u8; 8],
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::nearest();
+    image
+}
 const GROUND_Z: f32 = -1.0;
 const GROUND_BEHIND_Z: f32 = -3.0;
 
@@ -1020,12 +1270,23 @@ const GROUND_BEHIND_Z: f32 = -3.0;
 pub struct Backdrop {
     defs: Vec<SceneDef>,
     picture: Option<Picture>,
+    /// The layers behind the ground band and in front of it (on the screen), and the band (in the
+    /// world).
     image: Handle<Image>,
     sprite: Option<Entity>,
-    /// Where everything that moves was drawn last, room to draw in, and the texture's bytes.
+    front_image: Handle<Image>,
+    front_sprite: Option<Entity>,
+    band_image: Handle<Image>,
+    band_sprite: Option<Entity>,
+    /// Where everything that moves was drawn last, how far what pans was shifted, and the
+    /// layers' bytes.
     placed: Vec<(i32, i32, f32)>,
-    px: Vec<([f32; 3], f32)>,
-    bytes: Vec<u8>,
+    shifts: Vec<i32>,
+    drawn: Drawn,
+    /// The band as last sent: its first column on the range (in its own pixels), how many, and
+    /// their size, mm.
+    band: (i64, usize, f32),
+    band_fresh: bool,
     /// Where the air stays the dark inside of a tank, not the scene (one per tank), and what
     /// they were made from.
     pub shelters: Vec<Enclosed>,
@@ -1038,26 +1299,21 @@ pub struct Backdrop {
 
 impl Backdrop {
     pub fn new(images: &mut Assets<Image>) -> Self {
-        let mut image = Image::new_fill(
-            Extent3d {
-                width: W as u32,
-                height: H as u32,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            &[0u8; 8],
-            TextureFormat::Rgba16Float,
-            RenderAssetUsages::default(),
-        );
-        image.sampler = ImageSampler::nearest();
         Backdrop {
             defs: scenes().to_vec(),
             picture: None,
-            image: images.add(image),
+            image: images.add(layer_image(W, H)),
+            front_image: images.add(layer_image(W, H)),
+            band_image: images.add(layer_image(1, BAND_H)),
+            front_sprite: None,
+            band_sprite: None,
+            shifts: Vec::new(),
+            drawn: Drawn::default(),
+            band: (0, 0, 0.0),
+            band_fresh: false,
             sprite: None,
             placed: Vec::new(),
-            px: Vec::new(),
-            bytes: Vec::new(),
+
             shelters: Vec::new(),
             sheltered: None,
             version: 0,
@@ -1084,19 +1340,28 @@ impl Backdrop {
             .and_then(|id| self.defs.iter().find(|d| d.id == id))
             .map(Picture::build);
         self.placed.clear();
+        self.shifts.clear();
     }
 
-    /// Draw the picture `t` seconds in, if anything in it moved. True if it changed.
-    pub fn draw(&mut self, t: f32) -> bool {
+    /// Draw the picture `t` seconds in, seen with the camera `pan` of the picture's pixels to the
+    /// right of where it was made to be seen from, if anything in it moved or panned. True if it
+    /// changed.
+    pub fn draw(&mut self, t: f32, pan: f32) -> bool {
         let Some(p) = &self.picture else {
             return false;
         };
         // (Fresh pictures have nothing placed: moved.)
         let fresh = self.placed.is_empty();
-        if !p.moved(t, &mut self.placed) && !fresh {
+        let moved = p.moved(t, &mut self.placed);
+        let mut shifts = Vec::with_capacity(self.shifts.len());
+        p.shifts(pan, &mut shifts);
+        let panned = shifts != self.shifts;
+        self.shifts = shifts;
+        if !(fresh || moved || panned) {
             return false;
         }
-        p.texture(&self.placed, &mut self.px, &mut self.bytes);
+        p.texture(&self.placed, &self.shifts, &mut self.drawn);
+        self.band_fresh = true;
         true
     }
 
@@ -1286,19 +1551,18 @@ fn clear_to(camera: &mut Mut<Camera>, color: Color) {
 
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let mut b = Backdrop::new(&mut images);
-    let sprite = Sprite {
-        image: b.image.clone(),
-        custom_size: Some(Vec2::ONE),
-        ..default()
+    let mut spawn = |image: &Handle<Image>, z: f32| {
+        let sprite = Sprite {
+            image: image.clone(),
+            custom_size: Some(Vec2::ONE),
+            ..default()
+        };
+        let at = Transform::from_xyz(0.0, 0.0, z);
+        Some(commands.spawn((sprite, Anchor::BOTTOM_LEFT, at, Visibility::Hidden, NoFrustumCulling)).id())
     };
-    let e = commands.spawn((
-        sprite,
-        Anchor::BOTTOM_LEFT,
-        Transform::from_xyz(0.0, 0.0, BACKDROP_Z),
-        Visibility::Hidden,
-        NoFrustumCulling,
-    ));
-    b.sprite = Some(e.id());
+    b.sprite = spawn(&b.image, BACKDROP_Z);
+    b.front_sprite = spawn(&b.front_image, FRONT_Z);
+    b.band_sprite = spawn(&b.band_image, BAND_Z);
     commands.insert_resource(b);
 }
 
@@ -1341,27 +1605,46 @@ pub fn show(
     let start = Instant::now();
     let b = &mut *backdrop;
     b.choose(wanted(&attacker, &editor, &settings).as_deref());
+    let camera = cams.iter_mut().next();
+    // Whole screen pixels per picture pixel, enough to cover the window; the horizon on the
+    // floor. A picture pixel is `px_mm` of the world across on the screen now.
+    let (pw, ph) = (cam.window.x.max(1.0), cam.window.y.max(1.0));
+    let k = (pw / W as f32).ceil().max((ph / H as f32).ceil()).max(1.0);
+    let mm_px = (range.cell_mm() as f32) / cam.ppc.max(1e-6);
+    let px_mm = k * mm_px;
+    let cam_x = camera.as_ref().map_or(0.0, |c| c.1.translation.x);
+    // Where the picture is seen as it was drawn: from the middle of the first tank (or of the
+    // range, if there is none). Away from there, what pans has panned.
+    let home = range
+        .setup
+        .tanks
+        .first()
+        .zip(range.section(0).and_then(|s| s.bounds()))
+        .map_or(0.5 * range.params.window_w_mm as f64, |(t, (lo, hi))| t.at.x + 0.5 * (lo.x + hi.x));
+    let pan = (cam_x - home as f32) / px_mm;
     if b.on() {
         b.shelter(&range);
-        if b.draw(time.elapsed_secs())
-            && let Some(mut img) = images.get_mut(&b.image)
-        {
+        if b.draw(time.elapsed_secs(), pan) {
             // (Swapped, not copied: all of it is drawn anew next time.)
-            match img.data.as_mut() {
-                Some(d) if d.len() == b.bytes.len() => std::mem::swap(d, &mut b.bytes),
-                _ => img.data = Some(b.bytes.clone()),
+            for (image, bytes) in [(&b.image, &mut b.drawn.back), (&b.front_image, &mut b.drawn.front)] {
+                if let Some(mut img) = images.get_mut(image) {
+                    match img.data.as_mut() {
+                        Some(d) if d.len() == bytes.len() => std::mem::swap(d, bytes),
+                        _ => img.data = Some(bytes.clone()),
+                    }
+                }
             }
         }
     }
-    let sprite = b.sprite.and_then(|e| sprites.get_mut(e).ok());
-    let Some((mut sprite, mut tf, mut shown)) = sprite else {
-        return;
-    };
     let Some(picture) = &b.picture else {
-        shown.set_if_neq(Visibility::Hidden);
+        for e in [b.sprite, b.front_sprite, b.band_sprite].into_iter().flatten() {
+            if let Ok((_, _, mut shown)) = sprites.get_mut(e) {
+                shown.set_if_neq(Visibility::Hidden);
+            }
+        }
         // (Back to the palette's.)
         let p = pal.cur();
-        for (mut c, _) in &mut cams {
+        if let Some((mut c, _)) = camera {
             clear_to(&mut c, p.clear.color());
         }
         for (mut s, mut t) in &mut ground {
@@ -1375,26 +1658,67 @@ pub fn show(
         return;
     };
     let (sky0, earth) = (picture.sky0, picture.ground);
-    // Whole screen pixels per backdrop pixel, enough to cover the window; the horizon on the
-    // floor, the middle under the camera.
-    let Some((mut camera, cam_tf)) = cams.iter_mut().next() else {
-        return;
-    };
-    let (pw, ph) = (cam.window.x.max(1.0), cam.window.y.max(1.0));
-    let k = (pw / W as f32).ceil().max((ph / H as f32).ceil()).max(1.0);
-    let mm_px = (range.cell_mm() as f32) / cam.ppc.max(1e-6);
-    let size = Vec2::new(W as f32, H as f32) * k * mm_px;
-    let left = cam_tf.translation.x - 0.5 * size.x;
-    let bottom = -((H - HORIZON) as f32) * k * mm_px;
-    let at = Vec3::new(left, bottom, BACKDROP_Z);
-    if tf.translation != at {
-        tf.translation = at;
+    // The two layers on the screen: across the window, the horizon on the floor.
+    let size = Vec2::new(W as f32, H as f32) * px_mm;
+    let at = Vec2::new(cam_x - 0.5 * size.x, -((H - HORIZON) as f32) * px_mm);
+    for (e, z) in [(b.sprite, BACKDROP_Z), (b.front_sprite, FRONT_Z)] {
+        let Some(Ok((mut sprite, mut tf, mut shown))) = e.map(|e| sprites.get_mut(e)) else {
+            continue;
+        };
+        let to = at.extend(z);
+        if tf.translation != to {
+            tf.translation = to;
+        }
+        if sprite.custom_size != Some(size) {
+            sprite.custom_size = Some(size);
+        }
+        shown.set_if_neq(Visibility::Inherited);
     }
-    if sprite.custom_size != Some(size) {
-        sprite.custom_size = Some(size);
+    // The ground band, in the world: its pixels are a whole number of the world's millimetres
+    // along, the size a picture pixel has at the zoom that fits the level, laid from the range's
+    // left edge on; they move with the world exactly, in pan and in zoom.
+    let band_mm = k * range.cell_mm() as f32 / cam.fit_ppc.max(1e-6);
+    let first = ((cam_x - 0.5 * pw * mm_px) / band_mm).floor() as i64 - 1;
+    let count = ((pw * mm_px / band_mm).ceil() as usize + 3).clamp(1, 1 << 14);
+    let now = (first, count, band_mm);
+    if b.band != now || b.band_fresh {
+        let near = &b.drawn.near;
+        let mut bytes = vec![0u8; count * BAND_H * 8];
+        for (row, out) in bytes.chunks_mut(count * 8).enumerate() {
+            for (n, texel) in out.chunks_mut(8).enumerate() {
+                let x = (first + n as i64).rem_euclid(W as i64) as usize;
+                let from = (row * W + x) * 8;
+                if let Some(src) = near.get(from..from + 8) {
+                    texel.copy_from_slice(src);
+                }
+            }
+        }
+        if let Some(mut img) = images.get_mut(&b.band_image) {
+            if img.width() as usize != count {
+                *img = layer_image(count, BAND_H);
+            }
+            img.data = Some(bytes);
+        }
+        (b.band, b.band_fresh) = (now, false);
     }
-    shown.set_if_neq(Visibility::Inherited);
-    clear_to(&mut camera, Color::srgb(sky0[0], sky0[1], sky0[2]));
+    if let Some(Ok((mut sprite, mut tf, mut shown))) = b.band_sprite.map(|e| sprites.get_mut(e)) {
+        let to = Vec3::new(
+            first as f32 * band_mm,
+            -((H - HORIZON) as f32) * band_mm,
+            BAND_Z,
+        );
+        if tf.translation != to {
+            tf.translation = to;
+        }
+        let size = Vec2::new(count as f32, BAND_H as f32) * band_mm;
+        if sprite.custom_size != Some(size) {
+            sprite.custom_size = Some(size);
+        }
+        shown.set_if_neq(Visibility::Inherited);
+    }
+    if let Some((mut c, _)) = camera {
+        clear_to(&mut c, Color::srgb(sky0[0], sky0[1], sky0[2]));
+    }
     let earth = Color::srgb(earth[0], earth[1], earth[2]);
     for (mut s, mut t) in &mut ground {
         if s.color != earth {
@@ -1426,13 +1750,13 @@ mod tests {
         assert_eq!(ids.len(), 10);
         for p in &all {
             let (mut a, mut b) = (Vec::new(), Vec::new());
-            p.frame(0.0, &mut a);
+            p.frame(0.0, 0.0, &mut a);
             assert_eq!(a.len(), W * H);
             // Something has moved a few seconds later; nothing moves between two steps.
-            p.frame(3.7, &mut b);
+            p.frame(3.7, 0.0, &mut b);
             assert_ne!(a, b, "{}: still", p.id);
             assert_eq!(p.state(3.7), p.state(3.7));
-            assert!(!p.moving.is_empty(), "{}", p.id);
+            assert!(p.redrawn().next().is_some(), "{}", p.id);
         }
     }
 
@@ -1444,7 +1768,7 @@ mod tests {
             let mut glowing = 0;
             for n in 0..200 {
                 let mut px = Vec::new();
-                p.frame(n as f32 * 0.137, &mut px);
+                p.frame(n as f32 * 0.137, n as f32 * 3.1, &mut px);
                 glowing += px.iter().filter(|c| c.iter().any(|&v| v > 1.0)).count();
                 let mean: f32 = px.iter().map(|c| (c[0] + c[1] + c[2]) / 3.0).sum::<f32>() / px.len() as f32;
                 assert!(mean < 0.3, "{}: mean {mean}", p.id);
@@ -1452,7 +1776,7 @@ mod tests {
             let fiery = ["town", "night", "factory", "battle"].contains(&p.id.as_str());
             assert_eq!(glowing > 0, fiery, "{}: {glowing} glowing pixels", p.id);
             let ok = |item: &Item| !item.glows || item.color.iter().all(|&v| v <= 1.0);
-            assert!(p.base.iter().chain(&p.moving).all(ok));
+            assert!(p.base.iter().chain(p.redrawn()).all(ok));
         }
     }
 
@@ -1460,7 +1784,7 @@ mod tests {
     #[test]
     fn skies_are_sixteen_bands() {
         for p in pictures() {
-            let column: Vec<[f32; 3]> = (0..128).map(|y| p.base_px[y * W].0).collect();
+            let column: Vec<[f32; 3]> = (0..128).map(|y| p.base_px[y * W].c).collect();
             // (Bands are 8 rows; a band's middle rows are its own colour.)
             let mids: Vec<[f32; 3]> = (0..16).map(|b| column[b * 8 + 3]).collect();
             for (b, mid) in mids.iter().enumerate() {
@@ -1471,10 +1795,76 @@ mod tests {
             // A dithered row at each step: neighbours differ along it.
             for b in 1..16 {
                 let y = b * 8;
-                let (a, c) = (p.base_px[y * W].0, p.base_px[y * W + 1].0);
+                let (a, c) = (p.base_px[y * W].c, p.base_px[y * W + 1].c);
                 assert_ne!(a, c, "{} step {b}", p.id);
             }
         }
+    }
+
+    /// The ground the tank stands on moves with the world exactly (depth 1); everything above the
+    /// horizon moves less (parallax), the sky and the weather not at all. Panning shifts each
+    /// layer by its depth, in whole pixels.
+    #[test]
+    fn only_the_ground_moves_with_the_world() {
+        for p in pictures() {
+            assert!(!p.near.is_empty(), "{}: no ground", p.id);
+            for i in &p.near {
+                assert_eq!(i.depth, 1.0, "{}", p.id);
+                assert!(!i.front);
+            }
+            for i in p.base.iter().chain(&p.back).chain(&p.front) {
+                assert!((0.0..1.0).contains(&i.depth), "{}: {} above the horizon", p.id, i.depth);
+            }
+            assert!(p.back.iter().any(|i| i.depth > 0.0), "{}: nothing pans", p.id);
+            let mut shifts = Vec::new();
+            p.shifts(100.0, &mut shifts);
+            for (i, s) in p.back.iter().zip(&shifts) {
+                assert_eq!(*s, -(100.0 * i.depth).round() as i32);
+            }
+        }
+    }
+
+    /// Haze: far layers are close to the sky's colour at the horizon, the middle ones further from
+    /// it, the ground in front furthest.
+    #[test]
+    fn far_layers_fade_into_the_sky() {
+        let area = |i: &Item| -> f32 {
+            match &i.shape {
+                Shape::Rect { w, h, .. } => (w * h) as f32,
+                Shape::Spans(s) => s.iter().map(|&(_, a, b)| (b - a) as f32).sum(),
+            }
+        };
+        let mean = |items: &mut dyn Iterator<Item = &Item>| {
+            let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+            for i in items.filter(|i| !i.glows) {
+                let w = area(i) * i.alpha;
+                sum = [0, 1, 2].map(|k| sum[k] + i.color[k] * w);
+                n += w;
+            }
+            assert!(n > 0.0);
+            sum.map(|v| v / n)
+        };
+        let off = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        let mut wrong = Vec::new();
+        for p in pictures() {
+            let sky = p.base_px[(HORIZON - 1) * W].c;
+            let far = mean(&mut p.back.iter().filter(|i| i.depth > 0.0 && i.depth <= 0.1));
+            let mid = mean(&mut p.back.iter().filter(|i| i.depth > 0.1));
+            let (far_c, mid_c) = (far, mid);
+            let (far, mid, near) = (off(far, sky), off(mid, sky), off(p.ground, sky));
+            if !(far < mid && mid < near) {
+                let hex = |c: [f32; 3]| c.map(|v| format!("{:02X}", (v * 255.0).round() as u8)).concat();
+                wrong.push(format!(
+                    "{}: far {far:.3} ({}), middle {mid:.3} ({}), ground {near:.3} ({}), sky {}",
+                    p.id,
+                    hex(far_c),
+                    hex(mid_c),
+                    hex(p.ground),
+                    hex(sky)
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Every level has a scene, and every scene it names exists.
@@ -1542,23 +1932,27 @@ mod tests {
     #[ignore = "timing: run under the bench lock"]
     fn backdrops_fit_their_budget() {
         for p in pictures() {
-            let (mut placed, mut px, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut placed, mut shifts, mut drawn) = (Vec::new(), Vec::new(), Drawn::default());
             let frames = 1200;
-            let (mut each, mut drawn) = (Vec::with_capacity(frames), 0);
+            let (mut each, mut drawn_n) = (Vec::with_capacity(frames), 0);
             let start = std::time::Instant::now();
             for n in 0..frames {
                 let t0 = std::time::Instant::now();
-                if p.moved(n as f32 / 120.0, &mut placed) {
-                    p.texture(&placed, &mut px, &mut bytes);
-                    std::hint::black_box(&bytes);
-                    drawn += 1;
+                // (The camera panning all the while, two pixels of the picture a second.)
+                let moved = p.moved(n as f32 / 120.0, &mut placed);
+                let was = shifts.clone();
+                p.shifts(n as f32 / 60.0, &mut shifts);
+                if moved || shifts != was {
+                    p.texture(&placed, &shifts, &mut drawn);
+                    std::hint::black_box(&drawn.back);
+                    drawn_n += 1;
                 }
                 each.push(t0.elapsed().as_secs_f64() * 1e3);
             }
             let ms = start.elapsed().as_secs_f64() * 1e3 / frames as f64;
             each.sort_by(f64::total_cmp);
             let (p99, worst) = (each[frames * 99 / 100], each[frames - 1]);
-            println!("{:8} {ms:.3} ms a frame, 99% {p99:.3}, worst {worst:.3} ms, drawn {drawn} of {frames}", p.id);
+            println!("{:8} {ms:.3} ms a frame, 99% {p99:.3}, worst {worst:.3} ms, drawn {drawn_n} of {frames}", p.id);
             assert!(ms <= 0.3, "{}: {ms:.3} ms", p.id);
         }
     }
