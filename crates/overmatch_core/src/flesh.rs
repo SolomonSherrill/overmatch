@@ -478,7 +478,10 @@ impl Sim {
         for j in -FAR..=FAR {
             for i in -FAR..=FAR {
                 let off = V2::new(i as f64, j as f64) * self.cell_mm;
+                // (Where it will be, as a particle keeps it: a spot on the very edge of another
+                // piece's cell can fall inside it once rounded.)
                 let to = s.world(c + off);
+                let to = V2::new(to.x as f32 as f64, to.y as f32 as f64);
                 if best.is_some_and(|b| off.len2() >= b.0) || p.cell_at(c + off).is_some() {
                     continue;
                 }

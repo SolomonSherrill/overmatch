@@ -322,7 +322,9 @@ mod tests {
     /// replay shows what was hit where it was then, not where the tank has been put since.
     #[test]
     fn marks_belong_to_the_picture() {
-        let mut w = engine_shot(View::Damage, LOW);
+        // (Nearer the middle of the engine than `LOW`: from there the recalibrated shot can be
+        // turned upward inside the tank and only graze the engine, leaving no module marked.)
+        let mut w = engine_shot(View::Damage, 50.0);
         play(&mut w, |p| p.at_rest().is_some());
         let (said, pieces) = drawn(&mut w);
         assert!(!said.is_empty() && pieces > 100, "{said:?}, {pieces}");

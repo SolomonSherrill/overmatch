@@ -670,10 +670,12 @@ fn a_new_role_or_pose_heals_nothing() {
     for res in presets() {
         let (mut setup, cmd) = crewed(res);
         setup.dummies.truncate(1);
-        // (Thick enough that the forearm stays in one piece: behind 60 mm nothing is left of it.)
-        setup.plates = RangeSetup::single_plate(res, "rha", 95.0, 0.0).plates;
+        // (Thick enough that the forearm stays in one piece: behind 60 mm nothing is left of it. Near
+        // what the shot goes through, since the recalibration about 155 mm; with this seed the arm
+        // falls clear of where the body is put back seated.)
+        setup.plates = RangeSetup::single_plate(res, "rha", 145.0, 0.0).plates;
         setup.plates[0].center = V2::new(700.0, 1250.0);
-        let mut s = Session::new(&data, SimParams::test_range(), &setup, 4);
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 1);
         s.fire(&cmd);
         settle(&mut s.sim, 0.2);
         let arm = part(PartKind::LowerArm, Side::Left);
@@ -763,11 +765,11 @@ fn moving_a_dummy_heals_nothing() {
     for res in presets() {
         let (mut setup, cmd) = crewed(res);
         setup.dummies.truncate(1);
-        // (Out of the line of fire; with this seed nothing that flies about hits it either: with
-        // seed 2, since the recalibration, a piece thrown up by the shot lands on its leg 3.7 s later
-        // at 2 mm.)
+        // (Out of the line of fire; with this seed nothing that flies about hits either of them
+        // after the shot. Since the recalibration, with seed 2 a piece thrown up by the shot lands on
+        // the loader's leg 3.7 s later at 2 mm.)
         setup.dummies.push(dummy("loader", "seated", 600.0, 2900.0));
-        let mut s = Session::new(&data, SimParams::test_range(), &setup, 4);
+        let mut s = Session::new(&data, SimParams::test_range(), &setup, 8);
         s.fire(&cmd);
         settle(&mut s.sim, 0.2);
         let arm = part(PartKind::LowerArm, Side::Left);
