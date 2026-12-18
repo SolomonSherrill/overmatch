@@ -71,7 +71,8 @@ fn a_tank_stands_where_its_data_puts_it() {
                     let g = &sim.grid;
                     let mut cells = 0;
                     for k in g.solid_cells() {
-                        let Some((0, s)) = owner::tank(g.owner[k]) else {
+                        // (The rounds of the chambers and the water of wet racks are no solid's.)
+                        let Some((0, s)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED) else {
                             continue;
                         };
                         cells += 1;
@@ -549,7 +550,7 @@ fn the_later_tanks_fit_together() {
                             wrong.push(format!("{id} {f:?} {c} mm: {} at {:?}", m.0.role, p - at));
                         }
                     }
-                    let Some((_, n)) = owner::tank(g.owner[k]) else {
+                    let Some((_, n)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED) else {
                         continue;
                     };
                     if n >= built {
@@ -913,17 +914,18 @@ fn a_barrel_is_one_piece_with_its_gun() {
                 let at = setup.tanks[0].at;
                 let solids = t.section(f).solids(&data);
                 let of_gun = |k: usize| {
-                    let n = owner::tank(g.owner[k]).map(|o| o.1);
+                    let n = owner::tank(g.owner[k]).map(|o| o.1).filter(|&n| n != owner::STOWED);
                     g.mat[k] != AIR && n.is_some_and(|n| solids[n].from == Origin::Module(i))
                 };
-                // The bore is open all the way.
+                // The bore is open all the way, but for the round in its chamber.
+                let stowed = owner::of_tank(0, owner::STOWED);
                 let mut along = c as f64;
                 while along < b.length {
                     let p = at + b.at + b.dir() * along;
                     let (i, j) = g.cell_at(p.x, p.y).unwrap();
-                    assert_eq!(
-                        g.mat[g.idx(i, j)],
-                        AIR,
+                    let k = g.idx(i, j);
+                    assert!(
+                        g.mat[k] == AIR || (m.loaded.is_some() && g.owner[k] == stowed),
                         "{what}: the bore is blocked at {along}"
                     );
                     along += 5.0;
@@ -971,7 +973,7 @@ fn a_shot_cuts_a_barrel_off() {
         let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
         let solids = t.front.solids(&data);
         let first = Section::first_barrel(&solids);
-        let barrel = |o: u16| owner::tank(o).is_some_and(|o| o.1 >= first);
+        let barrel = |o: u16| owner::tank(o).is_some_and(|o| o.1 >= first && o.1 != owner::STOWED);
         let cut = setup.tanks[0].at + b.muzzle() - b.dir() * 500.0;
         let count = |sim: &Sim, ahead: bool| {
             let mine = sim
