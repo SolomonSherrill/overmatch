@@ -3,7 +3,7 @@
 # Two tiers (see overmatch_core::testing):
 # - quick: `cargo quick` while working: unit tests and the sims at the Standard cell size,
 #   without the golden runs, the published figures, the calibration sweeps, the par searches
-#   and the prediction.
+#   the prediction and the speed tests.
 # - full: `cargo full` and `cargo full-alone` before every push to main: every test at every
 #   preset, the golden runs with threads and without.
 
@@ -24,6 +24,11 @@ binary(physics) & test(/a_hard_face_breaks_uncapped_ap|thick_armor_breaks_fast|s
 """
 threads-required = 4
 
+# The speed tests (tests/speed.rs) each have the machine to themselves.
+[[profile.default.overrides]]
+filter = "binary(speed)"
+threads-required = "num-cpus"
+
 # The longest tests start first, so none of them is left running alone at the end.
 [[profile.default.overrides]]
 filter = """
@@ -37,7 +42,7 @@ path = "junit.xml"
 [profile.quick]
 default-filter = """
 not (
-    binary(golden) | binary(references) | binary(prediction)
+    binary(golden) | binary(references) | binary(prediction) | binary(speed)
     | test(/every_stored_solution|every_solution_wins|calibration_matches|matches_demarre|our_band_is_around/)
 )
 """

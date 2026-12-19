@@ -43,6 +43,9 @@ jobs:
         with:
           key: ${{ matrix.name == 'threads' && 'threads' || 'core' }}
       - name: Test
+        # (The speed tests' limits are this Mac's; CI's machines are slower and shared.)
+        env:
+          OVERMATCH_SPEED_SLACK: "4"
         run: cargo nextest run -p overmatch_core --cargo-profile play ${{ matrix.run }}
 
   game:
