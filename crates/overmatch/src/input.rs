@@ -102,7 +102,7 @@ pub fn mouse(
     }
     let pinched: f32 = pinch.read().map(|p| 1.0 + p.0).product();
     // (The cinematic shot has the camera: scrolling and pinching then go nowhere.)
-    if cine.holds() {
+    if cine.shows() {
         return;
     }
     let left = buttons.pressed(MouseButton::Left);
@@ -524,7 +524,7 @@ pub fn keyboard(
             ctx.run(act);
         }
     }
-    let held = cine.is_some_and(|c| c.holds());
+    let held = cine.is_some_and(|c| c.shows());
     if level {
         level_keys(&mut ctx, &keys, ended);
         // W/A/S/D move the view, as long as they are held. (`CamState::pan` drags the picture:

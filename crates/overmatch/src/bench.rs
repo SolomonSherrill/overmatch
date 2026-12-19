@@ -597,7 +597,15 @@ fn start(b: &mut Bench, ctx: &mut Ctx) {
                 .position(|l| l.id == "tiger_front")
                 .expect("the level");
             let a = &mut *ctx.attacker;
+            // (Its gun opens only once the levels before it are won: on a fresh save it would
+            // stay in the test range, and the cinematic shot never played here.)
+            a.open_all();
             a.begin(n, &mut ctx.range, &mut ctx.player);
+            assert_eq!(
+                a.screen,
+                crate::attacker::Screen::Level,
+                "the level did not open"
+            );
             ctx.cam.automatic();
             let level = &a.levels.levels[n];
             let shells = level.shells(&ctx.range.data);

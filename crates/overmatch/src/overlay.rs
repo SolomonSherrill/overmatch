@@ -171,7 +171,7 @@ pub fn draw(
             crate::editor::draw::draw(&mut lines, &editor, &range, &hover, &pal, px, width);
         }
         // (Nobody aims from the menus; the cinematic shot shows the gun itself.)
-        _ if attacker.in_menus() || cine.as_ref().is_some_and(|c| c.holds()) => {}
+        _ if attacker.in_menus() || cine.as_ref().is_some_and(|c| c.shows()) => {}
         Some((entry, vel)) => {
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);

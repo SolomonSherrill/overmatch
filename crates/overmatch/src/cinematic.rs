@@ -1,14 +1,16 @@
-//! The cinematic shot (Solomon; CLAUDE.md, Phase 4, and the canvas boards Cine1 to Cine6,
-//! CinePlay, BulletRounds, BulletMuzzle, BulletFlight, BulletFlightAnim and BulletArrive). When a
-//! shot is fired the camera whips to the firing tank, zooming out in whole-pixel steps until all
-//! of it is in frame, settles on it, and it fires (flash, recoil, smoke, a small shake); the
-//! camera stays a moment for the recoil and smoke, then catches up with the round, zooms in on it
-//! and rides with it along the shot's real path, the ground streaking past and a range readout
-//! counting up, and zooms back out to the view the player aimed from while the round is still
-//! flying, so that it hands over to playback exactly where and as the sim's shell is, just before
-//! the hit, where playback slows down by itself. The panels are hidden, thin bars close the top
-//! and bottom, and any key or click skips to the hit. Visual only: the sim runs ahead underneath
-//! and nothing here reaches it; replays never play it.
+//! The cinematic shot (Solomon; CLAUDE.md, Phase 4, and the canvas boards ShotBoard and ShotCam,
+//! which win over the older Cine and Bullet boards). When a shot is fired the camera whips to the
+//! firing tank at the one zoom that frames all of it, settles on it, and it fires in slow motion
+//! (flash, recoil, smoke, a small shake); as the round clears the muzzle the camera locks onto it
+//! and keeps it in the middle of the screen, in both directions, at that same zoom, while time
+//! speeds up along one smooth curve: the world races past (the tank slides away behind, the near
+//! ground streaks, the hills slide at their parallax) across the true distance, and slows back
+//! down to slow motion just before the hit, the target sliding in at the ground's speed. At the
+//! first contact playback takes over exactly where and as the sim's shell is; the camera eases in
+//! a touch and then moves smoothly to the view the player aimed from while the impact plays
+//! slowly. The panels are hidden, thin bars close the top and bottom, and any key or click skips
+//! to the hit. Visual only: the sim runs ahead underneath and nothing here reaches it; replays
+//! never play it.
 
 use crate::attacker::{Attacker, Screen};
 use crate::backdrop;
@@ -28,31 +30,38 @@ pub const EMBEDDED: &str = include_str!("../../../assets/data/player_tanks.ron")
 
 /// The sequence, s of real time (placeholders): the whip pan to the firing tank; it settles on
 /// the tank before it fires (Solomon: about half a second longer than at first); its flash and
-/// recoil; the round leaving; the camera staying on the tank for the recoil and smoke (Solomon:
-/// about half a second more), then catching up with the round; the flight, as long as the round's
-/// real flight time asks for within the cap; the zoom back out, done a moment before the end. All
-/// of it within about 3 s (Solomon).
+/// recoil; the round leaving; the slow beat after firing, with the camera locking onto the round,
+/// long enough to see the recoil and smoke while the tank is still in frame (Solomon: about
+/// 0.8 s); the flight to the first contact, as long as the round's real flight time asks for
+/// within the cap; then, while the impact plays, the ease in and the move to the aiming view.
 pub const WHIP_S: f32 = 0.3;
 const FIRE_AT_S: f32 = 0.95;
 const FLASH_S: f32 = 0.12;
 const RECOIL_S: f32 = 0.3;
 const LAUNCH_S: f32 = FIRE_AT_S + 0.03;
-const HOLD_END_S: f32 = FIRE_AT_S + 0.5;
-const CATCH_S: f32 = 0.3;
-/// The flight from the end of the hold: so many seconds per second of the real flight, within
-/// these.
-const FLY_PER_S: f32 = 0.8;
-const FLY_MIN_S: f32 = 0.95;
-const FLY_MAX_S: f32 = 1.55;
-/// The longest it can take (Solomon: about 3 s at most).
-pub const MOST_S: f32 = HOLD_END_S + FLY_MAX_S;
+const BEAT_END_S: f32 = FIRE_AT_S + 0.8;
+/// The camera takes so long to lock onto the round once it is out.
+const LOCK_S: f32 = 0.25;
+/// The flight from the end of the beat to the first contact: so many seconds, and so many more
+/// per second of the real flight, within these.
+const FLY_BASE_S: f32 = 0.45;
+const FLY_PER_S: f32 = 0.3;
+const FLY_MIN_S: f32 = 0.6;
+const FLY_MAX_S: f32 = 1.25;
+/// The speed curve over the flight, as shares of its time: up from slow motion, held, down to
+/// slow motion, and the last stretch to the contact in slow motion.
+const UP: f32 = 0.3;
+const DOWN: f32 = 0.3;
+const LAST: f32 = 0.12;
+/// From the first shot of the tank to the first contact it takes at most this long (Solomon:
+/// about 3 s); the ease in and the move back play over the impact, which plays anyway.
+pub const MOST_S: f32 = BEAT_END_S + FLY_MAX_S;
 const _: () = assert!(MOST_S <= 3.0 + 1e-3);
-/// The zoom back out to the aiming view takes so long, and is over so long before the end.
-const OUT_S: f32 = 0.35;
-const OUT_DONE_S: f32 = 0.15;
-/// While the camera is on the tank the round creeps out of the muzzle, in the semi slow motion of
-/// the shot: so far (m of its real flight).
-const HOLD_M: f32 = 1.2;
+/// At the contact: the camera eases in by this share over so long, then moves to the aiming view
+/// over so long.
+const CLOSER: f32 = 0.1;
+const IN_S: f32 = 0.3;
+const BACK_S: f32 = 0.5;
 /// The shake when it fires: from so long after, so many sprite pixels across and up (from the
 /// design reference).
 const SHAKE: [(f32, f32, f32); 5] = [
@@ -76,16 +85,6 @@ const TANK_ACROSS: f32 = 0.96;
 /// Where the ground is on the screen while the camera is on the tank (share of the height from
 /// the bottom).
 const GROUND_UP: f32 = 0.22;
-/// The gap from the firing tank to the range, drawn shortened to so many widths of the view on
-/// the tank (heights stay true; only the distance is squeezed).
-const GAP_SCREENS: f32 = 1.3;
-/// Where the round is on the screen while the camera rides with it (from the middle, shares of
-/// the window): a little to the left, with room ahead.
-const LEAD: Vec2 = Vec2::new(-0.15, 0.0);
-/// The ride's zoom: the round about this share of the window wide, at whole pixels per cell, at
-/// most so close.
-const ROUND_ACROSS: f32 = 0.2;
-const CLOSEST: f32 = 12.0;
 /// Each letterbox bar, as a share of the window's height.
 const BAR: f32 = 0.07;
 /// In front of the backdrop and its ground, behind the range's cells; the round over everything.
@@ -93,10 +92,13 @@ const TANK_Z: f32 = -0.8;
 const SHELL_Z: f32 = 6.0;
 /// The widest the barrel is drawn (sprite pixels): wider than that is the mantlet or the hull.
 const BORE_MAX_PX: usize = 14;
-/// Speed lines on the near ground while the camera rides with the round: how many, and how many
-/// picture pixels they move per metre of the real flight (the nearest fastest).
+/// Speed lines on the near ground while the world races past: how many, and how many picture
+/// pixels they move per metre of the real flight (the nearest fastest).
 const STREAKS: usize = 26;
 const STREAK_PX_PER_M: f32 = 0.7;
+/// Slow motion at both ends of the flight: the display's rate while a shell flies freely
+/// (`recording::FLIGHT`), so the hand-over to playback is at the speed playback has there.
+const SLOW_RATE: f32 = overmatch_core::recording::FLIGHT as f32;
 /// APFSDS: the sabot petals come off so long after the round leaves the muzzle, drift apart at
 /// so many m/s, and tumble through a quarter turn so often.
 const PEEL_S: f32 = 0.06;
@@ -321,9 +323,10 @@ impl Path {
     /// The shot from the muzzle, drawn at `muzzle` (world, mm) `gap` mm before the range's edge,
     /// along the gun's own flight `flight` (m from the gun's foot to the range's edge, as
     /// `Gun::path` has it), then through the range as the sim recorded it: `poses` (the shell's
-    /// body-frame origin and angle, world mm, from the frame it is fired on). The distance is
-    /// squeezed into the gap (true near the muzzle and near the range, so neither end bends) and
-    /// the heights stay true; where the sprite's muzzle and the gun's real height differ, and where
+    /// body-frame origin and angle, world mm, from the frame it is fired on). With `gap` the true
+    /// distance (as the cinematic shot draws it) every point is where it really is; a shorter gap
+    /// squeezes the distance (true near the muzzle and near the range, so neither end bends). The
+    /// heights stay true; where the sprite's muzzle and the gun's real height differ, and where
     /// the shot came into the range off the gun's own line (dispersion), the difference is taken
     /// up evenly along the gap, so it is one smooth curve from the muzzle to the shell.
     pub fn new(
@@ -411,10 +414,12 @@ pub struct Plan {
     /// The view the player aimed from: its middle and zoom (pixels per cell).
     pub aim: Vec2,
     pub aim_ppc: f32,
-    /// The view on the firing tank, the whole tank in it.
+    /// The view on the firing tank, the whole tank in it, and its zoom: the one zoom of the whole
+    /// shot, from the whip to the contact.
     pub tank_view: Vec2,
     pub hold_ppc: f32,
-    /// The top left corner of the firing tank's picture, and the middle of its muzzle.
+    /// The top left corner of the firing tank's picture, and the middle of its muzzle: at the
+    /// true distance from the range.
     pub corner: Vec2,
     pub muzzle: Vec2,
     /// A sprite pixel, mm.
@@ -422,10 +427,14 @@ pub struct Plan {
     /// Screen pixels per picture pixel (backdrop and sprite): as usual, and on the tank.
     pub k: f32,
     pub k_hold: f32,
-    /// The zoom the camera rides with the round at.
-    pub close_ppc: f32,
     pub path: Path,
-    /// When it ends, s.
+    /// The speed of the flight, m of it per s of the cinematic: in slow motion as it leaves the
+    /// muzzle and before the contact, and the fastest between.
+    pub slow_from: f32,
+    pub slow_to: f32,
+    pub fastest: f32,
+    /// When the round meets the first thing (where playback takes over), and when it ends, s.
+    pub contact_s: f32,
     pub end_s: f32,
     pub range_m: f32,
     /// The window, physical pixels; a cell, mm.
@@ -451,7 +460,7 @@ pub struct Moment {
     pub round: Option<(Vec2, f32)>,
     /// The real distance it has flown, m (for the readout).
     pub flown_m: f32,
-    /// The ground streaks past (while the camera rides with the round).
+    /// The ground streaks past (while the world races by).
     pub streaking: bool,
     pub done: bool,
 }
@@ -459,6 +468,12 @@ pub struct Moment {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// The integral of `smooth` from 0 to `x`.
+fn smooth_area(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * x - 0.5 * x * x * x * x
 }
 
 /// From `a` to `b` (pixels per cell) at `u`, in `steps` whole steps (on a log scale).
@@ -476,17 +491,24 @@ pub struct Setting {
     pub cell: f32,
 }
 
+/// How a shot flies, for its plan: the gun's own flight (m from its foot to the range's edge),
+/// its real time, the speeds at the muzzle and at the range (m/s), and the elevation.
+#[derive(Clone, Debug)]
+pub struct Shot {
+    pub flight: Vec<overmatch_core::V2>,
+    pub flight_s: f32,
+    pub muzzle_ms: f32,
+    pub arrival_ms: f32,
+    pub elevation_deg: f64,
+}
+
 impl Plan {
-    /// For a shot flying `flight` (the gun's own flight, m from its foot to the range's edge;
-    /// real flight time `flight_s`) at `elevation_deg`, recorded in the range as `poses`; the
-    /// round `round_mm` long; fired by `tank`.
-    #[allow(clippy::too_many_arguments)]
+    /// For `shot`, recorded in the range as `poses` up to the hand-over; the round `round_mm`
+    /// long; fired by `tank`.
     pub fn new(
         at: Setting,
         tank: &PlayerTank,
-        flight: &[overmatch_core::V2],
-        flight_s: f32,
-        elevation_deg: f64,
+        shot: &Shot,
         poses: &[(Vec2, f32)],
         round_mm: f32,
         sabot: bool,
@@ -503,10 +525,11 @@ impl Plan {
         let k_hold = (pw * TANK_ACROSS / wide).floor().clamp(1.0, k);
         let hold_ppc = k_hold * at.cell / px;
         let screen = Vec2::new(pw, ph) * px / k_hold;
-        let gap = GAP_SCREENS * screen.x;
-        let lift = tank.lift(elevation_deg) as f32;
+        // The true distance from the muzzle to the range's edge.
+        let range_m = shot.flight.last().map_or(0.0, |p| p.x as f32);
+        let lift = tank.lift(shot.elevation_deg) as f32;
         let muzzle = Vec2::new(
-            -gap,
+            -range_m * 1000.0,
             (tank.ground as f32 - tank.muzzle.1 as f32 - 0.5 + lift) * px,
         );
         let corner = Vec2::new(
@@ -514,12 +537,18 @@ impl Plan {
             tank.ground as f32 * px,
         );
         let tank_view = Vec2::new(corner.x + 0.5 * wide * px, (0.5 - GROUND_UP) * screen.y);
-        let path = Path::new(flight, muzzle, gap, poses);
-        let fly = (FLY_PER_S * flight_s + 0.6).clamp(FLY_MIN_S, FLY_MAX_S);
-        let cells = round_mm / at.cell;
-        let close = (pw * ROUND_ACROSS / cells.max(1.0))
-            .round()
-            .clamp(1.0, CLOSEST);
+        let path = Path::new(&shot.flight, muzzle, range_m * 1000.0, poses);
+        let fly = (FLY_BASE_S + FLY_PER_S * shot.flight_s).clamp(FLY_MIN_S, FLY_MAX_S);
+        let contact_s = BEAT_END_S + fly;
+        let (slow_from, slow_to) = (shot.muzzle_ms * SLOW_RATE, shot.arrival_ms * SLOW_RATE);
+        // The fastest: what makes the curve cover the whole path by the contact.
+        let beat = slow_from * (BEAT_END_S - LAUNCH_S);
+        let rest = (path.len() - beat).max(0.0);
+        let last = 1.0 - UP - DOWN - LAST;
+        let fixed = slow_from * 0.5 * UP + slow_to * (0.5 * DOWN + LAST);
+        let fastest = ((rest / fly - fixed) / (0.5 * UP + last + 0.5 * DOWN))
+            .max(slow_from)
+            .max(slow_to);
         Plan {
             aim: at.aim,
             aim_ppc: at.aim_ppc,
@@ -530,10 +559,13 @@ impl Plan {
             px,
             k,
             k_hold,
-            close_ppc: close.max(at.aim_ppc),
-            range_m: flight.last().map_or(0.0, |p| p.x as f32),
+            range_m,
             path,
-            end_s: HOLD_END_S + fly,
+            slow_from,
+            slow_to,
+            fastest,
+            contact_s,
+            end_s: contact_s + IN_S + BACK_S,
             window: Vec2::new(pw, ph),
             cell: at.cell,
             round_mm,
@@ -541,39 +573,83 @@ impl Plan {
         }
     }
 
-    /// How far the round has flown `t` s in, m of its real flight, once it has left the muzzle:
-    /// slowly while the camera is on the tank, then speeding up, and slowing down again just
-    /// before the hand-over.
+    /// The flight's speed `u` of the way from the end of the beat to the contact, m per s.
+    #[cfg(test)]
+    fn rate(&self, u: f32) -> f32 {
+        let (a, m, b) = (self.slow_from, self.fastest, self.slow_to);
+        let hold = 1.0 - LAST - DOWN;
+        if u < UP {
+            a + (m - a) * smooth(u / UP)
+        } else if u < hold {
+            m
+        } else if u < 1.0 - LAST {
+            m + (b - m) * smooth((u - hold) / DOWN)
+        } else {
+            b
+        }
+    }
+
+    /// How far (m) the curve has gone `u` of the way through the flight, in units of the flight's
+    /// time: the integral of `rate`.
+    fn area(&self, u: f32) -> f32 {
+        let (a, m, b) = (self.slow_from, self.fastest, self.slow_to);
+        let hold = 1.0 - LAST - DOWN;
+        let up = |x: f32| UP * (a * x + (m - a) * smooth_area(x));
+        let down = |x: f32| DOWN * (m * x + (b - m) * smooth_area(x));
+        let u = u.clamp(0.0, 1.0);
+        if u < UP {
+            up(u / UP)
+        } else if u < hold {
+            up(1.0) + m * (u - UP)
+        } else if u < 1.0 - LAST {
+            up(1.0) + m * (hold - UP) + down((u - hold) / DOWN)
+        } else {
+            up(1.0) + m * (hold - UP) + down(1.0) + b * (u - 1.0 + LAST)
+        }
+    }
+
+    /// How far the round has flown `t` s in, m along its path, once it has left the muzzle: slowly
+    /// through the beat, then along one smooth curve of speed up to the fastest and back down to
+    /// slow motion, reaching the first contact at `contact_s`. (Never backwards, never pulsing.)
     pub fn flown(&self, t: f32) -> Option<f32> {
         if t < LAUNCH_S {
             return None;
         }
-        let v = HOLD_M / (HOLD_END_S - LAUNCH_S);
-        if t < HOLD_END_S {
-            return Some(v * (t - LAUNCH_S));
+        let beat = self.slow_from * (t.min(BEAT_END_S) - LAUNCH_S);
+        if t < BEAT_END_S {
+            return Some(beat);
         }
-        let (span, rest) = (
-            self.end_s - HOLD_END_S,
-            (self.path.len() - HOLD_M).max(1e-3),
-        );
-        let u = ((t - HOLD_END_S) / span).clamp(0.0, 1.0);
-        // (A cubic from the hold's speed to a stop: never backwards.)
-        let m0 = (v * span / rest).min(3.0);
-        let h = m0 * (u * u * u - 2.0 * u * u + u) + (3.0 * u * u - 2.0 * u * u * u);
-        Some(HOLD_M + rest * h)
+        let fly = self.contact_s - BEAT_END_S;
+        let u = ((t - BEAT_END_S) / fly).clamp(0.0, 1.0);
+        let all = self.area(1.0).max(1e-6);
+        let rest = (self.path.len() - beat).max(0.0);
+        Some(beat + rest * self.area(u) / all)
     }
 
-    /// Where the round is drawn `t` s in, if it is out of the muzzle.
+    /// The round's speed on the screen at `t`, m of its flight per s.
+    #[cfg(test)]
+    pub fn speed(&self, t: f32) -> f32 {
+        match t {
+            t if t < LAUNCH_S || t >= self.contact_s => 0.0,
+            t if t < BEAT_END_S => self.slow_from,
+            t => {
+                let fly = self.contact_s - BEAT_END_S;
+                let rest = (self.path.len() - self.slow_from * (BEAT_END_S - LAUNCH_S)).max(0.0);
+                let k = rest / self.area(1.0).max(1e-6);
+                k * self.rate((t - BEAT_END_S) / fly) / fly
+            }
+        }
+    }
+
+    /// Where the round is drawn `t` s in, if it is out of the muzzle and has not met anything.
     pub fn round(&self, t: f32) -> Option<(Vec2, f32)> {
         let s = self.flown(t)?;
-        (s >= 0.5e-3 * self.round_mm && t < self.end_s).then(|| self.path.at(s))
+        (s >= 0.5e-3 * self.round_mm && t < self.contact_s).then(|| self.path.at(s))
     }
 
-    /// The middle of the view riding with the round at `t`, at zoom `ppc`.
-    fn riding(&self, t: f32, ppc: f32) -> Vec2 {
-        let s = self.flown(t).unwrap_or(0.0);
-        let at = self.path.at(s).0;
-        at - LEAD * self.window * self.cell / ppc
+    /// The middle of the view locked onto the round at `t`: the round in the middle.
+    fn locked(&self, t: f32) -> Vec2 {
+        self.path.at(self.flown(t).unwrap_or(0.0)).0
     }
 
     /// What is shown `t` s in; `natural` is the view the camera would have by itself (middle,
@@ -581,9 +657,10 @@ impl Plan {
     pub fn at(&self, t: f32, natural: (Vec2, f32)) -> Moment {
         let lerp = |a: Vec2, b: Vec2, s: f32| a + (b - a) * s;
         let done = t >= self.end_s;
-        let (catch, out) = (HOLD_END_S + CATCH_S, self.end_s - OUT_DONE_S - OUT_S);
         let steps = (self.k - self.k_hold).abs().max(4.0);
-        let (camera, ppc, picture_px) = if done || t >= self.end_s - OUT_DONE_S {
+        let lock = LAUNCH_S + 0.05;
+        let back = self.contact_s + IN_S;
+        let (camera, ppc, picture_px) = if done {
             (natural.0, natural.1, self.k)
         } else if t < WHIP_S {
             let u = smooth(t / WHIP_S);
@@ -594,20 +671,26 @@ impl Plan {
             };
             let ppc = zoom(self.aim_ppc, self.hold_ppc, q, steps);
             (lerp(self.aim, self.tank_view, u), ppc, kp)
-        } else if t < HOLD_END_S {
+        } else if t < lock {
             (self.tank_view, self.hold_ppc, self.k_hold)
-        } else if t < catch {
-            let u = smooth((t - HOLD_END_S) / CATCH_S);
-            let kp = (self.k_hold + (self.k - self.k_hold) * u).round();
-            let ppc = zoom(self.hold_ppc, self.close_ppc, u, steps);
-            (lerp(self.tank_view, self.riding(t, ppc), u), ppc, kp)
-        } else if t < out {
-            (self.riding(t, self.close_ppc), self.close_ppc, self.k)
+        } else if t < self.contact_s {
+            // Locked onto the round (eased onto it as it clears the muzzle): one zoom throughout.
+            let u = smooth((t - lock) / LOCK_S);
+            let at = lerp(self.tank_view, self.locked(t), u);
+            (at, self.hold_ppc, self.k_hold)
+        } else if t < back {
+            // At the contact: still, easing in a touch.
+            let u = smooth((t - self.contact_s) / IN_S);
+            let at = self.locked(self.contact_s);
+            (at, self.hold_ppc * (1.0 + CLOSER * u), self.k_hold)
         } else {
-            let u = smooth((t - out) / OUT_S);
-            let ppc = zoom(self.close_ppc, natural.1, u, 6.0);
-            let ppc = crate::render::whole_scale(ppc);
-            (lerp(self.riding(t, ppc), natural.0, u), ppc, self.k)
+            // Then smoothly to the aiming view, in whole steps of zoom.
+            let u = smooth((t - back) / BACK_S);
+            let from = self.hold_ppc * (1.0 + CLOSER);
+            let ppc = crate::render::whole_scale(zoom(from, natural.1, u, 6.0));
+            let kp = (self.k_hold + (self.k - self.k_hold) * u).round();
+            let at = lerp(self.locked(self.contact_s), natural.0, u);
+            (at, ppc, kp)
         };
         let fired = t - FIRE_AT_S;
         let shake = match fired {
@@ -627,7 +710,13 @@ impl Plan {
             let step = ((fired - FLASH_S - RECOIL_S) / SMOKE_S * SMOKE_STEPS).floor();
             (Vec2::new(-step, step), 1.0 - step / SMOKE_STEPS)
         });
-        let flown = self.flown(t).unwrap_or(0.0);
+        let flown = self.flown(t.min(self.contact_s)).unwrap_or(0.0);
+        // (The streaks show while the world races by: from half way up to half way down.)
+        let fly = self.contact_s - BEAT_END_S;
+        let (from, to) = (
+            BEAT_END_S + 0.5 * UP * fly,
+            self.contact_s - (LAST + 0.5 * DOWN) * fly,
+        );
         Moment {
             camera: camera + shake,
             ppc,
@@ -636,7 +725,7 @@ impl Plan {
             smoke: smoke.filter(|s| s.1 > 0.0 && !done),
             round: if done { None } else { self.round(t) },
             flown_m: flown.min(self.range_m),
-            streaking: t >= HOLD_END_S + 0.5 * CATCH_S && t < out + 0.5 * OUT_S,
+            streaking: t >= from && t < to,
             done,
         }
     }
@@ -644,7 +733,7 @@ impl Plan {
     /// The sabot petals `t` s in (APFSDS): where each one's middle is and how far it has turned
     /// (quarter turns), once the round has left the muzzle.
     pub fn petals(&self, t: f32) -> Vec<(Vec2, u32)> {
-        if !self.sabot || t < LAUNCH_S || t >= self.end_s {
+        if !self.sabot || t < LAUNCH_S || t >= self.contact_s {
             return Vec::new();
         }
         // (Once the round is out of the muzzle.)
@@ -656,7 +745,7 @@ impl Plan {
         let (at, angle) = self.path.at(self.flown(t.min(peel)).unwrap_or(0.0));
         let ahead = Vec2::from_angle(angle);
         // (They lag behind the round from where they came off, drift apart and fall.)
-        let speed = HOLD_M / (HOLD_END_S - LAUNCH_S) * 0.6;
+        let speed = self.slow_from * 0.6;
         [1.0f32, -1.0]
             .into_iter()
             .map(|side| {
@@ -684,7 +773,8 @@ struct Run {
     t: f32,
     plan: Plan,
     tank: usize,
-    elevation_deg: f64,
+    /// Playback has taken over at the contact; the camera still eases in and moves back.
+    handed: bool,
     /// The fired shell as it was laid out when the shot began: the round drawn along the path is
     /// these cells, at each pose.
     body: Body,
@@ -697,8 +787,7 @@ struct Run {
 /// What the plan is made from, kept to make it again once the recording has got further.
 struct Again {
     setting: Setting,
-    flight: Vec<overmatch_core::V2>,
-    flight_s: f32,
+    shot: Shot,
     start: (Vec2, f32),
 }
 
@@ -753,8 +842,14 @@ fn handover_poses(take: &crate::player::Take) -> Option<Vec<(Vec2, f32)>> {
 }
 
 impl Cine {
-    /// It is playing: playback of the shot is held, the panels are hidden.
+    /// It is playing up to the contact: playback of the shot is held, the round is drawn here.
     pub fn holds(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| !r.handed)
+    }
+
+    /// It is on the screen (up to the contact, and while the camera eases in and moves back to
+    /// the aiming view): it has the camera, the panels are hidden.
+    pub fn shows(&self) -> bool {
         self.run.is_some()
     }
 
@@ -800,9 +895,19 @@ impl Cine {
         cam: &CamState,
         player: &Player,
     ) -> Option<Run> {
-        let body = player.scene.bodies.iter().find(|b| b.primary)?.clone();
         let take = player.take.as_ref().filter(|t| t.is_shot())?;
         let shell = range.shell();
+        // The fired shell as the sim laid it out; in a level it may not be in the scene yet when
+        // the shot is fired (bug: the cinematic shot never played in levels), so it is laid out
+        // the same way at the range's edge, along the line it comes in on.
+        let body = match player.scene.bodies.iter().find(|b| b.primary) {
+            Some(b) => b.clone(),
+            None => {
+                let (at, vel) = range.entry()?;
+                let angle = vel.y.atan2(vel.x);
+                Body::new(shell, &range.data, range.cell_mm(), at, vel, angle)
+            }
+        };
         // A level's own gun (guns.ron) names its tank; in the test range, the nearest in calibre.
         let gun = match (attacker.screen, attacker.level()) {
             (Screen::Level, Some((_, level))) => level.player_gun(&range.data),
@@ -811,8 +916,14 @@ impl Cine {
         let named = gun.and_then(|g| self.tanks.iter().position(|t| t.id == g.tank));
         let gun_mm = gun.map_or(shell.gun_mm.unwrap_or(shell.caliber_mm), |g| g.caliber_mm);
         let tank = named.or_else(|| PlayerTank::for_gun(&self.tanks, gun_mm))?;
-        let flight = range.gun.path(shell);
-        let flight_s = range.gun.flight(shell).time_s as f32;
+        let flown = range.gun.flight(shell);
+        let shot = Shot {
+            flight: range.gun.path(shell),
+            flight_s: flown.time_s as f32,
+            muzzle_ms: shell.muzzle_velocity as f32,
+            arrival_ms: flown.velocity.len() as f32,
+            elevation_deg: range.gun.elevation_deg,
+        };
         let start = (
             Vec2::new(body.pos.x as f32, body.pos.y as f32),
             body.angle as f32,
@@ -824,21 +935,17 @@ impl Cine {
                 window: cam.window,
                 cell: range.cell_mm() as f32,
             },
-            flight,
-            flight_s,
+            shot,
             start,
         };
         let poses = handover_poses(take);
         let known = poses.is_some();
         let sabot = shell.gun_mm.is_some_and(|g| g > 1.5 * shell.caliber_mm)
             && shell.length_mm > 8.0 * shell.caliber_mm;
-        let elevation_deg = range.gun.elevation_deg;
         let plan = Plan::new(
             again.setting,
             &self.tanks[tank],
-            &again.flight,
-            again.flight_s,
-            elevation_deg,
+            &again.shot,
             &poses.unwrap_or_else(|| vec![again.start]),
             shell.length_mm as f32,
             sabot,
@@ -847,7 +954,7 @@ impl Cine {
             t: 0.0,
             plan,
             tank,
-            elevation_deg,
+            handed: false,
             body,
             known,
             again,
@@ -869,9 +976,7 @@ impl Cine {
         r.plan = Plan::new(
             a.setting,
             &self.tanks[r.tank],
-            &a.flight,
-            a.flight_s,
-            r.elevation_deg,
+            &a.shot,
             &poses,
             round_mm,
             sabot,
@@ -879,17 +984,22 @@ impl Cine {
         r.known = true;
     }
 
-    /// Once its pictures are over (or skipped), hand over to playback just before the hit: as soon
+    /// At the contact (reached, or skipped to), hand over to playback just before the hit: as soon
     /// as the sim has got that far (it may not have yet, early on or on the web), or once the shot
-    /// is all recorded without slowing down for anything.
+    /// is all recorded without slowing down for anything. It ends once the camera is back on the
+    /// aiming view, or at once if the shot is gone (a replay, a new setup).
     fn hand_over(&mut self, player: &mut Player) {
-        let Some(r) = &self.run else { return };
+        let Some(r) = &mut self.run else { return };
         let gone = player.replay.is_some() || !player.take.as_ref().is_some_and(|t| t.is_shot());
-        if gone
-            || (r.t >= r.plan.end_s
-                && (player.skip_flight() || player.take.as_ref().is_some_and(|t| t.complete)))
-        {
+        if gone || r.t >= r.plan.end_s {
             self.run = None;
+            return;
+        }
+        if !r.handed
+            && r.t >= r.plan.contact_s
+            && (player.skip_flight() || player.take.as_ref().is_some_and(|t| t.complete))
+        {
+            r.handed = true;
         }
     }
 }
@@ -907,7 +1017,7 @@ pub fn skip(
     let pressed =
         keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     if pressed && let Some(r) = &mut cine.run {
-        r.t = r.t.max(r.plan.end_s);
+        r.t = r.t.max(r.plan.contact_s);
         cine.hand_over(&mut player);
     }
     keys.reset_all();
@@ -937,10 +1047,16 @@ pub fn tick(
     }
     c.learn(&player);
     if let Some(r) = &mut c.run {
-        r.t = (r.t + time.delta_secs()).min(r.plan.end_s);
+        // (Up to the contact until playback has taken over there.)
+        let to = if r.handed {
+            r.plan.end_s
+        } else {
+            r.plan.contact_s
+        };
+        r.t = (r.t + time.delta_secs()).min(to);
         c.hand_over(&mut player);
     }
-    let on = c.holds();
+    let on = c.shows();
     if ui.cinematic != on {
         ui.cinematic = on;
     }
@@ -1108,7 +1224,7 @@ pub fn draw(
     let want = cine
         .run
         .as_ref()
-        .map(|r| (r.tank, (r.elevation_deg * 1e3).round() as i64));
+        .map(|r| (r.tank, (r.again.shot.elevation_deg * 1e3).round() as i64));
     let c = &mut *cine;
     if let (Some(looks), Some((t, key))) = (c.looks.as_mut(), want)
         && looks.made_for != Some((t, key))
@@ -1270,7 +1386,7 @@ pub fn draw(
     {
         text.0 = s;
     }
-    let shown = if c.holds() {
+    let shown = if c.shows() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -1343,8 +1459,31 @@ mod tests {
         plan_with("sherman76")
     }
 
+    /// The shot of a 76.2 mm AP round at `range_m`, as the plan reads it.
+    fn shot_at(range_m: f64, muzzle_ms: f64) -> Shot {
+        // (Raised enough to reach the range: what the drop there asks for, roughly.)
+        let t = range_m / (0.85 * muzzle_ms);
+        let elevation = (0.5 * 9.81 * t * t / range_m).atan().to_degrees().max(0.12);
+        let args = (range_m, 2.0, elevation, muzzle_ms, 7.0, 76.2, 0.3);
+        let flown =
+            overmatch_core::flight::fly(args.0, args.1, args.2, args.3, args.4, args.5, args.6);
+        Shot {
+            flight: overmatch_core::flight::fly_path(
+                args.0, args.1, args.2, args.3, args.4, args.5, args.6,
+            ),
+            flight_s: flown.time_s as f32,
+            muzzle_ms: muzzle_ms as f32,
+            arrival_ms: flown.velocity.len() as f32,
+            elevation_deg: elevation,
+        }
+    }
+
     /// The plan for a shot from one of the player's tanks, along a 76.2 mm gun's flight.
     fn plan_with(tank: &str) -> Plan {
+        plan_at(tank, 500.0, 792.0)
+    }
+
+    fn plan_at(tank: &str, range_m: f64, muzzle_ms: f64) -> Plan {
         let all = PlayerTank::embedded();
         let tank = all.iter().find(|t| t.id == tank).expect("that tank");
         let at = Setting {
@@ -1353,8 +1492,8 @@ mod tests {
             window: Vec2::new(2880.0, 1800.0),
             cell: 4.0,
         };
-        let flight = overmatch_core::flight::fly_path(500.0, 2.0, 0.12, 792.0, 7.0, 76.2, 0.3);
-        let end = flight.last().unwrap().y as f32 * 1000.0;
+        let shot = shot_at(range_m, muzzle_ms);
+        let end = shot.flight.last().unwrap().y as f32 * 1000.0;
         // (Into the range a little off the gun's own line, as with dispersion.)
         let poses: Vec<(Vec2, f32)> = (0..12)
             .map(|n| {
@@ -1364,20 +1503,20 @@ mod tests {
                 )
             })
             .collect();
-        Plan::new(at, tank, &flight, 0.66, 0.12, &poses, 330.0, false)
+        Plan::new(at, tank, &shot, &poses, 330.0, false)
     }
 
-    /// The whole of it fits in about 3 s and begins on the view the player aimed from. The camera
-    /// whips to the firing tank, zooming out in whole steps until all of the tank is in frame with
-    /// a sprite pixel the size of a backdrop pixel, settles there before it fires and stays for
-    /// the recoil and smoke; then it rides with the round at a whole zoom, the round held still
-    /// on the screen, the range readout counting up to the range, and ends on the camera's own
-    /// view with the round where the sim's shell is when it hands over.
+    /// The whole of it, up to the contact, fits in about 3 s and begins on the view the player
+    /// aimed from. The camera whips to the firing tank, zooming out in whole steps until all of
+    /// the tank is in frame with a sprite pixel the size of a backdrop pixel, settles there before
+    /// it fires; from then on to the contact it keeps that one zoom (ShotBoard), locked onto the
+    /// round in the middle of the screen once it is out, the tank still in frame through the slow
+    /// beat; at the contact it eases in about 10 % and then ends on the camera's own view.
     #[test]
     fn the_shot_in_pictures() {
         let p = plan();
         let natural = (Vec2::new(3500.0, 950.0), 3.0);
-        assert!(p.end_s <= 3.0 + 1e-3);
+        assert!(p.contact_s <= 3.0 + 1e-3);
         let first = p.at(0.0, natural);
         assert_eq!(
             (first.camera, first.ppc, first.picture_px),
@@ -1410,7 +1549,6 @@ mod tests {
             lo.y >= p.tank_view.y - half.y && hi.y <= p.tank_view.y + half.y,
             "{lo} {hi}"
         );
-        assert!(p.muzzle.x + 1000.0 < p.tank_view.x + half.x);
         // The whip zooms out by whole picture pixels.
         let mut was = p.k;
         for n in 0..=30 {
@@ -1419,7 +1557,7 @@ mod tests {
             assert!(m.picture_px <= was);
             was = m.picture_px;
         }
-        // It settles before it fires, and stays for the recoil and smoke.
+        // It settles before it fires.
         let mut frames = Vec::new();
         let mut fired = None;
         for n in 0..300 {
@@ -1437,38 +1575,104 @@ mod tests {
             [Frame::Idle, Frame::Flash, Frame::Recoil, Frame::Smoke]
         );
         assert!(fired.unwrap() >= WHIP_S + 0.6, "{fired:?}");
-        assert_eq!(p.at(FIRE_AT_S + 0.49, natural).camera, p.tank_view);
-        // The ride: a whole zoom, the round still on the screen.
-        let ride: Vec<Moment> = (0..100)
-            .map(|n| HOLD_END_S + CATCH_S + n as f32 * 0.002)
-            .filter(|&t| t < p.end_s - OUT_DONE_S - OUT_S)
-            .map(|t| p.at(t, natural))
-            .collect();
-        assert!(!ride.is_empty());
-        for m in &ride {
-            assert_eq!(m.ppc, p.close_ppc);
-            assert_eq!(m.ppc, m.ppc.round());
-            let on_screen = (m.round.unwrap().0 - m.camera) * m.ppc / p.cell;
-            assert!((on_screen - LEAD * p.window).length() < 1.0, "{on_screen}");
-            assert!(m.streaking);
+        // One zoom from the whip to the contact; locked onto the round, in the middle, once out.
+        let locked = LAUNCH_S + 0.05 + LOCK_S;
+        for n in 0..=400 {
+            let t = WHIP_S + (p.contact_s - WHIP_S) * n as f32 / 400.0 - 1e-4;
+            let m = p.at(t, natural);
+            assert_eq!((m.ppc, m.picture_px), (p.hold_ppc, p.k_hold), "at {t}");
+            if t >= locked {
+                let off = m.round.unwrap().0 - m.camera;
+                assert!(off.length() < 1.0, "at {t}: {off}");
+            }
         }
-        // The readout counts up to the range.
+        // The tank still in frame at the end of the slow beat: the beat is long enough to see
+        // the recoil and smoke, and it is not over before it has left the frame.
+        let beat = p.at(BEAT_END_S - 1e-3, natural);
+        assert!(beat.camera.x - half.x < p.muzzle.x, "{}", beat.camera.x);
+        const { assert!(BEAT_END_S - FIRE_AT_S >= 0.75) };
+        // The readout counts up to the range, the round reaching the contact on time.
         let mut flown = 0.0;
         for n in 0..=300 {
-            let m = p.at(n as f32 * p.end_s / 300.0, natural);
+            let m = p.at(n as f32 * p.contact_s / 300.0, natural);
             assert!(m.flown_m >= flown);
             flown = m.flown_m;
         }
         assert!((flown - p.range_m).abs() < 1.0, "{flown} of {}", p.range_m);
-        // It ends where the sim's shell is at the hand-over, pointing as it does.
         let last = p.path.pts.last().unwrap();
-        let near = p.round(p.end_s - 1e-4).unwrap();
+        let near = p.round(p.contact_s - 1e-4).unwrap();
         assert!(near.0.distance(last.1) < 1.0 && (near.1 - last.2).abs() < 1e-3);
+        assert!(p.round(p.contact_s).is_none());
+        // At the contact: still, easing in a touch, then on to the aiming view.
+        let (a, b) = (
+            p.at(p.contact_s + 1e-3, natural),
+            p.at(p.contact_s + IN_S - 1e-3, natural),
+        );
+        assert_eq!(a.camera, b.camera);
+        assert!(
+            (b.ppc / p.hold_ppc - (1.0 + CLOSER)).abs() < 0.01,
+            "{}",
+            b.ppc
+        );
+        let mut was = p.at(p.contact_s + IN_S, natural).camera.distance(natural.0);
+        for n in 1..=20 {
+            let m = p.at(p.contact_s + IN_S + BACK_S * n as f32 / 20.0, natural);
+            let d = m.camera.distance(natural.0);
+            assert!(d <= was + 1e-3);
+            was = d;
+        }
+    }
+
+    /// The speed of the flight is one smooth curve: slow motion as it leaves, one ramp up, held,
+    /// one ramp down to slow motion before the contact; never faster and slower again on the way
+    /// (the first mock pulsed). At both ends it is the display's own speed for a flying shell, so
+    /// playback takes over at the speed it has there. The round crosses the true distance.
+    /// (Prints the timings at 500, 1000 and 2000 m.)
+    #[test]
+    fn one_smooth_speed_curve_across_the_true_distance() {
+        for (range, v) in [
+            (500.0, 792.0),
+            (1000.0, 792.0),
+            (2000.0, 792.0),
+            (2000.0, 1650.0),
+        ] {
+            let p = plan_at("sherman76", range, v);
+            // The true distance: the muzzle that far before the range, the path as long.
+            assert!((p.muzzle.x / (range as f32 * -1000.0) - 1.0).abs() < 0.005);
+            assert_eq!(p.muzzle.x, -p.range_m * 1000.0);
+            assert!(p.path.len() >= range as f32 && p.path.len() < range as f32 + 5.0);
+            let (from, to) = (BEAT_END_S, p.contact_s);
+            let speeds: Vec<f32> = (0..=500)
+                .map(|n| p.speed(from + (to - from) * n as f32 / 500.0 - 1e-4))
+                .collect();
+            let top = speeds.iter().cloned().fold(0.0, f32::max);
+            let peak = speeds.iter().position(|&s| s == top).unwrap();
+            for w in speeds[..=peak].windows(2) {
+                assert!(w[1] >= w[0] - 1e-3, "{range} m: slowed on the way up");
+            }
+            for w in speeds[peak..].windows(2) {
+                assert!(w[1] <= w[0] + 1e-3, "{range} m: sped up on the way down");
+            }
+            let slow = |s: f32, want: f32| (s / want - 1.0).abs() < 0.05;
+            assert!(slow(p.speed(from - 0.1), p.slow_from));
+            assert!(slow(*speeds.last().unwrap(), p.slow_to), "{range} m");
+            assert!(top > 50.0 * p.slow_from, "{range} m: {top}");
+            eprintln!(
+                "{range} m at {v} m/s: fire to contact {:.2} s (beat {:.2} s, flight {:.2} s), \
+                 peak {:.0} m/s on screen ({:.2}x real time), whole {:.2} s",
+                p.contact_s - FIRE_AT_S,
+                BEAT_END_S - FIRE_AT_S,
+                p.contact_s - BEAT_END_S,
+                top,
+                top / v as f32,
+                p.end_s,
+            );
+        }
     }
 
     /// The path is one smooth curve from the muzzle to the shell: no corner anywhere (the old
-    /// one climbed, then bent to meet the aim line), starting at the muzzle along the barrel, with
-    /// the heights true and only the distance squeezed.
+    /// one climbed, then bent to meet the aim line), starting at the muzzle along the barrel, at
+    /// the true distance and the true heights.
     #[test]
     fn the_path_is_one_smooth_curve() {
         let p = plan();
@@ -1488,19 +1692,17 @@ mod tests {
             "a corner of {} degrees",
             turn.to_degrees()
         );
-        // Heights: the gun's flight, plus at most the difference taken up along the gap.
-        let flight = overmatch_core::flight::fly_path(500.0, 2.0, 0.12, 792.0, 7.0, 76.2, 0.3);
+        // Heights: the gun's flight, plus at most the difference taken up along the way.
+        let flight = shot_at(500.0, 792.0).flight;
         let mid = flight.len() / 2;
         let drawn = pts[mid].1.y;
         let real = flight[mid].y as f32 * 1000.0;
         assert!((drawn - real).abs() < 800.0, "{drawn} {real}");
-        // Squeezed: the gap is much shorter than the range, and true near both ends.
-        assert!(pts[mid].1.x - p.muzzle.x < 0.75 * -p.muzzle.x);
-        let first = pts[1].1.x - pts[0].1.x;
-        let real_first = (flight[1].x - flight[0].x) as f32 * 1000.0;
+        // Every point where it really is along the way.
+        let along = pts[mid].1.x - p.muzzle.x;
         assert!(
-            (first / real_first - 1.0).abs() < 0.15,
-            "{first} {real_first}"
+            (along - flight[mid].x as f32 * 1000.0).abs() < 1.0,
+            "{along}"
         );
     }
 
@@ -1547,7 +1749,7 @@ mod tests {
         let apart = |v: &[(Vec2, u32)]| v[0].0.distance(v[1].0);
         assert!(apart(&late) > apart(&early));
         assert_ne!(early[0].1 % 4, late[0].1 % 4);
-        assert!(at(p.end_s).is_empty());
+        assert!(at(p.contact_s).is_empty());
     }
 
     /// Where it plays: levels by default, the test range too if asked, never on the drawing board.
@@ -1629,7 +1831,7 @@ mod tests {
                 && w.resource::<Cine>()
                     .run
                     .as_ref()
-                    .is_some_and(|r| played > r.plan.end_s - 0.1)
+                    .is_some_and(|r| played > r.plan.contact_s - 0.1)
             {
                 w.resource_mut::<Player>().advance(Tick {
                     dt: 0.0,
@@ -1651,7 +1853,7 @@ mod tests {
                 .resource::<Cine>()
                 .run
                 .as_ref()
-                .map(|r| (r.plan.path.pts.last().copied(), r.plan.end_s));
+                .map(|r| (r.plan.path.pts.last().copied(), r.plan.contact_s));
             frame(&mut w, 1.0 / 60.0);
             played += 1.0 / 60.0;
         }
@@ -1672,7 +1874,10 @@ mod tests {
                 "{at} {end:?}"
             );
         }
-        assert!(!w.resource::<crate::ui::UiState>().cinematic);
+        // Handed over at the contact, it still has the camera while it eases in and moves back to
+        // the aiming view, as the impact plays; then the panels come back.
+        assert!(w.resource::<Cine>().shows());
+        assert!(w.resource::<crate::ui::UiState>().cinematic);
         let p = w.resource::<Player>();
         let take = p.take.as_ref().unwrap();
         let shown = &take.rec.frames[take.rec.frame_at(p.live).0];
@@ -1688,6 +1893,13 @@ mod tests {
             shown.rate < overmatch_core::recording::FLIGHT,
             "not where it slows down"
         );
+        let mut back = 0.0;
+        while w.resource::<Cine>().shows() {
+            frame(&mut w, 1.0 / 60.0);
+            back += 1.0 / 60.0;
+            assert!(back < IN_S + BACK_S + 0.1, "it never gave the camera back");
+        }
+        assert!(!w.resource::<crate::ui::UiState>().cinematic);
         // Played on to its end and replayed: no cinematic shot.
         while w.resource::<Player>().at_rest().is_none() {
             frame(&mut w, 0.05);
@@ -1714,6 +1926,48 @@ mod tests {
             n += 1;
             assert!(n < 5000, "the new player's first shot did not play it");
         }
+    }
+
+    /// In a level (its default, Attacker only) a shot plays it, from the level's own gun's tank.
+    #[test]
+    fn it_plays_in_a_level() {
+        use crate::ui::act::{Act, Ctx};
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Time>();
+        w.init_resource::<Cine>();
+        w.resource_mut::<Settings>().cinematic = Cinematic::AttackerOnly;
+        w.run_system_once(|mut ctx: Ctx| {
+            let levels = &ctx.attacker.levels.levels;
+            let n = levels.iter().position(|l| l.id == "tiger_front").unwrap();
+            let a = &mut *ctx.attacker;
+            a.open_all();
+            a.begin(n, &mut ctx.range, &mut ctx.player);
+            assert_eq!(a.screen, Screen::Level);
+            let level = &a.levels.levels[n];
+            let shells = level.shells(&ctx.range.data);
+            let id = shells[0].id.clone();
+            ctx.run(Act::Buy(id));
+        })
+        .unwrap();
+        for _ in 0..200 {
+            frame(&mut w, 1.0 / 60.0);
+        }
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire))
+            .unwrap();
+        let mut n = 0;
+        while !w.resource::<Cine>().holds() {
+            frame(&mut w, 1.0 / 120.0);
+            n += 1;
+            let p = w.resource::<Player>();
+            assert!(
+                n < 2000,
+                "it never started: shot {:?}, bodies {}",
+                p.take.as_ref().map(|t| t.is_shot()),
+                p.scene.bodies.len()
+            );
+        }
+        let c = w.resource::<Cine>();
+        assert_eq!(c.tanks[c.run.as_ref().unwrap().tank].id, "sherman76");
     }
 
     /// Any key skips it at once to just before the hit, and nothing else sees that key.
@@ -1770,8 +2024,11 @@ mod tests {
         );
         for _ in 0..10 {
             assert!(w.resource::<Cine>().holds());
+            // (Waiting at the contact, on the round.)
             let c = w.resource::<Cine>();
-            assert_eq!(c.view(), Some(c.natural));
+            let plan = &c.run.as_ref().unwrap().plan;
+            let wait = plan.at(plan.contact_s, c.natural);
+            assert_eq!(c.view(), Some((wait.camera, wait.ppc)));
             frame(&mut w, 1.0 / 60.0);
             // (Not forward; the cut recording can pull it back to its last frame.)
             assert!(

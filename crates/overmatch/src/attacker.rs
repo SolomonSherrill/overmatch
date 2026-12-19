@@ -278,6 +278,24 @@ impl Attacker {
         self.levels.guns_open(data, |id| self.won(id))
     }
 
+    /// Every level counted as won, in memory only (never saved): for the frame benchmark and
+    /// tests, which play levels whose guns a fresh save has not opened yet.
+    pub fn open_all(&mut self) {
+        for l in &self.levels.levels {
+            if !self.best.iter().any(|b| b.level == l.id) {
+                self.best.push(Best {
+                    level: l.id.clone(),
+                    stars: 0,
+                    earned: Default::default(),
+                    tags: None,
+                    cell_mm: 4.0,
+                    spent: 0,
+                    shots: 0,
+                });
+            }
+        }
+    }
+
     /// May level `n` be played yet?
     pub fn playable(&self, data: &GameData, n: usize) -> bool {
         self.levels.playable(data, n, |id| self.won(id))
