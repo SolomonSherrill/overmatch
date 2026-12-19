@@ -12,6 +12,7 @@ pub mod kit;
 mod layout;
 mod levels;
 mod panels;
+pub mod road;
 mod settings;
 
 use crate::attacker::{Attacker, Best, Ending, Screen};
@@ -131,6 +132,8 @@ pub struct UiState {
     pub held_pause: Option<bool>,
     /// R was pressed in a level: seconds left for R again or Enter to start it over.
     pub restart_ask: f32,
+    /// Where the campaign map has scrolled to.
+    pub road: road::View,
     /// The page the settings window shows.
     pub page: act::Page,
     pub tab: Tab,
@@ -200,7 +203,8 @@ impl Plugin for UiPlugin {
         .add_systems(
             Startup,
             (kit::load_fonts, art::setup, spawn_roots, load_setups),
-        );
+        )
+        .add_systems(Update, road::scroll);
     }
 }
 
@@ -217,6 +221,8 @@ fn load_setups(mut ui: ResMut<UiState>, mut feel: ResMut<Feel>) {
 pub enum Root {
     /// Dims what is behind the menus.
     Shade,
+    /// The campaign map (under the panels at its top), and the panel under it.
+    Levels,
     Actions,
     Title,
     Tabs,
@@ -236,8 +242,6 @@ pub enum Root {
     /// The main menu, and the cell size in its corner.
     Home,
     Version,
-    /// The list of levels, and the one that is picked.
-    Levels,
     Detail,
     /// Dims a level that is over; and how it ended.
     Veil,
@@ -252,6 +256,8 @@ pub enum Root {
 
 const ROOTS: [Root; 26] = [
     Root::Shade,
+    // (The campaign map lies under the panels at the top.)
+    Root::Levels,
     Root::Actions,
     Root::Title,
     Root::Tabs,
@@ -267,7 +273,6 @@ const ROOTS: [Root; 26] = [
     Root::Readout,
     Root::Home,
     Root::Version,
-    Root::Levels,
     Root::Detail,
     Root::Veil,
     Root::Result,
@@ -520,6 +525,7 @@ pub fn refresh(
     if art::refresh(&mut art, &mut images, &s.pal, &s.range.data) {
         *keys = default();
     }
+    road::paint(&mut art, &mut images, &s.attacker, &s.range.data, window);
     // Starting an edit brings the panels back.
     if setup.as_ref() != Some(&s.range.setup) {
         if setup.is_some() && ui.hidden {
@@ -659,15 +665,13 @@ pub fn refresh(
                 (a.screen == Screen::Home).then(|| show(free(at), text))?
             }
             Root::Levels | Root::Detail => {
-                let name = if r == Root::Levels {
-                    "levels"
-                } else {
-                    "detail"
-                };
                 let key = format!("{:?}", (&stars, window, a.levels.levels.len()));
                 let place = match r {
-                    Root::Detail => grow(place(name)),
-                    _ => place(name),
+                    Root::Levels => road::map_rect(window),
+                    _ => {
+                        let top = window.y - GAP - road::BOTTOM_H;
+                        Rect::new(GAP, top, window.x - GAP, window.y - GAP)
+                    }
                 };
                 (a.screen == Screen::Levels).then(|| show(place, key))?
             }
@@ -1012,12 +1016,18 @@ pub fn refresh(
             Root::Version => {
                 p.spawn(k.text(text, Face::Mono, 11.0, k.cols.text_dim));
             }
-            Root::Levels => {
-                let size = card_size(window, a.levels.levels.len());
-                p.spawn(kit::column(CARD_GAP))
-                    .with_children(|p| levels::cards(k, p, a, &s.range.data, size));
+            Root::Levels => road::map(k, p, a, &s.range.data, (window, ui.road.x)),
+            Root::Detail => {
+                let all = Node {
+                    width: percent(100.0),
+                    height: percent(100.0),
+                    ..kit::row(GAP)
+                };
+                p.spawn(all).with_children(|p| {
+                    levels::detail(k, p, a, &s.range.data, window);
+                    road::mini(k, p, a, &s.range.data, (window, ui.road.x));
+                });
             }
-            Root::Detail => levels::detail(k, p, a, &s.range.data, window),
             Root::Result => {
                 let (play, l) = level.expect("shown only in a level");
                 let end = ending.expect("shown only at its end");
@@ -1118,8 +1128,10 @@ pub fn refresh(
                 Some(Popup::Shells) => match level {
                     Some((play, l)) => {
                         let row_h = shop_row(window, shells.len());
+                        let gun_row = shop_gun_row(window, shells.len());
                         let hardcore = s.settings.hardcore;
-                        levels::shop(k, p, &s.range, (play, hardcore), (l, &shells), row_h);
+                        let fit = (l, &shells[..], gun_row);
+                        levels::shop(k, p, &s.range, (play, hardcore), fit, row_h);
                     }
                     None => {
                         let grid = picker_grid(window, shells.len());

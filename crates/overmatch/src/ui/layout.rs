@@ -38,14 +38,12 @@ pub const READOUT_H: f32 = 150.0;
 pub const OBJECTIVE_H: f32 = 330.0;
 pub const HINT_H: f32 = 18.0;
 pub const SHOP_W: f32 = 456.0;
-/// What the shop needs besides its rows.
+/// The shop's row about the level's gun.
+pub const GUN_ROW_H: f32 = 60.0;
+/// What the shop needs besides its rows (and the gun's row).
 const SHOP_FRAME: f32 = 148.0;
-/// In the list of levels: the stars in the corner, and the panel about the one picked.
+/// On the campaign map: the stars in the corner.
 pub const STARS_W: f32 = 150.0;
-pub const DETAIL_W: f32 = 384.0;
-/// Cards side by side.
-pub const CARDS: usize = 3;
-pub const CARD_GAP: f32 = 8.0;
 /// The panel when a level is over.
 pub const RESULT_W: f32 = 460.0;
 /// The smallest window the panels fit in.
@@ -192,8 +190,23 @@ pub fn places(window: Vec2, picker: usize) -> Vec<(&'static str, Rect)> {
 
 /// Height of a row of the shop with `n` shells in it.
 pub fn shop_row(window: Vec2, n: usize) -> f32 {
-    let room = window.y - TOP_H - 4.0 * GAP - GUN_H - SHOP_FRAME;
+    let room = window.y - TOP_H - 4.0 * GAP - GUN_H - shop_frame(window, n);
     (room / n.max(1) as f32).floor().clamp(40.0, 84.0)
+}
+
+/// Whether the shop has room for the row about the level's gun, with `n` rows of shells.
+pub fn shop_gun_row(window: Vec2, n: usize) -> bool {
+    let room = window.y - TOP_H - 4.0 * GAP - GUN_H - SHOP_FRAME - GUN_ROW_H;
+    room / n.max(1) as f32 >= 40.0
+}
+
+fn shop_frame(window: Vec2, n: usize) -> f32 {
+    SHOP_FRAME
+        + if shop_gun_row(window, n) {
+            GUN_ROW_H
+        } else {
+            0.0
+        }
 }
 
 /// The panels' places in a level, with so many shells in the shop if it is open.
@@ -224,7 +237,7 @@ pub fn level_places(window: Vec2, shop: usize) -> Vec<(&'static str, Rect)> {
     let size = Vec2::new(PARTS_W, OBJECTIVE_H);
     v.push(("objective", Rect::from_corners(corner, corner + size)));
     if shop > 0 {
-        let high = SHOP_FRAME + shop as f32 * shop_row(window, shop);
+        let high = shop_frame(window, shop) + shop as f32 * shop_row(window, shop);
         let end = window - Vec2::new(GAP, 2.0 * GAP + GUN_H);
         let size = Vec2::new(SHOP_W, high);
         v.push(("picker", Rect::from_corners(end - size, end)));
@@ -241,26 +254,15 @@ pub fn free_in_level(window: Vec2) -> Rect {
 
 /// The panels' places in the list of levels.
 pub fn menu_places(window: Vec2) -> Vec<(&'static str, Rect)> {
-    let body = TOP_H + 2.0 * GAP;
-    let (right, bottom) = (window.x - GAP, window.y - GAP);
-    let left = right - DETAIL_W;
+    let right = window.x - GAP;
+    // (The campaign map and the panel under it: see `road`.)
     vec![
         ("title", Rect::new(GAP, GAP, GAP + TOP_LEFT_W, GAP + TOP_H)),
         (
             "buttons",
             Rect::new(right - STARS_W, GAP, right, GAP + TOP_H),
         ),
-        ("levels", Rect::new(GAP, body, left - GAP, bottom)),
-        ("detail", Rect::new(left, body, right, bottom)),
     ]
-}
-
-/// Size of one of `n` cards in the list of levels.
-pub fn card_size(window: Vec2, n: usize) -> Vec2 {
-    let all = menu_places(window)[2].1.size();
-    let share = |room: f32, n: usize| ((room + CARD_GAP) / n.max(1) as f32 - CARD_GAP).floor();
-    let high = share(all.y, n.div_ceil(CARDS));
-    Vec2::new(share(all.x, CARDS), high.min(172.0))
 }
 
 #[cfg(test)]
@@ -287,19 +289,6 @@ mod tests {
                         assert!(ra.intersect(*rb).is_empty(), "{a} covers {b} in {window}");
                     }
                 }
-            }
-        }
-    }
-
-    /// Ten levels fit on the screen, each card large enough for what is on it.
-    #[test]
-    fn level_cards_fit() {
-        for window in [MIN_WINDOW, Vec2::new(1440.0, 860.0)] {
-            for n in [1, 3, 5, 10, 12] {
-                let (c, all) = (card_size(window, n), menu_places(window)[2].1.size());
-                let rows = n.div_ceil(CARDS) as f32;
-                assert!(c.x * 3.0 + 2.0 * CARD_GAP <= all.x && c.x > 200.0);
-                assert!(c.y * rows + (rows - 1.0) * CARD_GAP <= all.y && c.y > 140.0);
             }
         }
     }

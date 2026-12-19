@@ -91,11 +91,14 @@ pub struct Play {
     /// The prediction was off for the first shot and has stayed off since: the no-prediction
     /// star is still in play.
     pub blind: bool,
+    /// How many guns were open when it began (a win that opens another shows it).
+    pub guns_before: usize,
 }
 
 impl Play {
     fn new(level: usize, attempt: Attempt) -> Self {
         Play {
+            guns_before: 0,
             level,
             attempt,
             progress: Progress::default(),
@@ -250,6 +253,22 @@ impl Attacker {
         self.best.iter().find(|b| b.level == level.id)
     }
 
+    /// Has the level with this id been won?
+    pub fn won(&self, id: &str) -> bool {
+        self.best.iter().any(|b| b.level == id)
+    }
+
+    /// How many of the campaign's guns are open (each once every level of the one before it is
+    /// won).
+    pub fn guns_open(&self, data: &GameData) -> usize {
+        self.levels.guns_open(data, |id| self.won(id))
+    }
+
+    /// May level `n` be played yet?
+    pub fn playable(&self, data: &GameData, n: usize) -> bool {
+        self.levels.playable(data, n, |id| self.won(id))
+    }
+
     /// Stars earned, and how many there are to earn.
     pub fn stars(&self) -> (u32, u32) {
         let open = self.levels.levels.iter().filter(|l| l.closed.is_none());
@@ -265,11 +284,9 @@ impl Attacker {
     }
 
     /// The next level that can be played.
-    pub fn next_level(&self) -> Option<usize> {
+    pub fn next_level(&self, data: &GameData) -> Option<usize> {
         let from = self.play.as_ref()?.level + 1;
-        let all = self.levels.levels.iter().enumerate();
-        let mut open = all.skip(from).filter(|l| l.1.closed.is_none());
-        open.next().map(|l| l.0)
+        (from..self.levels.levels.len()).find(|&n| self.playable(data, n))
     }
 
     /// May the player do this where they are now?
@@ -280,6 +297,7 @@ impl Attacker {
             act,
             A::Go(_)
                 | A::PickLevel(_)
+                | A::Road(_)
                 | A::Play(_)
                 | A::Close
                 | A::Open(Popup::Settings)
@@ -366,11 +384,17 @@ impl Attacker {
 
     /// Begin a level: the tank whole and nothing bought.
     pub fn begin(&mut self, n: usize, range: &mut Range, player: &mut Player) {
-        let Some(level) = self.levels.levels.get(n).filter(|l| l.closed.is_none()) else {
+        // (Each level with its own gun, which opens once the guns before it are done with.)
+        if !self.playable(&range.data, n) {
             return;
-        };
+        }
+        let level = &self.levels.levels[n];
         let new = range_of(level, &self.levels, range);
-        self.play = Some(Play::new(n, Attempt::new(level)));
+        let guns_before = self.guns_open(&range.data);
+        self.play = Some(Play {
+            guns_before,
+            ..Play::new(n, Attempt::new(level))
+        });
         self.last = Some(level.id.clone());
         if let Err(e) = self.store.save(LAST, &level.id) {
             warn!("the last level: {e}");

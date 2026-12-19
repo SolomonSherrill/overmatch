@@ -605,7 +605,7 @@ fn level_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, ended: bool) {
             .as_ref()
             .and_then(|p| p.ending)
             .is_some_and(|e| e.won);
-        let next = ctx.attacker.next_level().filter(|_| won);
+        let next = ctx.attacker.next_level(&ctx.range.data).filter(|_| won);
         if keys.just_pressed(K::Enter) {
             ctx.run(next.map_or(Act::Retry, Act::Play));
         } else if keys.just_pressed(K::KeyR) {

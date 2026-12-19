@@ -803,11 +803,14 @@ impl Cine {
         let body = player.scene.bodies.iter().find(|b| b.primary)?.clone();
         let take = player.take.as_ref().filter(|t| t.is_shot())?;
         let shell = range.shell();
-        let gun_mm = match (attacker.screen, attacker.level()) {
-            (Screen::Level, Some((_, level))) => level.caliber_mm(&range.data),
-            _ => shell.gun_mm.unwrap_or(shell.caliber_mm),
+        // A level's own gun (guns.ron) names its tank; in the test range, the nearest in calibre.
+        let gun = match (attacker.screen, attacker.level()) {
+            (Screen::Level, Some((_, level))) => level.player_gun(&range.data),
+            _ => None,
         };
-        let tank = PlayerTank::for_gun(&self.tanks, gun_mm)?;
+        let named = gun.and_then(|g| self.tanks.iter().position(|t| t.id == g.tank));
+        let gun_mm = gun.map_or(shell.gun_mm.unwrap_or(shell.caliber_mm), |g| g.caliber_mm);
+        let tank = named.or_else(|| PlayerTank::for_gun(&self.tanks, gun_mm))?;
         let flight = range.gun.path(shell);
         let flight_s = range.gun.flight(shell).time_s as f32;
         let start = (

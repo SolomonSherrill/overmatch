@@ -48,10 +48,13 @@ pub enum Icon {
     NoStar,
     Back,
     Terrain,
+    Lock,
+    Left,
+    Right,
 }
 
 /// In the order of `Icon`.
-const ICONS: [[&str; 12]; 34] = [
+const ICONS: [[&str; 12]; 37] = [
     [
         "............",
         "............",
@@ -528,6 +531,48 @@ const ICONS: [[&str; 12]; 34] = [
         ".#.#.#.#.#.#",
         "............",
     ],
+    [
+        "............",
+        "....####....",
+        "...#....#...",
+        "...#....#...",
+        "...#....#...",
+        "..########..",
+        "..########..",
+        "..###..###..",
+        "..###..###..",
+        "..########..",
+        "..########..",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        "......##....",
+        ".....###....",
+        "....####....",
+        "...#####....",
+        "...#####....",
+        "....####....",
+        ".....###....",
+        "......##....",
+        "............",
+        "............",
+    ],
+    [
+        "............",
+        "............",
+        "....##......",
+        "....###.....",
+        "....####....",
+        "....#####...",
+        "....#####...",
+        "....####....",
+        "....###.....",
+        "....##......",
+        "............",
+        "............",
+    ],
 ];
 
 #[derive(Resource)]
@@ -548,6 +593,24 @@ pub struct Art {
     pub gun_card: Handle<Image>,
     /// Palette generation and data the pictures were made for.
     made_for: Option<(u64, GameData)>,
+    /// The player's tanks as drawn in the cinematic shot, standing still: on the campaign map,
+    /// the shop and the win screen that opens a gun.
+    players: Vec<PlayerArt>,
+    /// The campaign map's picture and its fog (see `road::paint`), and what they were made for.
+    pub road: Handle<Image>,
+    pub fog: Handle<Image>,
+    pub road_for: Option<String>,
+}
+
+/// A player's tank, from player_tanks.ron.
+pub struct PlayerArt {
+    pub id: String,
+    /// Its size in sprite pixels, and the row it stands on.
+    pub size: Vec2,
+    pub ground: f32,
+    pub idle: Handle<Image>,
+    /// Grey and dark, for a gun that is still locked.
+    pub grey: Handle<Image>,
 }
 
 impl Art {
@@ -570,6 +633,10 @@ impl Art {
             .get(i)
             .map(|c| &c[(facing == Facing::Side) as usize]);
         of.cloned().unwrap_or_default()
+    }
+    /// The player's tank with this id (`PlayerTank::id`), if it has a picture.
+    pub fn player(&self, id: &str) -> Option<&PlayerArt> {
+        self.players.iter().find(|p| p.id == id)
     }
     pub fn recipe(&self, i: usize) -> Handle<Image> {
         self.recipes.get(i).cloned().unwrap_or_default()
@@ -776,6 +843,29 @@ fn patch((w, h): (usize, usize), condition: Condition, cols: &UiCols) -> Image {
     image(w, h, px.collect())
 }
 
+/// The player's tanks, standing still, and their grey copies.
+fn players(images: &mut Assets<Image>) -> Vec<PlayerArt> {
+    let all = crate::cinematic::PlayerTank::embedded();
+    let one = |t: &crate::cinematic::PlayerTank| {
+        let px = t.pixels(0).ok()?;
+        let (w, h) = t.size;
+        let grey = px.iter().flat_map(|&[r, g, b, a]| {
+            let y = (0.3 * r as f32 + 0.59 * g as f32 + 0.11 * b as f32) * 0.5;
+            let y = y.round() as u8;
+            [y, y, y, a]
+        });
+        let grey = grey.collect();
+        Some(PlayerArt {
+            id: t.id.clone(),
+            size: Vec2::new(w as f32, h as f32),
+            ground: t.ground as f32,
+            idle: images.add(image(w, h, px.concat())),
+            grey: images.add(image(w, h, grey)),
+        })
+    };
+    all.iter().filter_map(one).collect()
+}
+
 pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let icons = ICONS
         .iter()
@@ -795,6 +885,10 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         patches: Vec::new(),
         gun_card: images.add(image(1, 1, vec![0; 4])),
         made_for: None,
+        players: players(&mut images),
+        road: images.add(image(1, 1, vec![0; 4])),
+        fog: images.add(image(1, 1, vec![0; 4])),
+        road_for: None,
     });
 }
 
@@ -898,7 +992,7 @@ mod tests {
 
     #[test]
     fn icons_are_twelve_by_twelve() {
-        assert_eq!(Icon::Terrain as usize + 1, ICONS.len());
+        assert_eq!(Icon::Right as usize + 1, ICONS.len());
         for (i, rows) in ICONS.iter().enumerate() {
             assert!(rows.iter().all(|r| r.len() == 12), "icon {i}");
             assert!(rows.iter().any(|r| r.contains('#')), "icon {i}");

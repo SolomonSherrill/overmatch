@@ -243,6 +243,8 @@ pub enum Act {
     Go(Screen),
     /// Look at a level in the list.
     PickLevel(usize),
+    /// Scroll the campaign map left (-1) or right (1).
+    Road(i8),
     /// Begin it.
     Play(usize),
     /// Begin the level that is being played again.
@@ -825,6 +827,7 @@ impl Ctx<'_> {
             Act::StopReplay => self.player.stop_replay(),
             Act::Go(to) => self.turn_to(|a, range, player| a.go(to, range, player)),
             Act::PickLevel(n) => self.attacker.chosen = n,
+            Act::Road(dir) => self.ui.road.nudge(dir),
             Act::Play(n) => self.turn_to(|a, range, player| a.begin(n, range, player)),
             Act::Retry => self.turn_to(|a, range, player| a.retry(range, player)),
             Act::Buy(id) => self.trade(&id, true),

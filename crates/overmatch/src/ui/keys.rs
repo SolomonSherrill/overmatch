@@ -9,6 +9,8 @@ pub enum Scope {
     Both,
     Range,
     Level,
+    /// The campaign map.
+    Map,
 }
 
 /// The groups of the Controls page.
@@ -73,7 +75,7 @@ use Group::*;
 use KeyCode as K;
 use Scope::*;
 
-pub const KEYS: [Key; 56] = [
+pub const KEYS: [Key; 58] = [
     key("F", "fire", Some(Fire), Both, &[K::KeyF]),
     key("Tab", "next shell", Some(Fire), Both, &[K::Tab]),
     key("Shift+Tab", "previous shell", Some(Fire), Both, &[K::Tab]),
@@ -244,6 +246,14 @@ pub const KEYS: [Key; 56] = [
     ),
     key("F12", "save a screenshot", Some(Other), Both, &[K::F12]),
     key("O", "debug", Some(Other), Range, &[K::KeyO]),
+    key(
+        "Left/Right",
+        "scroll the road",
+        Some(Other),
+        Map,
+        &[K::ArrowLeft, K::ArrowRight],
+    ),
+    key("drag or wheel", "scroll the road", None, Map, &[]),
 ];
 
 /// Shift does the same the other way, or in finer steps.
@@ -254,6 +264,7 @@ fn shown(k: &Key, level: bool) -> bool {
         Scope::Both => true,
         Scope::Range => !level,
         Scope::Level => level,
+        Scope::Map => false,
     }
 }
 
@@ -270,6 +281,7 @@ fn elsewhere(k: &Key, level: bool) -> Option<&'static str> {
         _ if shown(k, level) => None,
         Scope::Range => Some("test range"),
         Scope::Level => Some("levels"),
+        Scope::Map => Some("campaign map"),
         Scope::Both => None,
     }
 }
@@ -368,7 +380,8 @@ mod tests {
                 .filter(|l| l.elsewhere.is_some());
             let other = if level { "test range" } else { "levels" };
             assert!(tagged.clone().count() > 0);
-            assert!(tagged.clone().all(|l| l.elsewhere == Some(other)));
+            let right = |e: Option<&str>| e == Some(other) || e == Some("campaign map");
+            assert!(tagged.clone().all(|l| right(l.elsewhere)));
         }
         let level = overlay(true);
         let pan = level

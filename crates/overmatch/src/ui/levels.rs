@@ -10,6 +10,8 @@ use crate::attacker::{Attacker, Ending, Play, Screen, cell_label};
 use crate::state::Range;
 use bevy::prelude::*;
 use overmatch_core::attack::{Level, Objective, Progress, Rules, Stars, Way, price};
+use overmatch_core::calibration::{demarre_mm, penetrator_of};
+use overmatch_core::data::GunDef;
 use overmatch_core::{Facing, GameData};
 
 fn side(facing: Facing) -> &'static str {
@@ -19,7 +21,7 @@ fn side(facing: Facing) -> &'static str {
     }
 }
 
-fn tank_name<'a>(data: &'a GameData, level: &Level) -> &'a str {
+pub fn tank_name<'a>(data: &'a GameData, level: &Level) -> &'a str {
     data.tank(&level.tank).map_or("?", |t| &t.name)
 }
 
@@ -70,16 +72,6 @@ fn fact(k: Kit, p: &mut Spawner, name: &str, value: impl Into<String>) {
         p.spawn(k.text(name, Face::Text, 13.0, k.cols.text_dim));
         p.spawn(filler());
         p.spawn(k.text(value, Face::Mono, 13.0, k.cols.text));
-    });
-}
-
-fn tag(k: Kit, p: &mut Spawner, s: &str) {
-    let node = Node {
-        padding: UiRect::axes(px(6.0), px(1.0)),
-        ..default()
-    };
-    p.spawn(k.slot(node, k.cols.line)).with_children(|p| {
-        p.spawn(k.text(s, Face::Text, 11.0, k.cols.text_dim));
     });
 }
 
@@ -168,7 +160,8 @@ pub fn levels_title(k: Kit, p: &mut Spawner) {
         .with_children(|p| {
             k.icon_button(p, Act::Go(Screen::Home), Tone::Normal, Icon::Back, 27.0);
             p.spawn(k.text("OVERMATCH", Face::Logo, 19.0, k.cols.text));
-            p.spawn(k.text("ATTACKER", Face::Strong, 13.0, k.cols.text_dim));
+            let what = "CAMPAIGN · UNITED STATES";
+            p.spawn(k.text(what, Face::Strong, 13.0, k.cols.text_dim));
         });
 }
 
@@ -202,205 +195,295 @@ pub fn total(k: Kit, p: &mut Spawner, (stars, all): (u32, u32), settings_open: b
         });
 }
 
-/// A card for each level.
-pub fn cards(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, size: Vec2) {
-    let all: Vec<(usize, &Level)> = a.levels.levels.iter().enumerate().collect();
-    for three in all.chunks(CARDS) {
-        p.spawn(Node {
-            column_gap: px(CARD_GAP),
-            ..default()
-        })
-        .with_children(|p| {
-            for &(n, level) in three {
-                card(k, p, a, data, (n, level), size);
-            }
-        });
-    }
-}
-
-fn card(
-    k: Kit,
-    p: &mut Spawner,
-    a: &Attacker,
-    data: &GameData,
-    (n, level): (usize, &Level),
-    size: Vec2,
-) {
-    let picked = n == a.chosen;
-    let ring = if picked { k.cols.white } else { k.cols.outline };
-    let closed = level.closed.as_ref();
-    let text = if closed.is_some() {
-        k.cols.text_dim
-    } else {
-        k.cols.text
-    };
-    let node = Node {
-        width: px(size.x),
-        height: px(size.y),
-        justify_content: JustifyContent::SpaceBetween,
-        ..pad(column(3.0), 8.0)
-    };
-    p.spawn(k.raised(node, k.cols.panel.color()))
-        .insert(Outline::new(
-            px(if picked { 2.0 } else { 1.0 }),
-            px(0.0),
-            ring.color(),
-        ))
-        .insert((k.hit(Act::PickLevel(n), Some(k.cols.panel)), Block(k.layer)))
-        .with_children(|p| {
-            // (As large as leaves room for the rest.)
-            let scale = match size.y {
-                y if y >= 168.0 => 1.5,
-                y if y >= 134.0 => 1.0,
-                _ => 0.75,
-            };
-            let row = |gap| Node {
-                flex_grow: 0.0,
-                ..fill_row(gap)
-            };
-            p.spawn(Node {
-                column_gap: px(8.0),
-                ..default()
-            })
-            .with_children(|p| {
-                let number = format!("{}", n + 1);
-                p.spawn(k.text(number, Face::Mono, 18.0, text));
-                p.spawn(filler());
-                picture(k, p, data, level, scale);
-                p.spawn(filler());
-            });
-            p.spawn(row(6.0)).with_children(|p| {
-                p.spawn(k.text(tank_name(data, level), Face::Strong, 14.0, text));
-                p.spawn(filler());
-                if closed.is_none() {
-                    k.stars(p, a.best_of(level).map_or(0, |b| b.stars), 13.0);
-                }
-            });
-            if let Some(why) = closed {
-                p.spawn(k.para(why.clone(), 11.0, k.cols.text_dim));
-                return;
-            }
-            p.spawn(row(5.0)).with_children(|p| {
-                tag(k, p, side(level.facing));
-                tag(k, p, level.objective.label());
-                p.spawn(filler());
-                p.spawn(k.text(format!("{}", level.budget), Face::Mono, 13.0, text));
-            });
-        });
-}
-
-/// Everything about the level that is picked.
+/// The panel under the campaign map: the level that is picked, the gun it is fought with, and
+/// PLAY.
 pub fn detail(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, window: Vec2) {
     let Some(level) = a.levels.levels.get(a.chosen) else {
         return;
     };
     let (best, rules) = (a.best_of(level), &a.levels.rules);
-    p.spawn(k.panel(pad(column(6.0), 12.0))).with_children(|p| {
-        let frame = Node {
-            justify_content: JustifyContent::Center,
-            ..pad(Node::default(), 4.0)
-        };
-        p.spawn(k.slot(frame, k.cols.line)).with_children(|p| {
-            let scale = if window.y >= 780.0 { 3.0 } else { 2.0 };
-            picture(k, p, data, level, scale);
-        });
-        p.spawn(column(3.0)).with_children(|p| {
-            let number = format!("LEVEL {}", a.chosen + 1);
-            p.spawn(k.text(number, Face::Strong, 12.0, k.cols.text_dim));
-            let name = tank_name(data, level);
-            p.spawn(k.text(name, Face::Strong, 22.0, k.cols.text));
-            let about = data.tank(&level.tank).map(|t| t.description.clone());
-            p.spawn(k.para(about.unwrap_or_default(), 12.0, k.cols.text_dim));
-        });
-        p.spawn(k.rule());
-        p.spawn(column(3.0)).with_children(|p| {
-            let gun = level
-                .player_gun(data)
-                .map(|g| format!("{} ({})", g.name, g.tank_name));
-            fact(k, p, "Your gun", gun.unwrap_or_default());
-            let from = format!("{}, {:.0} m", side(level.facing), level.range_m);
-            fact(k, p, "Shoot", from);
-            if level.closed.is_none() {
-                fact(k, p, "Budget", format!("{}", level.budget));
-                fact(k, p, "Par", format!("{}", level.par));
-            }
-        });
-        p.spawn(k.rule());
-        p.spawn(column(3.0)).with_children(|p| {
-            let name = level.objective.label();
-            p.spawn(k.text(name, Face::Strong, 14.0, k.cols.text));
-            let what = objective_text(data, level, rules);
-            p.spawn(k.para(what, 12.0, k.cols.text_dim));
-        });
-        p.spawn(k.rule());
-        if let Some(why) = &level.closed {
-            p.spawn(k.para(why.clone(), 13.0, k.cols.text));
-            let wide = Node {
-                height: px(48.0),
+    let playable = a.playable(data, a.chosen);
+    let node = Node {
+        flex_grow: 1.0,
+        min_width: px(0.0),
+        height: percent(100.0),
+        ..pad(row(14.0), 12.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        // The tank, where there is room for it.
+        if window.x >= 1280.0 {
+            let frame = Node {
+                width: px(196.0),
+                height: percent(100.0),
+                flex_shrink: 0.0,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
             };
-            k.button(p, Act::Close, Tone::Off, wide, |p, c| {
-                p.spawn(k.text("PLAY", Face::Strong, 20.0, c));
-            });
-            return;
+            p.spawn(k.slot(frame, k.cols.line))
+                .with_children(|p| picture(k, p, data, level, 1.5));
         }
-        p.spawn(column(4.0)).with_children(|p| {
+        let about = Node {
+            flex_grow: 1.0,
+            flex_basis: px(0.0),
+            min_width: px(0.0),
+            ..column(5.0)
+        };
+        p.spawn(about).with_children(|p| {
+            let scene = level.backdrop.as_deref().and_then(|id| {
+                let all = crate::backdrop::scenes().iter();
+                all.clone()
+                    .find(|s| s.id == id)
+                    .map(|s| s.name.to_uppercase())
+            });
+            let mut line = vec![format!("LEVEL {}", a.chosen + 1)];
+            line.extend(scene);
+            line.push(side(level.facing).to_uppercase());
+            line.push(format!("{:.0} M", level.range_m));
+            p.spawn(k.text(line.join(" · "), Face::Strong, 11.0, k.cols.text_dim));
+            p.spawn(k.text(tank_name(data, level), Face::Strong, 22.0, k.cols.text));
+            let what = match &level.closed {
+                Some(why) => why.clone(),
+                None if !playable => locked_why(a, data, level),
+                None => objective_text(data, level, rules),
+            };
+            p.spawn(k.para(what, 12.0, k.cols.text_dim));
+            if level.closed.is_some() {
+                return;
+            }
+            p.spawn(row(14.0)).with_children(|p| {
+                for (name, value) in [("Budget", level.budget), ("Par", level.par)] {
+                    p.spawn(row(5.0)).with_children(|p| {
+                        p.spawn(k.text(name, Face::Text, 12.0, k.cols.text_dim));
+                        p.spawn(k.text(format!("{value}"), Face::Mono, 12.0, k.cols.text));
+                    });
+                }
+            });
+            // The three stars, each with what earns it (and the cell size, if another).
             let earned = best.map_or(Stars::default(), |b| b.earned);
             let tags = best.and_then(|b| b.tags).unwrap_or([None; 3]);
-            p.spawn(k.text("Win, and for each star:", Face::Text, 12.0, k.cols.text_dim));
-            for ((done, rule), tag) in [
-                (earned.par, format!("At or under par ({})", level.par)),
-                (
-                    earned.no_prediction,
-                    "Prediction off from before the first shot".to_string(),
-                ),
-                (earned.bonus, level.bonus.label(data, rules)),
-            ]
-            .into_iter()
-            .zip(tags)
-            {
-                // (Earned at another cell size: it says which.)
-                let (icon, color, word) = match (done, tag) {
-                    (true, None) => (Icon::Star, k.cols.brass, "Done".to_string()),
-                    (true, Some(c)) => (Icon::Star, k.cols.brass, format!("Done · {c} mm")),
-                    (false, _) => (Icon::NoStar, k.cols.text_dim, "Not yet".to_string()),
-                };
-                p.spawn(fill_row(8.0)).with_children(|p| {
-                    p.spawn(k.icon(icon, 14.0, color));
-                    p.spawn(k.text(rule, Face::Text, 13.0, k.cols.text));
-                    p.spawn(filler());
-                    let color = if done { k.cols.text } else { k.cols.text_dim };
-                    p.spawn(k.text(word, Face::Text, 12.0, color));
-                });
-            }
-        });
-        p.spawn(k.rule());
-        match best {
-            None => {
-                p.spawn(k.text("Not won yet", Face::Text, 13.0, k.cols.text_dim));
-            }
-            Some(b) => {
-                p.spawn(column(3.0)).with_children(|p| {
-                    p.spawn(fill_row(8.0)).with_children(|p| {
-                        p.spawn(k.text("Best", Face::Text, 13.0, k.cols.text_dim));
-                        k.stars(p, b.stars, 14.0);
-                        p.spawn(filler());
-                        let at = cell_label(b.cell_mm);
-                        p.spawn(k.text(at, Face::Mono, 12.0, k.cols.text_dim));
+            p.spawn(Node {
+                flex_wrap: FlexWrap::Wrap,
+                ..row(12.0)
+            })
+            .with_children(|p| {
+                for ((done, rule), tag) in [
+                    (earned.par, "Under par".to_string()),
+                    (earned.no_prediction, "No prediction".to_string()),
+                    (earned.bonus, level.bonus.label(data, rules)),
+                ]
+                .into_iter()
+                .zip(tags)
+                {
+                    let (icon, color) = match done {
+                        true => (Icon::Star, k.cols.brass),
+                        false => (Icon::NoStar, k.cols.text_dim),
+                    };
+                    let rule = match tag.filter(|_| done) {
+                        Some(c) => format!("{rule} · {c} mm"),
+                        None => rule,
+                    };
+                    p.spawn(row(4.0)).with_children(|p| {
+                        p.spawn(k.icon(icon, 12.0, color));
+                        let text = if done { k.cols.text } else { k.cols.text_dim };
+                        p.spawn(k.text(rule, Face::Text, 12.0, text));
                     });
-                    let cost = format!("{} spent, {}", b.spent, count(b.shots, "shot"));
-                    p.spawn(k.text(cost, Face::Mono, 13.0, k.cols.text));
-                });
-            }
-        }
-        let wide = Node {
-            height: px(48.0),
+                }
+            });
+        });
+        gun_slot(k, p, data, level.player_gun(data));
+        let tone = if playable { Tone::Brass } else { Tone::Off };
+        let node = Node {
+            width: px(116.0),
+            height: px(54.0),
             flex_shrink: 0.0,
+            align_self: AlignSelf::Center,
             ..default()
         };
-        k.button(p, Act::Play(a.chosen), Tone::Brass, wide, |p, c| {
-            p.spawn(k.text("PLAY", Face::Strong, 22.0, c));
+        k.button(p, Act::Play(a.chosen), tone, node, |p, c| {
+            p.spawn(k.text("PLAY", Face::Strong, 20.0, c));
         });
+    });
+}
+
+/// Why a level cannot be played yet: the guns open in order.
+fn locked_why(a: &Attacker, data: &GameData, level: &Level) -> String {
+    let g = data.guns.iter().position(|g| g.id == level.gun);
+    let before = g
+        .and_then(|g| g.checked_sub(1))
+        .and_then(|g| data.guns.get(g));
+    match before {
+        Some(gun) => format!(
+            "Locked: win every level with the {} first. {}",
+            gun.name,
+            objective_text(data, level, &a.levels.rules)
+        ),
+        None => "Locked.".into(),
+    }
+}
+
+/// The player's tank standing still, `scale` points for each of its sprite pixels.
+pub fn sprite(k: Kit, p: &mut Spawner, tank: &str, scale: f32) {
+    if let Some(t) = k.art.player(tank) {
+        p.spawn((
+            ImageNode::new(t.idle.clone()),
+            Node {
+                width: px(t.size.x * scale),
+                height: px(t.size.y * scale),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ));
+    }
+}
+
+/// The rounds a gun fires, by their codes.
+fn rounds(k: Kit, p: &mut Spawner, data: &GameData, gun: &GunDef) {
+    let shells: Vec<_> = gun.rounds.iter().filter_map(|id| data.shell(id)).collect();
+    if shells.is_empty() {
+        p.spawn(k.text("No rounds yet", Face::Text, 11.0, k.cols.text_dim));
+    }
+    for s in shells {
+        badge(k, p, &s.short);
+    }
+}
+
+/// The gun a level is fought with.
+fn gun_slot(k: Kit, p: &mut Spawner, data: &GameData, gun: Option<&GunDef>) {
+    let Some(gun) = gun else { return };
+    let node = Node {
+        width: px(224.0),
+        height: percent(100.0),
+        flex_shrink: 0.0,
+        ..pad(column(5.0), 8.0)
+    };
+    p.spawn(k.slot(node, k.cols.line)).with_children(|p| {
+        p.spawn(k.text("YOUR GUN", Face::Strong, 10.0, k.cols.text_dim));
+        p.spawn(Node {
+            width: percent(100.0),
+            height: px(56.0),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexEnd,
+            ..default()
+        })
+        .with_children(|p| sprite(k, p, &gun.tank, 0.5));
+        p.spawn(row(6.0)).with_children(|p| {
+            p.spawn(k.text(gun.name.clone(), Face::Mono, 13.0, k.cols.brass));
+            p.spawn(k.text(gun.tank_name.clone(), Face::Text, 12.0, k.cols.text_dim));
+        });
+        p.spawn(row(4.0)).with_children(|p| rounds(k, p, data, gun));
+    });
+}
+
+/// The gun this win opened, if it opened one: the first of those it opened that has a level to
+/// play.
+fn opened(a: &Attacker, data: &GameData, play: &Play) -> Option<usize> {
+    let new = play.guns_before..a.guns_open(data);
+    let levels = &a.levels.levels;
+    let used = |g: usize| {
+        (0..levels.len()).any(|n| levels[n].gun == data.guns[g].id && a.playable(data, n))
+    };
+    new.clone().find(|&g| used(g)).or(new.clone().next())
+}
+
+/// Head-on penetration of a gun's best round at the muzzle, mm of steel (the De Marre estimate
+/// the shells' Penetration rating is made from).
+fn best_mm(data: &GameData, gun: &GunDef) -> Option<f64> {
+    let each = gun.rounds.iter().filter_map(|id| data.shell(id)).map(|s| {
+        let (width, kg) = penetrator_of(data, &s.id);
+        demarre_mm(width, kg, s.muzzle_velocity)
+    });
+    each.reduce(f64::max)
+}
+
+/// On the win screen: the gun the win opened (canvas board UnlockGun).
+fn unlocked(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, (level, g): (&Level, usize)) {
+    let gun = &data.guns[g];
+    p.spawn(Node {
+        width: percent(100.0),
+        align_items: AlignItems::Center,
+        ..row(10.0)
+    })
+    .with_children(|p| {
+        let line = || {
+            (
+                Node {
+                    flex_grow: 1.0,
+                    height: px(1.0),
+                    ..default()
+                },
+                BackgroundColor(k.cols.brass.color().with_alpha(0.6)),
+            )
+        };
+        p.spawn(line());
+        p.spawn(k.text("NEW GUN UNLOCKED", Face::Strong, 12.0, k.cols.brass));
+        p.spawn(line());
+    });
+    let node = Node {
+        width: percent(100.0),
+        ..pad(column(10.0), 12.0)
+    };
+    p.spawn(k.slot(node, k.cols.brass)).with_children(|p| {
+        p.spawn(Node {
+            width: percent(100.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|p| sprite(k, p, &gun.tank, 0.5));
+        p.spawn(Node {
+            width: percent(100.0),
+            ..row(12.0)
+        })
+        .with_children(|p| {
+            p.spawn(column(3.0)).with_children(|p| {
+                p.spawn(k.text(gun.name.clone(), Face::Strong, 20.0, k.cols.text));
+                let on = format!("on the {} · {}", gun.tank_name, gun.year);
+                p.spawn(k.text(on, Face::Text, 12.0, k.cols.text_dim));
+            });
+            p.spawn(filler());
+            p.spawn(column(3.0)).with_children(|p| {
+                let mm =
+                    |m: Option<f64>| m.map_or("no rounds yet".into(), |m| format!("≈ {m:.0} mm"));
+                let old = level.player_gun(data);
+                for (name, m, color) in [
+                    (
+                        "Best round, head-on".to_string(),
+                        best_mm(data, gun),
+                        k.cols.text,
+                    ),
+                    (
+                        format!("Your {}", old.map_or("gun", |o| o.name.as_str())),
+                        old.and_then(|o| best_mm(data, o)),
+                        k.cols.text_dim,
+                    ),
+                ] {
+                    p.spawn(row(10.0)).with_children(|p| {
+                        p.spawn(k.text(name, Face::Text, 12.0, k.cols.text_dim));
+                        p.spawn(filler());
+                        p.spawn(k.text(mm(m), Face::Mono, 12.0, color));
+                    });
+                }
+            });
+        });
+        p.spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            ..row(4.0)
+        })
+        .with_children(|p| {
+            p.spawn(k.text("Rounds", Face::Text, 12.0, k.cols.text_dim));
+            rounds(k, p, data, gun);
+        });
+        let levels = &a.levels.levels;
+        let first = (0..levels.len()).find(|&n| levels[n].gun == gun.id && a.playable(data, n));
+        if let Some(n) = first {
+            let words = format!(
+                "You fire it from level {}, the {}.",
+                n + 1,
+                tank_name(data, &levels[n])
+            );
+            p.spawn(k.text(words, Face::Text, 12.0, k.cols.text_dim));
+        }
     });
 }
 
@@ -468,7 +551,7 @@ pub fn shop(
     p: &mut Spawner,
     range: &Range,
     (play, hardcore): (&Play, bool),
-    (level, shells): (&Level, &[usize]),
+    (level, shells, gun_row): (&Level, &[usize], bool),
     row_h: f32,
 ) {
     let a = &play.attempt;
@@ -486,11 +569,27 @@ pub fn shop(
         .with_children(|p| {
             p.spawn(k.text("Buy rounds", Face::Strong, 15.0, k.cols.text));
             p.spawn(filler());
-            let gun = level
-                .player_gun(&range.data)
-                .map_or(String::new(), |g| g.name.clone());
-            p.spawn(k.text(gun, Face::Mono, 12.0, k.cols.text_dim));
+            let gun = level.player_gun(&range.data);
+            let calibre = gun.map_or(String::new(), |g| format!("{:.0} mm", g.caliber_mm));
+            p.spawn(k.text(calibre, Face::Mono, 12.0, k.cols.text_dim));
         });
+        // The level's gun, at the top: the shop sells only its rounds.
+        if let Some(gun) = level.player_gun(&range.data).filter(|_| gun_row) {
+            p.spawn(Node {
+                height: px(GUN_ROW_H),
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                ..fill_row(10.0)
+            })
+            .with_children(|p| {
+                sprite(k, p, &gun.tank, 0.5);
+                p.spawn(column(3.0)).with_children(|p| {
+                    p.spawn(k.text(gun.name.clone(), Face::Mono, 13.0, k.cols.brass));
+                    let on = format!("on the {} · {}", gun.tank_name, gun.year);
+                    p.spawn(k.text(on, Face::Text, 11.0, k.cols.text_dim));
+                });
+            });
+        }
         for &i in shells {
             let s = &range.data.shells[i];
             let on = i == range.shell_idx;
@@ -740,6 +839,11 @@ pub fn result(
                 }
             }
         });
+        if end.won
+            && let Some(g) = opened(a, data, play)
+        {
+            unlocked(k, p, a, data, (level, g));
+        }
         p.spawn(k.rule());
         p.spawn(row(8.0)).with_children(|p| {
             let node = || Node {
@@ -747,17 +851,23 @@ pub fn result(
                 padding: UiRect::horizontal(px(12.0)),
                 ..default()
             };
-            let mut buttons = vec![
+            let buttons = vec![
                 (Act::Replay, Tone::Normal, "Replay (T)"),
                 (Act::Go(Screen::Levels), Tone::Normal, "Level select"),
             ];
-            let next = a.next_level().filter(|_| end.won);
+            let next = a.next_level(data).filter(|_| end.won);
             let tone = match end.won {
                 true => Tone::Normal,
                 false => Tone::Brass,
             };
-            buttons.push((Act::Retry, tone, "Retry"));
-            buttons.extend(next.map(|n| (Act::Play(n), Tone::Brass, "Next level")));
+            let mut buttons: Vec<(Act, Tone, String)> = (buttons.into_iter())
+                .map(|(act, tone, name)| (act, tone, name.to_string()))
+                .collect();
+            buttons.push((Act::Retry, tone, "Retry".into()));
+            buttons.extend(next.map(|n| {
+                let name = format!("Next: {}", tank_name(data, &a.levels.levels[n]));
+                (Act::Play(n), Tone::Brass, name)
+            }));
             for (act, tone, name) in buttons {
                 k.button(p, act, tone, node(), |p, c| {
                     p.spawn(k.text(name, Face::Strong, 14.0, c));
