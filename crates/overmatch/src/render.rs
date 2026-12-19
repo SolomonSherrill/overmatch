@@ -17,7 +17,7 @@ use bevy::sprite_render::AlphaMode2d;
 use overmatch_core::debris::DebrisKind;
 use overmatch_core::recording::{CellLook, heat_kelvin, stress_mpa};
 use overmatch_core::shell::ShellCell;
-use overmatch_core::tank::{Origin, Solid, owner};
+use overmatch_core::tank::{ModuleKind, Origin, Solid, owner};
 use overmatch_core::{Body, GameData};
 
 pub type C3 = [f32; 3];
@@ -556,6 +556,54 @@ pub struct Place {
     pub outline: bool,
     pub bright: bool,
     pub top: bool,
+    /// What the part paints on itself (see `Inner`).
+    pub inner: Inner,
+}
+
+/// Inner structure painted on a part of one material (rule 5 of the cutaway), bound to its cells in
+/// whole display blocks, so it goes with them as they are destroyed. Visual only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Inner {
+    #[default]
+    None,
+    /// A radiator's fins: dark lines up and down.
+    Fins,
+    /// A radio's face: rows of small light dials.
+    Dials,
+    /// A breech's block and recoil cylinders: seams along it, with a rivet now and then.
+    Seams,
+}
+
+impl Inner {
+    /// The pattern a module paints on itself.
+    pub fn of(kind: ModuleKind) -> Inner {
+        match kind {
+            ModuleKind::Radiator => Inner::Fins,
+            ModuleKind::Radio => Inner::Dials,
+            ModuleKind::Breech => Inner::Seams,
+            _ => Inner::None,
+        }
+    }
+}
+
+/// The patterns the tanks' modules paint on themselves, by owner (none for plates and armor).
+pub fn patterns(range: &Range) -> Owners<Inner> {
+    let tank = |t: usize| {
+        let Some(section) = range.section(t) else {
+            return Vec::new();
+        };
+        let of = |s: &Solid| match s.from {
+            Origin::Module(m) => {
+                Some(Inner::of(section.modules[m].kind)).filter(|&p| p != Inner::None)
+            }
+            Origin::Armor(_) => None,
+        };
+        section.solids(&range.data).iter().map(of).collect()
+    };
+    Owners {
+        plates: Vec::new(),
+        tanks: (0..range.setup.tanks.len()).map(tank).collect(),
+    }
 }
 
 /// A tiled cell as the cutaway draws it (CutawaySpec, MaterialTiles): cut armor's bright edge to
@@ -567,7 +615,19 @@ pub fn tiled(look: &Look, t: &crate::palette::TileCols, p: Place) -> C3 {
     } else if p.outline {
         t.outline
     } else {
-        t.color(p.x, p.y, p.band, p.top)
+        let plain = t.color(p.x, p.y, p.band, p.top);
+        let (x, y) = (p.x.rem_euclid(12), p.y.rem_euclid(12));
+        let dark = || mix(plain, t.outline, 0.6);
+        let light = || t.color(p.x, p.y, Band::Lit, p.top);
+        match p.inner {
+            Inner::None => plain,
+            Inner::Fins if x % 2 == 0 => dark(),
+            Inner::Dials if x % 4 == 1 && y % 4 == 1 => light(),
+            Inner::Dials if x % 4 == 2 && y % 4 == 1 => dark(),
+            Inner::Seams if y % 6 == 0 => dark(),
+            Inner::Seams if x == 3 && y % 6 == 3 => light(),
+            _ => plain,
+        }
     }
 }
 
@@ -1116,6 +1176,39 @@ pub fn camera(
 mod tests {
     use super::*;
     use crate::canvas::{AMBIENT, INTERIOR};
+
+    /// Radiators, radios and breeches paint their inner structure on themselves (fins, dials,
+    /// seams), in the colours of their own tile, and a part without one is plain.
+    #[test]
+    fn modules_paint_their_inner_structure() {
+        let data = GameData::embedded();
+        let look = Look::new(&Palettes::embedded(), &data);
+        let t = look
+            .mat(data.material_id("engine_metal").unwrap())
+            .tile
+            .unwrap();
+        let at = |x: i64, inner: Inner| {
+            let p = Place {
+                x,
+                y: -4,
+                band: Band::Plain,
+                outline: false,
+                bright: false,
+                top: false,
+                inner,
+            };
+            tiled(&look, &t, p)
+        };
+        let sum = |c: C3| c[0] + c[1] + c[2];
+        for x in 0..6 {
+            assert_eq!(at(x, Inner::None), t.color(x, -4, Band::Plain, false));
+        }
+        // (Fins on every other block, darker than the metal between them.)
+        assert!(sum(at(0, Inner::Fins)) < sum(at(1, Inner::Fins)));
+        assert!(sum(at(2, Inner::Fins)) < sum(at(3, Inner::Fins)));
+        assert_eq!(Inner::of(ModuleKind::Radiator), Inner::Fins);
+        assert_eq!(Inner::of(ModuleKind::Engine), Inner::None);
+    }
 
     /// Whatever the camera would do by itself, it leaves the player's zoom and place alone until
     /// it is sent home.

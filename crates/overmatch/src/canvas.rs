@@ -85,7 +85,7 @@ pub struct Canvas {
     light: Vec<C3>,
     blur: Vec<C3>,
     /// What is drawn as cut armor, worked out when the range changes.
-    shells: Option<Owners<C3>>,
+    shells: Option<(Owners<C3>, Owners<Inner>)>,
     /// Per chunk, as last painted: a digest of the parts of the cells along each side (left, right,
     /// bottom, top), as far in as a cell's outline and light look. A cell's look depends on the
     /// parts next to it, so when these change the chunk on that side is painted again too.
@@ -498,6 +498,8 @@ struct Painter<'a> {
     look: &'a Look,
     view: View,
     armor: &'a Owners<C3>,
+    /// What the modules paint on themselves (Normal view).
+    inner: &'a Owners<Inner>,
     /// What stood there once, if that is to be seen.
     stood: Option<&'a Stood>,
     /// The tanks' insides, where their back walls are drawn (only in the Normal view).
@@ -626,6 +628,7 @@ impl Painter<'_> {
             outline,
             bright,
             top,
+            inner: self.inner.get(c.owner).copied().unwrap_or_default(),
         })
     }
 
@@ -848,11 +851,14 @@ pub fn paint(
     };
     // (In the Normal view: what is drawn as cut armor.)
     if range.is_changed() || c.shells.is_none() {
-        c.shells = Some(crate::render::shells(&range));
+        c.shells = Some((
+            crate::render::shells(&range),
+            crate::render::patterns(&range),
+        ));
     }
-    let armor = match (view, &c.shells) {
-        (View::Normal, Some(shells)) => shells.clone(),
-        _ => levels.map(|&l| look.armor[l]),
+    let (armor, inner) = match (view, &c.shells) {
+        (View::Normal, Some((shells, inner))) => (shells.clone(), inner.clone()),
+        _ => (levels.map(|&l| look.armor[l]), Owners::default()),
     };
     let walls: &[crate::backdrop::Enclosed] = match view {
         View::Normal => &backdrop.shelters,
@@ -897,6 +903,7 @@ pub fn paint(
         look: &look,
         view,
         armor: &armor,
+        inner: &inner,
         stood,
         walls,
         unit: block,
@@ -1294,6 +1301,10 @@ mod tests {
             View::Normal => crate::render::shells(range),
             _ => levels.map(|&l| look.armor[l]),
         };
+        let inner = match view {
+            View::Normal => crate::render::patterns(range),
+            _ => Owners::default(),
+        };
         let walls: &[crate::backdrop::Enclosed] = match view {
             View::Normal => &w.resource::<crate::backdrop::Backdrop>().shelters,
             _ => &[],
@@ -1303,6 +1314,7 @@ mod tests {
             look: &look,
             view,
             armor: &armor,
+            inner: &inner,
             stood: (view == View::Damage).then_some(&*s.stood),
             walls,
             unit: c.block as usize,
@@ -1558,11 +1570,13 @@ mod tests {
             let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
             let look = Look::new(w.resource::<Palettes>(), &range.data);
             let armor = crate::render::shells(range);
+            let inner = crate::render::patterns(range);
             let painter = Painter {
                 s,
                 look: &look,
                 view: View::Normal,
                 armor: &armor,
+                inner: &inner,
                 stood: None,
                 walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
                 unit: 1,
@@ -1704,6 +1718,7 @@ mod tests {
             look: &look,
             view: View::Normal,
             armor: &Owners::default(),
+            inner: &Owners::default(),
             stood: None,
             walls: &[],
             unit: 1,
