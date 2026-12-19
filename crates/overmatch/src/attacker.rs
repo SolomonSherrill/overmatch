@@ -1065,7 +1065,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut a = Attacker::default();
         assert_eq!(a.keep_in(Store::in_folder(&dir)), Ok(()));
-        let id = a.levels.levels[0].id.clone();
+        // (The first level that can be played: closed ones earn no stars.)
+        let open = a.levels.levels.iter().find(|l| l.closed.is_none());
+        let id = open.expect("an open level").id.clone();
         let s = |par, no_prediction, bonus| Stars {
             par,
             no_prediction,
