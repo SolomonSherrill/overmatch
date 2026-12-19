@@ -672,7 +672,7 @@ mod tests {
     use crate::player::Tick;
     use bevy::ecs::system::RunSystemOnce;
 
-    /// Both tanks' pictures are whole: every layer as big as it says, standing on its ground row,
+    /// The tanks' pictures are whole: every layer as big as it says, standing on its ground row,
     /// its muzzle drawn; and each gun has its tank (Solomon: the M4 Sherman with the long 76 mm for
     /// today's rounds, the M1 Abrams for the 120 mm).
     #[test]
@@ -713,6 +713,14 @@ mod tests {
         let tank = |gun: f64| &all[PlayerTank::for_gun(&all, gun).unwrap()].id;
         assert_eq!(tank(76.2), "sherman76");
         assert_eq!(tank(120.0), "abrams");
+        // Every campaign gun (guns.ron) has its tank, and the gun's calibre finds it.
+        let data = overmatch_core::GameData::embedded();
+        for g in &data.guns {
+            let t = all.iter().find(|t| t.id == g.tank);
+            let t = t.unwrap_or_else(|| panic!("{}: no player tank {}", g.id, g.tank));
+            assert!((t.gun_mm - g.caliber_mm).abs() < 0.5, "{}", g.id);
+            assert_eq!(*tank(g.caliber_mm), g.tank, "{}", g.id);
+        }
     }
 
     fn plan() -> Plan {
