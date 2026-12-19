@@ -246,27 +246,6 @@
         wave_speed: 1500.0, heat_capacity: 1300.0, conductivity: 0.06, damping: 0.05,
         melt_k: 600.0, fusion_kj_kg: 300.0, woven: true,
     ),
-    // A hedgerow bank's roots and brush (Terrain::Hedgerow): only ever part of a bank, never
-    // offered alone. Placeholder values. Roots: green wood, a little weaker than timber along the
-    // grain (about 30-40 MPa in compression, more in tension). Brush: twigs and leaves with air
-    // between them, as one material: very light and weak, so a shell barely notices it; a cut
-    // twig hangs on like cloth.
-    (
-        id: "roots", name: "Roots", short: "ROOT", category: Terrain,
-        description: "The roots of a hedgerow: green wood that holds its bank together.",
-        density: 900.0, hardness_bhn: 3.0, yield_mpa: 25.0, uts_mpa: 40.0, elongation: 0.08,
-        wave_speed: 3000.0, heat_capacity: 1700.0, conductivity: 0.2, damping: 0.1,
-        melt_k: 570.0, fusion_kj_kg: 500.0,
-    ),
-    (
-        id: "brush", name: "Hedge brush", short: "BRSH", category: Terrain,
-        description: "The tangle of a hedgerow's top: it hides a tank but stops nothing.",
-        density: 60.0, hardness_bhn: 1.0, yield_mpa: 2.0, uts_mpa: 5.0, elongation: 0.2,
-        wave_speed: 300.0, heat_capacity: 1700.0, conductivity: 0.08, damping: 0.3,
-        melt_k: 570.0, fusion_kj_kg: 300.0, woven: true,
-    ),
-    // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
-    // heavy as what they were, which hold together no better than sand. Placeholder values.
     (
         id: "ceramic_rubble", name: "Crushed ceramic", short: "CER-R", category: Rubble,
         description: "Crushed ceramic that has room to run: hard, loose grains.",
@@ -335,4 +314,25 @@
         wave_speed: 5800.0, heat_capacity: 500.0, conductivity: 13.0, damping: 0.0,
         melt_k: 1670.0, fusion_kj_kg: 270.0, flow: Some((rate_c: 0.020, soften_m: 1.00)),
     ),
+    // A hedgerow bank's roots and brush (Terrain::Hedgerow): only ever part of a bank, never
+    // offered alone. Placeholder values. Roots: green wood, a little weaker than timber along the
+    // grain (about 30-40 MPa in compression, more in tension). Brush: twigs and leaves with air
+    // between them, as one material: very light and weak, so a shell barely notices it; a cut
+    // twig hangs on like cloth.
+    (
+        id: "roots", name: "Roots", short: "ROOT", category: Terrain,
+        description: "The roots of a hedgerow: green wood that holds its bank together.",
+        density: 900.0, hardness_bhn: 3.0, yield_mpa: 25.0, uts_mpa: 40.0, elongation: 0.08,
+        wave_speed: 3000.0, heat_capacity: 1700.0, conductivity: 0.2, damping: 0.1,
+        melt_k: 570.0, fusion_kj_kg: 500.0,
+    ),
+    (
+        id: "brush", name: "Hedge brush", short: "BRSH", category: Terrain,
+        description: "The tangle of a hedgerow's top: it hides a tank but stops nothing.",
+        density: 60.0, hardness_bhn: 1.0, yield_mpa: 2.0, uts_mpa: 5.0, elongation: 0.2,
+        wave_speed: 300.0, heat_capacity: 1700.0, conductivity: 0.08, damping: 0.3,
+        melt_k: 570.0, fusion_kj_kg: 300.0, woven: true,
+    ),
+    // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
+    // heavy as what they were, which hold together no better than sand. Placeholder values.
 ]
