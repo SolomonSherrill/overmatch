@@ -19,7 +19,7 @@ use crate::dummy::Crew;
 use crate::events::{EventKind, SimEvent};
 use crate::fire::{Fire, Striker};
 use crate::geom::{Shape, V2};
-use crate::grid::{AMBIENT_K, CHUNK, Grid};
+use crate::grid::{AMBIENT_K, CHUNK, Grid, INSIDE_COOLS};
 use crate::modules::{self, TankModules};
 use crate::outcome::{Interaction, InteractionKind, Ledger, Outcome, ShotReport};
 use crate::params::{Resolution, SLICE_MM, SimParams};
@@ -812,6 +812,62 @@ impl Sim {
         self.grid.chunk_hot.any() || self.bodies.iter().any(|b| b.alive && !b.exited && b.hot)
     }
 
+    /// Is anything still hot enough to set something alight? Heat only flows from hot to cold,
+    /// and once nothing burns nothing makes more, so a cell can only light what lies within the
+    /// reach of its heat and catches fire below its temperature. Heat that cannot do that any more
+    /// only cools, which takes a minute or more and is nothing to wait for. A loose piece only
+    /// keeps its own heat.
+    fn heat_can_light(&self) -> bool {
+        let g = &self.grid;
+        let props = &self.props;
+        let lights = |m: MatId| props[m as usize].ignite_k;
+        let lowest = (1..props.len())
+            .filter(|&m| lights(m as MatId) > 0.0 && g.has(m as MatId))
+            .map(|m| lights(m as MatId))
+            .fold(f32::INFINITY, f32::min);
+        // How far heat gets before it has cooled: the diffusion length over the time a cell inside
+        // a wall takes to cool, sqrt(4 alpha t), for the material it spreads fastest through.
+        let alpha = (1..props.len())
+            .map(|m| props[m].alpha)
+            .fold(0.0f32, f32::max) as f64;
+        let reach_mm = (4.0 * alpha * INSIDE_COOLS * self.params.cool_time_s as f64).sqrt() * 1e3;
+        let r = (reach_mm / self.cell_mm).ceil() as isize;
+        let chunks = lowest.is_finite()
+            && g.chunk_hot.iter().any(|c| {
+                let tile = g.tile(c);
+                if g.mat.uniform(tile) == Some(AIR) {
+                    return false;
+                }
+                let (mats, temps) = (g.mat.page(tile), g.temp.page(tile));
+                let (cx, cy) = (c % g.chunks_w * CHUNK, c / g.chunks_w * CHUNK);
+                mats.iter().zip(temps).enumerate().any(|(q, (&m, &t))| {
+                    if m == AIR || t < lowest {
+                        return false;
+                    }
+                    let (i, j) = ((cx + q % CHUNK) as isize, (cy + q / CHUNK) as isize);
+                    (j - r..=j + r).any(|y| {
+                        (i - r..=i + r).any(|x| {
+                            let inside =
+                                x >= 0 && y >= 0 && (x as usize) < g.w && (y as usize) < g.h;
+                            inside && {
+                                let m = g.mat[g.idx(x as usize, y as usize)];
+                                lights(m) > 0.0 && lights(m) <= t
+                            }
+                        })
+                    })
+                })
+            });
+        chunks
+            || self.bodies.iter().any(|b| {
+                let cells = || b.cells.iter().filter(|c| c.alive);
+                let peak = cells().fold(0.0f32, |a, c| a.max(c.temp));
+                b.alive
+                    && !b.exited
+                    && b.hot
+                    && cells().any(|c| lights(c.mat) > 0.0 && lights(c.mat) <= peak)
+            })
+    }
+
     pub fn phase(&self) -> SimPhase {
         if self.any_mech_active()
             || self
@@ -823,16 +879,43 @@ impl Sim {
         } else if self.any_shell_moving() {
             SimPhase::Flight
         } else if self.debris.iter().any(|d| d.alive && !d.resting)
-            || self.any_heat()
             || self.removed_since_islands > 0
             || self.crew.moving()
             || self.fire.burning()
             || self.grains_moving()
+            || self.heat_can_light()
         {
             SimPhase::Settling
         } else {
             SimPhase::Idle
         }
+    }
+
+    /// What keeps the sim from being idle, by name: for tools that look into long runs.
+    pub fn busy_with(&self) -> Vec<&'static str> {
+        let mut why = Vec::new();
+        let mut say = |yes: bool, what| {
+            if yes {
+                why.push(what)
+            }
+        };
+        say(self.any_mech_active(), "waves");
+        let contact = |s: &Body| s.alive && s.in_contact && !s.asleep && !s.exited;
+        say(self.bodies.iter().any(contact), "contact");
+        say(self.any_shell_moving(), "pieces flying");
+        say(
+            self.debris.iter().any(|d| d.alive && !d.resting),
+            "particles",
+        );
+        say(self.grid.chunk_hot.any(), "hot cells");
+        say(self.heat_can_light(), "heat that can light");
+        let hot = |b: &Body| b.alive && !b.exited && b.hot;
+        say(self.bodies.iter().any(hot), "hot pieces");
+        say(self.removed_since_islands > 0, "islands");
+        say(self.crew.moving(), "crew");
+        say(self.fire.burning(), "fire");
+        say(self.grains_moving(), "grains");
+        why
     }
 
     /// Does any piece, particle or dummy still move, or any wave run? (Heat does not count.)

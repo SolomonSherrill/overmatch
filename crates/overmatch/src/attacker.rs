@@ -814,6 +814,38 @@ mod tests {
         .unwrap();
     }
 
+    /// `watch`, telling how much had been shown when the dust settled on screen (for good) and when
+    /// the level ended.
+    fn watch_timed(w: &mut World, most_s: f64) -> (Option<f64>, Option<f64>) {
+        w.run_system_once(
+            move |mut a: ResMut<Attacker>, range: Res<Range>, mut p: ResMut<Player>| {
+                let (mut shown, mut settled) = (0.0, None);
+                let dt = 0.1;
+                while shown < most_s && a.play.as_ref().is_some_and(|p| p.ending.is_none()) {
+                    let wait = p.computing() && p.ahead_s() < dt;
+                    let dt = if wait { 0.0 } else { dt };
+                    p.advance(Tick {
+                        dt,
+                        speed: 1.0,
+                        step: false,
+                    });
+                    a.judge(dt, &range, &p).unwrap();
+                    shown += dt;
+                    // (From the last time it became settled: before the shot shows, there is
+                    // no shot to wait for.)
+                    if !p.dust_settled() {
+                        settled = None;
+                    } else if settled.is_none() {
+                        settled = Some(shown);
+                    }
+                }
+                let ended = a.play.as_ref().is_some_and(|p| p.ending.is_some());
+                (settled, ended.then_some(shown))
+            },
+        )
+        .unwrap()
+    }
+
     fn first_open(w: &World) -> usize {
         let all = &w.resource::<Attacker>().levels.levels;
         all.iter().position(|l| l.closed.is_none()).unwrap()
@@ -975,6 +1007,7 @@ mod tests {
         for shot in &solution {
             act(&mut w, Act::Buy(shot.shell.clone()));
         }
+        let mut timed = (None, None);
         for shot in &solution {
             let mut range = w.resource_mut::<Range>();
             let data = range.data.clone();
@@ -982,13 +1015,17 @@ mod tests {
             let gun = w.resource::<Attacker>().levels.levels[n].gun(&data, shot);
             w.resource_mut::<Range>().gun = gun.unwrap();
             act(&mut w, Act::Fire);
-            watch(&mut w, 120.0);
+            timed = watch_timed(&mut w, 120.0);
         }
         assert!(play(&w).ending.is_some_and(|e| e.won));
+        // (The pause is shown time after the dust has settled. The recording may end right there,
+        // once nothing is left but heat that cannot light anything.)
+        let (settled, ended) = (timed.0.unwrap(), timed.1.unwrap());
+        assert!(ended >= settled + PAUSE_S - 0.11, "{settled} {ended}");
         let p = w.resource::<Player>();
         let t = p.take.as_ref().unwrap();
         let dust = t.dust_s().expect("the dust has settled");
-        assert!(p.live >= dust + PAUSE_S - 0.11, "{} {dust}", p.live);
+        assert!(p.live >= dust, "{} {dust}", p.live);
         // From there on nothing moves or burns (unless past the cap); just before, something did.
         let t0 = t.rec.frames[0].time;
         let still = |f: &overmatch_core::recording::Frame| {

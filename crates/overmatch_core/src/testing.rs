@@ -28,6 +28,43 @@ pub fn cross_check() -> Vec<Resolution> {
     all.map(|cell_mm| Resolution { cell_mm }).collect()
 }
 
+/// A cell of the `r`th ammo rack of tank `t` that burns or goes off (`filler`: that goes off):
+/// of those, the one nearest their middle. Whatever the rack's layout (one block, or single rounds with cases and air
+/// between them). None if nothing in it can.
+pub fn rack_cell(sim: &crate::Sim, t: usize, r: usize, filler: bool) -> Option<usize> {
+    use crate::tank::ModuleKind;
+    let tank = sim.modules.get(t)?;
+    let mut racks = tank
+        .modules
+        .iter()
+        .filter(|m| m.kind == ModuleKind::AmmoRack);
+    let owner = racks.nth(r)?.owner;
+    let g = &sim.grid;
+    let burns = |k: usize| {
+        let m = sim.data.mat(g.mat[k]);
+        if filler {
+            m.detonates.is_some()
+        } else {
+            m.burns.is_some() || m.detonates.is_some()
+        }
+    };
+    let cells: Vec<(usize, usize)> = (0..g.h)
+        .flat_map(|j| (0..g.w).map(move |i| (i, j)))
+        .filter(|&(i, j)| {
+            let k = g.idx(i, j);
+            g.owner[k] == owner && burns(k)
+        })
+        .collect();
+    let n = cells.len() as f64;
+    let (si, sj) = cells
+        .iter()
+        .fold((0.0, 0.0), |(a, b), &(i, j)| (a + i as f64, b + j as f64));
+    let (ci, cj) = (si / n, sj / n);
+    let d = |&(i, j): &(usize, usize)| (i as f64 - ci).powi(2) + (j as f64 - cj).powi(2);
+    let best = cells.iter().min_by(|a, b| d(a).total_cmp(&d(b)))?;
+    Some(g.idx(best.0, best.1))
+}
+
 /// The same as cell sizes, mm.
 pub fn cells() -> Vec<f32> {
     presets().into_iter().map(|r| r.cell_mm).collect()

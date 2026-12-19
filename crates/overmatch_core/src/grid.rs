@@ -13,6 +13,8 @@ use crate::tank::owner;
 
 pub const CHUNK: usize = 32;
 pub const AMBIENT_K: f32 = 293.15;
+/// A cell with no air beside it cools this many times slower than one at a surface.
+pub(crate) const INSIDE_COOLS: f64 = 10.0;
 /// Cells each way whose normals are worked out together.
 const NORMALS: usize = 5;
 

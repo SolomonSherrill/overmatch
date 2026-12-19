@@ -17,7 +17,7 @@
 
 use crate::data::AIR;
 use crate::geom::V2;
-use crate::grid::{AMBIENT_K, CHUNK};
+use crate::grid::{AMBIENT_K, CHUNK, INSIDE_COOLS};
 use crate::plane::PAGE;
 use crate::share::share;
 use crate::sim::Sim;
@@ -659,7 +659,7 @@ impl Sim {
                         if exposed {
                             nt -= (nt - AMBIENT_K) * cool;
                         } else {
-                            nt -= (nt - AMBIENT_K) * cool * 0.1;
+                            nt -= (nt - AMBIENT_K) * cool * (1.0 / INSIDE_COOLS) as f32;
                         }
                         // (A hotter neighbour of another metal cannot heat it past its own
                         // melting point.)

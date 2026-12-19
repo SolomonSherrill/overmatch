@@ -639,3 +639,94 @@ fn a_shell_through_the_engine_compartment_damages_the_engine() {
         );
     }
 }
+
+/// How long a shot may go on once it has set a tank's ammunition off: the violent part, the fire
+/// after it and the pieces coming to rest, s of sim time. (Placeholder. Heat that can no longer
+/// light anything does not count: it only cools, for a minute or more.)
+const COOK_OFF_MOST_S: f64 = 15.0;
+
+/// Steps `sim` until it is at rest, and says how long that took.
+fn until_at_rest(sim: &mut Sim, most: f64) -> f64 {
+    let start = sim.time;
+    while sim.phase() != overmatch_core::SimPhase::Idle && sim.time - start < most + 1.0 {
+        sim.step();
+    }
+    sim.time - start
+}
+
+/// The shot Solomon saw go on past a minute: HEAT into the Tiger's lower front, in its level.
+/// The hole it burns stays hot for a minute, which kept the shot from ending.
+#[test]
+fn heat_into_the_tigers_nose_ends_in_seconds() {
+    use overmatch_core::attack::{Aimed, Levels};
+    let data = GameData::embedded();
+    let levels = Levels::embedded(&data);
+    let level = levels
+        .levels
+        .iter()
+        .find(|l| l.id == "tiger_front")
+        .unwrap();
+    for res in overmatch_core::testing::presets() {
+        let mut s = level.start(&data, res, 1).unwrap();
+        let aimed = Aimed {
+            shell: "heat_105".into(),
+            at: V2::new(120.0, 800.0),
+            gun_height_m: level.gun_height_m,
+        };
+        let cmd = level.fire_command(&data, &SimParams::test_range(), res, &aimed);
+        s.fire(&cmd.expect("it misses"));
+        let took = until_at_rest(&mut s.sim, COOK_OFF_MOST_S);
+        println!("{} mm: at rest after {took:.2} s", res.cell_mm);
+        assert!(s.sim.report.outcome.is_some());
+        assert!(took < COOK_OFF_MOST_S, "{} mm: {took:.2} s", res.cell_mm);
+    }
+}
+
+/// A round going off in any ammo rack of any tank, whatever the rack's layout: the shot is over,
+/// fire and all, within the limit.
+#[test]
+fn every_cook_off_ends_in_seconds() {
+    let data = GameData::embedded();
+    let mut cases = Vec::new();
+    for def in &data.tanks {
+        for facing in [Facing::Front, Facing::Side] {
+            let racks = def.section(facing).modules.iter();
+            let racks = racks.filter(|m| m.kind == ModuleKind::AmmoRack).count();
+            cases.extend((0..racks).map(|r| (def.id.clone(), facing, r)));
+        }
+    }
+    assert!(cases.len() > 10, "{} racks", cases.len());
+    let took = overmatch_core::testing::par_map(cases.clone(), |(tank, facing, r)| {
+        let section = data.tank(&tank).unwrap().section(facing);
+        let at = V2::new(2000.0, 8.0);
+        let setup = RangeSetup {
+            terrain: Vec::new(),
+            resolution: Resolution::DEFAULT,
+            plates: Vec::new(),
+            dummies: section.dummies(facing, at),
+            tanks: vec![TankSpec {
+                tank,
+                facing,
+                at,
+                crew: Vec::new(),
+            }],
+        };
+        let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
+        // (A round's filler, or if the rack holds none, what burns in it.)
+        let rounds = overmatch_core::testing::rack_cell(&sim, 0, r, true);
+        let k = rounds.or_else(|| overmatch_core::testing::rack_cell(&sim, 0, r, false));
+        sim.ignite(k.expect("nothing in the rack burns"));
+        let took = until_at_rest(&mut sim, COOK_OFF_MOST_S);
+        assert!(sim.cooked_off(0) || rounds.is_some());
+        took
+    });
+    for ((tank, facing, r), took) in cases.iter().zip(&took) {
+        println!("{tank} {facing:?} rack {r}: at rest after {took:.2} s");
+    }
+    for ((tank, facing, r), took) in cases.iter().zip(&took) {
+        assert!(
+            *took < COOK_OFF_MOST_S,
+            "{tank} {facing:?} rack {r}: {took:.2} s"
+        );
+    }
+}

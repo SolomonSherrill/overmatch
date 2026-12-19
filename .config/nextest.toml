@@ -23,6 +23,7 @@ binary(physics) & test(/a_hard_face_breaks_uncapped_ap|thick_armor_breaks_fast|s
 | binary(tanks) & test(the_modern_front_holds)
 | binary(attack) & test(every_stored_solution_is_sure_enough)
 | binary(references) & test(the_unlock_figures_are_the_sims_own)
+| binary(fire) & test(every_cook_off_ends_in_seconds)
 """
 threads-required = 4
 
@@ -34,7 +35,7 @@ threads-required = "num-cpus"
 # The longest tests start first, so none of them is left running alone at the end.
 [[profile.default.overrides]]
 filter = """
-test(/every_solution_wins|every_stored_solution|a_level_is_lost_when_nothing|looking_changes_nothing|firing_again_starts_at_once|the_texture_shows_the_cells|two_things_at_once|golden_runs_give|long_rods_beat_apcr|the_modern_front_holds|a_shot_cuts_a_barrel_off|running_gear_is_cells_only_across|a_shot_at_a_tank_runs_again|a_cook_off_replays_exactly|apcr_on_slopes_agrees|thick_armor_breaks_fast|calibration_matches_demarre|capped_shot_matches_demarre|spall_liner_narrows|a_liner_protects_the_crew|our_band_is_around|a_cap_saves_the_nose|an_ap_round_through_the_engine_block/)
+test(/every_solution_wins|every_stored_solution|a_level_is_lost_when_nothing|looking_changes_nothing|firing_again_starts_at_once|the_texture_shows_the_cells|two_things_at_once|golden_runs_give|long_rods_beat_apcr|the_modern_front_holds|a_shot_cuts_a_barrel_off|running_gear_is_cells_only_across|a_shot_at_a_tank_runs_again|a_cook_off_replays_exactly|apcr_on_slopes_agrees|thick_armor_breaks_fast|calibration_matches_demarre|capped_shot_matches_demarre|spall_liner_narrows|a_liner_protects_the_crew|our_band_is_around|a_cap_saves_the_nose|an_ap_round_through_the_engine_block|every_cook_off_ends_in_seconds/)
 """
 priority = 50
 
