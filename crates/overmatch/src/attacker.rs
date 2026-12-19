@@ -297,6 +297,8 @@ impl Attacker {
         let watching = matches!(
             act,
             A::Open(Popup::Menu | Popup::Help)
+                | A::Ask(_)
+                | A::Zoom(_)
                 | A::View(_)
                 | A::Pause
                 | A::Step

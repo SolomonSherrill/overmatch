@@ -110,8 +110,8 @@ fn rows(of: &Of) -> Vec<Row> {
                 row(
                     "Shot dispersion in the test range",
                     "",
-                    "On: each shot lands within the gun's spread, which grows with range (always \
-                     so in levels). Off: shots repeat exactly.",
+                    "On: each shot lands within the gun's spread, which grows with range. Off: \
+                     shots repeat exactly. Levels are always exact.",
                     pick(&[false, true], s.dispersion, yes, |on| {
                         Act::Set(Setting::Dispersion(on))
                     }),
@@ -148,62 +148,26 @@ fn rows(of: &Of) -> Vec<Row> {
                 ),
             ]
         }
-        Page::Simulation => {
-            let now = Resolution::PRESETS.iter().position(|p| p.1 == of.cell_mm);
-            let sizes = Resolution::PRESETS.iter().enumerate();
-            let sizes = sizes.map(|(i, (name, cell))| {
-                (
-                    format!("{name} · {cell} mm"),
-                    Act::Resolution(i),
-                    now == Some(i),
-                )
-            });
-            let expected = IMPACT_ESTIMATE_MS[now.unwrap_or(1)];
-            let mut rows = vec![Row {
-                cost: Some(Cost(expected, of.frames.over_budget(expected))),
-                ..row(
-                    "Cell size",
-                    "V",
-                    "Finer cells are more exact and slower. This changes the physics: replays \
-                     and saved setups always re-run at the size they were made at.",
-                    Choices::Pick(sizes.collect()),
-                )
-            }];
-            if let Some(ms) = s.fine_impact_ms {
-                let fine = Resolution::PRESETS[0];
-                rows.push(Row {
-                    cost: Some(Cost(ms, of.frames.over_budget(ms))),
-                    ..row(
-                        &format!("Cell size: {}, measured on this Mac", fine.0),
-                        "",
-                        &format!(
-                            "What {} cost the last time it ran here, during an impact.",
-                            fine.0
-                        ),
-                        Choices::Nothing,
-                    )
-                });
-            }
-            rows.push(row(
+        Page::Simulation => vec![
+            row(
                 "Performance overlay",
                 "F3",
                 "Frame time, sim time and recording size in a corner.",
                 on_off(Flag::Perf, s, false),
-            ));
-            rows.push(row(
+            ),
+            row(
                 "Debug overlay",
                 "O",
                 "The setup, the shot and the clock, as text.",
                 on_off(Flag::Debug, s, false),
-            ));
-            rows.push(row(
+            ),
+            row(
                 "Snap moving chunks to the grid",
                 "K",
                 "Loose pieces are drawn on the cell grid instead of turned. Visual only.",
                 on_off(Flag::Snap, s, false),
-            ));
-            rows
-        }
+            ),
+        ],
         Page::Display => {
             // Plain, or the next scene each time "Pick…" is pressed.
             let scenes = crate::backdrop::scenes();
@@ -224,7 +188,8 @@ fn rows(of: &Of) -> Vec<Row> {
                 ),
             ];
             let shown = now.map_or_else(String::new, |i| format!(" Now: {}.", scenes[i].name));
-            vec![
+            let mut rows = detail(of);
+            rows.extend([
                 row(
                     "Display pixel size",
                     "B",
@@ -274,13 +239,60 @@ fn rows(of: &Of) -> Vec<Row> {
                     "The colours of the materials and the views. To choose from.",
                     Choices::Pick(of.palettes.clone()),
                 ),
-            ]
+            ]);
+            rows
         }
         Page::Controls => keys::controls(of.in_level)
             .into_iter()
             .map(|(g, what, keys)| row(g.label(), "", &what, Choices::Keys(keys)))
             .collect(),
     }
+}
+
+/// The cell size, as "Simulation detail" (Solomon: Standard is the official game, Fine stays
+/// playable): Standard first, its cost against the budget, and once Fine has run here, what it
+/// measured.
+fn detail(of: &Of) -> Vec<Row> {
+    let now = Resolution::PRESETS.iter().position(|p| p.1 == of.cell_mm);
+    let standard = Resolution::PRESETS
+        .iter()
+        .position(|p| p.1 == Resolution::DEFAULT.cell_mm);
+    let mut order: Vec<usize> = (0..Resolution::PRESETS.len()).collect();
+    order.sort_by_key(|&i| Some(i) != standard);
+    let sizes = order.into_iter().map(|i| {
+        (
+            Resolution::PRESETS[i].0.to_string(),
+            Act::Resolution(i),
+            now == Some(i),
+        )
+    });
+    let expected = IMPACT_ESTIMATE_MS[now.or(standard).unwrap_or(0)];
+    let mut rows = vec![Row {
+        cost: Some(Cost(expected, of.frames.over_budget(expected))),
+        ..row(
+            "Simulation detail",
+            "V",
+            "Fine is more exact and much slower; results can differ slightly from Standard. \
+             Changing it restarts the level or shot.",
+            Choices::Pick(sizes.collect()),
+        )
+    }];
+    if let Some(ms) = of.settings.fine_impact_ms {
+        let fine = Resolution::PRESETS[0];
+        rows.push(Row {
+            cost: Some(Cost(ms, of.frames.over_budget(ms))),
+            ..row(
+                &format!("{}, measured on this Mac", fine.0),
+                "",
+                &format!(
+                    "What {} cost the last time it ran here, during an impact.",
+                    fine.0
+                ),
+                Choices::Nothing,
+            )
+        });
+    }
+    rows
 }
 
 /// The palettes to choose from, as choices.
@@ -371,7 +383,8 @@ fn pages(k: Kit, p: &mut Spawner, now: Page) {
             ..default()
         })
         .with_children(|p| {
-            let note = "Changes apply at once. Cell size restarts the current level or shot.";
+            let note =
+                "Changes apply at once. Simulation detail restarts the current level or shot.";
             p.spawn(k.para(note, 12.0, k.cols.text_dim));
         });
     });

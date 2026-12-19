@@ -432,18 +432,51 @@ fn table(shift: bool) -> [(KeyCode, Act); 34] {
 #[cfg(test)]
 pub fn bindings() -> Vec<KeyCode> {
     let mut all: Vec<KeyCode> = table(false).iter().map(|k| k.0).collect();
-    all.extend([KeyCode::KeyV, KeyCode::KeyN, KeyCode::Escape]);
+    use KeyCode as K;
+    all.extend([
+        K::KeyV,
+        K::KeyN,
+        K::Escape,
+        K::Enter,
+        K::Slash,
+        K::F1,
+        K::F12,
+    ]);
+    all.extend([K::Equal, K::Minus, K::NumpadAdd, K::NumpadSubtract]);
     all.extend(Flag::ALL.map(|f| f.about().2));
     all
 }
 
+/// How long "Start again? R again or Enter" waits for the second key, s.
+pub const RESTART_ASK_S: f32 = 3.0;
+/// How fast W/A/S/D pan the camera in a level, physical pixels per second.
+const PAN_PX_S: f32 = 900.0;
+
+/// Keys that mean something else in a level: W/A/S/D pan the camera (`keyboard`), R starts the
+/// level again, B opens the shop. (In the test range they are plate keys, repair all and display
+/// pixels.)
+fn level_key(key: KeyCode) -> bool {
+    use KeyCode as K;
+    matches!(
+        key,
+        K::KeyW | K::KeyA | K::KeyS | K::KeyD | K::KeyR | K::KeyB
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut text: MessageReader<KeyboardInput>,
     buttons: Res<ButtonInput<MouseButton>>,
     hover: Res<Hover>,
+    time: Option<Res<Time<Real>>>,
+    cine: Option<Res<crate::cinematic::Cine>>,
+    mut commands: Commands,
     mut ctx: Ctx,
 ) {
+    let dt = time.map_or(0.0, |t| t.delta_secs());
+    ctx.hold_pause();
+    ctx.ui.restart_ask = (ctx.ui.restart_ask - dt).max(0.0);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     // (Cmd+S and the like also work while a name is typed.)
     if ctx.editor.is_open() && command(&keys) {
@@ -452,6 +485,9 @@ pub fn keyboard(
     }
     if typing(&mut ctx, &mut text) {
         return;
+    }
+    if keys.just_pressed(KeyCode::F12) {
+        screenshot(&mut commands, &mut ctx);
     }
     if ctx.editor.is_open() {
         return editor_keys(&mut ctx, &keys, shift);
@@ -462,8 +498,16 @@ pub fn keyboard(
     let dragging = buttons.pressed(left) || buttons.just_released(left);
     // (With the settings open, the number keys turn its pages.)
     let paging = ctx.ui.popup == Some(Popup::Settings);
+    let level = ctx.attacker.screen == Screen::Level;
+    let ended = level
+        && ctx
+            .attacker
+            .play
+            .as_ref()
+            .is_some_and(|p| p.ending.is_some());
+    let ended = ended && ctx.player.replay.is_none();
     for (key, act) in table {
-        if !keys.just_pressed(key) {
+        if !keys.just_pressed(key) || (level && level_key(key)) {
             continue;
         }
         if paging && let Act::View(v) = act {
@@ -478,13 +522,57 @@ pub fn keyboard(
             ctx.run(act);
         }
     }
+    let held = cine.is_some_and(|c| c.holds());
+    if level {
+        level_keys(&mut ctx, &keys, ended);
+        // W/A/S/D move the view, as long as they are held. (`CamState::pan` drags the picture:
+        // right and down on the screen.)
+        let way = [
+            (K::KeyD, -Vec2::X),
+            (K::KeyA, Vec2::X),
+            (K::KeyS, -Vec2::Y),
+            (K::KeyW, Vec2::Y),
+        ];
+        let pan: Vec2 = way
+            .iter()
+            .filter(|(k, _)| keys.pressed(*k))
+            .map(|(_, v)| *v)
+            .sum();
+        if pan != Vec2::ZERO && !held && ctx.ui.popup.is_none() && !ended {
+            let cell = ctx.range.cell_mm() as f32;
+            ctx.cam.pan(pan * PAN_PX_S * dt, cell);
+        }
+    }
     if keys.just_pressed(K::Escape) {
         let open = ctx.ui.popup.is_some();
-        ctx.run(match ctx.attacker.screen {
-            _ if open => Act::Close,
-            Screen::Levels => Act::Go(Screen::Home),
-            _ => Act::StopReplay,
-        });
+        let screen = ctx.attacker.screen;
+        let act = match () {
+            _ if open => Some(Act::Close),
+            _ if ended => Some(Act::Go(Screen::Levels)),
+            _ if ctx.player.replay.is_some() => Some(Act::StopReplay),
+            _ if screen == Screen::Levels => Some(Act::Go(Screen::Home)),
+            _ if screen == Screen::Home => None,
+            _ => Some(Act::Open(Popup::Menu)),
+        };
+        if let Some(a) = act {
+            ctx.run(a);
+        }
+    }
+    if keys.any_just_pressed([K::Slash, K::F1]) {
+        ctx.run(Act::Open(Popup::Help));
+    }
+    if !held {
+        let zoom = [
+            (K::Equal, 1),
+            (K::NumpadAdd, 1),
+            (K::Minus, -1),
+            (K::NumpadSubtract, -1),
+        ];
+        for (k, steps) in zoom {
+            if keys.just_pressed(k) {
+                ctx.run(Act::Zoom(steps));
+            }
+        }
     }
     if keys.just_pressed(K::KeyN)
         && let Some(at) = hover.world
@@ -505,9 +593,240 @@ pub fn keyboard(
     }
 }
 
+/// R, Enter and B in a level. On its end screen: Enter for the next level (Retry after a fail),
+/// R to retry. While it is played: R asks "Start again? R again or Enter" without stopping
+/// anything, and B opens the shop.
+fn level_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, ended: bool) {
+    use KeyCode as K;
+    if ended {
+        let won = ctx
+            .attacker
+            .play
+            .as_ref()
+            .and_then(|p| p.ending)
+            .is_some_and(|e| e.won);
+        let next = ctx.attacker.next_level().filter(|_| won);
+        if keys.just_pressed(K::Enter) {
+            ctx.run(next.map_or(Act::Retry, Act::Play));
+        } else if keys.just_pressed(K::KeyR) {
+            ctx.run(Act::Retry);
+        }
+        return;
+    }
+    if keys.just_pressed(K::KeyB) {
+        ctx.run(Act::Open(Popup::Shells));
+    }
+    let again = keys.just_pressed(K::KeyR) || keys.just_pressed(K::Enter);
+    if again && ctx.ui.restart_ask > 0.0 {
+        ctx.ui.restart_ask = 0.0;
+        ctx.run(Act::Retry);
+    } else if keys.just_pressed(K::KeyR) && ctx.ui.popup.is_none() {
+        ctx.ui.restart_ask = RESTART_ASK_S;
+    }
+}
+
+/// F12: the window as it is, saved as a picture (visual only).
+fn screenshot(commands: &mut Commands, ctx: &mut Ctx) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    // (A browser has no clock this way; its downloads number themselves.)
+    #[cfg(not(target_arch = "wasm32"))]
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    #[cfg(target_arch = "wasm32")]
+    let stamp = 0;
+    let name = format!("overmatch-{stamp}.png");
+    // (Where the Mac keeps screenshots; a browser downloads it.)
+    let path = match std::env::var("HOME") {
+        Ok(home) if cfg!(not(target_arch = "wasm32")) => format!("{home}/Desktop/{name}"),
+        _ => name,
+    };
+    commands
+        .spawn(Screenshot::primary_window())
+        .observe(save_to_disk(path.clone()));
+    ctx.feel.say(format!("screenshot saved: {path}"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attacker::Screen;
+    use crate::ui::act::Ctx;
+    use bevy::ecs::system::RunSystemOnce;
+
+    fn world() -> World {
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Messages<KeyboardInput>>();
+        w.init_resource::<Time<Real>>();
+        w
+    }
+
+    /// Press `key` (and nothing else) for one frame `dt` long; `held` stay down.
+    fn press(w: &mut World, key: Option<KeyCode>, held: &[KeyCode], dt: f32) {
+        w.resource_mut::<Time<Real>>()
+            .update_with_duration(std::time::Duration::from_secs_f32(dt));
+        let mut keys = w.resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.release_all();
+        for &k in held {
+            keys.press(k);
+            keys.clear_just_pressed(k);
+        }
+        if let Some(k) = key {
+            keys.press(k);
+        }
+        w.run_system_once(keyboard).unwrap();
+    }
+
+    fn act(w: &mut World, a: Act) {
+        w.run_system_once(move |mut ctx: Ctx| ctx.run(a.clone()))
+            .unwrap();
+    }
+
+    fn popup(w: &World) -> Option<Popup> {
+        w.resource::<crate::ui::UiState>().popup
+    }
+
+    /// Esc opens the pause menu and pauses playback; Esc again closes it and playback goes on as
+    /// it was. Its Restart and Quit ask first.
+    #[test]
+    fn esc_pauses_and_the_menu_asks_first() {
+        let mut w = world();
+        press(&mut w, Some(KeyCode::Escape), &[], 0.0);
+        assert_eq!(popup(&w), Some(Popup::Menu));
+        assert!(w.resource::<Clock>().paused);
+        press(&mut w, Some(KeyCode::Escape), &[], 0.0);
+        assert_eq!(popup(&w), None);
+        assert!(!w.resource::<Clock>().paused);
+        // Paused by hand before: still paused after.
+        act(&mut w, Act::Pause);
+        press(&mut w, Some(KeyCode::Escape), &[], 0.0);
+        press(&mut w, Some(KeyCode::Escape), &[], 0.0);
+        assert!(w.resource::<Clock>().paused);
+        act(&mut w, Act::Pause);
+        // In a level: Restart asks, and only then starts again.
+        let n = w
+            .resource::<crate::attacker::Attacker>()
+            .levels
+            .levels
+            .iter()
+            .position(|l| l.closed.is_none())
+            .unwrap();
+        act(&mut w, Act::Play(n));
+        act(&mut w, Act::Open(Popup::Menu));
+        act(&mut w, Act::Ask(Some(crate::ui::Ask::Restart)));
+        assert_eq!(
+            w.resource::<crate::ui::UiState>().asking,
+            Some(crate::ui::Ask::Restart)
+        );
+        assert_eq!(popup(&w), Some(Popup::Menu));
+        act(&mut w, Act::Ask(None));
+        assert_eq!(w.resource::<crate::ui::UiState>().asking, None);
+        act(&mut w, Act::Close);
+        assert!(!w.resource::<Clock>().paused);
+    }
+
+    /// In a level: R asks, R again (or Enter) starts it over, and the question goes by itself;
+    /// B opens the shop; W/A/S/D pan the camera. In the test range they keep their old meanings.
+    #[test]
+    fn level_keys_do_what_the_table_says() {
+        let mut w = world();
+        // The test range: W is thickness, B the display pixels.
+        let thick = |w: &World| w.resource::<Range>().setup.plates[0].thickness_mm;
+        let was = thick(&w);
+        press(&mut w, Some(KeyCode::KeyW), &[], 0.0);
+        assert!(thick(&w) > was);
+        let pixels = w.resource::<Settings>().pixel_size;
+        press(&mut w, Some(KeyCode::KeyB), &[], 0.0);
+        assert_ne!(w.resource::<Settings>().pixel_size, pixels);
+        let n = w
+            .resource::<crate::attacker::Attacker>()
+            .levels
+            .levels
+            .iter()
+            .position(|l| l.closed.is_none())
+            .unwrap();
+        act(&mut w, Act::Play(n));
+        let budget = |w: &World| {
+            w.resource::<crate::attacker::Attacker>()
+                .play
+                .as_ref()
+                .unwrap()
+                .attempt
+                .spent
+        };
+        act(&mut w, Act::Buy("ap".into()));
+        assert!(budget(&w) > 0);
+        // R once asks; the question goes after a while; R twice starts over (nothing bought).
+        press(&mut w, Some(KeyCode::KeyR), &[], 0.0);
+        assert!(budget(&w) > 0);
+        assert!(w.resource::<crate::ui::UiState>().restart_ask > 0.0);
+        press(&mut w, None, &[], RESTART_ASK_S + 0.1);
+        press(&mut w, Some(KeyCode::KeyR), &[], 0.0);
+        assert!(budget(&w) > 0, "asked again, not started over");
+        press(&mut w, Some(KeyCode::Enter), &[], 0.1);
+        assert_eq!(budget(&w), 0);
+        assert_eq!(
+            w.resource::<crate::attacker::Attacker>().screen,
+            Screen::Level
+        );
+        // B: the shop.
+        press(&mut w, Some(KeyCode::KeyB), &[], 0.0);
+        assert_eq!(popup(&w), Some(Popup::Shells));
+        act(&mut w, Act::Close);
+        // W/A/S/D: the camera, not the plates.
+        let at = w.resource::<crate::render::CamState>().at;
+        press(&mut w, None, &[KeyCode::KeyD, KeyCode::KeyW], 0.1);
+        let now = w.resource::<crate::render::CamState>().at;
+        assert!(now.x > at.x && now.y > at.y, "{at} {now}");
+        // + and - zoom.
+        let ppc = w.resource::<crate::render::CamState>().ppc;
+        press(&mut w, Some(KeyCode::Equal), &[], 0.0);
+        assert!(w.resource::<crate::render::CamState>().ppc > ppc);
+        // F1 (or ?): every key.
+        press(&mut w, Some(KeyCode::F1), &[], 0.0);
+        assert_eq!(popup(&w), Some(Popup::Help));
+    }
+
+    /// On the end screen: Enter for the next level after a win (Retry after a fail), R retries,
+    /// Esc goes to level select.
+    #[test]
+    fn end_screen_keys() {
+        use crate::attacker::Ending;
+        let mut w = world();
+        let levels = &w.resource::<crate::attacker::Attacker>().levels.levels;
+        let open: Vec<usize> = (0..levels.len())
+            .filter(|&i| levels[i].closed.is_none())
+            .collect();
+        let end = |w: &mut World, won: bool| {
+            let mut a = w.resource_mut::<crate::attacker::Attacker>();
+            let p = a.play.as_mut().unwrap();
+            p.ending = Some(Ending {
+                won,
+                stars: Default::default(),
+            });
+        };
+        let now = |w: &World| {
+            let a = w.resource::<crate::attacker::Attacker>();
+            (
+                a.screen,
+                a.play.as_ref().map(|p| (p.level, p.ending.is_some())),
+            )
+        };
+        act(&mut w, Act::Play(open[0]));
+        end(&mut w, true);
+        press(&mut w, Some(KeyCode::Enter), &[], 0.0);
+        assert_eq!(now(&w), (Screen::Level, Some((open[1], false))));
+        end(&mut w, false);
+        press(&mut w, Some(KeyCode::Enter), &[], 0.0);
+        assert_eq!(now(&w), (Screen::Level, Some((open[1], false))));
+        end(&mut w, true);
+        press(&mut w, Some(KeyCode::KeyR), &[], 0.0);
+        assert_eq!(now(&w), (Screen::Level, Some((open[1], false))));
+        end(&mut w, true);
+        press(&mut w, Some(KeyCode::Escape), &[], 0.0);
+        assert_eq!(now(&w).0, Screen::Levels);
+    }
 
     /// Two fingers pan, also while the picture glides on after them; a wheel zooms, whether it
     /// clicks or scrolls smoothly.

@@ -52,6 +52,15 @@ pub enum Popup {
     Prediction,
 }
 
+/// A question the pause menu asks before doing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Start the level again.
+    Restart,
+    /// Leave: to the main menu from a level, or quit the game from the test range.
+    Quit,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
@@ -116,6 +125,12 @@ pub struct UiState {
     /// The cinematic shot is playing: the panels are hidden while it does.
     pub cinematic: bool,
     pub popup: Option<Popup>,
+    /// What the pause menu asks before it does it.
+    pub asking: Option<Ask>,
+    /// Whether playback was paused before the pause menu paused it (while it is open).
+    pub held_pause: Option<bool>,
+    /// R was pressed in a level: seconds left for R again or Enter to start it over.
+    pub restart_ask: f32,
     /// The page the settings window shows.
     pub page: act::Page,
     pub tab: Tab,
@@ -806,9 +821,13 @@ pub fn refresh(
                 show(grow(place("summary")), line.clone())
             }
             Root::Toast => {
-                let (text, _) = s.feel.toast.as_ref()?;
+                // (R in a level asks here, without stopping anything.)
+                let text = match ui.restart_ask > 0.0 && level.is_some() {
+                    true => "Start again? R again or Enter".to_string(),
+                    false => s.feel.toast.as_ref()?.0.clone(),
+                };
                 let y = TOP_H + 2.0 * GAP + under;
-                show(Rect::new(0.0, y, window.x, y), text.clone())
+                show(Rect::new(0.0, y, window.x, y), text)
             }
             Root::Perf => {
                 let on = s.settings.perf_overlay;
@@ -861,8 +880,14 @@ pub fn refresh(
             Root::Popup => {
                 let body = TOP_H + 2.0 * GAP;
                 let place = match ui.popup? {
-                    Popup::Menu => free(Vec2::new(GAP, body)),
-                    Popup::Help => free(Vec2::new((window.x - 560.0) * 0.5, body)),
+                    Popup::Menu => {
+                        let size = Vec2::new(panels::MENU_W, 360.0);
+                        free(((window - size) * 0.5).floor())
+                    }
+                    Popup::Help => {
+                        let w = if editing { 560.0 } else { panels::KEYS_W };
+                        free(Vec2::new(((window.x - w) * 0.5).max(GAP), body))
+                    }
                     Popup::Settings => Rect::from_corners(Vec2::ZERO, window),
                     Popup::Shells => place("picker"),
                     Popup::Prediction => {
@@ -888,7 +913,8 @@ pub fn refresh(
                             picking.then(|| picker_grid(window, shells.len())),
                             (ui.popup == Some(Popup::Settings))
                                 .then(|| s.frames.note(s.range.setup.resolution)),
-                            (a.screen, level.map(|l| &l.0.attempt)),
+                            (a.screen, level.map(|l| (&l.0.attempt, l.0.progress))),
+                            ui.asking,
                         )
                     ),
                 )
@@ -1059,7 +1085,23 @@ pub fn refresh(
             }
             Root::Summary => panels::summary(k, p, &text, &s.pal.file.marks),
             Root::Popup => match ui.popup {
-                Some(Popup::Menu) => panels::menu(k, p, level.is_some()),
+                Some(Popup::Menu) => {
+                    let about = level.map(|(play, l)| {
+                        let data = &s.range.data;
+                        let far = &play.progress;
+                        let at = &play.attempt;
+                        let summary = format!(
+                            "Shots {} · spent {} of {} · crew down {} of {}",
+                            at.shots.len(),
+                            at.spent,
+                            at.budget,
+                            far.crew_down,
+                            far.crew
+                        );
+                        (levels::heading(data, play.level, l), summary)
+                    });
+                    panels::menu(k, p, about, ui.asking);
+                }
                 Some(Popup::Help) => panels::help(k, p, editing, level.is_some()),
                 Some(Popup::Settings) => {
                     let of = settings::Of {

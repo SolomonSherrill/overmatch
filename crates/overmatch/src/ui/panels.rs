@@ -5,7 +5,7 @@ use super::act::{Act, Dim, Field, Flag, Setting};
 use super::art::{Icon, TANK_PICTURE};
 use super::kit::*;
 use super::layout::*;
-use super::{Popup, Tab, UiState};
+use super::{Ask, Popup, Tab, UiState};
 use crate::attacker::Screen;
 use crate::palette::{Marks, Rgb};
 use crate::player::Player;
@@ -1486,28 +1486,81 @@ pub fn picker(k: Kit, p: &mut Spawner, range: &Range, grid: PickerGrid) {
     });
 }
 
-pub fn menu(k: Kit, p: &mut Spawner, in_level: bool) {
-    p.spawn(k.panel(pad(column(4.0), 8.0))).with_children(|p| {
+/// Width of the pause menu.
+pub const MENU_W: f32 = 280.0;
+
+/// The pause menu (Esc, or the menu button): PAUSED, the level and how the attempt stands
+/// (`about`: its name and a summary; none in the test range), then what can be done. Restart and
+/// Quit ask first (`asking`).
+pub fn menu(k: Kit, p: &mut Spawner, about: Option<(String, String)>, asking: Option<Ask>) {
+    let node = Node {
+        width: px(MENU_W),
+        ..pad(column(6.0), 12.0)
+    };
+    let in_level = about.is_some();
+    p.spawn(k.panel(node)).with_children(|p| {
+        p.spawn(k.text("PAUSED", Face::Logo, 22.0, k.cols.text));
+        match &about {
+            Some((name, summary)) => {
+                p.spawn(k.text(name.clone(), Face::Strong, 13.0, k.cols.text));
+                p.spawn(k.para(summary.clone(), 12.0, k.cols.text_dim));
+            }
+            None => {
+                p.spawn(k.text("Test range", Face::Strong, 13.0, k.cols.text));
+            }
+        }
+        p.spawn(k.rule());
         let wide = || Node {
-            width: px(200.0),
+            width: percent(100.0),
+            height: px(32.0),
             justify_content: JustifyContent::FlexStart,
+            padding: UiRect::horizontal(px(10.0)),
             ..default()
         };
-        let first = match in_level {
-            true => vec![
-                (Act::Retry, "Start the level again"),
-                (Act::Go(Screen::Levels), "Level select"),
-            ],
-            false => vec![(Act::RepairAll, "Repair and reset all (R)")],
-        };
-        for (act, name) in first.into_iter().chain([
-            (Act::Go(Screen::Home), "Main menu"),
-            (Act::Home, "Reset the camera (Home)"),
-            (Act::Open(Popup::Settings), "Settings"),
-            (Act::Open(Popup::Help), "Help"),
-            (Act::Quit, "Quit"),
-        ]) {
-            k.text_button(p, act, Tone::Normal, name, wide());
+        if let Some(ask) = asking {
+            let (question, yes, act) = match (ask, in_level) {
+                (Ask::Restart, _) => (
+                    "Start the level again? What you bought goes back.",
+                    "Start again",
+                    Act::Retry,
+                ),
+                (Ask::Quit, true) => (
+                    "Leave the level? This attempt is lost.",
+                    "Quit to home",
+                    Act::Go(Screen::Home),
+                ),
+                (Ask::Quit, false) => ("Quit the game?", "Quit", Act::Quit),
+            };
+            p.spawn(k.para(question, 13.0, k.cols.text));
+            k.text_button(p, act, Tone::Brass, yes, wide());
+            k.text_button(p, Act::Ask(None), Tone::Normal, "Cancel", wide());
+            return;
+        }
+        let mut items = vec![(Act::Close, "Resume")];
+        match in_level {
+            true => items.extend([
+                (Act::Ask(Some(Ask::Restart)), "Restart level (R)"),
+                (Act::Open(Popup::Help), "Keys (? or F1)"),
+                (Act::Open(Popup::Settings), "Settings"),
+                (Act::Go(Screen::Levels), "Campaign map"),
+                (Act::Ask(Some(Ask::Quit)), "Quit to home"),
+            ]),
+            false => items.extend([
+                (Act::RepairAll, "Repair and reset all (R)"),
+                (Act::Home, "Reset the camera (Home)"),
+                (Act::Open(Popup::Help), "Keys (? or F1)"),
+                (Act::Open(Popup::Settings), "Settings"),
+                (Act::Go(Screen::Home), "Main menu"),
+                (Act::Ask(Some(Ask::Quit)), "Quit game"),
+            ]),
+        }
+        for (act, name) in items {
+            let tone = if act == Act::Close {
+                Tone::Brass
+            } else {
+                Tone::Normal
+            };
+            k.text_button(p, act, tone, name, wide());
         }
     });
 }
@@ -1544,11 +1597,16 @@ const EDITOR_HELP: [(&str, &str); 7] = [
     ),
 ];
 
+/// Width of the key overlay.
+pub const KEYS_W: f32 = 1000.0;
+
+/// The help window: in the editor its tools; elsewhere the key overlay (? or F1), every key of
+/// the one key table by group, those that only work elsewhere dimmed and tagged where.
 pub fn help(k: Kit, p: &mut Spawner, editing: bool, in_level: bool) {
-    let lines: Vec<(&str, String)> = match editing {
-        true => EDITOR_HELP.map(|(n, l)| (n, l.to_string())).into(),
-        false => super::keys::help(in_level),
-    };
+    if !editing {
+        return keys_overlay(k, p, in_level);
+    }
+    let lines: Vec<(&str, String)> = EDITOR_HELP.map(|(n, l)| (n, l.to_string())).into();
     p.spawn(k.panel(Node {
         width: px(560.0),
         ..pad(column(8.0), 12.0)
@@ -1581,6 +1639,95 @@ pub fn help(k: Kit, p: &mut Spawner, editing: bool, in_level: bool) {
                 p.spawn(k.para(keys, 13.0, k.cols.text_dim));
             });
         }
+    });
+}
+
+fn keys_overlay(k: Kit, p: &mut Spawner, in_level: bool) {
+    let groups = super::keys::overlay(in_level);
+    // Three columns, the groups in order, about as long as each other.
+    let total: usize = groups.iter().map(|g| g.1.len() + 2).sum();
+    let mut columns: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut filled = 0;
+    for (n, g) in groups.iter().enumerate() {
+        let len = g.1.len() + 2;
+        if filled > 0 && filled + len / 2 > total.div_ceil(3) && columns.len() < 3 {
+            columns.push(Vec::new());
+            filled = 0;
+        }
+        columns.last_mut().expect("one at least").push(n);
+        filled += len;
+    }
+    p.spawn(k.panel(Node {
+        width: px(KEYS_W),
+        ..pad(column(8.0), 12.0)
+    }))
+    .with_children(|p| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|p| {
+            let here = if in_level {
+                "in levels"
+            } else {
+                "in the test range"
+            };
+            p.spawn(k.text("KEYS", Face::Strong, 15.0, k.cols.text));
+            let note = format!(
+                "Dimmed keys work elsewhere, not {here}.   {}",
+                super::keys::SHIFT
+            );
+            p.spawn(k.text(note, Face::Text, 12.0, k.cols.text_dim));
+            k.icon_button(p, Act::Close, Tone::Normal, Icon::Close, 24.0);
+        });
+        p.spawn(k.rule());
+        p.spawn(Node {
+            column_gap: px(16.0),
+            ..default()
+        })
+        .with_children(|p| {
+            for col in columns {
+                p.spawn(Node {
+                    width: px((KEYS_W - 24.0 - 32.0) / 3.0),
+                    flex_shrink: 0.0,
+                    ..column(3.0)
+                })
+                .with_children(|p| {
+                    for n in col {
+                        let (name, lines) = &groups[n];
+                        p.spawn(k.text(*name, Face::Strong, 13.0, k.cols.brass));
+                        for l in lines {
+                            let d = k.cols.text_dim;
+                            let dim = Rgb(d.0 * 0.6, d.1 * 0.6, d.2 * 0.6);
+                            let (key_c, what_c) = match l.elsewhere {
+                                None => (k.cols.text, k.cols.text_dim),
+                                Some(_) => (dim, dim),
+                            };
+                            p.spawn(Node {
+                                column_gap: px(8.0),
+                                ..default()
+                            })
+                            .with_children(|p| {
+                                p.spawn(Node {
+                                    width: px(96.0),
+                                    flex_shrink: 0.0,
+                                    ..default()
+                                })
+                                .with_children(|p| {
+                                    p.spawn(k.para(l.keys, 12.0, key_c));
+                                });
+                                let what = match l.elsewhere {
+                                    Some(w) => format!("{} · {w}", l.what),
+                                    None => l.what.to_string(),
+                                };
+                                p.spawn(k.para(what, 12.0, what_c));
+                            });
+                        }
+                    }
+                });
+            }
+        });
     });
 }
 

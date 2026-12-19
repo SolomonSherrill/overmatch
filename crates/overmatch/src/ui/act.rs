@@ -196,6 +196,10 @@ pub enum Act {
     NextShell(i32),
     Range(f64),
     Aim(f64),
+    /// Zoom in (or out) so many steps, about the middle of the picture.
+    Zoom(i32),
+    /// The pause menu asks this before doing it; none takes the question back.
+    Ask(Option<super::Ask>),
     Fire,
     /// Turn the prediction on in a level after all, losing the no-prediction star.
     PredictionOn,
@@ -306,14 +310,12 @@ impl Ctx<'_> {
                 self.set_setting(Setting::AfterShot(new.after_shot));
                 &[Flag::Hardcore, Flag::AutoReplay, Flag::Labels]
             }
-            Page::Simulation => {
+            Page::Simulation => &[Flag::Perf, Flag::Debug, Flag::Snap],
+            Page::Display => {
                 let at = Resolution::PRESETS.iter().position(|p| p.1 == new.cell_mm);
                 if self.range.setup.resolution.cell_mm != new.cell_mm {
                     self.run(Act::Resolution(at.unwrap_or(0)));
                 }
-                &[Flag::Perf, Flag::Debug, Flag::Snap]
-            }
-            Page::Display => {
                 self.set_setting(Setting::Pixels(new.pixel_size));
                 self.set_setting(Setting::Backdrop(new.backdrop.clone()));
                 self.settings.gore = new.gore;
@@ -498,6 +500,7 @@ impl Ctx<'_> {
             self.range.persist_damage = self.settings.damage_stays;
         }
         (self.ui.popup, self.ui.typing, self.ui.hidden) = (None, None, false);
+        (self.ui.asking, self.ui.held_pause, self.ui.restart_ask) = (None, None, 0.0);
         *self.feel = Feel::default();
         self.clock.paused = false;
         self.cam.automatic();
@@ -570,6 +573,28 @@ impl Ctx<'_> {
     }
 
     pub fn run(&mut self, act: Act) {
+        self.run_one(act);
+        self.hold_pause();
+    }
+
+    /// While the pause menu is open playback is paused; once it closes, as it was before. (Its
+    /// question goes with it.)
+    pub fn hold_pause(&mut self) {
+        let open = self.ui.popup == Some(Popup::Menu);
+        match (open, self.ui.held_pause) {
+            (true, None) => {
+                self.ui.held_pause = Some(self.clock.paused);
+                self.clock.paused = true;
+            }
+            (false, Some(was)) => {
+                self.clock.paused = was;
+                (self.ui.held_pause, self.ui.asking) = (None, None);
+            }
+            _ => {}
+        }
+    }
+
+    fn run_one(&mut self, act: Act) {
         if !self.attacker.allows(&act) {
             return;
         }
@@ -589,6 +614,12 @@ impl Ctx<'_> {
                 self.ui.popup = self.ui.asked_from.take();
             }
             Act::Close => self.ui.popup = None,
+            Act::Ask(a) => self.ui.asking = a,
+            Act::Zoom(steps) => {
+                let (cell, at) = (self.range.cell_mm() as f32, self.cam.at);
+                let ppc = crate::render::zoomed(self.cam.ppc, steps);
+                self.cam.zoom_to(ppc, at, cell);
+            }
             Act::View(v) => self.settings.view = v,
             Act::Tab(t) => self.ui.tab = t,
             Act::Type(f) => self.ui.typing = Some(f),
