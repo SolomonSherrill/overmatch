@@ -465,6 +465,15 @@ impl Player {
         fired || moving || self.replay.is_some()
     }
 
+    /// The shot on screen has hit something by the moment shown (its first impact frame).
+    pub fn past_hit(&self) -> bool {
+        let Some(t) = self.shown().filter(|t| t.is_shot()) else {
+            return false;
+        };
+        let now = t.rec.frame_at(self.at()).0;
+        (t.rec.frames.iter().take(now + 1)).any(|f| f.motion == Motion::Impact)
+    }
+
     /// The dust of the last shot has settled on screen (see `Take::dust_s`): true too when the
     /// run on screen is no shot.
     pub fn dust_settled(&self) -> bool {

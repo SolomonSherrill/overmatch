@@ -828,7 +828,11 @@ impl Ctx<'_> {
                 self.clock.paused = true;
                 self.clock.step_once = true;
             }
-            Act::Speed(s) => (self.clock.speed, self.clock.by_hand) = (s, true),
+            Act::Speed(s) => {
+                (self.clock.speed, self.clock.by_hand) = (s, true);
+                // (After the hit, 1x is normal speed: real time at once, until the shot ends.)
+                self.clock.normal = s == Speed::X1 && self.player.past_hit();
+            }
             Act::Replay => {
                 self.feel.replay_in = None;
                 start_replay(&mut self.player, &mut self.feel);
@@ -880,6 +884,7 @@ impl Ctx<'_> {
                 self.feel.replay_in = None;
                 self.ui.popup = None;
                 self.clock.by_hand = false;
+                self.clock.normal = false;
                 let aside = self
                     .attacker
                     .next_aside(&self.range, self.settings.dispersion);

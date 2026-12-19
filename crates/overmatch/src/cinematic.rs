@@ -1011,11 +1011,16 @@ pub fn skip(
     mut cine: ResMut<Cine>,
     mut player: ResMut<Player>,
 ) {
-    if !cine.holds() {
-        return;
-    }
     let pressed =
         keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    // (Past the contact, moving back to the aiming view as the impact plays: a press ends that at
+    // once, and does what it does as usual, such as Z for normal speed.)
+    if !cine.holds() {
+        if pressed && cine.shows() {
+            cine.run = None;
+        }
+        return;
+    }
     if pressed && let Some(r) = &mut cine.run {
         r.t = r.t.max(r.plan.contact_s);
         cine.hand_over(&mut player);

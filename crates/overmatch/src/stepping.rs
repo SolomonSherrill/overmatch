@@ -6,7 +6,7 @@ use crate::state::*;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor};
 use overmatch_core::EventKind;
-use overmatch_core::recording::{FLIGHT, Motion, SETTLING};
+use overmatch_core::recording::{FLIGHT, Motion, Recording, SETTLING};
 
 /// A wait for what was ordered (a shot, an edit) that is long enough to wonder about, s.
 const LONG_WAIT_S: f64 = 0.1;
@@ -58,10 +58,26 @@ pub fn advance(
             true => AfterShot::Full,
             false => settings.after_shot,
         };
-        clock.speed.factor() * after_shot(player.frame().map(|f| f.rate), after)
+        let normal = match clock.normal {
+            true => player
+                .shown()
+                .and_then(|t| normal_speed(&t.rec, player.at(), dt)),
+            false => None,
+        };
+        normal.unwrap_or_else(|| {
+            clock.speed.factor() * after_shot(player.frame().map(|f| f.rate), after)
+        })
     };
     let replaying = player.replay.is_some();
     player.advance(Tick { dt, speed, step });
+    // (Normal speed lasts until the next shot, or its replay, begins.)
+    if player
+        .news
+        .iter()
+        .any(|e| matches!(e.kind, EventKind::Fired { .. }))
+    {
+        clock.normal = false;
+    }
     if !replaying && !step && speed > 0.0 {
         let impact = player.frame().is_some_and(|f| f.motion == Motion::Impact);
         frames.add_live(player.scene.cell_mm, impact, dt * 1e3, player.progress);
@@ -96,6 +112,37 @@ pub fn after_shot(rate: Option<f64>, after: AfterShot) -> f64 {
         ((r / FLIGHT).ln() / (SETTLING / FLIGHT).ln()).clamp(0.0, 1.0)
     });
     after.factor().powf(done)
+}
+
+/// Sim time at display time `s` of `rec` (between its frames, as they are shown).
+pub fn sim_at(rec: &Recording, s: f64) -> f64 {
+    let (f, part) = rec.frame_at(s);
+    let Some(a) = rec.frames.get(f) else {
+        return 0.0;
+    };
+    let b = rec.frames.get(f + 1).unwrap_or(a);
+    a.time + (b.time - a.time) * part
+}
+
+/// The playback speed (display time per second, as `Tick::speed`) that moves `rec` on from
+/// display time `at` by `dt` of sim time: 1x of real time, whatever pace it was recorded at.
+/// Past what is recorded yet, at the last frame's pace.
+pub fn normal_speed(rec: &Recording, at: f64, dt: f64) -> Option<f64> {
+    if dt <= 0.0 {
+        return None;
+    }
+    let frames = &rec.frames;
+    let want = sim_at(rec, at) + dt;
+    let n = frames.partition_point(|f| f.time <= want);
+    let to = match (n.checked_sub(1).map(|i| &frames[i]), frames.get(n)) {
+        (Some(a), Some(b)) => {
+            let part = (want - a.time) / (b.time - a.time).max(1e-12);
+            a.screen_s + (b.screen_s - a.screen_s) * part
+        }
+        (Some(last), None) => last.screen_s + (want - last.time) / last.rate.max(1e-9),
+        _ => return None,
+    };
+    Some(((to - at) / dt).max(0.0))
 }
 
 pub fn start_replay(player: &mut Player, feel: &mut Feel) {
@@ -192,7 +239,90 @@ pub fn feel_tick(time: Res<Time>, player: Res<Player>, mut feel: ResMut<Feel>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
     use overmatch_core::recording::SLOW;
+
+    fn frame(w: &mut World, dt: f32) {
+        w.resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(dt));
+        w.run_system_once(advance).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    fn sim_now(w: &World) -> f64 {
+        let p = w.resource::<Player>();
+        sim_at(&p.shown().unwrap().rec, p.at())
+    }
+
+    /// Normal speed (Solomon): once the shot has hit, 1x plays it on at 1x of real time at once
+    /// (not before the hit), until the next shot begins.
+    #[test]
+    fn after_the_hit_1x_is_normal_speed() {
+        use crate::ui::act::{Act, Ctx};
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Time>();
+        w.init_resource::<crate::cinematic::Cine>();
+        let fire = |w: &mut World| {
+            w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire))
+                .unwrap();
+        };
+        let one_x = |w: &mut World| {
+            w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Speed(Speed::X1)))
+                .unwrap();
+        };
+        fire(&mut w);
+        // (All of it recorded first, so playback never waits for the sim here.)
+        let mut n = 0;
+        while !w
+            .resource::<Player>()
+            .take
+            .as_ref()
+            .is_some_and(|t| t.is_shot() && t.complete)
+        {
+            frame(&mut w, 0.0);
+            n += 1;
+            assert!(n < 20000, "never recorded");
+        }
+        frame(&mut w, 1.0 / 60.0);
+        one_x(&mut w);
+        assert!(!w.resource::<Clock>().normal, "normal speed before the hit");
+        let mut n = 0;
+        while !w.resource::<Player>().past_hit() {
+            frame(&mut w, 1.0 / 60.0);
+            n += 1;
+            assert!(n < 5000, "it never hit");
+        }
+        // Slow at the hit, by itself.
+        let before = sim_now(&w);
+        frame(&mut w, 1.0 / 60.0);
+        assert!(sim_now(&w) - before < 0.1 / 60.0);
+        one_x(&mut w);
+        assert!(w.resource::<Clock>().normal);
+        let mut checked = 0;
+        for _ in 0..30 {
+            let before = sim_now(&w);
+            frame(&mut w, 1.0 / 60.0);
+            let moved = sim_now(&w) - before;
+            if w.resource::<Player>().at_rest().is_some() {
+                break;
+            }
+            checked += 1;
+            assert!(
+                (moved * 60.0 - 1.0).abs() < 0.01,
+                "{} x real time",
+                moved * 60.0
+            );
+        }
+        assert!(checked >= 10, "{checked}");
+        // The next shot plays at its own pace again.
+        fire(&mut w);
+        let mut n = 0;
+        while w.resource::<Clock>().normal {
+            frame(&mut w, 1.0 / 60.0);
+            n += 1;
+            assert!(n < 5000, "still at normal speed");
+        }
+    }
 
     /// Playback keeps its pace while the shell is under way, takes the chosen speed once the
     /// recording has settled, and goes between them along the ramp.

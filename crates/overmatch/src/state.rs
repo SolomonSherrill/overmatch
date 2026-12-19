@@ -922,6 +922,10 @@ pub struct Clock {
     pub paused: bool,
     pub step_once: bool,
     pub frame_ms: f64,
+    /// Normal speed (Solomon): once the shot has hit, 1x (Z or the 1x button) plays it on at 1x
+    /// of real time at once, until the next shot or replay, so a long burn or cook-off never has
+    /// to be sat through slowly. Playback only.
+    pub normal: bool,
 }
 
 impl Default for Clock {
@@ -929,6 +933,7 @@ impl Default for Clock {
         Clock {
             speed: Speed::X1,
             by_hand: false,
+            normal: false,
             paused: false,
             step_once: false,
             frame_ms: 0.0,
