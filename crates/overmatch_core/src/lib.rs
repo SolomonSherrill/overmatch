@@ -38,6 +38,7 @@ pub mod geom;
 pub mod grid;
 pub mod gun;
 pub mod hash;
+pub mod jet;
 pub mod loose;
 pub mod modules;
 pub mod nose;

@@ -12,6 +12,8 @@ pub enum DebrisKind {
     Ejecta,
     /// Pieces of the shell.
     ShellFragment,
+    /// A particle of the jet of a shaped charge (see `jet`).
+    Jet,
 }
 
 #[derive(Clone, Debug)]

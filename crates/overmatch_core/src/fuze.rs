@@ -227,6 +227,25 @@ impl Sim {
             return false;
         }
         self.note_gone_through(si);
+        // A liner becomes a jet first: what it takes of the charge is not in the blast, and the rest
+        // of the shell is pushed back by as much as it takes forward.
+        let (jet_j, jet_n_s) = self.form_jet(si, filler);
+        let mut kg = kg;
+        let mut recoil = V2::ZERO;
+        if jet_j > 0.0 {
+            let d = self.data.mat(filler).detonates.clone().expect("goes off");
+            let case_kg: f64 = self.bodies[si]
+                .cells
+                .iter()
+                .filter(|c| c.alive && c.mat != filler)
+                .map(|c| c.mass)
+                .sum();
+            recoil = -self.bodies[si].dir() * (jet_n_s / case_kg.max(1e-12));
+            let used_j =
+                (jet_j + 0.5 * jet_n_s * jet_n_s / case_kg.max(1e-12)) / d.push_share as f64;
+            self.ledger.blast_j += used_j;
+            kg = (kg - used_j / (d.energy_mj_kg as f64 * 1e6)).max(0.0);
+        }
         let b = &self.bodies[si];
         let mut pieces: BTreeMap<(i32, i32, MatId), (f64, V2)> = BTreeMap::new();
         for c in b.cells.iter().filter(|c| c.alive && c.mat != filler) {
@@ -241,7 +260,7 @@ impl Sim {
             .into_iter()
             .map(|((_, _, mat), (kg, sum))| {
                 let at = sum * (1.0 / kg);
-                let vel = b.point_vel(at) + passed_on;
+                let vel = b.point_vel(at) + passed_on + recoil;
                 Casing { at, mat, kg, vel }
             })
             .collect();

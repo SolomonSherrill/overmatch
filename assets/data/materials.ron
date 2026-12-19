@@ -333,6 +333,16 @@
         wave_speed: 300.0, heat_capacity: 1700.0, conductivity: 0.08, damping: 0.3,
         melt_k: 570.0, fusion_kj_kg: 300.0, woven: true,
     ),
+    (
+        // The liner of a shaped charge (see jet.rs): soft, dense and ductile, so it draws out into a
+        // long jet before it breaks up. Break-up and drift are placeholders.
+        id: "copper", name: "Copper", short: "CU", category: Projectile,
+        description: "Soft, dense copper for the cone of a HEAT round. It becomes the jet.",
+        density: 8960.0, hardness_bhn: 45.0, yield_mpa: 200.0, uts_mpa: 250.0, elongation: 0.45,
+        wave_speed: 4760.0, heat_capacity: 385.0, conductivity: 400.0, damping: 0.0,
+        melt_k: 1358.0, fusion_kj_kg: 205.0,
+        jet: Some((breakup_us_per_mm: 1.5, drift_m_s: 30.0, scatter: 0.02)),
+    ),
     // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
     // heavy as what they were, which hold together no better than sand. Placeholder values.
 ]

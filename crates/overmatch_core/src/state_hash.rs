@@ -64,6 +64,7 @@ impl Sim {
             crew,
             fire,
             fuzes,
+            jets,
             loose,
             grains,
             // What it was given (see `state_hash`), and what is derived from that.
@@ -120,6 +121,10 @@ impl Sim {
         text(&(dummies, dolls, acc, pushes, unseated, pressed));
         if !fuzes.is_none() {
             text(fuzes);
+        }
+        // (Nor one with no jet in flight.)
+        if !jets.is_none() {
+            text(jets);
         }
         // (Nor one where no loose filler has been struck.)
         if !loose.is_none() {

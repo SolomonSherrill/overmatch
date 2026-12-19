@@ -278,6 +278,30 @@ fn a_shell_makes_no_energy() {
     }
 }
 
+/// A shaped charge: its jet and slug take their energy from the charge, and dig with it.
+#[test]
+fn a_heat_jet_makes_no_energy() {
+    let data = GameData::embedded();
+    for cell in cells() {
+        let res = Resolution { cell_mm: cell };
+        let v = data.shell("heat_105").unwrap().muzzle_velocity;
+        let mut spec = ScenarioSpec::single_plate(res, "rha", 300.0, 0.0, "heat_105", v);
+        spec.aim.x -= 550.0;
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        let start = books(&sim);
+        sim.fire(&spec.fire_command());
+        // (The charge heats what it bursts, as in an APHE burst: heat is not only from contact.)
+        let limits = Limits {
+            fuel_j: fuel_j(&sim),
+            heat_from_contact: false,
+        };
+        let what = format!("{cell} mm, heat_105 into 300 mm rha");
+        let r = audit(&what, &mut sim, &start, 6e-3, limits);
+        assert!(sim.ledger.blast_j > 0.0, "{what}: it did not go off");
+        report(&what, &sim, &start, r);
+    }
+}
+
 /// A burning particle or loose piece is kept at its flame and paid for once, when it is lit: so
 /// no flame may hold more heat than its fuel gives.
 #[test]

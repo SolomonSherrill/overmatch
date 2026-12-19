@@ -167,6 +167,9 @@ pub struct MaterialDef {
     pub burns: Option<Burns>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detonates: Option<Detonates>,
+    /// As the liner of a shaped charge, it becomes a jet (see `jet`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jet: Option<JetDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granular: Option<Granular>,
     /// How its strength changes with how fast and how hot it is deformed (Johnson and Cook): none
@@ -223,6 +226,21 @@ impl MaterialDef {
         }
         Ok(())
     }
+}
+
+/// How the jet of a liner of this material breaks up (placeholders).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JetDef {
+    /// The jet breaks into particles this long after it forms, per mm of the charge's width,
+    /// microseconds. (Bigger charges make thicker jets, that last longer.)
+    pub breakup_us_per_mm: f32,
+    /// Each piece of the jet comes out this much off the axis, to one side or the other, m/s (the
+    /// liner and the charge are never quite even).
+    pub drift_m_s: f32,
+    /// Once it has broken up, each particle wanders off sideways by about this share of its own
+    /// speed (seeded): far from the plate they land beside the hole, each making a shallow one of
+    /// its own.
+    pub scatter: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

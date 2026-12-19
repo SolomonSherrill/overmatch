@@ -191,6 +191,8 @@ pub struct Sim {
     pub crew: Crew,
     pub fire: Fire,
     pub fuzes: crate::fuze::Fuzes,
+    /// Jets of shaped charges in flight.
+    pub jets: crate::jet::Jets,
     /// Filler in loose pieces: what has struck it and how long it has been beside a fire.
     pub loose: crate::loose::Loose,
 }
@@ -372,6 +374,7 @@ impl Sim {
             crew: Crew::new(&data.crew, window_mm, cell as f64),
             fire: Fire::default(),
             fuzes: Default::default(),
+            jets: Default::default(),
             loose: Default::default(),
         };
         sim.set_armor(&setup.terrain, &setup.plates, &setup.tanks);
@@ -1149,6 +1152,11 @@ impl Sim {
                 continue;
             }
             d.age += dtf;
+            if d.kind == DebrisKind::Jet {
+                self.step_jet(&mut d, dt);
+                self.debris[di] = d;
+                continue;
+            }
             // Cooling (small pieces cool fast), unless it burns: then it is at its flame for as
             // long as it burns (see `burn_particles`, which runs while there is a fire).
             let p = &self.props[d.mat as usize];
