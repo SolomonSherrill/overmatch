@@ -590,7 +590,7 @@
         drag_cd: 0.36,
         fuze: Some((delay_ms: 0.3, fragment_mm: 16.0, squash: true)),
         legend: [
-            (ch: 'W', material: "ap_steel", penetrator: true),
+            (ch: 'W', material: "cap_steel", penetrator: true),
             (ch: 'F', material: "explosive", penetrator: true, kg: Some(2.99)),
         ],
         layout: [

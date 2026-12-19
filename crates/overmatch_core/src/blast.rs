@@ -52,6 +52,10 @@ const FOR_DEBRIS: f64 = 0.1;
 /// The pressure pulse goes this deep into a wall at once, mm. (Not a number of cells, or it would
 /// carry more energy on a coarse grid.)
 const PULSE_MM: f64 = 24.0;
+/// The share of a falling pulse over which it first rises. (A jump of tens of GPa from one cell to
+/// the next rings in the wave field, and the ringing pulls the plate apart everywhere instead of at
+/// the back face.)
+const RISE: f64 = 0.25;
 /// Share of the gas's heat that stays on what it meets.
 const WARMS: f64 = 0.5;
 
@@ -243,11 +247,12 @@ impl Sim {
     /// the case (shared between them as Gurney has it, so a heavy case is slower and leaves less
     /// for the blast); the rest is heat.
     pub fn explode(&mut self, at: V2, kg: f64, explosive: MatId, casing: &[Casing]) -> Blast {
-        self.explode_on(at, kg, explosive, casing, &[])
+        self.explode_on(at, kg, explosive, casing, &[], 0.0)
     }
 
-    /// `explode`, for a charge that lies on something: `on` are the cells of the grid it touches.
-    /// Before its gas does anything, the detonation itself runs into them as a shock.
+    /// `explode`, for a charge that lies on something: `on` are the cells of the grid it touches,
+    /// and it lies `thick_mm` deep on them. Before its gas does anything, the detonation itself runs
+    /// into them as a shock.
     pub fn explode_on(
         &mut self,
         at: V2,
@@ -255,6 +260,7 @@ impl Sim {
         explosive: MatId,
         casing: &[Casing],
         on: &[usize],
+        thick_mm: f64,
     ) -> Blast {
         let mut out = Blast::default();
         let detonates = (explosive != AIR).then(|| self.data.mat(explosive).detonates.clone());
@@ -270,7 +276,8 @@ impl Sim {
         let mut gas_j = 0.25 * kg * v2;
         if !on.is_empty() {
             // (Out of the half of the gas's energy that goes toward what it lies on.)
-            let shock_j = self.shock(on, at, explosive, d.energy_mj_kg as f64, 0.5 * gas_j);
+            let mj_kg = d.energy_mj_kg as f64;
+            let shock_j = self.shock(on, at, explosive, mj_kg, thick_mm, 0.5 * gas_j);
             out.cells_j += shock_j;
             gas_j -= shock_j;
         }
@@ -560,7 +567,7 @@ impl Sim {
 
         // Waves in what stood firm. (The same cell may have been hit by many rays.)
         if gas.waves {
-            out.cells_j += self.send_pulses(pulses, 0.5 * blocked_j);
+            out.cells_j += self.send_pulses(pulses, 0.5 * blocked_j, None);
         }
         // What is hot enough, or was hit hard enough, catches fire or goes off; before the broken
         // cells go, so that their neighbours can take it up.
@@ -612,7 +619,21 @@ impl Sim {
     /// The pressure is that of the detonation front (Chapman-Jouguet), with the detonation speed of a
     /// condensed explosive from its energy (products with gamma = 3: D^2 = 16 E, P = rho D^2 / 4),
     /// passed into each material by the match of the two impedances: no number of its own.
-    fn shock(&mut self, on: &[usize], at: V2, explosive: MatId, mj_kg: f64, most: f64) -> f64 {
+    ///
+    /// Behind the front the products expand and the pressure falls: at the face it is gone by about
+    /// the time the detonation takes to cross the charge twice (a charge `thick_mm` deep), so the
+    /// pulse in the plate rises to its peak and falls back to nothing over as far as the material's
+    /// sound travels in that time. (A square pulse of the full pressure would carry several times the
+    /// energy and blow the plate apart.)
+    fn shock(
+        &mut self,
+        on: &[usize],
+        at: V2,
+        explosive: MatId,
+        mj_kg: f64,
+        thick_mm: f64,
+        most: f64,
+    ) -> f64 {
         let rho_e = self.prop(explosive).rho as f64;
         let det = (16.0 * mj_kg * 1e6).sqrt();
         let p_cj = rho_e * det * det / 4.0;
@@ -636,11 +657,18 @@ impl Sim {
         if pulses.is_empty() {
             return 0.0;
         }
-        self.send_pulses(pulses, most)
+        let c = on
+            .iter()
+            .filter(|&&k| self.grid.mat[k] != AIR)
+            .map(|&k| self.props[self.grid.mat[k] as usize].c as f64)
+            .fold(0.0, f64::max);
+        let long_mm = 2.0 * thick_mm.max(self.cell_mm) * c / det;
+        self.send_pulses(pulses, most, Some(long_mm))
     }
 
-    /// Pressure pulses into the stress field, that take no more than `most` joules.
-    fn send_pulses(&mut self, mut pulses: Vec<Pulse>, most: f64) -> f64 {
+    /// Pressure pulses into the stress field, that take no more than `most` joules: as deep as
+    /// `PULSE_MM` at the same pressure, or, given `falling_mm`, falling to nothing over that.
+    fn send_pulses(&mut self, mut pulses: Vec<Pulse>, most: f64, falling_mm: Option<f64>) -> f64 {
         let cell = self.cell_mm;
         pulses.sort_by(|a, b| a.k.cmp(&b.k).then(b.mpa.total_cmp(&a.mpa)));
         pulses.dedup_by_key(|p| p.k);
@@ -648,9 +676,17 @@ impl Sim {
         let mut all: Vec<Pulse> = Vec::new();
         for p in &pulses {
             let from = self.grid.center_of(p.k);
-            let deep = (PULSE_MM / cell).round().max(1.0) as usize;
+            let deep = (falling_mm.unwrap_or(PULSE_MM) / cell).round().max(1.0) as usize;
             let mut last = usize::MAX;
             for n in 0..deep {
+                let mpa = match falling_mm {
+                    Some(l) => {
+                        let x = (n as f64 + 0.5) * cell;
+                        let rise = RISE * l;
+                        p.mpa * (x / rise).min((l - x) / (l - rise)).clamp(0.0, 1.0)
+                    }
+                    None => p.mpa,
+                };
                 let at = from + p.dir * (n as f64 * cell);
                 let Some((i, j)) = self.grid.cell_at(at.x, at.y) else {
                     break;
@@ -660,7 +696,7 @@ impl Sim {
                     break;
                 }
                 if k != last {
-                    all.push(Pulse { k, ..*p });
+                    all.push(Pulse { k, mpa, ..*p });
                 }
                 last = k;
             }
