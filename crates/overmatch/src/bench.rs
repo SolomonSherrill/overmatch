@@ -197,6 +197,10 @@ pub struct Bench {
     /// What the frame now being drawn shows; its time is known at the start of the next.
     pending: Option<Sample>,
     frame_start: Option<Instant>,
+    /// When the frame before began: frames begin at most at the display's 120 Hz, whether or
+    /// not the window is held to it (a hidden or covered window is, a visible one is not), so
+    /// that each frame always shows the same span of time.
+    paced: Option<Instant>,
     fired_at: Option<f64>,
     /// Since when the shot has looked over.
     over_since: Option<f64>,
@@ -260,6 +264,7 @@ pub fn from_args() -> Option<Bench> {
         frames: Vec::new(),
         pending: None,
         frame_start: None,
+        paced: None,
         fired_at: None,
         over_since: None,
         seen_moving: false,
@@ -412,7 +417,20 @@ pub fn add(app: &mut App, bench: Bench) {
 /// Mark the start of a frame's work on the main thread...
 fn begin(bench: Option<ResMut<Bench>>) {
     if let Some(mut b) = bench {
-        b.frame_start = Some(Instant::now());
+        if let Some(last) = b.paced {
+            let next = last + std::time::Duration::from_secs_f64(1.0 / 120.0);
+            // (Sleep for most of it; the last bit is too short for the system's sleep.)
+            let left = next.saturating_duration_since(Instant::now());
+            if left > std::time::Duration::from_millis(1) {
+                std::thread::sleep(left - std::time::Duration::from_millis(1));
+            }
+            while Instant::now() < next {
+                std::hint::spin_loop();
+            }
+        }
+        let now = Instant::now();
+        b.paced = Some(now);
+        b.frame_start = Some(now);
     }
 }
 
