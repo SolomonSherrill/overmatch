@@ -87,14 +87,18 @@
             backdrop: Some("night"),
             tank: "kv1",
             facing: Front,
-            range_m: 500.0,
+            // Far enough that one plain AP round no longer wins (Solomon: the KV-1 level gets harder;
+            // longer range rather than a berm). At 2500 m AP still went through the driver's visor in
+            // 10 of 16 runs; at 3000 m in fewer than 8, so par is APHE. (A berm hiding the hull did not
+            // help: AP went through the turret.)
+            range_m: 3000.0,
             gun_height_m: 2.29,
             gun: "m1_76",
             objective: Knockout,
             budget: 1750,
-            par: 346,
+            par: 395,
             solution: [
-                (shell: "ap", at: (x: 455.0, y: 1050.0), gun_height_m: 2.29),
+                (shell: "aphe", at: (x: 542.0, y: 1200.0), gun_height_m: 2.29),
             ],
         ),
         (
