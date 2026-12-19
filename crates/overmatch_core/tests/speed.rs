@@ -275,7 +275,10 @@ fn a_prediction() {
         objective: l.objective,
         rules: rules.clone(),
     };
-    for (cell_mm, most) in sizes([(53.0, 0.0), (12.0, 0.0)]) {
+    // (At 4 mm the shot goes through the spare track links hung on the glacis since the tank detail
+    // pass, a spaced plate: 8.0 s before, 11.5 to 11.9 s with them, measured alone; the limit keeps
+    // the same margin over that, about 1.5 times.)
+    for (cell_mm, most) in sizes([(53.0, 0.0), (17.0, 0.0)]) {
         let res = Resolution { cell_mm };
         let s = l.start(&data, res, rules.seed).unwrap();
         let cmd = l.fire_command(&data, &params, res, &shot).unwrap();

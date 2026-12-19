@@ -2977,7 +2977,11 @@ mod tests {
                         );
                         let c = e.wall(i, j).unwrap();
                         assert!(c.iter().all(|&v| v < 0.3), "{}: {c:?}", tank.id);
-                        if b.is_multiple_of(2) { edge += 1 } else { inner += 1 }
+                        if b.is_multiple_of(2) {
+                            edge += 1
+                        } else {
+                            inner += 1
+                        }
                     }
                 }
                 assert!(
