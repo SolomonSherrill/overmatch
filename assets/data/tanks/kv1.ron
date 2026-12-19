@@ -7,8 +7,8 @@
 // in front, beside the cut (drawn behind it).
 // Not published there, so guesses: where exactly things are inside, the shape of the mantlet, the
 // outer diameter of the barrel, the outlines seen head-on and from behind. The radio operator sits
-// beside the driver, out of the lengthwise cut: he is shown in the cut across, seated on the floor
-// boxes on the left, as a stand-in.
+// beside the driver, ahead of the cut across and off the lengthwise one: in neither cut, so he is
+// drawn behind both, never simulated.
 // Sources, for dimensions and thicknesses as far as they are published there:
 //   https://en.wikipedia.org/wiki/KV-1
 //   https://ru.wikipedia.org/wiki/%D0%9A%D0%92-1
@@ -83,6 +83,9 @@
             (role: "gunner", pose: "seated", at: (x: 2650.0, y: 790.0)),
             (role: "commander", pose: "seated", at: (x: 3420.0, y: 790.0)),
         ],
+        crew_behind: [
+            (role: "bow_gunner", pose: "reclined", at: (x: 1300.0, y: 470.0)),
+        ],
         // Beside the cut, drawn dimmed.
         behind: [
             (name: "Radio", shape: Polygon(points: [(x: 1000.0, y: 1300.0), (x: 1260.0, y: 1300.0), (x: 1260.0, y: 1560.0), (x: 1000.0, y: 1560.0)]), paint: "#4E5A48"),
@@ -122,8 +125,10 @@
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2400.0, y: 1830.0), (x: 2500.0, y: 1830.0), (x: 2500.0, y: 1890.0), (x: 2400.0, y: 1890.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 2400.0, y: 1830.0), (x: 2500.0, y: 1830.0), (x: 2500.0, y: 1890.0), (x: 2400.0, y: 1890.0)]))]),
         ],
         crew: [
-            (role: "bow_gunner", pose: "seated", at: (x: 1210.0, y: 770.0)),
             (role: "loader", pose: "standing", at: (x: 2000.0, y: 470.0)),
+        ],
+        crew_behind: [
+            (role: "bow_gunner", pose: "seated", at: (x: 1210.0, y: 770.0)),
         ],
         behind: [
             (name: "Coaxial machine gun", shape: Polygon(points: [(x: 1800.0, y: 2200.0), (x: 1880.0, y: 2200.0), (x: 1880.0, y: 2280.0), (x: 1800.0, y: 2280.0)]), paint: "#3A3D40"),

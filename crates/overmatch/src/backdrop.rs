@@ -1772,7 +1772,7 @@ impl Backdrop {
                 let gear = def
                     .and_then(|d| d.running_gear.clone())
                     .filter(|_| lengthwise);
-                let behind = section.behind.clone();
+                let behind = section.drawn_behind(&range.data.crew, spec.facing);
                 Some((spec.at, parts(section, &range.data), paint, gear, behind))
             })
             .collect();
@@ -2800,7 +2800,7 @@ mod tests {
                     let at = V2::new(3000.0, 0.0);
                     let e = Enclosed::new(&solids, at, mm, None, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
-                    for seat in &section.crew {
+                    for seat in section.crew.iter().chain(&section.crew_behind) {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
                         assert!(
                             e.inside(i, j),
@@ -2892,7 +2892,7 @@ mod tests {
                     let at = V2::new(3000.0, 0.0);
                     let e = Enclosed::new(&solids, at, mm, paint, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
-                    for seat in &section.crew {
+                    for seat in section.crew.iter().chain(&section.crew_behind) {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
                         assert!(
                             e.wall(i, j).is_some(),

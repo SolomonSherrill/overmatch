@@ -327,7 +327,10 @@ fn a_berm_lies_in_front_of_its_tank() {
         let (lo, hi) = setup.terrain[0].bounds().unwrap();
         // (As far from the edge as the bare tank's front.)
         assert!((lo.x - (bare_at.x + tank.0.x)).abs() < 1e-9, "{}", l.id);
-        assert!(hi.x < at.x + tank.0.x, "{}: the berm is not in front", l.id);
+        // (In front of the armor: a long gun may reach out over it.)
+        let armor = section.armor.iter().map(|p| p.outline.shape().bbox().0.x);
+        let nose = armor.fold(f64::MAX, f64::min);
+        assert!(hi.x < at.x + nose, "{}: the berm is not in front", l.id);
         assert!(at.x > bare_at.x, "{}", l.id);
     }
     // A berm that would push its tank off the range is refused.

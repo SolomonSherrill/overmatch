@@ -516,7 +516,10 @@ fn the_later_tanks_fit_together() {
     let mut wrong = Vec::new();
     for (id, men) in LATER {
         let t = data.tank(id).unwrap();
-        let all = t.front.crew.iter().chain(&t.side.crew);
+        // (Crew off both cuts, drawn behind them, count too.)
+        let all = [&t.front, &t.side]
+            .into_iter()
+            .flat_map(|s| s.crew.iter().chain(&s.crew_behind));
         let roles: std::collections::BTreeSet<&str> = all.map(|s| s.role.as_str()).collect();
         assert_eq!(roles.len(), men, "{id}: {roles:?}");
         for f in FACINGS {

@@ -216,6 +216,19 @@ impl PartDef {
         self.rows.iter().enumerate().map(row).collect()
     }
 
+    /// Its outline, in its frame: up the right ends of its rows, then down their left ends.
+    pub fn outline(&self) -> Vec<V2> {
+        let boxes = self.row_boxes();
+        let right = boxes
+            .iter()
+            .flat_map(|(lo, hi)| [V2::new(hi.x, lo.y), V2::new(hi.x, hi.y)]);
+        let left = boxes
+            .iter()
+            .rev()
+            .flat_map(|(lo, hi)| [V2::new(lo.x, hi.y), V2::new(lo.x, lo.y)]);
+        right.chain(left).collect()
+    }
+
     /// The corners of its rows.
     pub(crate) fn corners(&self) -> impl Iterator<Item = V2> {
         self.rows.iter().enumerate().flat_map(|(n, &(a, b))| {
@@ -1092,6 +1105,16 @@ impl CrewDef {
             p.pos = p.pos + V2::new(spec.at.x, spec.at.y - low);
         }
         out
+    }
+
+    /// The outline of each of its parts while it holds its pose, in the world.
+    pub fn silhouette(&self, spec: &DummySpec) -> Vec<Vec<V2>> {
+        let (places, body) = (self.posture(spec), self.body(spec));
+        let each = body.parts().map(|(i, p)| {
+            let out = p.outline().into_iter();
+            out.map(|q| places[i].world(q)).collect::<Vec<_>>()
+        });
+        each.filter(|o| o.len() >= 3).collect()
     }
 
     /// Box round a whole dummy.

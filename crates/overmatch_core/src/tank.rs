@@ -658,6 +658,12 @@ pub struct Section {
     #[serde(serialize_with = "authored")]
     pub modules: Vec<Module>,
     pub crew: Vec<Seat>,
+    /// Crew who sit off the cut (a bow gunner beside the driver): drawn dimmed behind it, as the
+    /// dummy they would be, and never simulated, so nothing hits them and they do not count
+    /// toward the crew of a knockout in this cut. Checks of who is in a tank count them with the
+    /// crew of either cut.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crew_behind: Vec<Seat>,
     /// What lies off the cut, behind it: drawn dimmed over the back wall (Normal view only), never
     /// simulated. Drawn in this order, each over the one before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1261,7 +1267,7 @@ impl Section {
                 }
             }
         }
-        for s in &self.crew {
+        for s in self.crew.iter().chain(&self.crew_behind) {
             if data.crew.role(&s.role).is_none() {
                 return Err(format!("unknown role {}", s.role));
             }
@@ -1436,7 +1442,30 @@ impl Section {
         };
         self.crew.iter().map(seat).collect()
     }
+
+    /// What is drawn behind the cut, in order: `behind`, then the crew off the cut (`crew_behind`),
+    /// each part of each as a shape of its own in `CREW_BEHIND_PAINT`.
+    pub fn drawn_behind(&self, crew: &crate::crew::CrewDef, facing: Facing) -> Vec<Behind> {
+        let men = self.crew_behind.iter().flat_map(|s| {
+            let spec = DummySpec {
+                role: s.role.clone(),
+                pose: s.pose.clone(),
+                cut: Cut::of(facing),
+                at: s.at,
+            };
+            let parts = crew.silhouette(&spec).into_iter().enumerate();
+            parts.map(move |(n, points)| Behind {
+                name: format!("{} ({n})", s.role),
+                shape: Shape::Polygon { points },
+                paint: CREW_BEHIND_PAINT.into(),
+            })
+        });
+        self.behind.iter().cloned().chain(men).collect()
+    }
 }
+
+/// The grey of a mannequin drawn behind the cut, sRGB (dimmed when drawn, as all that is behind).
+pub const CREW_BEHIND_PAINT: &str = "#9A9DA1";
 
 /// Solids as the grid takes them, moved by `by`, with the owner number of each.
 pub fn raster(solids: &[Solid], by: V2, owner: impl Fn(usize) -> u16) -> Vec<(Shape, MatId, u16)> {

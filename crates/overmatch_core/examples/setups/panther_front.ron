@@ -6,12 +6,11 @@
         plates: [],
         dummies: [
             (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5920.0, y: 745.0)),
-            (role: "bow_gunner", pose: "reclined", cut: SideOn, at: (x: 7140.0, y: 638.0)),
             (role: "gunner", pose: "seated", cut: SideOn, at: (x: 6955.0, y: 1130.0)),
             (role: "commander", pose: "seated", cut: SideOn, at: (x: 7725.0, y: 1295.0)),
         ],
         tanks: [
-            (tank: "panther", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2, 3]),
+            (tank: "panther", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2]),
         ],
     ),
     shell: "ap",

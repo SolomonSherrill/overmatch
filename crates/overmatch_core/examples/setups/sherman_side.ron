@@ -6,7 +6,7 @@
         plates: [],
         dummies: [
             (role: "gunner", pose: "seated", cut: FrontOn, at: (x: 2370.0, y: 1130.0)),
-            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3270.0, y: 460.0)),
+            (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3230.0, y: 704.0)),
         ],
         tanks: [
             (tank: "sherman", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),

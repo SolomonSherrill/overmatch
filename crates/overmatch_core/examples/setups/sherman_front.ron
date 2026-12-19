@@ -5,13 +5,12 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5800.0, y: 460.0)),
-            (role: "bow_gunner", pose: "reclined", cut: SideOn, at: (x: 6880.0, y: 460.0)),
+            (role: "driver", pose: "reclined", cut: SideOn, at: (x: 5620.0, y: 523.0)),
             (role: "gunner", pose: "seated", cut: SideOn, at: (x: 6790.0, y: 720.0)),
             (role: "commander", pose: "standing", cut: SideOn, at: (x: 7510.0, y: 1070.0)),
         ],
         tanks: [
-            (tank: "sherman", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2, 3]),
+            (tank: "sherman", facing: Front, at: (x: 4000.0, y: 0.0), crew: [0, 1, 2]),
         ],
     ),
     shell: "ap",

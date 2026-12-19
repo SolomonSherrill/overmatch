@@ -5,11 +5,10 @@
         resolution: (cell_mm: 4.0),
         plates: [],
         dummies: [
-            (role: "bow_gunner", pose: "seated", cut: FrontOn, at: (x: 2710.0, y: 770.0)),
             (role: "loader", pose: "standing", cut: FrontOn, at: (x: 3500.0, y: 470.0)),
         ],
         tanks: [
-            (tank: "kv1", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0, 1]),
+            (tank: "kv1", facing: Side, at: (x: 1500.0, y: 0.0), crew: [0]),
         ],
     ),
     shell: "ap",

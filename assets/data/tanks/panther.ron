@@ -76,9 +76,12 @@
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1920.0, y: 745.0)),
-            (role: "bow_gunner", pose: "reclined", at: (x: 3140.0, y: 638.0)),
             (role: "gunner", pose: "seated", at: (x: 2955.0, y: 1130.0)),
             (role: "commander", pose: "seated", at: (x: 3725.0, y: 1295.0)),
+        ],
+        // The bow gunner sits beside the driver, off this cut: drawn behind it, never simulated.
+        crew_behind: [
+            (role: "bow_gunner", pose: "reclined", at: (x: 1770.0, y: 745.0)),
         ],
         // Beside the cut, drawn dimmed.
         behind: [
