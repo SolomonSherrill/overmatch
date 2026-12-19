@@ -2941,6 +2941,56 @@ mod tests {
         }
     }
 
+    /// What lies off the cut is drawn only where the back wall shows (never over armor, the scene
+    /// or a bore), in its own dimmed colour with a darker edge, and never brighter than the wall
+    /// may be.
+    #[test]
+    fn what_lies_behind_the_cut_is_on_the_wall_only() {
+        let data = overmatch_core::GameData::embedded();
+        let mut drawn_any = false;
+        for tank in &data.tanks {
+            for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
+                let section = tank.section(facing);
+                if section.behind.is_empty() {
+                    continue;
+                }
+                let solids = parts(section, &data);
+                let mm = 4.0;
+                let at = V2::new(3000.0, 0.0);
+                let bare = Enclosed::new(&solids, at, mm, None, None);
+                let e =
+                    Enclosed::new(&solids, at, mm, None, None).with_behind(&section.behind, at, mm);
+                let (mut inner, mut edge) = (0, 0);
+                for j in e.j0..e.j0 + e.h {
+                    for i in e.i0..e.i0 + e.w {
+                        let k = (j - e.j0) * e.w + (i - e.i0);
+                        let b = e.behind[k];
+                        if b == 0 {
+                            assert_eq!(e.wall(i, j), bare.wall(i, j));
+                            continue;
+                        }
+                        // Only on the wall, and the wall still shows there (in another colour).
+                        assert!(
+                            bare.wall(i, j).is_some(),
+                            "{} {facing:?}: off the wall",
+                            tank.id
+                        );
+                        let c = e.wall(i, j).unwrap();
+                        assert!(c.iter().all(|&v| v < 0.3), "{}: {c:?}", tank.id);
+                        if b.is_multiple_of(2) { edge += 1 } else { inner += 1 }
+                    }
+                }
+                assert!(
+                    inner > 0 && edge > 0,
+                    "{} {facing:?}: {inner} inner, {edge} edge",
+                    tank.id
+                );
+                drawn_any = true;
+            }
+        }
+        assert!(drawn_any, "no tank draws anything behind its cut");
+    }
+
     /// A cell of the shell near (i, j) (a corner of a plate sits on its edge).
     fn shell_cell(e: &Enclosed, (i, j): (usize, usize)) -> Option<(usize, usize)> {
         (0..9)

@@ -2469,8 +2469,9 @@ mod tests {
         let mut s = Session::new(&data, SimParams::test_range(), &setup, 3);
         s.fire(&FireCommand {
             shell: "ap".into(),
-            // (Into the lower rounds: the middle of this rack is between two rows of them.)
-            pos_mm: V2::new(2500.0, lo.y + 0.4 * (hi.y - lo.y) + at.y),
+            // (Into the lower rounds, under the gearbox in the nose: the middle of this rack is
+            // between two rows of them.)
+            pos_mm: V2::new(2500.0, lo.y + 100.0 + at.y),
             vel: V2::new(1500.0, 0.0),
             yaw_deg: 0.0,
         });
