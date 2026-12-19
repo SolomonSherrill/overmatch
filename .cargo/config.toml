@@ -3,3 +3,11 @@
 # A RUSTFLAGS environment variable replaces this list; the core refuses to build then.
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "target-feature=+simd128"]
+
+[alias]
+# Play the game: `cargo play`. (The play profile: see Cargo.toml.)
+play = "run --profile play -p overmatch"
+# Time the moments of the frame benchmark: `cargo frames all`, `cargo frames cookoff fine`, ...
+frames = "run --profile play -p overmatch -- bench"
+# The game in the dev profile with Bevy linked as a shared library (native only).
+dev = "run -p overmatch --features dev"

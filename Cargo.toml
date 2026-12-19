@@ -28,6 +28,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+# (Line numbers in backtraces are all that is wanted from the dependencies' debug info: full
+# debug info for Bevy and the rest only makes the dev build and its links slower.)
+debug = "line-tables-only"
 
 [profile.dev.package.overmatch_core]
 opt-level = 3
@@ -39,3 +42,13 @@ opt-level = 3
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# For playing and for timing: `cargo play` (see .cargo/config.toml). As fast as the game runs
+# from the dev profile and faster (no debug assertions or overflow checks), but each change
+# rebuilds in seconds, where release takes minutes: many codegen units, no LTO, incremental.
+# The tests and benchmarks are built with it too.
+[profile.play]
+inherits = "release"
+codegen-units = 256
+lto = false
+incremental = true

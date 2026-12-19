@@ -7,6 +7,9 @@ license.workspace = true
 [features]
 default = ["native"]
 native = ["overmatch_core/native", "bevy/file_watcher"]
+# Bevy as a shared library: links in a fraction of the time. Native dev builds only, never
+# release, play or the web; `cargo dev` (.cargo/config.toml) turns it on.
+dev = ["native", "bevy/dynamic_linking"]
 
 [dependencies]
 overmatch_core.workspace = true
