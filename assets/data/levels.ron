@@ -26,11 +26,7 @@
             gun: "m6_37",
             objective: Knockout,
             closed: Some("No rounds for the 37 mm M6 yet"),
-            // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
-            // shot under it (the search found one there without it).
-            terrain: [
-                Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 900.0), (x: -2850.0, y: 900.0)]),
-            ],
+            // No berm (Solomon): the first level shows the whole tank.
         ),
         (
             id: "hartmann_front",
@@ -115,10 +111,11 @@
             objective: Knockout,
             budget: 1720,
             par: 348,
-            // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
-            // shot under it (the search found one there without it).
+            // Behind a hedgerow, as Panthers waited in Normandy (Solomon): a bank of packed soil
+            // held by roots, up to the lower hull's top, with brush on it hiding the bottom of the
+            // upper side. The player looks for the upper side or the turret, or goes through it.
             terrain: [
-                Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 1250.0), (x: -2850.0, y: 1250.0)]),
+                Hedgerow(points: [(x: -3300.0, y: 0.0), (x: -300.0, y: 0.0), (x: -800.0, y: 1150.0), (x: -2800.0, y: 1150.0)], brush_mm: 450.0),
             ],
             solution: [
                 (shell: "ap", at: (x: 137.0, y: 1350.0), gun_height_m: 2.0),

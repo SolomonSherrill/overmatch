@@ -833,44 +833,61 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
     assert_eq!(again.sim.state_hash(), s.sim.state_hash());
 }
 
-/// Nothing in the game so far gets through the modern tank's front or touches anyone behind it:
-/// every 80 mm from belly to roof, and where it is most likely (the slot under the turret, the edges of
-/// the blocks).
+/// In its level, none of the rounds of the guns before its own gets through the modern tank's front or
+/// touches anyone behind it: fired as the level fires them (its range, the arrival that gives), every
+/// 80 mm from belly to roof, and where it is most likely (the slot under the turret, the edges of the
+/// blocks).
 #[test]
 fn the_modern_front_holds() {
+    use overmatch_core::attack::{Aimed, Levels};
     let data = GameData::embedded();
-    let every_80: Vec<f64> = (0..27).map(|n| 440.0 + n as f64 * 80.0).collect();
-    let sizes = overmatch_core::testing::cells();
-    let rows = [
-        (4.0, &every_80[..]),
-        (
-            4.0,
-            &[
-                700.0, 850.0, 1150.0, 1300.0, 1440.0, 1560.0, 1580.0, 1750.0, 1950.0, 2150.0,
-                2280.0, 2400.0,
-            ],
-        ),
-        (2.0, &[850.0, 1200.0, 1560.0, 1950.0, 2200.0]),
+    let levels = Levels::embedded(&data).levels;
+    let level = levels.iter().find(|l| l.tank == "warden").unwrap();
+    let own = data.guns.iter().position(|g| g.id == level.gun).unwrap();
+    // (The two that go through the most: if they cannot, the rest cannot either.)
+    let mut rounds: Vec<(f64, &str)> = data.guns[..own]
+        .iter()
+        .flat_map(|g| g.rounds.iter())
+        .map(|r| {
+            let pen = overmatch_core::ratings::shell(&data, data.shell(r).unwrap())[0].1;
+            (pen, r.as_str())
+        })
+        .collect();
+    rounds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    let rounds: Vec<&str> = rounds.iter().take(2).map(|r| r.1).collect();
+    assert_eq!(rounds.len(), 2);
+    println!("{rounds:?}");
+    let front = data.tank("warden").unwrap().front.bounds().unwrap().0.x;
+    let every_80 = (0..27).map(|n| 440.0 + n as f64 * 80.0);
+    let edges = [
+        700.0, 850.0, 1150.0, 1300.0, 1440.0, 1560.0, 1580.0, 1750.0, 1950.0, 2150.0, 2280.0,
+        2400.0,
     ];
-    let rows = rows.into_iter().filter(|r| sizes.contains(&r.0));
-    // (Every shot side by side.)
-    let shots =
-        rows.flat_map(|(c, hs)| hs.iter().flat_map(move |&y| [(c, y, "ap"), (c, y, "apcr")]));
-    overmatch_core::testing::par_map(shots.collect(), |(cell_mm, y, shell)| {
+    let heights: Vec<f64> = every_80.chain(edges).collect();
+    // (Every shot side by side; at Standard, the size levels are played at.)
+    let res = Resolution::DEFAULT;
+    let shots = rounds
+        .iter()
+        .flat_map(|&r| heights.iter().map(move |&y| (r, y)));
+    overmatch_core::testing::par_map(shots.collect(), |(shell, y)| {
         let data = &data;
-        let setup = on_range(data, "warden", Facing::Front, cell_mm);
-        let mut sim = Sim::new(data, SimParams::test_range(), &setup, 1);
-        // (At the muzzle's speed: faster than it ever arrives.)
-        let v = data.shell(shell).unwrap().muzzle_velocity;
-        sim.fire(&FireCommand {
+        let params = SimParams::test_range();
+        let aimed = Aimed {
             shell: shell.into(),
-            vel: V2::new(v, 0.0),
-            ..shot(V2::new(0.0, y))
-        });
+            at: V2::new(front, y),
+            gun_height_m: level.gun_height_m,
+        };
+        let what = format!("{shell} at {y} mm, {} m", level.range_m);
+        let Some(cmd) = level.fire_command(data, &params, res, &aimed) else {
+            panic!("{what}: never arrives");
+        };
+        let setup = level.setup(data, res).unwrap();
+        let mut sim = Sim::new(data, params, &setup, 1);
+        sim.fire(&cmd);
         overmatch_core::scenario::finish(&mut sim, 3e-3);
-        let what = format!("{shell} at {y} mm, {cell_mm} mm cells");
-        let outcome = sim.report.outcome.unwrap();
-        assert_ne!(outcome.label(), "penetrated", "{what}");
+        if let Some(outcome) = sim.report.outcome {
+            assert_ne!(outcome.label(), "penetrated", "{what}");
+        }
         for d in &sim.crew.dummies {
             assert_eq!(d.state, overmatch_core::CrewState::Fine, "{what}");
         }

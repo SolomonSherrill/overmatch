@@ -38,6 +38,14 @@ pub const LOOSE_BELOW: f32 = 0.75;
 /// The material of a sandbag's cloth: part of the bags, never offered as ground of its own.
 pub const CLOTH: &str = "burlap";
 
+/// The materials of a hedgerow bank besides its soil: part of the bank, never offered alone.
+pub const ROOTS: &str = "roots";
+pub const BRUSH: &str = "brush";
+/// Terrain materials that are only ever part of something else, never offered as ground alone.
+pub const PART_ONLY: [&str; 3] = [CLOTH, ROOTS, BRUSH];
+/// How deep the roots of a hedgerow reach into its bank at most, mm.
+pub const ROOTS_MM: f64 = 700.0;
+
 /// Size of one sandbag in the picture, mm: filled, lying flat, seen from its end or its side.
 pub const BAG_MM: (f64, f64) = (450.0, 150.0);
 /// Its cloth, mm. (Thicker than it is, so that it is a cell at least; the material is weaker
@@ -53,6 +61,19 @@ pub enum Terrain {
     /// Sandbags laid like bricks from `at` (the lower left corner): `across` bags in the bottom
     /// row, one fewer in each row above, each set half a bag in.
     Sandbags { at: V2, across: u32, high: u32 },
+    /// A hedgerow as in Normandy: a bank of packed soil (the outline) held together by roots in
+    /// its upper part, with brush up to `brush_mm` high along its top. The roots and the brush
+    /// come from the outline, the same every time.
+    Hedgerow { points: Vec<V2>, brush_mm: f64 },
+}
+
+/// A number from 0 to 1 for `n` (splitmix64): the same every time.
+fn hashed(n: u64) -> f64 {
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// Parts a piece of terrain can have: owner numbers go by piece (see `owner`).
@@ -73,6 +94,124 @@ impl Terrain {
                 V2::new(mid - half, high),
             ],
         }
+    }
+
+    /// The edges of a hedgerow's bank that face up (its top), each from one end to the other, and
+    /// how high the bank is.
+    fn tops(&self) -> (Vec<(V2, V2)>, f64) {
+        let Terrain::Hedgerow { points, .. } = self else {
+            return (Vec::new(), 0.0);
+        };
+        let n = points.len();
+        let area: f64 = (0..n)
+            .map(|i| points[i].cross(points[(i + 1) % n]))
+            .sum::<f64>();
+        let ccw = if area >= 0.0 { 1.0 } else { -1.0 };
+        let mut tops = Vec::new();
+        for i in 0..n {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            let d = b - a;
+            // Outward: to the right of the way round a counter-clockwise outline.
+            let out = V2::new(d.y, -d.x) * ccw;
+            if d.len() > 1.0 && out.y > 0.7 * out.len() {
+                tops.push((a, b));
+            }
+        }
+        let lo = points.iter().fold(f64::INFINITY, |m, p| m.min(p.y));
+        let hi = points.iter().fold(f64::NEG_INFINITY, |m, p| m.max(p.y));
+        (tops, hi - lo)
+    }
+
+    /// A hedgerow's roots: strands from its top down into the bank, some with a branch.
+    fn roots(&self) -> Vec<Shape> {
+        let (tops, high) = self.tops();
+        let deep = ROOTS_MM.min(0.6 * high);
+        let bank = match self {
+            Terrain::Hedgerow { points, .. } => Shape::Polygon {
+                points: points.clone(),
+            },
+            _ => return Vec::new(),
+        };
+        let strand = |from: V2, deg: f64, len: f64, wide: f64| {
+            let dir = V2::new(deg.to_radians().sin(), -deg.to_radians().cos());
+            let side = V2::new(-dir.y, dir.x);
+            let to = from + dir * len;
+            let points = vec![
+                from - side * (0.5 * wide),
+                from + side * (0.5 * wide),
+                to + side * (0.15 * wide),
+                to - side * (0.15 * wide),
+            ];
+            (to, Shape::Polygon { points })
+        };
+        let mut out = Vec::new();
+        for (e, (a, b)) in tops.iter().enumerate() {
+            let len = (*b - *a).len();
+            let n = (len / 150.0).floor().max(1.0) as usize;
+            for i in 0..n {
+                let h = |k: u64| hashed(((e as u64) << 40) ^ ((i as u64) << 8) ^ k);
+                let t = (i as f64 + 0.5 + 0.6 * (h(1) - 0.5)) / n as f64;
+                let deg = 70.0 * (h(2) - 0.5);
+                let long = deep * (0.35 + 0.65 * h(3));
+                let wide = 12.0 + 18.0 * h(4);
+                // (A little under the top, so that no corner of a slanted strand sticks out.)
+                let from = *a + (*b - *a) * t - V2::new(0.0, 0.5 * wide);
+                let (to, s) = strand(from, deg, long, wide);
+                if !bank.contains(to) {
+                    continue;
+                }
+                out.push(s);
+                if h(5) < 0.5 {
+                    let mid = from + (to - from) * (0.3 + 0.3 * h(6));
+                    let turn = if deg > 0.0 { -1.0 } else { 1.0 };
+                    let (end, s) = strand(
+                        mid,
+                        deg + turn * (30.0 + 30.0 * h(7)),
+                        0.5 * long,
+                        0.6 * wide,
+                    );
+                    if bank.contains(end) {
+                        out.push(s);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A hedgerow's brush along its top: one jagged outline per top edge.
+    fn brush(&self) -> Vec<Vec<V2>> {
+        let Terrain::Hedgerow { brush_mm, .. } = self else {
+            return Vec::new();
+        };
+        if *brush_mm <= 0.0 {
+            return Vec::new();
+        }
+        let (tops, _) = self.tops();
+        let mut out = Vec::new();
+        for (e, (a, b)) in tops.iter().enumerate() {
+            let d = *b - *a;
+            let len = d.len();
+            let up = V2::new(-d.y, d.x) * (1.0 / len);
+            let up = if up.y < 0.0 { up * -1.0 } else { up };
+            let n = (len / 90.0).floor().max(2.0) as usize;
+            let mut points = vec![*a];
+            for i in 0..=n {
+                let h = hashed(((e as u64) << 40) ^ ((i as u64) << 8) ^ 0xB5);
+                // Taller and lower in turn, for twigs; lower at the ends.
+                let tall = if i % 2 == 0 {
+                    0.6 + 0.4 * h
+                } else {
+                    0.25 + 0.3 * h
+                };
+                let ends = (i.min(n - i) as f64 / 2.0).min(1.0);
+                let at = *a + d * (i as f64 / n as f64);
+                points.push(at + up * (brush_mm * tall * (0.4 + 0.6 * ends)));
+            }
+            points.push(*b);
+            out.push(points);
+        }
+        out
     }
 
     /// Every bag, by its outline.
@@ -113,6 +252,17 @@ impl Terrain {
                 let bags = self.bags().into_iter();
                 bags.map(|points| Shape::Polygon { points }).collect()
             }
+            Terrain::Hedgerow { points, .. } => {
+                let brush = self
+                    .brush()
+                    .into_iter()
+                    .map(|points| Shape::Polygon { points });
+                std::iter::once(Shape::Polygon {
+                    points: points.clone(),
+                })
+                .chain(brush)
+                .collect()
+            }
         }
     }
 
@@ -151,6 +301,28 @@ impl Terrain {
                 }
                 out
             }
+            Terrain::Hedgerow { points, .. } => {
+                let ids = (
+                    data.material_id("soil"),
+                    data.material_id(ROOTS),
+                    data.material_id(BRUSH),
+                );
+                let (Some(soil), Some(roots), Some(brush)) = ids else {
+                    return Vec::new();
+                };
+                // The roots first: a cell that is all root stays root when the soil is put
+                // round it.
+                let mut out: Vec<(Shape, MatId, usize)> =
+                    self.roots().into_iter().map(|s| (s, roots, 0)).collect();
+                for points in self.brush() {
+                    out.push((Shape::Polygon { points }, brush, 0));
+                }
+                let bank = Shape::Polygon {
+                    points: points.clone(),
+                };
+                out.push((bank, soil, 0));
+                out
+            }
         }
     }
 
@@ -166,6 +338,10 @@ impl Terrain {
                 across: *across,
                 high: *high,
             },
+            Terrain::Hedgerow { points, brush_mm } => Terrain::Hedgerow {
+                points: points.iter().map(|&p| p + by).collect(),
+                brush_mm: *brush_mm,
+            },
         }
     }
 
@@ -174,6 +350,11 @@ impl Terrain {
         let points: Vec<V2> = match self {
             Terrain::Berm { points, .. } => points.clone(),
             Terrain::Sandbags { .. } => self.bags().concat(),
+            Terrain::Hedgerow { points, .. } => points
+                .iter()
+                .copied()
+                .chain(self.brush().concat())
+                .collect(),
         };
         points.iter().fold(None, |b, &p| {
             let (lo, hi) = b.unwrap_or((p, p));
@@ -194,6 +375,7 @@ impl Terrain {
                 .bags()
                 .into_iter()
                 .any(|points| Shape::Polygon { points }.contains(p)),
+            Terrain::Hedgerow { .. } => self.outlines().iter().any(|s| s.contains(p)),
         }
     }
 
@@ -202,6 +384,7 @@ impl Terrain {
         match self {
             Terrain::Berm { material, .. } => material,
             Terrain::Sandbags { .. } => "sand",
+            Terrain::Hedgerow { .. } => "soil",
         }
     }
 
@@ -213,6 +396,22 @@ impl Terrain {
                 }
                 if points.len() < 3 {
                     return Err("a berm needs three corners at least".into());
+                }
+            }
+            Terrain::Hedgerow { points, brush_mm } => {
+                for m in ["soil", ROOTS, BRUSH] {
+                    if data.material_id(m).is_none() {
+                        return Err(format!("unknown material {m}"));
+                    }
+                }
+                if points.len() < 3 {
+                    return Err("a hedgerow bank needs three corners at least".into());
+                }
+                if !brush_mm.is_finite() || *brush_mm < 0.0 {
+                    return Err("a hedgerow's brush cannot be lower than its bank".into());
+                }
+                if self.tops().0.is_empty() {
+                    return Err("a hedgerow bank needs a top".into());
                 }
             }
             Terrain::Sandbags { across, high, .. } => {

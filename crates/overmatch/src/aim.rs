@@ -114,6 +114,7 @@ pub fn tag(met: Met, terrain: &[Terrain]) -> Option<String> {
         Met::Tank { .. } | Met::Plate { .. } | Met::Dummy { .. } => return None,
         Met::Terrain { piece, .. } => match piece.and_then(|p| terrain.get(p)) {
             Some(Terrain::Sandbags { .. }) => "the sandbags",
+            Some(Terrain::Hedgerow { .. }) => "the hedgerow",
             Some(Terrain::Berm { material, .. }) if material == "rock" => "the rock",
             Some(_) => "the berm",
             None => "rubble",

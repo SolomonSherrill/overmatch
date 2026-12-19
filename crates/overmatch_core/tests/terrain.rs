@@ -372,6 +372,70 @@ fn an_untouched_berm_lies_still() {
     }
 }
 
+/// A hedgerow bank: packed soil with roots in its upper part and brush along its top, the same
+/// every time, lying still until something hits it. Brush hides but stops next to nothing: a
+/// shell through it alone keeps nearly all its speed.
+#[test]
+fn a_hedgerow_is_soil_held_by_roots_under_brush() {
+    let data = GameData::embedded();
+    let ids = ["soil", "roots", "brush"].map(|m| data.material_id(m).unwrap());
+    let bank = Terrain::Hedgerow {
+        points: vec![
+            V2::new(600.0, 0.0),
+            V2::new(2600.0, 0.0),
+            V2::new(2200.0, 900.0),
+            V2::new(1000.0, 900.0),
+        ],
+        brush_mm: 450.0,
+    };
+    for cell_mm in overmatch_core::testing::cells() {
+        let setup = ground(cell_mm, vec![bank.clone()]);
+        let mut sim = Sim::new(&data, params(3600.0, 1800.0), &setup, 1);
+        let g = &sim.grid;
+        let ys = |m| -> Vec<f64> {
+            let of = g.solid_cells().filter(|&k| g.mat[k] == m);
+            of.map(|k| g.center_of(k).y).collect()
+        };
+        let [soil, roots, brush] = ids.map(ys);
+        assert!(!soil.is_empty() && !roots.is_empty() && !brush.is_empty());
+        let top = soil.iter().fold(0.0f64, |m, &y| m.max(y));
+        let c = cell_mm as f64;
+        assert!((top - 900.0).abs() < 2.0 * c, "{cell_mm} mm: top at {top}");
+        let deep = overmatch_core::terrain::ROOTS_MM;
+        assert!(roots.iter().all(|&y| y > top - deep - c && y < top + c));
+        assert!(brush.iter().all(|&y| y > top - c && y < top + 450.0 + c));
+        // (The same every time.)
+        let again = Sim::new(&data, params(3600.0, 1800.0), &setup, 1);
+        let same = g.solid_cells().all(|k| again.grid.mat[k] == g.mat[k]);
+        assert!(same, "{cell_mm} mm");
+        for _ in 0..200 {
+            sim.step();
+        }
+        assert_eq!(sim.grains.moved, 0, "{cell_mm} mm");
+        // Through the brush alone, level.
+        sim.fire(&FireCommand {
+            shell: "ap".into(),
+            pos_mm: V2::new(300.0, 900.0 + 100.0),
+            vel: V2::new(760.0, 0.0),
+            yaw_deg: 0.0,
+        });
+        while sim
+            .bodies
+            .iter()
+            .find(|b| b.primary)
+            .unwrap()
+            .nose_world()
+            .x
+            < 2800.0
+        {
+            sim.step();
+        }
+        let b = sim.bodies.iter().find(|b| b.primary).unwrap();
+        println!("{cell_mm} mm: through the brush at {:.0} m/s", b.vel.x);
+        assert!(b.vel.x > 0.95 * 760.0, "{cell_mm} mm: {:.0} m/s", b.vel.x);
+    }
+}
+
 /// Sand that has fallen lies loose; a shell through it packs what it pushes aside.
 #[test]
 fn a_hit_packs_loose_sand() {

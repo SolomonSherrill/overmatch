@@ -287,7 +287,7 @@ pub fn grounds(range: &Range) -> Vec<Ground> {
     let data = &range.data;
     let blocks = data.materials.iter().filter(|m| {
         m.category == overmatch_core::data::MaterialCategory::Terrain
-            && m.id != overmatch_core::terrain::CLOTH
+            && !overmatch_core::terrain::PART_ONLY.contains(&m.id.as_str())
     });
     let blocks = blocks.map(|m| Ground::Block(m.id.clone()));
     blocks.chain([Ground::Berm, Ground::Sandbags]).collect()
@@ -945,6 +945,7 @@ pub fn actions(k: Kit, p: &mut Spawner, range: &Range, pick: Pick) {
             Some(overmatch_core::Terrain::Sandbags { across, high, .. }) => {
                 format!("Sandbags · {across} wide · {high} high")
             }
+            Some(overmatch_core::Terrain::Hedgerow { .. }) => "Hedgerow bank".into(),
             None => String::new(),
         },
     };
