@@ -57,7 +57,7 @@ fn level(budget: u32, par: u32) -> Level {
         facing: Facing::Front,
         range_m: 500.0,
         gun_height_m: 2.0,
-        caliber_mm: 76.2,
+        gun: "m1_76".into(),
         objective: Objective::Knockout,
         closed: None,
         budget,
@@ -251,11 +251,10 @@ fn a_level_is_lost_only_without_rounds_and_without_money_for_one() {
 fn every_level_has_the_budget_its_par_gives() {
     let data = GameData::embedded();
     let Levels { rules, levels } = Levels::embedded(&data);
-    let open = |o: Objective| {
-        let of = levels.iter().filter(|l| l.closed.is_none());
-        of.filter(|l| l.objective == o).count()
-    };
-    assert!(open(Objective::Knockout) > 0 && open(Objective::AmmoHunt) > 0);
+    // (Both objectives are there; a level can be closed while its gun has no rounds yet.)
+    let of = |o: Objective| levels.iter().filter(|l| l.objective == o).count();
+    assert!(of(Objective::Knockout) > 0 && of(Objective::AmmoHunt) > 0);
+    assert!(levels.iter().any(|l| l.closed.is_none()));
     for l in &levels {
         if l.closed.is_some() {
             continue;
@@ -562,4 +561,86 @@ fn shots_spread_more_the_further_away() {
     let moved = dispersed(&cmd, 100.0).pos_mm - cmd.pos_mm;
     assert!((moved.len() - 100.0).abs() < 1e-9);
     assert!(moved.dot(cmd.vel).abs() < 1e-6);
+}
+
+/// Every round a gun lists is a shell there is, made for that gun; every level is fought with one
+/// of the guns, in the order they unlock; and each gun's rounds are what its levels' shops sell.
+#[test]
+fn every_gun_fires_rounds_that_exist() {
+    let data = GameData::embedded();
+    let Levels { levels, .. } = Levels::embedded(&data);
+    assert!(!data.guns.is_empty());
+    for g in &data.guns {
+        for id in &g.rounds {
+            let s = data
+                .shell(id)
+                .unwrap_or_else(|| panic!("{}: no round {id}", g.id));
+            let bore = s.gun_mm.unwrap_or(s.caliber_mm);
+            assert!((bore - g.caliber_mm).abs() < 0.05, "{}: {id}", g.id);
+        }
+    }
+    let mut last = 0;
+    for l in &levels {
+        let n = data.guns.iter().position(|g| g.id == l.gun).expect("a gun");
+        assert!(n >= last, "{}: out of the guns' order", l.id);
+        last = n;
+        let mut sold: Vec<&str> = l.shells(&data).iter().map(|s| s.id.as_str()).collect();
+        let mut rounds: Vec<&str> = data.guns[n].rounds.iter().map(|r| r.as_str()).collect();
+        sold.sort();
+        rounds.sort();
+        assert_eq!(sold, rounds, "{}", l.id);
+        assert!(
+            l.closed.is_some() || !sold.is_empty(),
+            "{}: nothing to buy",
+            l.id
+        );
+    }
+    // (The lineup Solomon approved, and the Sherman before the KV-1.)
+    let ids: Vec<&str> = data.guns.iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["m6_37", "m3_75", "m1_76", "m3_90", "m68_105", "m256_120"]
+    );
+    let at = |id: &str| levels.iter().position(|l| l.id == id).unwrap();
+    assert!(at("sherman_front") < at("kv1_front"));
+}
+
+/// The first gun is there from the start; each next one once every level of the gun before it is
+/// won (closed levels do not count), and only levels of an open gun can be played.
+#[test]
+fn guns_unlock_in_order_as_their_levels_are_won() {
+    let data = GameData::embedded();
+    let levels = Levels::embedded(&data);
+    // (Guns whose levels are all closed hold nothing back: with nothing won, the guns up to the
+    // first with a level that can be played are open.)
+    let has_open = |g: &str| {
+        levels
+            .levels
+            .iter()
+            .any(|l| l.gun == g && l.closed.is_none())
+    };
+    let first = data.guns.iter().position(|g| has_open(&g.id)).unwrap();
+    assert_eq!(levels.guns_open(&data, |_| false), first + 1);
+    assert_eq!(levels.guns_open(&data, |_| true), data.guns.len());
+    // Win the levels one after the other: a gun opens exactly when its predecessor's last open
+    // level is won.
+    let mut won: Vec<String> = Vec::new();
+    for (n, l) in levels.levels.iter().enumerate() {
+        let open = levels.guns_open(&data, |id| won.iter().any(|w| w == id));
+        let gun = data.guns.iter().position(|g| g.id == l.gun).unwrap();
+        assert!(
+            gun < open,
+            "{}: its gun is not open after the levels before it",
+            l.id
+        );
+        let playable = levels.playable(&data, n, |id| won.iter().any(|w| w == id));
+        assert_eq!(playable, l.closed.is_none(), "{}", l.id);
+        won.push(l.id.clone());
+    }
+    // Nothing won: only the levels of that first gun with open levels can be played.
+    for (n, l) in levels.levels.iter().enumerate() {
+        let gun = data.guns.iter().position(|g| g.id == l.gun).unwrap();
+        let playable = levels.playable(&data, n, |_| false);
+        assert_eq!(playable, l.closed.is_none() && gun <= first, "{}", l.id);
+    }
 }

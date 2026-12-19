@@ -369,7 +369,7 @@ impl Cine {
             .as_ref()
             .map(|c| Vec2::new(c.nose.x as f32, c.nose.y as f32));
         let gun_mm = match (attacker.screen, attacker.level()) {
-            (Screen::Level, Some((_, level))) => level.caliber_mm,
+            (Screen::Level, Some((_, level))) => level.caliber_mm(&range.data),
             _ => {
                 let shell = range.shell();
                 shell.gun_mm.unwrap_or(shell.caliber_mm)

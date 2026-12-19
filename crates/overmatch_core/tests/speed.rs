@@ -260,10 +260,17 @@ fn a_prediction() {
     let data = GameData::embedded();
     let params = SimParams::test_range();
     let Levels { rules, levels } = Levels::embedded(&data);
+    // (The Panzer IV's level with the 76 mm AP shot it was measured with, whatever gun and
+    // solution levels.ron gives it now.)
     let l = levels
         .iter()
         .find(|l| l.id == "hartmann_front")
-        .expect("the Hartmann's level");
+        .expect("the Panzer IV's level");
+    let shot = overmatch_core::attack::Aimed {
+        shell: "ap".into(),
+        at: overmatch_core::V2::new(421.0, 1200.0),
+        gun_height_m: 2.0,
+    };
     let goal = Goal {
         objective: l.objective,
         rules: rules.clone(),
@@ -271,7 +278,7 @@ fn a_prediction() {
     for (cell_mm, most) in sizes([(53.0, 0.0), (12.0, 0.0)]) {
         let res = Resolution { cell_mm };
         let s = l.start(&data, res, rules.seed).unwrap();
-        let cmd = l.fire_command(&data, &params, res, &l.solution[0]).unwrap();
+        let cmd = l.fire_command(&data, &params, res, &shot).unwrap();
         let runs = data.prediction.runs;
         let time = || {
             let t = Instant::now();

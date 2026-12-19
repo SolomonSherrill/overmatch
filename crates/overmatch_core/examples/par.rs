@@ -1,9 +1,10 @@
 //! Finds par for the levels of attacker mode: the cheapest rounds that win, by trying them. Prints
 //! the levels as they go into levels.ron, and what the search took.
-//! usage: par [minutes per level] [tank[:front|:side][:ammo][:gun=<mm>][:range=<m>]]...
+//! usage: par [minutes per level] [tank[:front|:side][:ammo][:gun=<id>][:range=<m>]]...
 //!
 //! Range, gun, terrain, backdrop and bonus come from the level of that tank and side in
-//! levels.ron where there is one (76.2 mm at 500 m otherwise); gun= and range= change them.
+//! levels.ron where there is one (the 76 mm M1 at 500 m otherwise); gun= (an id in guns.ron) and
+//! range= change them.
 //!
 //! One shot first: aim points every 150 mm along the face, then every 50 mm round the best ones,
 //! for each shell, the cheapest first. Then, where that could be cheaper or nothing has won yet, a
@@ -33,7 +34,7 @@ const NEXT_POINTS: usize = 20;
 const CLOSER: usize = 4;
 const GUN_HEIGHT_M: f64 = 2.0;
 const RANGE_M: f64 = 500.0;
-const CALIBER_MM: f64 = 76.2;
+const GUN: &str = "m1_76";
 
 /// Shots tried one after the other, and what came of them.
 #[derive(Clone)]
@@ -361,9 +362,11 @@ fn main() {
                 facing,
                 range_m: set("range").or(was.map(|l| l.range_m)).unwrap_or(RANGE_M),
                 gun_height_m: was.map_or(GUN_HEIGHT_M, |l| l.gun_height_m),
-                caliber_mm: set("gun")
-                    .or(was.map(|l| l.caliber_mm))
-                    .unwrap_or(CALIBER_MM),
+                gun: (parts.iter())
+                    .find_map(|p| p.strip_prefix("gun="))
+                    .map(str::to_string)
+                    .or(was.map(|l| l.gun.clone()))
+                    .unwrap_or(GUN.into()),
                 objective,
                 closed: None,
                 budget: 0,

@@ -1,6 +1,10 @@
 // The levels of attacker mode, and its rules. Par, budget and solution of each level are found by
 // the search (crates/overmatch_core/examples/par.rs), not set by hand: run it again after a change
 // to tanks, shells or physics.
+//
+// Each level is fought with one of the campaign's guns (guns.ron), and the levels come in the order
+// of their guns: the first gun is there from the start, and each next one once every level of the
+// gun before it is won. A level whose gun has no rounds yet is closed until it has.
 (
     rules: (
         crew_share: 0.5,
@@ -19,17 +23,13 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m6_37",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
+            closed: Some("No rounds for the 37 mm M6 yet"),
             // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
             // shot under it (the search found one there without it).
             terrain: [
                 Berm(material: "soil", points: [(x: -3400.0, y: 0.0), (x: -300.0, y: 0.0), (x: -850.0, y: 900.0), (x: -2850.0, y: 900.0)]),
-            ],
-            solution: [
-                (shell: "ap", at: (x: 61.0, y: 900.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -39,13 +39,9 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m3_75",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
-            solution: [
-                (shell: "ap", at: (x: 421.0, y: 1200.0), gun_height_m: 2.0),
-            ],
+            closed: Some("No rounds for the 75 mm M3 yet"),
         ),
         (
             id: "zorin_front",
@@ -54,28 +50,9 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m3_75",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
-            solution: [
-                (shell: "ap", at: (x: 1338.0, y: 1650.0), gun_height_m: 2.0),
-            ],
-        ),
-        (
-            id: "kv1_front",
-            backdrop: Some("night"),
-            tank: "kv1",
-            facing: Front,
-            range_m: 500.0,
-            gun_height_m: 2.0,
-            caliber_mm: 76.2,
-            objective: Knockout,
-            budget: 1720,
-            par: 348,
-            solution: [
-                (shell: "ap", at: (x: 455.0, y: 1050.0), gun_height_m: 2.0),
-            ],
+            closed: Some("No rounds for the 75 mm M3 yet"),
         ),
         (
             id: "sherman_front",
@@ -84,7 +61,7 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m1_76",
             objective: Knockout,
             budget: 1720,
             par: 348,
@@ -98,13 +75,28 @@
             ],
         ),
         (
+            id: "kv1_front",
+            backdrop: Some("night"),
+            tank: "kv1",
+            facing: Front,
+            range_m: 500.0,
+            gun_height_m: 2.0,
+            gun: "m1_76",
+            objective: Knockout,
+            budget: 1720,
+            par: 348,
+            solution: [
+                (shell: "ap", at: (x: 455.0, y: 1050.0), gun_height_m: 2.0),
+            ],
+        ),
+        (
             id: "tiger_front",
             backdrop: Some("steppe"),
             tank: "tiger",
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m1_76",
             objective: Knockout,
             budget: 1720,
             par: 348,
@@ -119,7 +111,7 @@
             facing: Side,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m1_76",
             objective: Knockout,
             budget: 1720,
             par: 348,
@@ -139,13 +131,9 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m3_90",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
-            solution: [
-                (shell: "ap", at: (x: 1660.0, y: 1650.0), gun_height_m: 2.0),
-            ],
+            closed: Some("No rounds for the 90 mm M3 yet"),
         ),
         (
             id: "kupol_front",
@@ -154,14 +142,9 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m68_105",
             objective: Knockout,
-            budget: 1720,
-            par: 796,
-            solution: [
-                (shell: "aphe", at: (x: 698.0, y: 500.0), gun_height_m: 2.0),
-                (shell: "aphe", at: (x: 771.0, y: 450.0), gun_height_m: 2.0),
-            ],
+            closed: Some("No rounds for the 105 mm M68 yet"),
         ),
         (
             id: "patton_front",
@@ -170,13 +153,9 @@
             facing: Front,
             range_m: 500.0,
             gun_height_m: 2.0,
-            caliber_mm: 76.2,
+            gun: "m68_105",
             objective: AmmoHunt,
-            budget: 1720,
-            par: 398,
-            solution: [
-                (shell: "aphe", at: (x: 3150.0, y: 2700.0), gun_height_m: 2.0),
-            ],
+            closed: Some("No rounds for the 105 mm M68 yet"),
         ),
         (
             id: "warden_front",
@@ -185,7 +164,7 @@
             facing: Front,
             range_m: 1500.0,
             gun_height_m: 2.0,
-            caliber_mm: 120.0,
+            gun: "m256_120",
             objective: Knockout,
             budget: 2840,
             par: 945,

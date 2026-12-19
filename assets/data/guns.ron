@@ -1,0 +1,63 @@
+// The player's guns in the campaign, in the order they unlock: each comes with the tank that
+// carries it in the cinematic shot (an id in player_tanks.ron, and its name for the campaign map's
+// station sign) and the rounds its shop sells (ids in shells.ron, the cheapest first in the shop
+// whatever the order here). Approved lineup (Solomon): the US line from the M3 Stuart to the
+// Abrams. Years are when the gun went into service on that tank (approximate).
+//
+// A gun lists only rounds that exist; one without any yet has its levels closed in levels.ron.
+[
+    (
+        id: "m6_37",
+        name: "37 mm M6",
+        caliber_mm: 37.0,
+        year: 1941,
+        tank: "stuart",
+        tank_name: "M3 Stuart",
+        rounds: [],
+    ),
+    (
+        id: "m3_75",
+        name: "75 mm M3",
+        caliber_mm: 75.0,
+        year: 1942,
+        tank: "sherman75",
+        tank_name: "M4 Sherman",
+        rounds: [],
+    ),
+    (
+        id: "m1_76",
+        name: "76 mm M1",
+        caliber_mm: 76.2,
+        year: 1944,
+        tank: "sherman76",
+        tank_name: "M4 Sherman",
+        rounds: ["ap", "apc", "apcbc", "apcr", "aphe"],
+    ),
+    (
+        id: "m3_90",
+        name: "90 mm M3",
+        caliber_mm: 90.0,
+        year: 1945,
+        tank: "pershing",
+        tank_name: "M26 Pershing",
+        rounds: [],
+    ),
+    (
+        id: "m68_105",
+        name: "105 mm M68",
+        caliber_mm: 105.0,
+        year: 1960,
+        tank: "m60",
+        tank_name: "M60",
+        rounds: [],
+    ),
+    (
+        id: "m256_120",
+        name: "120 mm M256",
+        caliber_mm: 120.0,
+        year: 1985,
+        tank: "abrams",
+        tank_name: "M1A1 Abrams",
+        rounds: ["apfsds_120"],
+    ),
+]

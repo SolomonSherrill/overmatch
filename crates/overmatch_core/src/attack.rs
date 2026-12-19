@@ -5,7 +5,7 @@
 //! sim as on a recording of it; the game only shows it.
 
 use crate::cost::shell_price;
-use crate::data::{GameData, ShellDef};
+use crate::data::{GameData, GunDef, ShellDef};
 use crate::dummy::CrewState;
 use crate::geom::V2;
 use crate::gun::Gun;
@@ -76,8 +76,9 @@ pub struct Level {
     pub range_m: f64,
     /// Where the gun is to begin with. The player may move it.
     pub gun_height_m: f64,
-    /// Of the player's gun: which shells there are to buy.
-    pub caliber_mm: f64,
+    /// The player's gun (`GunDef::id`, guns.ron): its rounds are what there is to buy. The levels
+    /// come in the order of their guns, which unlock one after the other.
+    pub gun: String,
     pub objective: Objective,
     /// Why it cannot be won yet. It is shown, but not played.
     #[serde(default)]
@@ -195,6 +196,15 @@ impl Levels {
             if data.tank(&v.tank).is_none() {
                 return wrong("unknown tank");
             }
+            let Some(gun) = data.guns.iter().position(|g| g.id == v.gun) else {
+                return wrong("unknown gun");
+            };
+            let before = l.levels[..n]
+                .iter()
+                .filter_map(|o| data.guns.iter().position(|g| g.id == o.gun));
+            if before.max().is_some_and(|b| b > gun) {
+                return wrong("its gun comes before the gun of a level in front of it");
+            }
             if l.levels[..n].iter().any(|o| o.id == v.id) {
                 return wrong("there are two of it");
             }
@@ -220,6 +230,34 @@ impl Levels {
 
     pub fn embedded(data: &GameData) -> Self {
         Self::from_ron(EMBEDDED_LEVELS, data).expect("embedded levels must parse")
+    }
+
+    /// How many of the campaign's guns (guns.ron, in order) the player has, given which levels
+    /// they have won: the first from the start, and each next one once every level of the one
+    /// before it is won. (Closed levels, which cannot be played yet, do not hold a gun back.)
+    pub fn guns_open(&self, data: &GameData, won: impl Fn(&str) -> bool) -> usize {
+        let mut open = 1;
+        while open < data.guns.len() {
+            let gun = &data.guns[open - 1].id;
+            let mut of = self
+                .levels
+                .iter()
+                .filter(|l| l.gun == *gun && l.closed.is_none());
+            if !of.all(|l| won(&l.id)) {
+                break;
+            }
+            open += 1;
+        }
+        open.min(data.guns.len())
+    }
+
+    /// Whether level `n` can be played: it is not closed, and its gun is open.
+    pub fn playable(&self, data: &GameData, n: usize, won: impl Fn(&str) -> bool) -> bool {
+        let Some(l) = self.levels.get(n) else {
+            return false;
+        };
+        let gun = data.guns.iter().position(|g| g.id == l.gun);
+        l.closed.is_none() && gun.is_some_and(|g| g < self.guns_open(data, won))
     }
 }
 
@@ -268,11 +306,20 @@ impl Level {
         crate::gun::spread_mm(data, self.range_m)
     }
 
+    /// The player's gun.
+    pub fn player_gun<'a>(&self, data: &'a GameData) -> Option<&'a GunDef> {
+        data.gun(&self.gun)
+    }
+
+    /// The calibre of the player's gun, mm.
+    pub fn caliber_mm(&self, data: &GameData) -> f64 {
+        self.player_gun(data).map_or(0.0, |g| g.caliber_mm)
+    }
+
     /// The shells for its gun, the cheapest first.
     pub fn shells<'a>(&self, data: &'a GameData) -> Vec<&'a ShellDef> {
-        let fits =
-            |s: &&ShellDef| (s.gun_mm.unwrap_or(s.caliber_mm) - self.caliber_mm).abs() < 0.05;
-        let mut all: Vec<&ShellDef> = data.shells.iter().filter(fits).collect();
+        let rounds = self.player_gun(data).map_or(&[][..], |g| &g.rounds[..]);
+        let mut all: Vec<&ShellDef> = rounds.iter().filter_map(|id| data.shell(id)).collect();
         // (A price builds the shell's cells: once each, not at every comparison. The same order, as
         // this sort is stable too.)
         all.sort_by_cached_key(|s| price(data, s));

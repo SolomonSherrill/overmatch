@@ -314,7 +314,10 @@ pub fn detail(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, window: Ve
         });
         p.spawn(k.rule());
         p.spawn(column(3.0)).with_children(|p| {
-            fact(k, p, "Your gun", format!("{} mm", level.caliber_mm));
+            let gun = level
+                .player_gun(data)
+                .map(|g| format!("{} ({})", g.name, g.tank_name));
+            fact(k, p, "Your gun", gun.unwrap_or_default());
             let from = format!("{}, {:.0} m", side(level.facing), level.range_m);
             fact(k, p, "Shoot", from);
             if level.closed.is_none() {
@@ -483,7 +486,9 @@ pub fn shop(
         .with_children(|p| {
             p.spawn(k.text("Buy rounds", Face::Strong, 15.0, k.cols.text));
             p.spawn(filler());
-            let gun = format!("{} mm gun", level.caliber_mm);
+            let gun = level
+                .player_gun(&range.data)
+                .map_or(String::new(), |g| g.name.clone());
             p.spawn(k.text(gun, Face::Mono, 12.0, k.cols.text_dim));
         });
         for &i in shells {

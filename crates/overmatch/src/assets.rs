@@ -48,6 +48,7 @@ pub struct DataHandles {
     modules: Handle<RonText>,
     levels: Handle<RonText>,
     prediction: Handle<RonText>,
+    guns: Handle<RonText>,
     tanks: Vec<Handle<RonText>>,
     palettes: Handle<RonText>,
 }
@@ -73,6 +74,7 @@ fn load(mut commands: Commands, server: Res<AssetServer>) {
         modules: server.load("data/modules.ron"),
         levels: server.load("data/levels.ron"),
         prediction: server.load("data/prediction.ron"),
+        guns: server.load("data/guns.ron"),
         tanks: EMBEDDED_TANKS
             .iter()
             .map(|(file, _)| server.load(format!("data/tanks/{file}")))
@@ -100,6 +102,7 @@ fn reload(
         &handles.modules,
         &handles.levels,
         &handles.prediction,
+        &handles.guns,
     ];
     let ids: Vec<_> = files
         .into_iter()
@@ -122,6 +125,7 @@ fn reload(
         Some(modules),
         Some(levels),
         Some(p),
+        Some(g),
     ] = files.map(|h| texts.get(h))
     else {
         return;
@@ -142,6 +146,7 @@ fn reload(
         recipes: &r.0,
         modules: &modules.0,
         prediction: &p.0,
+        guns: &g.0,
         tanks: &tanks,
     });
     let read = read.and_then(|data| {

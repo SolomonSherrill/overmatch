@@ -594,7 +594,7 @@ fn start(b: &mut Bench, ctx: &mut Ctx) {
             let levels = &ctx.attacker.levels.levels;
             let n = levels
                 .iter()
-                .position(|l| l.id == "hartmann_front")
+                .position(|l| l.id == "tiger_front")
                 .expect("the level");
             let a = &mut *ctx.attacker;
             a.begin(n, &mut ctx.range, &mut ctx.player);

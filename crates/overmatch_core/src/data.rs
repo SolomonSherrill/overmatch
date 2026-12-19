@@ -290,6 +290,25 @@ pub struct GameData {
     pub prediction: Spread,
     /// Those that come with the game, then the player's own.
     pub tanks: Vec<TankDef>,
+    /// The player's guns in the campaign, in the order they unlock.
+    pub guns: Vec<GunDef>,
+}
+
+/// One of the player's guns in the campaign (guns.ron): the rounds it fires, and the tank that
+/// carries it (only drawn, in the cinematic shot).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GunDef {
+    pub id: String,
+    pub name: String,
+    pub caliber_mm: f64,
+    /// When it went into service on its tank.
+    pub year: u32,
+    /// The player's tank that carries it: its id in player_tanks.ron, and its name.
+    pub tank: String,
+    pub tank_name: String,
+    /// What its shop sells: `ShellDef::id`s.
+    pub rounds: Vec<String>,
 }
 
 /// The text of every data file.
@@ -302,6 +321,7 @@ pub struct Texts<'a> {
     pub recipes: &'a str,
     pub modules: &'a str,
     pub prediction: &'a str,
+    pub guns: &'a str,
     /// File name and text of each tank.
     pub tanks: &'a [(&'a str, &'a str)],
 }
@@ -313,6 +333,7 @@ pub const EMBEDDED_BODIES: &str = include_str!("../../../assets/data/bodies.ron"
 pub const EMBEDDED_RECIPES: &str = include_str!("../../../assets/data/recipes.ron");
 pub const EMBEDDED_MODULES: &str = include_str!("../../../assets/data/modules.ron");
 pub const EMBEDDED_PREDICTION: &str = include_str!("../../../assets/data/prediction.ron");
+pub const EMBEDDED_GUNS: &str = include_str!("../../../assets/data/guns.ron");
 /// The tanks that come with the game, in the order they are offered.
 pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
     ("ft.ron", include_str!("../../../assets/data/tanks/ft.ron")),
@@ -388,6 +409,7 @@ impl GameData {
             ron::from_str(t.modules).map_err(|e| format!("modules.ron: {e}"))?;
         let prediction: Spread =
             ron::from_str(t.prediction).map_err(|e| format!("prediction.ron: {e}"))?;
+        let guns: Vec<GunDef> = ron::from_str(t.guns).map_err(|e| format!("guns.ron: {e}"))?;
         let mut tanks = Vec::new();
         for (file, text) in t.tanks {
             tanks.push(TankDef::from_ron(text).map_err(|e| format!("{file}: {e}"))?);
@@ -400,6 +422,7 @@ impl GameData {
             modules,
             prediction,
             tanks,
+            guns,
         };
         data.validate()?;
         Ok(data)
@@ -419,6 +442,7 @@ impl GameData {
             recipes: EMBEDDED_RECIPES,
             modules: EMBEDDED_MODULES,
             prediction: EMBEDDED_PREDICTION,
+            guns: EMBEDDED_GUNS,
             tanks: EMBEDDED_TANKS,
         }
     }
@@ -441,6 +465,19 @@ impl GameData {
                     "material {}: {to} must be granular rubble as heavy as it",
                     m.id
                 ));
+            }
+        }
+        for (n, g) in self.guns.iter().enumerate() {
+            if self.guns[..n].iter().any(|o| o.id == g.id) {
+                return Err(format!("guns.ron: two guns {}", g.id));
+            }
+            for id in &g.rounds {
+                let Some(s) = self.shell(id) else {
+                    return Err(format!("guns.ron: {}: unknown round {id}", g.id));
+                };
+                if (s.gun_mm.unwrap_or(s.caliber_mm) - g.caliber_mm).abs() > 0.05 {
+                    return Err(format!("guns.ron: {}: {id} is for another gun", g.id));
+                }
             }
         }
         for s in &self.shells {
@@ -526,6 +563,10 @@ impl GameData {
 
     pub fn shell(&self, id: &str) -> Option<&ShellDef> {
         self.shells.iter().find(|s| s.id == id)
+    }
+
+    pub fn gun(&self, id: &str) -> Option<&GunDef> {
+        self.guns.iter().find(|g| g.id == id)
     }
 
     pub fn recipe(&self, id: &str) -> Option<&Recipe> {
