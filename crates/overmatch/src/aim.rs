@@ -55,6 +55,13 @@ pub fn update(
 ) {
     aim.march = (time.elapsed_secs() / MARCH_S) as u32;
     aim.since += time.delta_secs();
+    // Hidden while a shot plays, and nothing to work out: once it has come to rest, the marker
+    // is worked out again from there. (What it was is kept for the cinematic, which starts from
+    // it as the shot is fired.)
+    if player.playing_shot() {
+        aim.asked = None;
+        return;
+    }
     // (The same spread the shot and the prediction use.)
     let spread = attacker.spread_mm(&range, settings.dispersion);
     if aim.spread_mm != spread {
@@ -322,6 +329,55 @@ mod tests {
         w.run_system_once(update).unwrap();
         let now = w.resource::<AimMarker>().contact.unwrap();
         assert!((now.at - was.at).len() > 1.0, "{was:?} then {now:?}");
+    }
+
+    /// From firing until all it set moving has come to rest, the marker works nothing out (it is
+    /// hidden then); after that it is worked out again from what is left.
+    #[test]
+    fn the_marker_waits_while_a_shot_plays() {
+        let mut w = world_for_tests();
+        w.init_resource::<Time<Real>>();
+        w.init_resource::<AimMarker>();
+        let mut range = w.resource_mut::<Range>();
+        let middle = range.setup.plates[0].center;
+        (range.gun.aim_x_mm, range.gun.aim_mm) = (middle.x, middle.y);
+        range.solve_aim();
+        let tick = |w: &mut World| {
+            let mut player = w.resource_mut::<Player>();
+            player.advance(crate::player::Tick {
+                dt: 0.01,
+                speed: 1.0,
+                step: false,
+            });
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        for _ in 0..6000 {
+            if w.resource::<Player>().ready() && w.resource::<Player>().scene.w > 0 {
+                break;
+            }
+            tick(&mut w);
+        }
+        w.run_system_once(update).unwrap();
+        let before = w.resource::<AimMarker>().contact.unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire))
+            .unwrap();
+        assert!(w.resource::<Player>().playing_shot());
+        let mut frames = 0;
+        loop {
+            assert!(frames < 60_000, "the shot never comes to rest");
+            tick(&mut w);
+            if !w.resource::<Player>().playing_shot() {
+                break;
+            }
+            w.run_system_once(update).unwrap();
+            let aim = w.resource::<AimMarker>();
+            assert!(aim.asked.is_none(), "worked out while the shot plays");
+            assert_eq!(aim.contact.map(|c| c.at), Some(before.at));
+            frames += 1;
+        }
+        assert!(frames > 10, "{frames}");
+        w.run_system_once(update).unwrap();
+        assert!(w.resource::<AimMarker>().asked.is_some());
     }
 
     #[test]

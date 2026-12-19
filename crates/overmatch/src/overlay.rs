@@ -162,7 +162,9 @@ pub fn draw(
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);
             let ui = &pal.file.ui;
-            let missed = aim_marker.contact.is_some_and(|c| !c.met.is_target());
+            // (No marker while a shot plays: see aim::update.)
+            let playing = player.playing_shot();
+            let missed = !playing && aim_marker.contact.is_some_and(|c| !c.met.is_target());
             let edge = if missed { ui.miss } else { white };
             marker(
                 &mut lines,
@@ -177,16 +179,18 @@ pub fn draw(
             // The aim marker: to the first thing the shot meets, and on to the aim point.
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
             let colours = [white, ui.miss];
-            let tag = crate::aim::draw(
-                &mut lines,
-                &cam,
-                cell,
-                &aim_marker,
-                aim,
-                &range.setup.terrain,
-                colours,
-            );
-            if let Some((hit, words)) = tag {
+            let tag = (!playing).then(|| {
+                crate::aim::draw(
+                    &mut lines,
+                    &cam,
+                    cell,
+                    &aim_marker,
+                    aim,
+                    &range.setup.terrain,
+                    colours,
+                )
+            });
+            if let Some((hit, words)) = tag.flatten() {
                 // Its tag, up and to the left of where it meets something, as on the board.
                 let size = 12.0;
                 let half = Vec2::new(

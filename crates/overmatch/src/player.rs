@@ -429,6 +429,20 @@ impl Player {
         }
     }
 
+    /// A shot is playing: from the moment it is fired (even before it has begun) until all it set
+    /// moving has come to rest on screen, and while a replay runs. The aim marker is hidden then
+    /// and works nothing out, and the prediction waits.
+    pub fn playing_shot(&self) -> bool {
+        let fire = |i: &Input| matches!(i, Input::Fire(_));
+        let fired = self
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.inputs.iter().any(fire));
+        let shot = self.take.as_ref().filter(|t| t.is_shot());
+        let moving = shot.is_some_and(|t| t.settled_s().is_none_or(|s| self.live < s));
+        fired || moving || self.replay.is_some()
+    }
+
     pub fn has_shot(&self) -> bool {
         self.past.is_some() || self.take.as_ref().is_some_and(|t| t.is_shot())
     }
