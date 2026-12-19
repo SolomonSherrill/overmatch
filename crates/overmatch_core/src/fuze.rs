@@ -63,6 +63,11 @@ impl Fuzes {
         }
     }
 
+    /// Where the pads squashed onto armor lie (one point per bit, in no set order of shells).
+    pub(crate) fn pad_bits(&self) -> impl Iterator<Item = V2> + '_ {
+        self.pads.values().flatten().map(|b| b.0)
+    }
+
     /// Did this body go off (and not just break up)?
     pub(crate) fn has_burst(&self, body: u32) -> bool {
         self.burst.contains(&body)

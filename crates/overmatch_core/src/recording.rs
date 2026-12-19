@@ -32,6 +32,9 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+/// The numbers of the specks that show squash heads' pads: after any particle's.
+const PAD_IDS: u32 = 0x8000_0000;
+
 /// Sim time per display second at 1x, for each part of a shot (placeholders, all here):
 /// - `FLIGHT` while the fired shell flies freely (1/250 of real time);
 /// - easing down to `SLOW` over the last `EASE_S` of sim time before its first contact, which the
@@ -531,6 +534,8 @@ impl Specks {
                 kind: match get(20) {
                     0 => DebrisKind::Spall,
                     1 => DebrisKind::Ejecta,
+                    3 => DebrisKind::Jet,
+                    4 => DebrisKind::Pad,
                     _ => DebrisKind::ShellFragment,
                 },
             }
@@ -1064,9 +1069,39 @@ impl Recorder {
                 kind: d.kind,
             });
             let ids = sim.debris.iter().filter(|d| d.alive).map(|d| d.id);
-            let ids: Vec<u32> = ids.collect();
+            let mut specks: Vec<Speck> = specks.collect();
+            let mut ids: Vec<u32> = ids.collect();
+            // The pads squashed onto armor, a speck per cell they cover (numbered after any
+            // particle, so that the key still finds them).
+            let cell = sim.cell_mm as f32;
+            let mut pad: Vec<(i32, i32)> = sim
+                .fuzes
+                .pad_bits()
+                .map(|p| {
+                    (
+                        (p.x as f32 / cell).floor() as i32,
+                        (p.y as f32 / cell).floor() as i32,
+                    )
+                })
+                .collect();
+            pad.sort_unstable();
+            pad.dedup();
+            let filler = || sim.data.material_id("explosive").unwrap_or(AIR);
+            let filler = if pad.is_empty() { AIR } else { filler() };
+            for (n, (i, j)) in pad.into_iter().enumerate() {
+                specks.push(Speck {
+                    x: (i as f32 + 0.5) * cell,
+                    y: (j as f32 + 0.5) * cell,
+                    vx: 0.0,
+                    vy: 0.0,
+                    mat: filler,
+                    heat: heat_code(AMBIENT_K),
+                    kind: DebrisKind::Pad,
+                });
+                ids.push(PAD_IDS + n as u32);
+            }
             self.debris_time = sim.time;
-            out.bytes += self.debris.take(specks.collect(), &ids, sim.time);
+            out.bytes += self.debris.take(specks, &ids, sim.time);
             let tracks = out.tracks.len();
             self.tracker.look(&sim.debris, sim.time, &mut out.tracks);
             out.bytes += (out.tracks.len() - tracks) * size_of::<Stretch>();
@@ -2030,6 +2065,44 @@ mod tests {
             while !again.advance(1000) {}
             assert_eq!(again.sim.state_hash(), hash, "at step {step}");
         }
+    }
+
+    /// A squash head's pad shows on the armor's face from when it squashes until it goes off.
+    #[test]
+    fn a_squash_heads_pad_is_seen_until_it_goes_off() {
+        let data = GameData::embedded();
+        let res = Resolution { cell_mm: 4.0 };
+        let v = data.shell("hesh_105").unwrap().muzzle_velocity;
+        let spec =
+            crate::scenario::ScenarioSpec::single_plate(res, "rha", 120.0, 0.0, "hesh_105", v);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let mut rec = Recording::new(&sim);
+        let mut recorder = Recorder::new(&sim, 0);
+        let mut scene = Scene::default();
+        scene.switch(&rec);
+        let (mut with_pad, mut after) = (0, 0);
+        while sim.time < 1e-3 {
+            let mut b = Batch::default();
+            recorder.finish(&sim, &mut b);
+            rec.extend(b);
+            scene.show(&rec, rec.frames.len() - 1, 0.0);
+            let shown = scene
+                .debris()
+                .filter(|s| s.0.kind == DebrisKind::Pad)
+                .count();
+            let pads = sim.fuzes.pad_bits().count();
+            assert_eq!(shown > 0, pads > 0, "at {:.1} us", sim.time * 1e6);
+            with_pad += (shown > 0) as usize;
+            after += (sim.fuzes.has_burst(1) && shown == 0) as usize;
+            for _ in 0..20 {
+                sim.step();
+            }
+        }
+        assert!(
+            with_pad > 0 && after > 0,
+            "{with_pad} frames with a pad, {after} after"
+        );
     }
 
     /// What is played back is what the sim looked like, whether reached by playing, or by

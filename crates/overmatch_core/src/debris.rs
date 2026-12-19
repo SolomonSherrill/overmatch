@@ -14,6 +14,9 @@ pub enum DebrisKind {
     ShellFragment,
     /// A particle of the jet of a shaped charge (see `jet`).
     Jet,
+    /// Filler a squash head has squashed onto armor, waiting for its fuze. Never a particle of the
+    /// sim: recordings show the pad with it.
+    Pad,
 }
 
 #[derive(Clone, Debug)]

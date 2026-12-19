@@ -130,6 +130,7 @@ fn main() {
             DebrisKind::Ejecta => "ejecta",
             DebrisKind::ShellFragment => "shellfrag",
             DebrisKind::Jet => "jet",
+            DebrisKind::Pad => "pad",
         };
         let crossed = if b >= 2 {
             "crossed>=2 intact cells"

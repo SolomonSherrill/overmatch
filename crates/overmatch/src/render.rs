@@ -14,6 +14,7 @@ use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
+use overmatch_core::debris::DebrisKind;
 use overmatch_core::recording::{CellLook, heat_kelvin, stress_mpa};
 use overmatch_core::shell::ShellCell;
 use overmatch_core::tank::{Origin, Solid, owner};
@@ -732,6 +733,10 @@ fn spall_color(look: &Look, m: overmatch_core::MatId, kelvin: f32, light: C3) ->
     [c[0] + glow[0], c[1] + glow[1], c[2] + glow[2]]
 }
 
+/// A squash head's pad on the armor's face before it goes off: putty yellow (Solomon's HESH look),
+/// whatever the palette paints the filler.
+const PUTTY: C3 = [0.72, 0.62, 0.34];
+
 /// The tracer burning at a fired shell's base (visual only), and the dimmer glow behind it.
 pub const TRACER: C3 = [1.6, 1.25, 0.7];
 pub const TRACER_TAIL: C3 = [0.9, 0.55, 0.25];
@@ -894,6 +899,7 @@ pub fn bodies(
             // (Free particles carry no load.)
             View::Stress => look.stress(d.mat, 0.0),
             View::Temperature => look.temperature(d.mat, d.temp()),
+            View::Normal if d.kind == DebrisKind::Pad => lit(PUTTY, canvas.light_on(p)),
             View::Normal => spall_color(&look, d.mat, d.temp(), canvas.light_on(p)),
             View::Armor | View::Damage => look.mat(d.mat).light,
         };
