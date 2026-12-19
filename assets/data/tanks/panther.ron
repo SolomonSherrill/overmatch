@@ -43,7 +43,6 @@
             (name: "Engine hatch", group: Hull, outline: Plate(from: (x: 4615.0, y: 1900.0), to: (x: 5600.0, y: 1900.0), mm: 16.0), fill: Solid("rha")),
             (name: "Engine deck, rear", group: Hull, outline: Plate(from: (x: 5615.0, y: 1900.0), to: (x: 6400.0, y: 1900.0), mm: 16.0), fill: Solid("rha")),
             (name: "Firewall", group: Hull, outline: Plate(from: (x: 3990.0, y: 1880.0), to: (x: 3990.0, y: 640.0), mm: 8.0), fill: Solid("mild_steel")),
-            (name: "Shaft tunnel", group: Hull, outline: Plate(from: (x: 3985.0, y: 632.0), to: (x: 970.0, y: 632.0), mm: 5.0), fill: Solid("mild_steel")),
             (name: "Recoil cylinders", group: Turret, outline: Polygon([(x: 2300.0, y: 2460.0), (x: 2700.0, y: 2460.0), (x: 2700.0, y: 2540.0), (x: 2300.0, y: 2540.0)]), fill: Solid("mild_steel")),
             (name: "Rear", group: Hull, outline: Plate(from: (x: 6400.0, y: 1900.0), to: (x: 6870.0, y: 1090.0), mm: 40.0), fill: Solid("rha")),
             (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 6870.0, y: 1090.0), to: (x: 6500.0, y: 560.0), mm: 40.0), fill: Solid("rha")),

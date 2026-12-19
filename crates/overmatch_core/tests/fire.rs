@@ -555,9 +555,9 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
         velocity: 1000.0,
         direction_deg: 0.0,
         yaw_deg: 0.0,
-        // (At a round, not between two: 150 mm above the rack's floor, clear of the joint of the
-        // nose and belly plates in front of it.)
-        aim: V2::new((lo.x + hi.x) * 0.5, lo.y + 150.0) + at,
+        // (At a round, not between two: 100 mm above the rack's floor, low through the nose under
+        // the gearbox and clear of the joint of the nose and belly plates in front of it.)
+        aim: V2::new((lo.x + hi.x) * 0.5, lo.y + 100.0) + at,
     };
     let mut cmd = shot.fire_command("ap");
     cmd.pos_mm.x = 2500.0;

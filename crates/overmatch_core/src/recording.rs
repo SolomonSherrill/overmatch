@@ -2452,7 +2452,7 @@ mod tests {
         let section = &data.tank("hartmann").unwrap().front;
         let mut racks = section.modules.iter();
         let rack = racks.find(|m| m.kind == ModuleKind::AmmoRack).unwrap();
-        let (lo, hi) = rack.shape.bbox();
+        let (lo, _) = rack.shape.bbox();
         let at = V2::new(3000.0, 8.0);
         let setup = RangeSetup {
             terrain: Vec::new(),
