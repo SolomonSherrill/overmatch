@@ -352,6 +352,9 @@ pub struct GunDef {
     /// The player's tank that carries it: its id in player_tanks.ron, and its name.
     pub tank: String,
     pub tank_name: String,
+    /// Height of the middle of its muzzle over the ground on that tank, gun level, m: where every
+    /// shot it fires starts, in levels and in the test range.
+    pub muzzle_height_m: f64,
     /// What its shop sells: `ShellDef::id`s.
     pub rounds: Vec<String>,
 }
@@ -632,6 +635,13 @@ impl GameData {
 
     pub fn shell(&self, id: &str) -> Option<&ShellDef> {
         self.shells.iter().find(|s| s.id == id)
+    }
+
+    /// The muzzle height of the player's tank whose gun is nearest this calibre (2 m without guns).
+    pub fn muzzle_height_m(&self, caliber_mm: f64) -> f64 {
+        let near = |g: &&GunDef| (g.caliber_mm - caliber_mm).abs();
+        let gun = self.guns.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+        gun.map_or(2.0, |g| g.muzzle_height_m)
     }
 
     pub fn gun(&self, id: &str) -> Option<&GunDef> {

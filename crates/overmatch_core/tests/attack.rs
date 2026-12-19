@@ -653,3 +653,21 @@ fn guns_unlock_in_order_as_their_levels_are_won() {
         assert_eq!(playable, l.closed.is_none() && gun <= first, "{}", l.id);
     }
 }
+
+/// Every level fires from the muzzle of the player's tank that carries its gun, and so does every
+/// shot of its solution (Solomon, Dec 19).
+#[test]
+fn every_level_fires_from_its_tanks_muzzle() {
+    let data = GameData::embedded();
+    for l in Levels::embedded(&data).levels {
+        let gun = data.gun(&l.gun).unwrap();
+        assert_eq!(l.gun_height_m, gun.muzzle_height_m, "{}", l.id);
+        for s in &l.solution {
+            assert_eq!(s.gun_height_m, gun.muzzle_height_m, "{}", l.id);
+        }
+    }
+    for g in &data.guns {
+        assert!((1.5..2.6).contains(&g.muzzle_height_m), "{}", g.id);
+        assert_eq!(data.muzzle_height_m(g.caliber_mm), g.muzzle_height_m);
+    }
+}

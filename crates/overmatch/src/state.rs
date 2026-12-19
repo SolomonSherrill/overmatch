@@ -170,8 +170,9 @@ pub struct Range {
 
 pub const DEFAULT_SEED: u64 = 0x0E7A_A7C4;
 
-/// Height of the test range's gun over the ground, m: the firing tank's own, as in the levels
-/// (an M4 Sherman's), and no player control.
+/// Height of the test range's gun over the ground, m, before a shell is chosen: from then on, the
+/// muzzle height of the player's tank that fires that shell (guns.ron), as in the levels, and no
+/// player control.
 pub const GUN_HEIGHT_M: f64 = 2.0;
 
 impl Range {
@@ -370,7 +371,11 @@ impl Range {
 
     /// Choose the elevation that makes the trajectory pass through (aim_x, aim_mm).
     pub fn solve_aim(&mut self) {
-        self.gun.solve_aim(&self.data.shells[self.shell_idx]);
+        // (From the muzzle of the player's tank whose gun fires this shell: in a level, the
+        // level's own.)
+        let shell = &self.data.shells[self.shell_idx];
+        self.gun.height_m = (self.data).muzzle_height_m(shell.gun_mm.unwrap_or(shell.caliber_mm));
+        self.gun.solve_aim(shell);
     }
 
     /// What firing now sends on its way; none if that misses the window.

@@ -2,7 +2,8 @@
 // carries it in the cinematic shot (an id in player_tanks.ron, and its name for the campaign map's
 // station sign) and the rounds its shop sells (ids in shells.ron, the cheapest first in the shop
 // whatever the order here). Approved lineup (Solomon): the US line from the M3 Stuart to the
-// Abrams. Years are when the gun went into service on that tank (approximate).
+// Abrams. Years are when the gun went into service on that tank (approximate). Muzzle heights are
+// the "fire height" (ground to the bore's axis) of each tank, rounded to the centimetre.
 //
 // A gun lists only rounds that exist; one without any yet has its levels closed in levels.ron.
 [
@@ -13,6 +14,8 @@
         year: 1941,
         tank: "stuart",
         tank_name: "M3 Stuart",
+        // M3 Stuart: fire height 76 in (afvdatabase.com/usa/m3stuart.html, late M3 and M3A1).
+        muzzle_height_m: 1.93,
         rounds: ["ap_37", "apcbc_37"],
     ),
     (
@@ -22,6 +25,8 @@
         year: 1942,
         tank: "sherman75",
         tank_name: "M4 Sherman",
+        // M4 Sherman (75): fire height 88 in (afvdatabase.com/usa/m4sherman.html, as for the M4A1 and M4A2).
+        muzzle_height_m: 2.24,
         rounds: ["ap_75", "apcbc_75"],
     ),
     (
@@ -31,6 +36,8 @@
         year: 1944,
         tank: "sherman76",
         tank_name: "M4 Sherman",
+        // M4A3(76)W: fire height 90 in (afvdatabase.com/usa/m4sherman.html).
+        muzzle_height_m: 2.29,
         rounds: ["ap", "apc", "apcbc", "apcr", "aphe"],
     ),
     (
@@ -40,6 +47,8 @@
         year: 1945,
         tank: "pershing",
         tank_name: "M26 Pershing",
+        // M26 Pershing: fire height 78 in (afvdatabase.com/usa/m26pershing.html).
+        muzzle_height_m: 1.98,
         rounds: [],
     ),
     (
@@ -49,6 +58,8 @@
         year: 1960,
         tank: "m60",
         tank_name: "M60",
+        // M60: fire height about 83 in (afvdatabase.com/usa/m60.html).
+        muzzle_height_m: 2.11,
         rounds: [],
     ),
     (
@@ -58,6 +69,8 @@
         year: 1985,
         tank: "abrams",
         tank_name: "M1A1 Abrams",
+        // M1 Abrams: fire height 74.5 in (afvdatabase.com/usa/m1abrams.html; the M1A1 is taken as the same).
+        muzzle_height_m: 1.89,
         rounds: ["apfsds_120"],
     ),
 ]

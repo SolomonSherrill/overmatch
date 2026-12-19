@@ -182,7 +182,7 @@ impl Search<'_> {
         (d < f64::MAX).then(|| Aimed {
             shell: shell.into(),
             at: V2::new((from.x + d).round(), y),
-            gun_height_m: GUN_HEIGHT_M,
+            gun_height_m: self.level.gun_height_m,
         })
     }
 
@@ -351,7 +351,7 @@ fn main() {
                 (false, Some(l)) => l.objective,
                 _ => Objective::Knockout,
             };
-            let level = Level {
+            let mut level = Level {
                 terrain: was.map_or(Vec::new(), |l| l.terrain.clone()),
                 backdrop: was.and_then(|l| l.backdrop.clone()),
                 bonus: was.map_or(Default::default(), |l| l.bonus.clone()),
@@ -372,6 +372,10 @@ fn main() {
                 provisional: None,
                 solution: Vec::new(),
             };
+            // (Fired from the muzzle of the player's tank that carries the level's gun.)
+            if let Some(g) = data.gun(&level.gun) {
+                level.gun_height_m = g.muzzle_height_m;
+            }
             let start = Instant::now();
             let base = level.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
             let mut search = Search {
