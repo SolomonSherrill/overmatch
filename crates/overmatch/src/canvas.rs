@@ -83,6 +83,10 @@ pub struct Canvas {
     blur: Vec<C3>,
     /// What is drawn as cut armor, worked out when the range changes.
     shells: Option<Owners<C3>>,
+    /// Per chunk, as last painted: which cells along each side (left, right, bottom, top) are
+    /// air. A cut face's bright edge looks at the next cell, so when these change the chunk on
+    /// that side is painted again too.
+    borders: Vec<[u32; 4]>,
 }
 
 /// The texture's size for a window: there is always room for what is in view and a chunk more
@@ -144,6 +148,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         light: Vec::new(),
         blur: Vec::new(),
         shells: None,
+        borders: Vec::new(),
     });
 }
 
@@ -586,6 +591,22 @@ impl Painter<'_> {
         (scale(sum.0, share), scale(sum.1, share))
     }
 
+    /// Which cells along each side of chunk `c` (left, right, bottom, top) are air.
+    fn sides(&self, c: usize) -> [u32; 4] {
+        let Some(look) = self.s.chunk(c) else {
+            return [u32::MAX; 4];
+        };
+        let air = |x: usize, y: usize| (look.at(y * CHUNK + x).0.mat == AIR) as u32;
+        let mut out = [0u32; 4];
+        for n in 0..CHUNK {
+            out[0] |= air(0, n) << n;
+            out[1] |= air(CHUNK - 1, n) << n;
+            out[2] |= air(n, 0) << n;
+            out[3] |= air(n, CHUNK - 1) << n;
+        }
+        out
+    }
+
     /// All texels of chunk `c`, each the mean of `lod` x `lod` cells, unless it is all air (and
     /// always was, where that is shown).
     fn chunk(&self, c: usize, lod: usize) -> Option<Vec<(C3, C3)>> {
@@ -646,6 +667,10 @@ pub fn paint(
         c.scene = s.generation();
         c.ambient = Ambient::new(s.chunks_w, s.chunks_h);
         c.key = None;
+        c.borders.clear();
+    }
+    if c.borders.len() != s.chunks_w * s.chunks_h {
+        c.borders = vec![[u32::MAX; 4]; s.chunks_w * s.chunks_h];
     }
     let size = texture_size(cam.window);
     if size != c.size {
@@ -724,6 +749,17 @@ pub fn paint(
     let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
     let mut dirty = vec![false; (x1 - x0) * (y1 - y0)];
     let place = |cx: usize, cy: usize| (cy - y0) * (x1 - x0) + cx - x0;
+    let mut painted = vec![false; dirty.len()];
+    // (Chunks beside one whose sides changed, to be painted again for their cut edges.)
+    let mut beside: Vec<(usize, usize)> = Vec::new();
+    let reach = !CHUNK.is_multiple_of(block) as usize;
+    let mark = |dirty: &mut [bool], cx: usize, cy: usize| {
+        for y in cy.saturating_sub(reach).max(y0)..(cy + reach + 1).min(y1) {
+            for x in cx.saturating_sub(reach).max(x0)..(cx + reach + 1).min(x1) {
+                dirty[place(x, y)] = true;
+            }
+        }
+    };
     for (cx, cy) in visible() {
         let ci = cy * s.chunks_w + cx;
         let slot = &mut c.slots[slot_of(cx, cy)];
@@ -739,10 +775,21 @@ pub fn paint(
             slot.glows = texels.any(|c| c.1[0] > 0.0);
             slot.cells = now;
             // (Blocks that do not divide a chunk also show cells of the next one.)
-            let reach = !CHUNK.is_multiple_of(block) as usize;
-            for y in cy.saturating_sub(reach).max(y0)..(cy + reach + 1).min(y1) {
-                for x in cx.saturating_sub(reach).max(x0)..(cx + reach + 1).min(x1) {
-                    dirty[place(x, y)] = true;
+            mark(&mut dirty, cx, cy);
+            painted[place(cx, cy)] = true;
+            if view == View::Normal {
+                let sides = painter.sides(ci);
+                let was = std::mem::replace(&mut c.borders[ci], sides);
+                let next = [
+                    (cx.wrapping_sub(1), cy),
+                    (cx + 1, cy),
+                    (cx, cy.wrapping_sub(1)),
+                    (cx, cy + 1),
+                ];
+                for (k, at) in next.into_iter().enumerate() {
+                    if was[k] != sides[k] {
+                        beside.push(at);
+                    }
                 }
             }
         }
@@ -752,6 +799,19 @@ pub fn paint(
             slot.ambient = ambient;
         }
         slot.chunk = Some(ci);
+    }
+    for (cx, cy) in beside {
+        let seen = cx >= x0 && cx < x1 && cy >= y0 && cy < y1;
+        if !seen || painted[place(cx, cy)] {
+            continue;
+        }
+        painted[place(cx, cy)] = true;
+        let ci = cy * s.chunks_w + cx;
+        let slot = &mut c.slots[slot_of(cx, cy)];
+        slot.colors = painter.chunk(ci, lod);
+        let mut texels = slot.colors.iter().flatten();
+        slot.glows = texels.any(|c| c.1[0] > 0.0);
+        mark(&mut dirty, cx, cy);
     }
     // Lights: hot cells (plate and bodies), hot debris, muzzle flash. By quarter cells,
     // box-blurred.
@@ -1218,6 +1278,97 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A cut face's bright outer edge follows the air next to it, also across a chunk border:
+    /// when cells along one chunk's side are lost, the unchanged chunk beside it is painted again
+    /// where its edge now meets that air (lane 3 saw stale edges there).
+    #[test]
+    fn cut_face_edges_follow_holes_across_chunk_borders() {
+        use overmatch_core::recording::{Batch, Recorder, Recording};
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Assets<Image>>();
+        w.init_resource::<CanvasPatches>();
+        w.init_resource::<DrawTimes>();
+        let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+        w.insert_resource(backdrop);
+        bevy::ecs::system::RunSystemOnce::run_system_once(&mut w, setup).unwrap();
+        settle(&mut w);
+        let mut sim = {
+            let r = w.resource::<Range>();
+            overmatch_core::Sim::new(&r.data, r.params.clone(), &r.setup, 1)
+        };
+        let mut rec = Recording::new(&sim);
+        let mut recorder = Recorder::new(&sim, 0);
+        let mut batch = Batch::default();
+        recorder.finish(&sim, &mut batch);
+        rec.extend(batch);
+        // Two chunks one above the other, armor on both sides of the border between them.
+        let g = &sim.grid;
+        let cw = g.w.div_ceil(CHUNK);
+        let solid = |i: usize, j: usize| i < g.w && j < g.h && g.solid(g.idx(i, j));
+        let (below, cols) = (0..cw * g.h.div_ceil(CHUNK))
+            .find_map(|c| {
+                let (x0, top) = (c % cw * CHUNK, c / cw * CHUNK + CHUNK - 1);
+                let cols: Vec<usize> = (x0..x0 + CHUNK)
+                    .filter(|&i| solid(i, top) && solid(i, top + 1))
+                    .collect();
+                (cols.len() > 2).then_some((c, cols))
+            })
+            .expect("armor across a chunk border");
+        let above = below + cw;
+        let top = below / cw * CHUNK + CHUNK - 1;
+        let look = |w: &World, c: usize| {
+            let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
+            let look = Look::new(w.resource::<Palettes>(), &range.data);
+            let armor = crate::render::shells(range);
+            let painter = Painter {
+                s,
+                look: &look,
+                view: View::Normal,
+                armor: &armor,
+                stood: None,
+                walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
+            };
+            painter.chunk(c, 1)
+        };
+        let painted_now = |w: &World, c: usize| {
+            let canvas = w.resource::<Canvas>();
+            let slot = canvas.slots.iter().find(|s| s.chunk == Some(c));
+            slot.map(|s| s.colors.clone())
+        };
+        let mut tex = Vec::new();
+        let at = {
+            let (x, y) = (
+                (cols[0] as f32 + 0.5) * g.cell_mm as f32,
+                (top as f32 + 0.5) * g.cell_mm as f32,
+            );
+            Vec2::new(x, y)
+        };
+        let show = |w: &mut World, rec: &Recording, frame: usize, tex: &mut Vec<C3>| {
+            {
+                let mut p = w.resource_mut::<Player>();
+                if frame == 0 {
+                    p.scene.switch(rec);
+                }
+                p.scene.show(rec, frame, 0.0);
+            }
+            painted(w, (View::Normal, 2.0, PixelSize::Fixed(1)), at, tex);
+        };
+        show(&mut w, &rec, 0, &mut tex);
+        let before = look(&w, above);
+        assert_eq!(painted_now(&w, above), Some(before.clone()));
+        // The top row of the lower chunk goes; the upper chunk's cells stay as they were.
+        for &i in &cols {
+            sim.grid.clear_cell(i, top);
+        }
+        let mut batch = Batch::default();
+        recorder.finish(&sim, &mut batch);
+        rec.extend(batch);
+        show(&mut w, &rec, 1, &mut tex);
+        let after = look(&w, above);
+        assert_ne!(after, before, "no edge where the air came");
+        assert_eq!(painted_now(&w, above), Some(after));
     }
 
     /// Whatever the place and scale, all of the window is covered, and every chunk in view has
