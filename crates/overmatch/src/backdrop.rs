@@ -1792,6 +1792,9 @@ pub struct Enclosed {
     /// For each cell: 0, or where the running gear is drawn beside the cut (lengthwise), what of
     /// it shows there (see `GEAR_LOOKS`).
     gear: Vec<u8>,
+    /// The running gear's colours by look, linear and dimmed. (Worked out once: the canvas asks
+    /// for them cell by cell, every time it paints.)
+    gear_colors: [[f32; 3]; GEAR_LOOKS.len()],
 }
 
 /// The running gear drawn beside a lengthwise cut, sRGB: track links, the pins between them, a
@@ -1839,6 +1842,12 @@ fn wall_colors(paint: [f32; 3]) -> [[f32; 3]; WALL_LOOKS] {
     })
 }
 
+/// The running gear's colours, linear and dimmed, by look.
+fn gear_colors() -> [[f32; 3]; GEAR_LOOKS.len()] {
+    let table = lin_table();
+    GEAR_LOOKS.map(|c| lin(c, &table).map(|v| v * GEAR_DIM))
+}
+
 /// Gaps narrower than this don't let the scene in (the gap under a turret, a vision slit),
 /// however long they are, mm.
 const SEAL_MM: f64 = 48.0;
@@ -1881,6 +1890,7 @@ impl Enclosed {
                 wall,
                 colors,
                 gear,
+                gear_colors: gear_colors(),
             };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
@@ -2064,6 +2074,7 @@ impl Enclosed {
             wall,
             colors,
             gear: drawn,
+            gear_colors: gear_colors(),
         }
     }
 
@@ -2075,10 +2086,7 @@ impl Enclosed {
         }
         match self.gear[y * self.w + x] {
             0 => None,
-            n => {
-                let table = lin_table();
-                Some(lin(GEAR_LOOKS[n as usize - 1], &table).map(|v| v * GEAR_DIM))
-            }
+            n => Some(self.gear_colors[n as usize - 1]),
         }
     }
 
