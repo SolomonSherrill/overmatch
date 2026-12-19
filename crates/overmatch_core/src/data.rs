@@ -238,6 +238,12 @@ pub struct LegendEntry {
     /// goes by this: what it does in the air is in `drag_cd`, and on a plate it is what it is made of.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ballistic_cap: bool,
+    /// What this part of the real round weighs, kg, where the slice would get it wrong. (Each strip
+    /// of the slice stands for the whole depth of the round there, and takes the material on the
+    /// centre line: a thin case round a filler would come out as almost all filler.) The other parts
+    /// share what is left of `mass_kg`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kg: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -272,6 +278,10 @@ pub struct Fuze {
     /// The shell breaks into pieces of about this size, mm. (Not a number of cells, or there would be
     /// more and lighter fragments on a fine grid.)
     pub fragment_mm: f64,
+    /// The filler is soft (a squash head): what is crushed against the armor stays there as a pad on
+    /// its face, and goes off with the rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub squash: bool,
 }
 
 impl ShellDef {

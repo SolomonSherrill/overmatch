@@ -232,6 +232,8 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
     let r_out_max = prof.r_outer.iter().cloned().fold(0.0, f64::max);
     let (na, nb) = lattice_size(def, cell_mm);
     let mut cells = Vec::new();
+    // (The legend entry of each cell whose part has a weight of its own.)
+    let mut fixed: Vec<Option<char>> = Vec::new();
     const SUB: usize = 4;
     for ka in 0..na {
         let a = def.length_mm * 0.5 + (ka as f64 - (na - 1) as f64 * 0.5) * cell_mm;
@@ -291,6 +293,7 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             let rho = data.mat(mat).density as f64;
             let mass = rho * area * cell_mm * 1e-9;
             let pen_strip = strip_area(r_pen_max, y0, y1);
+            fixed.push(entry.kg.map(|_| entry.ch));
             // (What a cap meets it passes on to the nose behind it, over its whole width.)
             let frontal = if penetrator {
                 pen_strip
@@ -318,20 +321,31 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
             });
         }
     }
-    // Normalise masses to the data's total mass while keeping the penetrator's
+    // Parts with a weight of their own get it.
+    let mut fixed_kg = 0.0;
+    for e in def.legend.iter() {
+        let Some(kg) = e.kg else { continue };
+        let mine = |n: &usize| fixed[*n] == Some(e.ch);
+        let has: f64 = (0..cells.len()).filter(mine).map(|n| cells[n].mass).sum();
+        for n in (0..cells.len()).filter(mine) {
+            cells[n].mass *= kg / has.max(1e-12);
+        }
+        fixed_kg += kg;
+    }
+    // Normalise the rest to the data's total mass while keeping the penetrator's
     // geometric 3D mass (the rest of the mass is carrier / body).
-    let m_pen: f64 = cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum();
-    let m_body: f64 = cells.iter().filter(|c| !c.penetrator).map(|c| c.mass).sum();
-    if m_body <= 1e-12 || m_pen >= def.mass_kg * 0.95 {
-        let s = def.mass_kg / (m_pen + m_body);
-        for c in &mut cells {
-            c.mass *= s;
-        }
+    let total = def.mass_kg - fixed_kg;
+    let free: Vec<usize> = (0..cells.len()).filter(|&n| fixed[n].is_none()).collect();
+    let (pen, body): (Vec<usize>, Vec<usize>) = free.iter().partition(|&&n| cells[n].penetrator);
+    let m_pen: f64 = pen.iter().map(|&n| cells[n].mass).sum();
+    let m_body: f64 = body.iter().map(|&n| cells[n].mass).sum();
+    let (s, which) = if m_body <= 1e-12 || m_pen >= total * 0.95 {
+        (total / (m_pen + m_body), &free)
     } else {
-        let s = (def.mass_kg - m_pen) / m_body;
-        for c in cells.iter_mut().filter(|c| !c.penetrator) {
-            c.mass *= s;
-        }
+        ((total - m_pen) / m_body, &body)
+    };
+    for &n in which {
+        cells[n].mass *= s;
     }
     // Re-centre on the centre of mass.
     let m: f64 = cells.iter().map(|c| c.mass).sum();

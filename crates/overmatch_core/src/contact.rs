@@ -1265,6 +1265,9 @@ impl Sim {
             in_one_piece &= self.bodies[si].loss_is_harmless(ci);
             let jitter = V2::new(self.rng.normal() as f64, self.rng.normal() as f64)
                 * (20.0 + 60.0 * brit as f64);
+            if self.squash(si, ci) {
+                continue;
+            }
             // Eroded shell cells carry the heat the contact work put in them.
             let (temp, kind) = if self.bodies[si].kind == crate::shell::BodyKind::Shell {
                 (temp, DebrisKind::ShellFragment)

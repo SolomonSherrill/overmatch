@@ -243,6 +243,19 @@ impl Sim {
     /// the case (shared between them as Gurney has it, so a heavy case is slower and leaves less
     /// for the blast); the rest is heat.
     pub fn explode(&mut self, at: V2, kg: f64, explosive: MatId, casing: &[Casing]) -> Blast {
+        self.explode_on(at, kg, explosive, casing, &[])
+    }
+
+    /// `explode`, for a charge that lies on something: `on` are the cells of the grid it touches.
+    /// Before its gas does anything, the detonation itself runs into them as a shock.
+    pub fn explode_on(
+        &mut self,
+        at: V2,
+        kg: f64,
+        explosive: MatId,
+        casing: &[Casing],
+        on: &[usize],
+    ) -> Blast {
         let mut out = Blast::default();
         let detonates = (explosive != AIR).then(|| self.data.mat(explosive).detonates.clone());
         let Some(d) = detonates.flatten().filter(|_| kg > 0.0) else {
@@ -254,7 +267,13 @@ impl Sim {
         let case_kg: f64 = casing.iter().map(|c| c.kg).sum();
         // Gurney: the case flies at v, the gas behind it at anything from 0 to v.
         let v2 = 2.0 * moves / (case_kg + 0.5 * kg);
-        let gas_j = 0.25 * kg * v2;
+        let mut gas_j = 0.25 * kg * v2;
+        if !on.is_empty() {
+            // (Out of the half of the gas's energy that goes toward what it lies on.)
+            let shock_j = self.shock(on, at, explosive, d.energy_mj_kg as f64, 0.5 * gas_j);
+            out.cells_j += shock_j;
+            gas_j -= shock_j;
+        }
         self.emit(
             at,
             EventKind::Explosion {
@@ -585,6 +604,39 @@ impl Sim {
         // (Rays come one by one, but all at the same time.)
         b.load_force = b.load_force + push * (1.0 / over);
         b.load_at = p;
+    }
+
+    /// The detonation of a charge lying on cells `on` runs into them as a shock, taking no more than
+    /// `most` joules: what it took.
+    ///
+    /// The pressure is that of the detonation front (Chapman-Jouguet), with the detonation speed of a
+    /// condensed explosive from its energy (products with gamma = 3: D^2 = 16 E, P = rho D^2 / 4),
+    /// passed into each material by the match of the two impedances: no number of its own.
+    fn shock(&mut self, on: &[usize], at: V2, explosive: MatId, mj_kg: f64, most: f64) -> f64 {
+        let rho_e = self.prop(explosive).rho as f64;
+        let det = (16.0 * mj_kg * 1e6).sqrt();
+        let p_cj = rho_e * det * det / 4.0;
+        let z_e = rho_e * det;
+        let pulses: Vec<Pulse> = on
+            .iter()
+            .filter(|&&k| self.grid.mat[k] != AIR)
+            .map(|&k| {
+                let tp = self.props[self.grid.mat[k] as usize];
+                let z = tp.rho as f64 * tp.c as f64;
+                let normal = V2::new(self.grid.nx[k] as f64, self.grid.ny[k] as f64);
+                let dir = if normal.len2() > 0.25 {
+                    -normal.norm()
+                } else {
+                    (self.grid.center_of(k) - at).norm()
+                };
+                let mpa = p_cj * 2.0 * z / (z + z_e) * 1e-6;
+                Pulse { k, mpa, dir }
+            })
+            .collect();
+        if pulses.is_empty() {
+            return 0.0;
+        }
+        self.send_pulses(pulses, most)
     }
 
     /// Pressure pulses into the stress field, that take no more than `most` joules.
