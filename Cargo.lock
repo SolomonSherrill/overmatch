@@ -4530,6 +4530,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "half",
+ "libc",
  "overmatch_core",
  "ron",
  "serde",

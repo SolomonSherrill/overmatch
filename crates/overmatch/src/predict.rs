@@ -347,6 +347,7 @@ mod imp {
 
     fn work(s: &Shared) {
         overmatch_core::share::alone();
+        background();
         while !s.gone.load(Relaxed) {
             let mut desk = s.desk.lock().unwrap();
             let junk = std::mem::take(&mut desk.junk);
@@ -375,6 +376,19 @@ mod imp {
                 s.desk.lock().unwrap().put(w.id, made);
                 s.bell.notify_all();
             }
+        }
+    }
+
+    /// The prediction's threads give way to the display and the shot under way: on macOS they keep
+    /// the default class (so they still get the fast cores) at a lower priority within it than the
+    /// render thread and the sim. (The "utility" class sent them to the slow cores: frames as
+    /// smooth, the prediction half again as slow.) What they work out does not depend on when they
+    /// get to run.
+    fn background() {
+        #[cfg(target_os = "macos")]
+        // SAFETY: sets this thread's own priority class; no pointers are involved.
+        unsafe {
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_DEFAULT, -15);
         }
     }
 

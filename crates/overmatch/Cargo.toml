@@ -18,6 +18,10 @@ serde.workspace = true
 ron.workspace = true
 half = "2"
 
+# (Already in the build through Bevy: for the prediction threads' priority.)
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 # (The version Bevy uses.)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Storage", "Window"] }
