@@ -278,7 +278,10 @@ impl Sim {
         // The gas heats the case, out of its own heat: no more than half of it, so a heavy case
         // round a small charge stays far cooler than `case_heat_k`.
         let heat = out.energy_j - moves;
-        let case_cp: f64 = casing.iter().map(|c| c.kg * self.prop(c.mat).cp as f64).sum();
+        let case_cp: f64 = casing
+            .iter()
+            .map(|c| c.kg * self.prop(c.mat).cp as f64)
+            .sum();
         let case_k = (d.case_heat_k as f64).min(0.5 * heat / case_cp.max(1e-12));
         let case_heat = case_cp * case_k;
         for (c, away) in casing.iter().zip(away) {

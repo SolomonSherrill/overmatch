@@ -3,7 +3,9 @@
 use overmatch_core::data::GameData;
 use overmatch_core::geom::{Shape, V2};
 use overmatch_core::modules::{ModuleCondition, TankState};
-use overmatch_core::tank::{Barrel, Facing, Module, ModuleKind, Section, TankDef, TankSpec, RoundKind, Stowage};
+use overmatch_core::tank::{
+    Barrel, Facing, Module, ModuleKind, RoundKind, Section, Stowage, TankDef, TankSpec,
+};
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
 const CELLS: [f32; 2] = [2.0, 4.0];
@@ -281,29 +283,53 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                 let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
                 let section = tank.section(facing);
                 let g = &sim.grid;
-                let stowed = overmatch_core::tank::owner::of_tank(0, overmatch_core::tank::owner::STOWED);
+                let stowed =
+                    overmatch_core::tank::owner::of_tank(0, overmatch_core::tank::owner::STOWED);
                 // Every powder cell of `owner` is shut in by its own round (case or shot) all round,
                 // or by what `walls` takes.
                 let shut_in = |owner: u16, walls: &dyn Fn(usize) -> bool, at: &str| {
                     let up = g.stride();
-                    let powder = g.solid_cells().filter(|&k| g.owner[k] == owner && g.mat[k] == id("propellant"));
+                    let powder = g
+                        .solid_cells()
+                        .filter(|&k| g.owner[k] == owner && g.mat[k] == id("propellant"));
                     for k in powder {
-                        for q in [k - 1, k + 1, k - up, k + up, k - up - 1, k - up + 1, k + up - 1, k + up + 1] {
+                        for q in [
+                            k - 1,
+                            k + 1,
+                            k - up,
+                            k + up,
+                            k - up - 1,
+                            k - up + 1,
+                            k + up - 1,
+                            k + up + 1,
+                        ] {
                             let own = g.owner[q] == owner && round.contains(&g.mat[q]);
                             let ok = (own || walls(q)) && g.mat[q] != id("explosive");
-                            assert!(ok, "{at}: powder at {:?} is open to {}", g.ij(k), data.mat(g.mat[q]).id);
+                            assert!(
+                                ok,
+                                "{at}: powder at {:?} is open to {}",
+                                g.ij(k),
+                                data.mat(g.mat[q]).id
+                            );
                         }
                     }
                 };
                 for m in &sim.modules[0].modules {
                     let def = &section.modules[m.index];
-                    let mine: Vec<usize> = g.solid_cells().filter(|&k| g.owner[k] == m.owner).collect();
+                    let mine: Vec<usize> =
+                        g.solid_cells().filter(|&k| g.owner[k] == m.owner).collect();
                     let count = |mat: &str| mine.iter().filter(|&&k| g.mat[k] == id(mat)).count();
-                    let at = format!("{} {facing:?} {:?} {} at {cell} mm", tank.id, m.kind, m.index);
+                    let at = format!(
+                        "{} {facing:?} {:?} {} at {cell} mm",
+                        tank.id, m.kind, m.index
+                    );
                     let rack = def.rack.clone().unwrap_or_default();
                     match m.kind {
                         ModuleKind::AmmoRack => {
-                            assert!(mine.iter().all(|&k| round.contains(&g.mat[k])), "{at}: not a round");
+                            assert!(
+                                mine.iter().all(|&k| round.contains(&g.mat[k])),
+                                "{at}: not a round"
+                            );
                             let powder = count("propellant") as f64 / mine.len() as f64;
                             assert!(powder > 0.2, "{at}: {powder} propellant");
                             let filled = rack.holds.iter().any(|k| *k != RoundKind::Ap);
@@ -313,32 +339,57 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                                 shut_in(m.owner, &|_| false, &at);
                             }
                             let (lo, hi) = def.shape.bbox();
-                            let (lo, hi) = (lo + V2::new(3000.0, 100.0), hi + V2::new(3000.0, 100.0));
+                            let (lo, hi) =
+                                (lo + V2::new(3000.0, 100.0), hi + V2::new(3000.0, 100.0));
                             let inside = |k: usize| {
                                 let p = g.center_of(k);
                                 p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y
                             };
-                            let water = g.solid_cells().filter(|&k| inside(k) && g.mat[k] == id("water"));
+                            let water = g
+                                .solid_cells()
+                                .filter(|&k| inside(k) && g.mat[k] == id("water"));
                             let water: Vec<usize> = water.collect();
-                            assert_eq!(!water.is_empty(), rack.stowage == Stowage::Wet, "{at}: water");
+                            assert_eq!(
+                                !water.is_empty(),
+                                rack.stowage == Stowage::Wet,
+                                "{at}: water"
+                            );
                             // (The tank's, so that it is solid, but not the rack's.)
-                            assert!(water.iter().all(|&k| g.owner[k] == stowed), "{at}: water's owner");
+                            assert!(
+                                water.iter().all(|&k| g.owner[k] == stowed),
+                                "{at}: water's owner"
+                            );
                         }
                         ModuleKind::Breech if def.loaded.is_some() => {
                             // The round is in the bore, the tank's but not the breech's.
-                            assert!(mine.iter().all(|&k| !round[..3].contains(&g.mat[k])), "{at}: round in the breech");
+                            assert!(
+                                mine.iter().all(|&k| !round[..3].contains(&g.mat[k])),
+                                "{at}: round in the breech"
+                            );
                             let chamber = |mat: &str| {
-                                g.solid_cells().filter(|&k| g.owner[k] == stowed && g.mat[k] == id(mat)).count()
+                                g.solid_cells()
+                                    .filter(|&k| g.owner[k] == stowed && g.mat[k] == id(mat))
+                                    .count()
                             };
-                            assert!(chamber("propellant") > 0 && chamber("brass") > 0, "{at}: nothing in the chamber");
+                            assert!(
+                                chamber("propellant") > 0 && chamber("brass") > 0,
+                                "{at}: nothing in the chamber"
+                            );
                             // (Its case may lie on the barrel's wall: that shuts it in as well.)
                             let gun = |q: usize| {
                                 let o = g.owner[q];
-                                g.mat[q] != AIR && (m.has(o) || sim.modules[0].modules.iter().any(|b| b.index == m.index && b.has(o)))
+                                g.mat[q] != AIR
+                                    && (m.has(o)
+                                        || sim.modules[0]
+                                            .modules
+                                            .iter()
+                                            .any(|b| b.index == m.index && b.has(o)))
                             };
                             shut_in(stowed, &gun, &at);
                         }
-                        ModuleKind::FuelTank => assert_eq!(count("fuel") + count("petrol"), mine.len(), "{at}"),
+                        ModuleKind::FuelTank => {
+                            assert_eq!(count("fuel") + count("petrol"), mine.len(), "{at}")
+                        }
                         _ => {}
                     }
                 }
@@ -355,9 +406,18 @@ fn show_a_rack() {
     let data = GameData::embedded();
     let tank = std::env::var("TANK").unwrap_or("hartmann".into());
     let cell: f32 = std::env::var("CELL").map_or(4.0, |c| c.parse().unwrap());
-    let facing = if std::env::var("SIDE").is_ok() { Facing::Side } else { Facing::Front };
+    let facing = if std::env::var("SIDE").is_ok() {
+        Facing::Side
+    } else {
+        Facing::Front
+    };
     let n: usize = std::env::var("N").map_or(0, |c| c.parse().unwrap());
-    let spec = TankSpec { tank: tank.clone(), facing, at: V2::new(3000.0, 100.0), crew: Vec::new() };
+    let spec = TankSpec {
+        tank: tank.clone(),
+        facing,
+        at: V2::new(3000.0, 100.0),
+        crew: Vec::new(),
+    };
     let setup = RangeSetup {
         terrain: Vec::new(),
         resolution: Resolution { cell_mm: cell },
@@ -367,18 +427,33 @@ fn show_a_rack() {
     };
     let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
     let section = data.tank(&tank).unwrap().section(facing);
-    let kind = if std::env::var("BREECH").is_ok() { ModuleKind::Breech } else { ModuleKind::AmmoRack };
-    let def = section.modules.iter().filter(|m| m.kind == kind).nth(n).unwrap();
+    let kind = if std::env::var("BREECH").is_ok() {
+        ModuleKind::Breech
+    } else {
+        ModuleKind::AmmoRack
+    };
+    let def = section
+        .modules
+        .iter()
+        .filter(|m| m.kind == kind)
+        .nth(n)
+        .unwrap();
     let (lo, hi) = def.shape.bbox();
     let (lo, hi) = if kind == ModuleKind::Breech {
         let b = def.barrel.as_ref().unwrap();
         let m = b.muzzle();
-        (V2::new(m.x.min(b.at.x), b.at.y - 80.0), V2::new(m.x.max(b.at.x).min(b.at.x + 100.0), b.at.y + 80.0))
+        (
+            V2::new(m.x.min(b.at.x), b.at.y - 80.0),
+            V2::new(m.x.max(b.at.x).min(b.at.x + 100.0), b.at.y + 80.0),
+        )
     } else {
         (lo, hi)
     };
     let g = &sim.grid;
-    let (lo, hi) = (lo + V2::new(3000.0 - 20.0, 80.0), hi + V2::new(3000.0 + 20.0, 120.0));
+    let (lo, hi) = (
+        lo + V2::new(3000.0 - 20.0, 80.0),
+        hi + V2::new(3000.0 + 20.0, 120.0),
+    );
     let (i0, j0) = g.cell_at(lo.x, lo.y).unwrap();
     let (i1, j1) = g.cell_at(hi.x, hi.y).unwrap();
     for j in (j0..j1).rev() {

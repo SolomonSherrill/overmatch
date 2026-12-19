@@ -729,7 +729,10 @@ fn a_new_role_or_pose_heals_nothing() {
         settle(&mut s.sim, until);
         settle(&mut twin, until);
         let (on, left) = (flies(&s.sim), flies(&twin));
-        assert!((on - left).len() < 0.1, "{falling:?}, then {on:?}, left as it was {left:?}");
+        assert!(
+            (on - left).len() < 0.1,
+            "{falling:?}, then {on:?}, left as it was {left:?}"
+        );
         let until = s.sim.time + 6.0;
         settle(&mut s.sim, until);
         let after = s.sim.crew.places(0);

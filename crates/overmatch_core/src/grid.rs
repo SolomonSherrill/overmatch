@@ -395,7 +395,11 @@ impl Grid {
             self.cover.put(k, sum);
             return;
         }
-        let prev = if there && !displaced { self.cover[k] } else { 0.0 };
+        let prev = if there && !displaced {
+            self.cover[k]
+        } else {
+            0.0
+        };
         self.set_mat(k, mat);
         self.owner[k] = owner;
         self.cover[k] = (cov + prev).min(1.0);

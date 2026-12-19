@@ -1709,7 +1709,10 @@ mod tests {
             assert_eq!(r.setup.terrain[0], what.piece(V2::new(3000.0, 0.0)));
             act(&mut w, Act::Duplicate);
             let r = w.resource::<Range>();
-            assert_eq!((r.setup.terrain.len(), r.selected), (2, Some(Pick::Terrain(1))));
+            assert_eq!(
+                (r.setup.terrain.len(), r.selected),
+                (2, Some(Pick::Terrain(1)))
+            );
             act(&mut w, Act::Delete);
             act(&mut w, Act::Deselect);
             let r = w.resource::<Range>();

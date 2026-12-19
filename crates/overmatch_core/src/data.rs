@@ -315,10 +315,7 @@ pub const EMBEDDED_MODULES: &str = include_str!("../../../assets/data/modules.ro
 pub const EMBEDDED_PREDICTION: &str = include_str!("../../../assets/data/prediction.ron");
 /// The tanks that come with the game, in the order they are offered.
 pub const EMBEDDED_TANKS: &[(&str, &str)] = &[
-    (
-        "ft.ron",
-        include_str!("../../../assets/data/tanks/ft.ron"),
-    ),
+    ("ft.ron", include_str!("../../../assets/data/tanks/ft.ron")),
     (
         "hartmann.ron",
         include_str!("../../../assets/data/tanks/hartmann.ron"),

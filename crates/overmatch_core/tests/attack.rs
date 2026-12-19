@@ -300,7 +300,11 @@ fn every_stored_solution_wins() {
             assert_eq!(stars.bonus, l.solution.len() == 1, "{}", l.id);
         }
     }
-    assert!(lost.is_empty(), "solutions that no longer win:\n{}", lost.join("\n"));
+    assert!(
+        lost.is_empty(),
+        "solutions that no longer win:\n{}",
+        lost.join("\n")
+    );
 }
 
 /// A berm in front of a tank lies between it and the edge where the shells come in, as far from

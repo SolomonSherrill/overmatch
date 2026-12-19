@@ -56,7 +56,11 @@ impl Sim {
     /// that has not gone yet (or arms as it first touches something)?
     pub(crate) fn fuze_will_go(&self, si: usize) -> bool {
         let b = &self.bodies[si];
-        let has = !b.shell_id.is_empty() && self.data.shell(&b.shell_id).is_some_and(|s| s.fuze.is_some());
+        let has = !b.shell_id.is_empty()
+            && self
+                .data
+                .shell(&b.shell_id)
+                .is_some_and(|s| s.fuze.is_some());
         has && self.fuzes.armed.get(&b.id).is_none_or(|&t| t < f64::MAX)
     }
 

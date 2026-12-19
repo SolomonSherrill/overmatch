@@ -54,7 +54,14 @@ fn at_powder(cased: bool, joules: f64, cell: f32) -> bool {
     let kg = 0.01;
     let v = V2::new((2.0 * joules / kg).sqrt(), 0.0);
     let steel = data.material_id("rha").unwrap();
-    sim.spawn_debris(V2::new(700.0, 400.0), v, kg as f32, steel, 900.0, DebrisKind::Spall);
+    sim.spawn_debris(
+        V2::new(700.0, 400.0),
+        v,
+        kg as f32,
+        steel,
+        900.0,
+        DebrisKind::Spall,
+    );
     run(&mut sim, 0.02);
     lit(&sim)
 }
@@ -65,8 +72,14 @@ fn at_powder(cased: bool, joules: f64, cell: f32) -> bool {
 fn powder_in_its_case_lights_only_when_the_case_is_broken() {
     for cell in CELLS {
         assert!(at_powder(false, 20.0, cell), "{cell} mm: bare powder");
-        assert!(!at_powder(true, 20.0, cell), "{cell} mm: through an unbroken case");
-        assert!(at_powder(true, 5000.0, cell), "{cell} mm: through a broken case");
+        assert!(
+            !at_powder(true, 20.0, cell),
+            "{cell} mm: through an unbroken case"
+        );
+        assert!(
+            at_powder(true, 5000.0, cell),
+            "{cell} mm: through a broken case"
+        );
     }
 }
 
@@ -74,14 +87,28 @@ fn powder_in_its_case_lights_only_when_the_case_is_broken() {
 fn sherman(cell: f32, stowage: Stowage) -> (Sim, V2, V2) {
     let mut data = GameData::embedded();
     let tank = data.tanks.iter_mut().find(|t| t.id == "sherman").unwrap();
-    for m in tank.front.modules.iter_mut().filter(|m| m.kind == ModuleKind::AmmoRack) {
+    for m in tank
+        .front
+        .modules
+        .iter_mut()
+        .filter(|m| m.kind == ModuleKind::AmmoRack)
+    {
         m.rack.get_or_insert_with(Default::default).stowage = stowage;
     }
     let at = V2::new(3000.0, 100.0);
     let section = tank.front.clone();
-    let spec = TankSpec { tank: "sherman".into(), facing: Facing::Front, at, crew: Vec::new() };
+    let spec = TankSpec {
+        tank: "sherman".into(),
+        facing: Facing::Front,
+        at,
+        crew: Vec::new(),
+    };
     let sim = world(&data, cell, Vec::new(), vec![spec]);
-    let rack = section.modules.iter().find(|m| m.kind == ModuleKind::AmmoRack).unwrap();
+    let rack = section
+        .modules
+        .iter()
+        .find(|m| m.kind == ModuleKind::AmmoRack)
+        .unwrap();
     let (lo, hi) = rack.shape.bbox();
     (sim, lo + at, hi + at)
 }
@@ -125,6 +152,11 @@ fn wet_racks_cook_off_less_often_than_dry_ones() {
         }
         println!("{cell} mm: dry {}, wet {} of 24", cooked[0], cooked[1]);
         assert!(cooked[0] > 0, "{cell} mm: the fragments do nothing");
-        assert!(cooked[1] < cooked[0], "{cell} mm: dry {}, wet {}", cooked[0], cooked[1]);
+        assert!(
+            cooked[1] < cooked[0],
+            "{cell} mm: dry {}, wet {}",
+            cooked[0],
+            cooked[1]
+        );
     }
 }

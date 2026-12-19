@@ -50,9 +50,15 @@ pub const EMBEDDED: &str = include_str!("../../../assets/data/backdrops.ron");
 pub fn scenes() -> &'static [SceneDef] {
     static SCENES: std::sync::OnceLock<Vec<SceneDef>> = std::sync::OnceLock::new();
     SCENES.get_or_init(|| {
-        let scenes = ron::from_str::<File>(EMBEDDED).expect("embedded backdrops.ron must parse").scenes;
+        let scenes = ron::from_str::<File>(EMBEDDED)
+            .expect("embedded backdrops.ron must parse")
+            .scenes;
         for s in &scenes {
-            assert!(s.sky.len() == 8, "backdrops.ron: {} needs 8 sky colours", s.id);
+            assert!(
+                s.sky.len() == 8,
+                "backdrops.ron: {} needs 8 sky colours",
+                s.id
+            );
         }
         scenes
     })
@@ -155,7 +161,13 @@ keys!(SNOW3, x: &[(0.0, 0.0), (1.0, -20.0)], y: &[(0.0, 0.0), (1.0, 80.0)], o: N
 keys!(SWAY_A, x: NONE, y: NONE, o: &[(0.0, 1.0), (0.499, 1.0), (0.5, 0.0), (1.0, 0.0)], steps: 0, dur: 1.6);
 keys!(SWAY_B, x: NONE, y: NONE, o: &[(0.0, 0.0), (0.499, 0.0), (0.5, 1.0), (1.0, 1.0)], steps: 0, dur: 1.6);
 keys!(FLICKER, x: NONE, y: NONE, o: &[(0.0, 0.5), (0.25, 0.8), (0.5, 0.55), (0.75, 0.9), (1.0, 0.5)], steps: 4, dur: 0.9);
-const SWAY_X: Stops = &[(0.0, 0.0), (0.25, 3.0), (0.5, 0.0), (0.75, -3.0), (1.0, 0.0)];
+const SWAY_X: Stops = &[
+    (0.0, 0.0),
+    (0.25, 3.0),
+    (0.5, 0.0),
+    (0.75, -3.0),
+    (1.0, 0.0),
+];
 keys!(SWAY1, x: SWAY_X, y: NONE, o: NONE, steps: 12, dur: 7.0);
 keys!(SWAY2, x: SWAY_X, y: NONE, o: NONE, steps: 12, dur: 4.3);
 keys!(SWAY3, x: SWAY_X, y: NONE, o: NONE, steps: 8, dur: 2.9);
@@ -257,7 +269,9 @@ fn seamless(pts: &[(f32, f32)]) -> Vec<(f32, f32)> {
 
 /// A polygon's pixels: those whose middle is inside it.
 fn polygon(points: &[(f32, f32)]) -> Shape {
-    let (lo, hi) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+    let (lo, hi) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+        (lo.min(p.1), hi.max(p.1))
+    });
     let mut spans = Vec::new();
     for y in (lo.floor() as i32)..(hi.ceil() as i32) {
         let cy = y as f32 + 0.5;
@@ -378,7 +392,12 @@ impl Build {
         }
     }
     /// A pattern of rectangles (`tile` big, laid from the origin) over a rectangle.
-    fn pattern(&mut self, area: (i32, i32, i32, i32), tile: (i32, i32), rects: &[(i32, i32, i32, i32, [f32; 3], f32)]) {
+    fn pattern(
+        &mut self,
+        area: (i32, i32, i32, i32),
+        tile: (i32, i32),
+        rects: &[(i32, i32, i32, i32, [f32; 3], f32)],
+    ) {
         let (x, y, w, h) = area;
         let (tw, th) = tile;
         for ty in (y.div_euclid(th))..=((y + h).div_euclid(th)) {
@@ -411,7 +430,11 @@ const D_GROUND: f32 = 1.0;
 /// The 2 x 2 dither: two dark pixels of four.
 fn dither(b: &mut Build, x: i32, y: i32, w: i32, h: i32, alpha: f32) {
     let a = 0.22 * alpha;
-    b.pattern((x, y, w, h), (2, 2), &[(0, 0, 1, 1, BLACK, a), (1, 1, 1, 1, BLACK, a)]);
+    b.pattern(
+        (x, y, w, h),
+        (2, 2),
+        &[(0, 0, 1, 1, BLACK, a), (1, 1, 1, 1, BLACK, a)],
+    );
 }
 
 impl Picture {
@@ -445,11 +468,17 @@ impl Picture {
         let mountains = if flat {
             Vec::new()
         } else if scene == "winter" {
-            points("0,150 0,96 18,84 30,90 46,72 62,88 80,78 98,92 116,70 134,86 150,80 170,94 190,74 210,88 228,80 240,86 240,150")
+            points(
+                "0,150 0,96 18,84 30,90 46,72 62,88 80,78 98,92 116,70 134,86 150,80 170,94 190,74 210,88 228,80 240,86 240,150",
+            )
         } else {
             ridge(&mut rnd, 104.0, 10.0, 12)
         };
-        let hills = if flat { Vec::new() } else { ridge(&mut rnd, 112.0, 5.0, 8) };
+        let hills = if flat {
+            Vec::new()
+        } else {
+            ridge(&mut rnd, 112.0, 5.0, 8)
+        };
         let smoke: Vec<(i32, i32, i32, f32)> = (0..14)
             .map(|i| {
                 let x = 60 + (i % 3) * 2 - 1 + rnd.below(3);
@@ -461,10 +490,18 @@ impl Picture {
         while x < 244 {
             let h = 10 + rnd.below(9);
             let b = 113;
-            pines.push(vec![(x as f32, b as f32), (x as f32 + 3.0, (b - h) as f32), (x as f32 + 6.0, b as f32)]);
+            pines.push(vec![
+                (x as f32, b as f32),
+                (x as f32 + 3.0, (b - h) as f32),
+                (x as f32 + 6.0, b as f32),
+            ]);
             x += 5 + rnd.below(4);
         }
-        let stone = if scene == "winter" { c("#566070") } else { c("#3E3426") };
+        let stone = if scene == "winter" {
+            c("#566070")
+        } else {
+            c("#3E3426")
+        };
         let stones: Vec<(i32, i32, i32)> = (0..16)
             .map(|_| {
                 let x = rnd.below(238);
@@ -519,7 +556,11 @@ impl Picture {
                 for _ in 0..42 {
                     let x = rnd.below(240);
                     let y = rnd.below(80);
-                    let f = if rnd.next() < 0.3 { "#C9D2E6" } else { "#7E8AA6" };
+                    let f = if rnd.next() < 0.3 {
+                        "#C9D2E6"
+                    } else {
+                        "#7E8AA6"
+                    };
                     let d = -((rnd.next() * 3.0 * 100.0).round() / 100.0) as f32;
                     back.rect(x, y, 1, 1, c(f), 0.9).anims.push(own(TWINKLE, d));
                 }
@@ -530,7 +571,11 @@ impl Picture {
                 while x < 244 {
                     let h = 6 + rnd.below(7);
                     let xf = x as f32;
-                    back.poly(&[(xf, 113.0), (xf + 2.5, (113 - h) as f32), (xf + 5.0, 113.0)], c("#0C1016"), 1.0);
+                    back.poly(
+                        &[(xf, 113.0), (xf + 2.5, (113 - h) as f32), (xf + 5.0, 113.0)],
+                        c("#0C1016"),
+                        1.0,
+                    );
                     x += 4 + rnd.below(5);
                 }
                 let n = fx.items.len();
@@ -549,7 +594,11 @@ impl Picture {
                 }
             }
             "bocage" => {
-                for (y, col, count) in [(104, "#26302A", 16), (110, "#1C2620", 14), (115, "#18201A", 12)] {
+                for (y, col, count) in [
+                    (104, "#26302A", 16),
+                    (110, "#1C2620", 14),
+                    (115, "#18201A", 12),
+                ] {
                     back.depth = match y {
                         104 => D_HILLS,
                         110 => D_TREES,
@@ -620,49 +669,115 @@ impl Picture {
                     back.rect(x, y - 4, 3, 4, c("#24402C"), 1.0);
                     back.rect(x - 1, y - 6, 5, 3, c("#2A4832"), 1.0);
                 }
-                for (x0, y0, n, d, t, f) in [(250, 34, 4, -5.0, 38.0, 0.42), (248, 52, 3, -21.0, 46.0, 0.5), (252, 24, 2, -33.0, 30.0, 0.36)] {
-                    flock(&mut birds, x0, y0, n, 6, |i| (i % 2) * 2, |i| (i % 3) * 3 - i, c("#1E2A36"), (d, t, f));
+                for (x0, y0, n, d, t, f) in [
+                    (250, 34, 4, -5.0, 38.0, 0.42),
+                    (248, 52, 3, -21.0, 46.0, 0.5),
+                    (252, 24, 2, -33.0, 30.0, 0.36),
+                ] {
+                    flock(
+                        &mut birds,
+                        x0,
+                        y0,
+                        n,
+                        6,
+                        |i| (i % 2) * 2,
+                        |i| (i % 3) * 3 - i,
+                        c("#1E2A36"),
+                        (d, t, f),
+                    );
                 }
             }
             "battle" => {
                 // (A far ridge with burnt-out tanks and the flashes beyond it; then the churned
                 // band nearer by.)
                 back.depth = D_FAR;
-                back.poly(&points("0,150 0,104 30,103 70,105 110,103 150,104 190,102 240,104 240,150"), c("#2A2624"), 1.0);
+                back.poly(
+                    &points("0,150 0,104 30,103 70,105 110,103 150,104 190,102 240,104 240,150"),
+                    c("#2A2624"),
+                    1.0,
+                );
                 let dark = c("#171516");
                 for (x, y, tilt) in [(22, 104, false), (172, 103, true), (212, 104, false)] {
                     let (xf, yf) = (x as f32, y as f32);
-                    back.poly(&[(xf, yf), (xf + 2.0, yf - 3.0), (xf + 13.0, yf - 3.0), (xf + 15.0, yf)], dark, 1.0);
+                    back.poly(
+                        &[
+                            (xf, yf),
+                            (xf + 2.0, yf - 3.0),
+                            (xf + 13.0, yf - 3.0),
+                            (xf + 15.0, yf),
+                        ],
+                        dark,
+                        1.0,
+                    );
                     let turret = if tilt {
-                        [(xf + 4.0, yf - 3.0), (xf + 6.0, yf - 6.0), (xf + 10.0, yf - 5.0), (xf + 10.0, yf - 3.0)]
+                        [
+                            (xf + 4.0, yf - 3.0),
+                            (xf + 6.0, yf - 6.0),
+                            (xf + 10.0, yf - 5.0),
+                            (xf + 10.0, yf - 3.0),
+                        ]
                     } else {
-                        [(xf + 4.0, yf - 3.0), (xf + 5.0, yf - 5.0), (xf + 9.0, yf - 5.0), (xf + 10.0, yf - 3.0)]
+                        [
+                            (xf + 4.0, yf - 3.0),
+                            (xf + 5.0, yf - 5.0),
+                            (xf + 9.0, yf - 5.0),
+                            (xf + 10.0, yf - 3.0),
+                        ]
                     };
                     back.poly(&turret, dark, 1.0);
-                    let (gx, gy, gw) = if tilt { (x + 1, y - 7, 4) } else { (x + 10, y - 5, 5) };
+                    let (gx, gy, gw) = if tilt {
+                        (x + 1, y - 7, 4)
+                    } else {
+                        (x + 10, y - 5, 5)
+                    };
                     back.rect(gx, gy, gw, 1, dark, 1.0);
                 }
                 let n = back.items.len();
-                back.rect(176, 97, 3, 2, c("#C0602A"), 0.8).anims.push(own(FLICKER, 0.0));
-                back.rect(177, 95, 2, 2, c("#D27A34"), 0.8).anims.push(own(FLICKER, -0.3));
+                back.rect(176, 97, 3, 2, c("#C0602A"), 0.8)
+                    .anims
+                    .push(own(FLICKER, 0.0));
+                back.rect(177, 95, 2, 2, c("#D27A34"), 0.8)
+                    .anims
+                    .push(own(FLICKER, -0.3));
                 back.glow_since(n);
                 for i in 0..6 {
                     let s = 3 + (i % 2);
-                    back.rect(176 + (i % 2), 94 - i, s, s, c("#3A3230"), 0.5).anims.push(own(RISE, -i as f32 * 1.2));
+                    back.rect(176 + (i % 2), 94 - i, s, s, c("#3A3230"), 0.5)
+                        .anims
+                        .push(own(RISE, -i as f32 * 1.2));
                 }
-                for (i, (x, y, t)) in [(60, 102, 6.3), (96, 101, 9.1), (128, 103, 7.7), (150, 102, 11.3), (232, 102, 8.6)].into_iter().enumerate() {
+                for (i, (x, y, t)) in [
+                    (60, 102, 6.3),
+                    (96, 101, 9.1),
+                    (128, 103, 7.7),
+                    (150, 102, 11.3),
+                    (232, 102, 8.6),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let d = -((i as f32 * 2.3 * 10.0).round() / 10.0);
                     let flash = own(FLASH, d).lasting(t);
                     let n = back.items.len();
-                    back.rect(x - 3, y - 2, 8, 4, c("#D89A50"), 0.22).anims.push(flash);
-                    back.rect(x, y - 1, 2, 1, c("#F0C070"), 1.0).anims.push(flash);
+                    back.rect(x - 3, y - 2, 8, 4, c("#D89A50"), 0.22)
+                        .anims
+                        .push(flash);
+                    back.rect(x, y - 1, 2, 1, c("#F0C070"), 1.0)
+                        .anims
+                        .push(flash);
                     back.glow_since(n);
                     for k in 0..3 {
-                        back.rect(x - 1 + k, y - 3 - k, 3, 3, c("#4A3E38"), 0.6).anims.push(own(PUFF, d).lasting(t));
+                        back.rect(x - 1 + k, y - 3 - k, 3, 3, c("#4A3E38"), 0.6)
+                            .anims
+                            .push(own(PUFF, d).lasting(t));
                     }
                 }
                 back.depth = D_NEAR;
-                back.poly(&points("0,115 0,108 50,107 100,109 150,107 200,108 240,107 240,115"), c("#2F2925"), 1.0);
+                back.poly(
+                    &points("0,115 0,108 50,107 100,109 150,107 200,108 240,107 240,115"),
+                    c("#2F2925"),
+                    1.0,
+                );
                 for (x, y, w) in [(36, 110, 9), (104, 111, 7), (150, 109, 10), (196, 111, 6)] {
                     back.rect(x, y, w, 1, c("#1E1A17"), 1.0);
                     back.rect(x - 1, y - 1, 2, 1, c("#3A3128"), 1.0);
@@ -672,7 +787,14 @@ impl Picture {
                     back.rect(x, 106, 1, 2, c("#1A1716"), 1.0);
                 }
                 for x in (4..240).step_by(2) {
-                    back.rect(x, 106 + if x % 4 == 0 { 0 } else { 1 }, 1, 1, c("#242020"), 1.0);
+                    back.rect(
+                        x,
+                        106 + if x % 4 == 0 { 0 } else { 1 },
+                        1,
+                        1,
+                        c("#242020"),
+                        1.0,
+                    );
                 }
                 mid.depth = 0.1;
                 let n = mid.items.len();
@@ -695,13 +817,25 @@ impl Picture {
                 back.depth = D_SKYLINE;
                 // (A headland that falls to the sea before the picture's edge: this layer pans and
                 // wraps round, and a cliff cut off at the edge would show its cut.)
-                back.poly(&points("186,115 190,100 196,94 206,90 220,88 230,87 235,91 238,100 240,115"), c("#1E2230"), 1.0);
-                back.poly(&points("196,115 200,104 212,99 226,98 234,100 238,106 240,115"), c("#1A1D28"), 1.0);
+                back.poly(
+                    &points("186,115 190,100 196,94 206,90 220,88 230,87 235,91 238,100 240,115"),
+                    c("#1E2230"),
+                    1.0,
+                );
+                back.poly(
+                    &points("196,115 200,104 212,99 226,98 234,100 238,106 240,115"),
+                    c("#1A1D28"),
+                    1.0,
+                );
                 back.rect(224, 74, 4, 14, c("#2A2E3A"), 1.0);
                 back.rect(223, 72, 6, 2, c("#2A2E3A"), 1.0);
                 // (A lamp, not fire: it blinks but does not glow.)
-                back.rect(220, 72, 12, 3, c("#E8D9A8"), 0.3).anims.push(own(FLASH, 0.0).lasting(4.0));
-                back.rect(225, 72, 2, 2, c("#FFF0C0"), 1.0).anims.push(own(FLASH, 0.0).lasting(4.0));
+                back.rect(220, 72, 12, 3, c("#E8D9A8"), 0.3)
+                    .anims
+                    .push(own(FLASH, 0.0).lasting(4.0));
+                back.rect(225, 72, 2, 2, c("#FFF0C0"), 1.0)
+                    .anims
+                    .push(own(FLASH, 0.0).lasting(4.0));
                 mid.depth = D_FAR;
                 let n = mid.items.len();
                 for (x, y, o) in [(40, 98, 1.0), (120, 99, 0.7)] {
@@ -738,14 +872,35 @@ impl Picture {
                 let n = mid.items.len();
                 mid.rect(0, 113, 186, 1, c("#A8B4C0"), 0.35);
                 mid.group(n, grp(SWAY_B, 0.0));
-                for (x0, y0, n, d, t, f) in [(250, 60, 2, -9.0, 34.0, 0.6), (254, 44, 3, -24.0, 42.0, 0.7)] {
-                    flock(&mut birds, x0, y0, n, 7, |_| 0, |i| (i % 2) * 3, c("#B8BEC8"), (d, t, f));
+                for (x0, y0, n, d, t, f) in [
+                    (250, 60, 2, -9.0, 34.0, 0.6),
+                    (254, 44, 3, -24.0, 42.0, 0.7),
+                ] {
+                    flock(
+                        &mut birds,
+                        x0,
+                        y0,
+                        n,
+                        7,
+                        |_| 0,
+                        |i| (i % 2) * 3,
+                        c("#B8BEC8"),
+                        (d, t, f),
+                    );
                 }
             }
             "factory" => {
                 back.depth = D_SKYLINE;
                 let dark = c("#171315");
-                for (x, y, w, h) in [(6, 84, 30, 31), (40, 92, 22, 23), (64, 78, 36, 37), (104, 90, 18, 25), (150, 82, 34, 33), (188, 94, 20, 21), (212, 86, 28, 29)] {
+                for (x, y, w, h) in [
+                    (6, 84, 30, 31),
+                    (40, 92, 22, 23),
+                    (64, 78, 36, 37),
+                    (104, 90, 18, 25),
+                    (150, 82, 34, 33),
+                    (188, 94, 20, 21),
+                    (212, 86, 28, 29),
+                ] {
                     back.rect(x, y, w, h, dark, 1.0);
                     back.rect(x, y - 3, 4, 3, dark, 1.0);
                     back.rect(x + 8, y - 3, 4, 3, dark, 1.0);
@@ -758,23 +913,44 @@ impl Picture {
                 back.rect(104, 58, 36, 2, darker, 1.0);
                 back.rect(106, 60, 1, 14, darker, 1.0);
                 let n = back.items.len();
-                for (i, (x, y)) in [(70, 96), (76, 96), (158, 90), (170, 100), (220, 94), (12, 96)].into_iter().enumerate() {
+                for (i, (x, y)) in [
+                    (70, 96),
+                    (76, 96),
+                    (158, 90),
+                    (170, 100),
+                    (220, 94),
+                    (12, 96),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let f = if i % 2 == 1 { "#C0602A" } else { "#D27A34" };
-                    back.rect(x, y, 3, 2, c(f), 0.8).anims.push(own(FLICKER, -(i as f32) * 0.3));
+                    back.rect(x, y, 3, 2, c(f), 0.8)
+                        .anims
+                        .push(own(FLICKER, -(i as f32) * 0.3));
                 }
                 back.glow_since(n);
-                for (j, (x, y)) in [(21, 56), (77, 48), (91, 60), (167, 52)].into_iter().enumerate() {
+                for (j, (x, y)) in [(21, 56), (77, 48), (91, 60), (167, 52)]
+                    .into_iter()
+                    .enumerate()
+                {
                     for i in 0..5 {
                         let s = 3 + (i % 2);
                         let d = -(i as f32) * 1.4 - j as f32 * 0.7;
-                        back.rect(x - 1 + (i % 2), y - 2 - i, s, s, c("#3A3032"), 0.5).anims.push(own(RISE, d));
+                        back.rect(x - 1 + (i % 2), y - 2 - i, s, s, c("#3A3032"), 0.5)
+                            .anims
+                            .push(own(RISE, d));
                     }
                 }
                 for _ in 0..10 {
                     let d = -((rnd.next() * 5.0 * 100.0).round() / 100.0) as f32;
                     let x = 60 + rnd.below(130);
                     let y = 100 + rnd.below(14);
-                    let f = if rnd.next() < 0.5 { "#E08A3A" } else { "#C86A2A" };
+                    let f = if rnd.next() < 0.5 {
+                        "#E08A3A"
+                    } else {
+                        "#C86A2A"
+                    };
                     let n = fx.items.len();
                     fx.rect(x, y, 1, 1, c(f), 0.9);
                     fx.group(n, grp(EMBER, d));
@@ -790,7 +966,9 @@ impl Picture {
             for _ in 0..n {
                 let x = rnd.below(240);
                 let y = (y0 + rnd.next() * (y1 - y0)).floor() as i32;
-                let w = ((if big { 14.0 } else { 8.0 }) + rnd.next() * if big { 20.0 } else { 12.0 }).floor() as i32;
+                let w = ((if big { 14.0 } else { 8.0 })
+                    + rnd.next() * if big { 20.0 } else { 12.0 })
+                .floor() as i32;
                 for dx in [0, 240] {
                     out.push((x + dx, y, w, 2));
                     out.push((x + dx + 3, y - 1, w - 6, 1));
@@ -839,7 +1017,11 @@ impl Picture {
             b.poly(&mountains, c(&def.mountain), 1.0);
         }
         if scene == "winter" {
-            b.poly(&points("42,76 46,72 50,76 112,74 116,70 120,74 186,78 190,74 194,78"), c("#5A6878"), 1.0);
+            b.poly(
+                &points("42,76 46,72 50,76 112,74 116,70 120,74 186,78 190,74 194,78"),
+                c("#5A6878"),
+                1.0,
+            );
         }
         b.depth = D_HILLS;
         if !hills.is_empty() {
@@ -848,18 +1030,51 @@ impl Picture {
         b.items.append(&mut back.items);
         b.depth = D_SKYLINE;
         if scene == "town" {
-            for (x, y, w, h) in [(4, 80, 12, 35), (18, 90, 7, 25), (27, 74, 10, 41), (39, 86, 14, 29), (70, 82, 10, 33), (82, 70, 7, 45), (91, 88, 16, 27), (146, 84, 12, 31), (160, 76, 6, 39), (198, 86, 14, 29), (214, 78, 8, 37), (226, 92, 10, 23)] {
+            for (x, y, w, h) in [
+                (4, 80, 12, 35),
+                (18, 90, 7, 25),
+                (27, 74, 10, 41),
+                (39, 86, 14, 29),
+                (70, 82, 10, 33),
+                (82, 70, 7, 45),
+                (91, 88, 16, 27),
+                (146, 84, 12, 31),
+                (160, 76, 6, 39),
+                (198, 86, 14, 29),
+                (214, 78, 8, 37),
+                (226, 92, 10, 23),
+            ] {
                 b.rect(x, y, w, h, c("#191B1E"), 1.0);
             }
-            for (x, y) in [(7, 86), (11, 94), (30, 80), (30, 88), (34, 96), (43, 92), (73, 88), (84, 76), (84, 84), (150, 90), (202, 92), (217, 84), (230, 96)] {
+            for (x, y) in [
+                (7, 86),
+                (11, 94),
+                (30, 80),
+                (30, 88),
+                (34, 96),
+                (43, 92),
+                (73, 88),
+                (84, 76),
+                (84, 84),
+                (150, 90),
+                (202, 92),
+                (217, 84),
+                (230, 96),
+            ] {
                 b.rect(x, y, 2, 3, c("#2B2E33"), 1.0);
             }
             let n = b.items.len();
-            b.rect(58, 104, 10, 3, c("#B65A28"), 1.0).anims.push(own(FLICKER, 0.0));
-            b.rect(60, 102, 6, 2, c("#D27A34"), 1.0).anims.push(own(FLICKER, -0.4));
+            b.rect(58, 104, 10, 3, c("#B65A28"), 1.0)
+                .anims
+                .push(own(FLICKER, 0.0));
+            b.rect(60, 102, 6, 2, c("#D27A34"), 1.0)
+                .anims
+                .push(own(FLICKER, -0.4));
             b.glow_since(n);
             for (x, y, s, d) in smoke {
-                b.rect(x, y, s, s, c("#4A4E55"), 1.0).anims.push(own(RISE, d));
+                b.rect(x, y, s, s, c("#4A4E55"), 1.0)
+                    .anims
+                    .push(own(RISE, d));
             }
         }
         b.depth = D_TREES;
@@ -901,43 +1116,127 @@ impl Picture {
         if scene == "desert" {
             let n = b.items.len();
             let s = c("#B89A6E");
-            b.pattern((0, 80, 300, 70), (60, 30), &[(4, 3, 2, 1, s, 0.45), (22, 11, 1, 1, s, 0.45), (41, 7, 2, 1, s, 0.45), (13, 21, 1, 1, s, 0.45), (52, 25, 2, 1, s, 0.45), (33, 18, 1, 1, s, 0.45)]);
+            b.pattern(
+                (0, 80, 300, 70),
+                (60, 30),
+                &[
+                    (4, 3, 2, 1, s, 0.45),
+                    (22, 11, 1, 1, s, 0.45),
+                    (41, 7, 2, 1, s, 0.45),
+                    (13, 21, 1, 1, s, 0.45),
+                    (52, 25, 2, 1, s, 0.45),
+                    (33, 18, 1, 1, s, 0.45),
+                ],
+            );
             b.group(n, grp(BLOW, 0.0));
         }
         if scene == "factory" {
             let n = b.items.len();
             let a = c("#7C7672");
-            b.pattern((-8, -64, 320, 220), (56, 56), &[(5, 6, 1, 1, a, 0.6), (29, 14, 1, 1, a, 0.6), (47, 31, 1, 1, a, 0.6), (16, 40, 1, 1, a, 0.6), (38, 50, 1, 1, a, 0.6)]);
+            b.pattern(
+                (-8, -64, 320, 220),
+                (56, 56),
+                &[
+                    (5, 6, 1, 1, a, 0.6),
+                    (29, 14, 1, 1, a, 0.6),
+                    (47, 31, 1, 1, a, 0.6),
+                    (16, 40, 1, 1, a, 0.6),
+                    (38, 50, 1, 1, a, 0.6),
+                ],
+            );
             b.group(n, grp(SWAY1, 0.0));
             b.group(n, grp(SNOW2, 0.0));
         }
         if scene == "town" {
             let r2 = c("#56616C");
             let n = b.items.len();
-            b.pattern((0, -56, 300, 210), (56, 56), &[(6, 4, 1, 2, r2, 0.35), (25, 17, 1, 2, r2, 0.35), (44, 9, 1, 2, r2, 0.35), (14, 33, 1, 2, r2, 0.35), (35, 44, 1, 2, r2, 0.35), (51, 28, 1, 2, r2, 0.35)]);
+            b.pattern(
+                (0, -56, 300, 210),
+                (56, 56),
+                &[
+                    (6, 4, 1, 2, r2, 0.35),
+                    (25, 17, 1, 2, r2, 0.35),
+                    (44, 9, 1, 2, r2, 0.35),
+                    (14, 33, 1, 2, r2, 0.35),
+                    (35, 44, 1, 2, r2, 0.35),
+                    (51, 28, 1, 2, r2, 0.35),
+                ],
+            );
             b.group(n, grp(FALL2, 0.0));
             let r1 = c("#76828E");
             let n = b.items.len();
-            b.pattern((0, -40, 280, 190), (40, 40), &[(3, 2, 1, 4, r1, 0.45), (17, 11, 1, 3, r1, 0.45), (29, 5, 1, 4, r1, 0.45), (9, 24, 1, 3, r1, 0.45), (23, 30, 1, 4, r1, 0.45), (36, 19, 1, 3, r1, 0.45), (13, 35, 1, 3, r1, 0.45)]);
+            b.pattern(
+                (0, -40, 280, 190),
+                (40, 40),
+                &[
+                    (3, 2, 1, 4, r1, 0.45),
+                    (17, 11, 1, 3, r1, 0.45),
+                    (29, 5, 1, 4, r1, 0.45),
+                    (9, 24, 1, 3, r1, 0.45),
+                    (23, 30, 1, 4, r1, 0.45),
+                    (36, 19, 1, 3, r1, 0.45),
+                    (13, 35, 1, 3, r1, 0.45),
+                ],
+            );
             b.group(n, grp(FALL, 0.0));
             let r3 = c("#909CA8");
             let n = b.items.len();
-            b.pattern((0, -64, 310, 220), (64, 64), &[(10, 6, 1, 6, r3, 0.55), (41, 29, 1, 5, r3, 0.55), (27, 50, 1, 6, r3, 0.55)]);
+            b.pattern(
+                (0, -64, 310, 220),
+                (64, 64),
+                &[
+                    (10, 6, 1, 6, r3, 0.55),
+                    (41, 29, 1, 5, r3, 0.55),
+                    (27, 50, 1, 6, r3, 0.55),
+                ],
+            );
             b.group(n, grp(FALL3, 0.0));
         }
         if scene == "winter" {
             let f2 = c("#8E99A6");
             let n = b.items.len();
-            b.pattern((-8, -64, 320, 220), (64, 64), &[(7, 11, 1, 1, f2, 0.45), (33, 4, 1, 1, f2, 0.45), (52, 23, 1, 1, f2, 0.45), (19, 38, 1, 1, f2, 0.45), (44, 51, 1, 1, f2, 0.45), (3, 57, 1, 1, f2, 0.45)]);
+            b.pattern(
+                (-8, -64, 320, 220),
+                (64, 64),
+                &[
+                    (7, 11, 1, 1, f2, 0.45),
+                    (33, 4, 1, 1, f2, 0.45),
+                    (52, 23, 1, 1, f2, 0.45),
+                    (19, 38, 1, 1, f2, 0.45),
+                    (44, 51, 1, 1, f2, 0.45),
+                    (3, 57, 1, 1, f2, 0.45),
+                ],
+            );
             b.group(n, grp(SWAY1, 0.0));
             b.group(n, grp(SNOW2, 0.0));
             let n = b.items.len();
-            b.pattern((-8, -48, 300, 206), (48, 48), &[(5, 3, 1, 1, c("#DCE3EA"), 0.85), (21, 9, 1, 1, c("#A9B4C0"), 0.6), (38, 6, 1, 1, c("#C9D2DC"), 0.75), (13, 22, 1, 1, c("#A9B4C0"), 0.55), (30, 27, 1, 1, c("#DCE3EA"), 0.9), (44, 35, 1, 1, c("#A9B4C0"), 0.6), (8, 41, 1, 1, c("#C9D2DC"), 0.7), (25, 44, 1, 1, c("#A9B4C0"), 0.5)]);
+            b.pattern(
+                (-8, -48, 300, 206),
+                (48, 48),
+                &[
+                    (5, 3, 1, 1, c("#DCE3EA"), 0.85),
+                    (21, 9, 1, 1, c("#A9B4C0"), 0.6),
+                    (38, 6, 1, 1, c("#C9D2DC"), 0.75),
+                    (13, 22, 1, 1, c("#A9B4C0"), 0.55),
+                    (30, 27, 1, 1, c("#DCE3EA"), 0.9),
+                    (44, 35, 1, 1, c("#A9B4C0"), 0.6),
+                    (8, 41, 1, 1, c("#C9D2DC"), 0.7),
+                    (25, 44, 1, 1, c("#A9B4C0"), 0.5),
+                ],
+            );
             b.group(n, grp(SWAY2, -1.7));
             b.group(n, grp(SNOW, 0.0));
             let f3 = c("#E6EBF0");
             let n = b.items.len();
-            b.pattern((-8, -80, 340, 240), (80, 80), &[(12, 9, 2, 2, f3, 0.9), (57, 34, 2, 2, f3, 0.9), (31, 61, 2, 2, f3, 0.9)]);
+            b.pattern(
+                (-8, -80, 340, 240),
+                (80, 80),
+                &[
+                    (12, 9, 2, 2, f3, 0.9),
+                    (57, 34, 2, 2, f3, 0.9),
+                    (31, 61, 2, 2, f3, 0.9),
+                ],
+            );
             b.group(n, grp(SWAY3, -0.6));
             b.group(n, grp(SNOW3, 0.0));
         }
@@ -948,8 +1247,13 @@ impl Picture {
             item.color = mix(item.color, horizon, haze(item.depth));
         }
         let rest = items.split_off(base);
-        debug_assert!(items.iter().all(|i| i.depth == 0.0 && i.anims.is_empty() && !i.front));
-        let (near, rest): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.depth >= D_GROUND);
+        debug_assert!(
+            items
+                .iter()
+                .all(|i| i.depth == 0.0 && i.anims.is_empty() && !i.front)
+        );
+        let (near, rest): (Vec<Item>, Vec<Item>) =
+            rest.into_iter().partition(|i| i.depth >= D_GROUND);
         let (front, back): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|i| i.front);
         let mut scene = Picture {
             id: def.id.clone(),
@@ -1055,7 +1359,9 @@ impl Picture {
         let mut d = Drawn::default();
         self.texture(&placed, &shifts, &mut d);
         let px = |bytes: &[u8], n: usize| {
-            let v = |k: usize| f16::from_le_bytes([bytes[n * 8 + 2 * k], bytes[n * 8 + 2 * k + 1]]).to_f32();
+            let v = |k: usize| {
+                f16::from_le_bytes([bytes[n * 8 + 2 * k], bytes[n * 8 + 2 * k + 1]]).to_f32()
+            };
             ([v(0), v(1), v(2)], v(3))
         };
         out.clear();
@@ -1109,7 +1415,11 @@ struct Px {
 }
 
 impl Px {
-    const CLEAR: Px = Px { c: [0.0; 3], e: 0.0, a: 0.0 };
+    const CLEAR: Px = Px {
+        c: [0.0; 3],
+        e: 0.0,
+        a: 0.0,
+    };
     fn solid(c: [f32; 3]) -> Px {
         Px { c, e: 0.0, a: 1.0 }
     }
@@ -1379,7 +1689,9 @@ impl Backdrop {
 
     /// Is the cell (i, j) of the range's grid inside a tank, where air keeps its own dark colour?
     pub fn sheltered(&self, i: usize, j: usize) -> bool {
-        self.shelters.iter().any(|e| e.covers(i, j) || e.gear(i, j).is_some())
+        self.shelters
+            .iter()
+            .any(|e| e.covers(i, j) || e.gear(i, j).is_some())
     }
 
     /// Is the air at cell (i, j) where a track is drawn lengthwise (resting on what is under it)?
@@ -1401,7 +1713,9 @@ impl Backdrop {
                 let paint = def.and_then(|d| d.interior_paint.as_deref()).map(hex);
                 // (Lengthwise the running gear is beside the cut: drawn, never simulated.)
                 let lengthwise = spec.facing == overmatch_core::Facing::Front;
-                let gear = def.and_then(|d| d.running_gear.clone()).filter(|_| lengthwise);
+                let gear = def
+                    .and_then(|d| d.running_gear.clone())
+                    .filter(|_| lengthwise);
                 Some((spec.at, parts(section, &range.data), paint, gear))
             })
             .collect();
@@ -1422,7 +1736,12 @@ impl Backdrop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShelterKey {
     mm: f64,
-    tanks: Vec<(V2, Vec<(overmatch_core::Shape, Part)>, Option<[f32; 3]>, Option<RunningGear>)>,
+    tanks: Vec<(
+        V2,
+        Vec<(overmatch_core::Shape, Part)>,
+        Option<[f32; 3]>,
+        Option<RunningGear>,
+    )>,
 }
 
 /// What a solid of a tank is, for its drawing: its shell (armor, a gun's barrel), something
@@ -1435,7 +1754,10 @@ pub enum Part {
 }
 
 /// A tank's solids as its drawing needs them.
-pub fn parts(section: &overmatch_core::Section, data: &overmatch_core::GameData) -> Vec<(overmatch_core::Shape, Part)> {
+pub fn parts(
+    section: &overmatch_core::Section,
+    data: &overmatch_core::GameData,
+) -> Vec<(overmatch_core::Shape, Part)> {
     // (Barrels come last, each a hole and then its walls.)
     let mut barrels = false;
     let solids = section.solids(data).into_iter();
@@ -1531,10 +1853,17 @@ impl Enclosed {
         paint: Option<[f32; 3]>,
         gear: Option<&RunningGear>,
     ) -> Self {
-        let outlines: Vec<(Vec<V2>, Part)> =
-            solids.iter().map(|(s, part)| (s.outline().into_iter().map(|p| p + at).collect(), *part)).collect();
+        let outlines: Vec<(Vec<V2>, Part)> = solids
+            .iter()
+            .map(|(s, part)| (s.outline().into_iter().map(|p| p + at).collect(), *part))
+            .collect();
         let track = gear.map(|g| (g.outline(), g.inner()));
-        let pts = || outlines.iter().flat_map(|o| o.0.iter().copied()).chain(track.iter().flat_map(|t| t.0.iter().map(|&p| p + at)));
+        let pts = || {
+            outlines
+                .iter()
+                .flat_map(|o| o.0.iter().copied())
+                .chain(track.iter().flat_map(|t| t.0.iter().map(|&p| p + at)))
+        };
         let (mut lo, mut hi) = (V2::new(f64::MAX, f64::MAX), V2::new(f64::MIN, f64::MIN));
         for p in pts() {
             lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
@@ -1543,7 +1872,16 @@ impl Enclosed {
         let colors = wall_colors(paint.unwrap_or(PAINT));
         if lo.x > hi.x {
             let (inside, wall, gear) = (Vec::new(), Vec::new(), Vec::new());
-            return Enclosed { i0: 0, j0: 0, w: 0, h: 0, inside, wall, colors, gear };
+            return Enclosed {
+                i0: 0,
+                j0: 0,
+                w: 0,
+                h: 0,
+                inside,
+                wall,
+                colors,
+                gear,
+            };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
         let seal = ((SEAL_MM / mm).round() as usize).max(2);
@@ -1581,7 +1919,8 @@ impl Enclosed {
                 xs.sort_by(f64::total_cmp);
                 for pair in xs.as_chunks::<2>().0 {
                     let from = ((pair[0] / mm - 0.5).ceil() as isize - i0 as isize).max(0) as usize;
-                    let to = ((pair[1] / mm - 0.5).ceil() as isize - i0 as isize).clamp(0, w as isize) as usize;
+                    let to = ((pair[1] / mm - 0.5).ceil() as isize - i0 as isize)
+                        .clamp(0, w as isize) as usize;
                     if from < to {
                         solid[j * w + from..j * w + to].fill(true);
                         part[j * w + from..j * w + to].fill(code(*p));
@@ -1611,7 +1950,9 @@ impl Enclosed {
         }
         let mut out = vec![false; bw * bh];
         let mut todo: Vec<usize> = (0..bw * bh)
-            .filter(|&b| (b % bw == 0 || b % bw == bw - 1 || b / bw == 0 || b / bw == bh - 1) && !blocked[b])
+            .filter(|&b| {
+                (b % bw == 0 || b % bw == bw - 1 || b / bw == 0 || b / bw == bh - 1) && !blocked[b]
+            })
             .collect();
         for &b in &todo {
             out[b] = true;
@@ -1659,7 +2000,8 @@ impl Enclosed {
         let steps = SHADE_MM.map(|d| (d / mm).round().max(1.0) as u16);
         let far = steps[2] + 1;
         let mut dist = vec![far; w * h];
-        let mut todo: std::collections::VecDeque<usize> = (0..w * h).filter(|&k| part[k] == 1).collect();
+        let mut todo: std::collections::VecDeque<usize> =
+            (0..w * h).filter(|&k| part[k] == 1).collect();
         for &k in &todo {
             dist[k] = 0;
         }
@@ -1683,7 +2025,10 @@ impl Enclosed {
                 1 => 0,
                 3 => BORE,
                 _ => {
-                    let (x, y) = (((i0 + k % w) as f64 + 0.5) * mm - at.x, ((j0 + k / w) as f64 + 0.5) * mm - at.y);
+                    let (x, y) = (
+                        ((i0 + k % w) as f64 + 0.5) * mm - at.x,
+                        ((j0 + k / w) as f64 + 0.5) * mm - at.y,
+                    );
                     let on_rib = x.rem_euclid(RIB_EVERY_MM) < rib;
                     let mid_rib = (x.rem_euclid(RIB_EVERY_MM) - 0.5 * rib).abs() < 0.5 * mm + 1e-9;
                     let feature = if on_rib && mid_rib && y.rem_euclid(RIVET_EVERY_MM) < rivet {
@@ -1710,7 +2055,16 @@ impl Enclosed {
                 }
             }
         }
-        Enclosed { i0, j0, w, h, inside, wall, colors, gear: drawn }
+        Enclosed {
+            i0,
+            j0,
+            w,
+            h,
+            inside,
+            wall,
+            colors,
+            gear: drawn,
+        }
     }
 
     /// The colour of the running gear drawn at cell (i, j), linear, if it is drawn there.
@@ -1764,14 +2118,33 @@ impl Enclosed {
 /// The running gear beside a lengthwise cut, into `out` (cells `(i0, j0, w, h)` of the grid,
 /// the tank at `at`, cells of `mm`): the wheels, then the track round them, `outer` and
 /// `inner` its edges. Codes are 1 + the look in `GEAR_LOOKS`.
-fn gear_cells(out: &mut [u8], g: &RunningGear, outer: &[V2], inner: &[V2], (i0, j0, w, h): (usize, usize, usize, usize), at: V2, mm: f64) {
+fn gear_cells(
+    out: &mut [u8],
+    g: &RunningGear,
+    outer: &[V2],
+    inner: &[V2],
+    (i0, j0, w, h): (usize, usize, usize, usize),
+    at: V2,
+    mm: f64,
+) {
     use overmatch_core::tank::GearPart;
-    let centre = |k: usize| V2::new(((i0 + k % w) as f64 + 0.5) * mm - at.x, ((j0 + k / w) as f64 + 0.5) * mm - at.y);
+    let centre = |k: usize| {
+        V2::new(
+            ((i0 + k % w) as f64 + 0.5) * mm - at.x,
+            ((j0 + k / w) as f64 + 0.5) * mm - at.y,
+        )
+    };
     let cell = |v: f64, o: usize| ((v / mm).floor() as isize - o as isize).max(0) as usize;
     for (c, r, what) in g.circles() {
         let reach = r + g.link_mm;
-        let (x0, x1) = (cell(c.x + at.x - reach, i0), cell(c.x + at.x + reach, i0).min(w.saturating_sub(1)));
-        let (y0, y1) = (cell(c.y + at.y - reach, j0), cell(c.y + at.y + reach, j0).min(h.saturating_sub(1)));
+        let (x0, x1) = (
+            cell(c.x + at.x - reach, i0),
+            cell(c.x + at.x + reach, i0).min(w.saturating_sub(1)),
+        );
+        let (y0, y1) = (
+            cell(c.y + at.y - reach, j0),
+            cell(c.y + at.y + reach, j0).min(h.saturating_sub(1)),
+        );
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let k = y * w + x;
@@ -1838,7 +2211,17 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             ..default()
         };
         let at = Transform::from_xyz(0.0, 0.0, z);
-        Some(commands.spawn((sprite, Anchor::BOTTOM_LEFT, at, Visibility::Hidden, NoFrustumCulling)).id())
+        Some(
+            commands
+                .spawn((
+                    sprite,
+                    Anchor::BOTTOM_LEFT,
+                    at,
+                    Visibility::Hidden,
+                    NoFrustumCulling,
+                ))
+                .id(),
+        )
     };
     b.sprite = spawn(&b.image, BACKDROP_Z);
     b.front_sprite = spawn(&b.front_image, FRONT_Z);
@@ -1879,7 +2262,10 @@ pub fn show(
     mut images: ResMut<Assets<Image>>,
     mut cams: Query<(&mut Camera, &Transform), With<Camera2d>>,
     // (Clippy: the queries are told apart by their filters.)
-    mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), (Without<Ground>, Without<Camera2d>)>,
+    mut sprites: Query<
+        (&mut Sprite, &mut Transform, &mut Visibility),
+        (Without<Ground>, Without<Camera2d>),
+    >,
     mut ground: Query<(&mut Sprite, &mut Transform), (With<Ground>, Without<Camera2d>)>,
 ) {
     let start = Instant::now();
@@ -1900,7 +2286,9 @@ pub fn show(
         .tanks
         .first()
         .zip(range.section(0).and_then(|s| s.bounds()))
-        .map_or(0.5 * range.params.window_w_mm as f64, |(t, (lo, hi))| t.at.x + 0.5 * (lo.x + hi.x));
+        .map_or(0.5 * range.params.window_w_mm as f64, |(t, (lo, hi))| {
+            t.at.x + 0.5 * (lo.x + hi.x)
+        });
     let pan = (cam_x - home as f32) / px_mm;
     // (The back wall is drawn with or without a backdrop. Its shapes only change with the range.)
     if range.is_changed() || b.sheltered.is_none() {
@@ -1908,7 +2296,10 @@ pub fn show(
     }
     if b.on() && b.draw(time.elapsed_secs(), pan) {
         // (Swapped, not copied: all of it is drawn anew next time.)
-        for (image, bytes) in [(&b.image, &mut b.drawn.back), (&b.front_image, &mut b.drawn.front)] {
+        for (image, bytes) in [
+            (&b.image, &mut b.drawn.back),
+            (&b.front_image, &mut b.drawn.front),
+        ] {
             if let Some(mut img) = images.get_mut(image) {
                 match img.data.as_mut() {
                     Some(d) if d.len() == bytes.len() => std::mem::swap(d, bytes),
@@ -1918,7 +2309,10 @@ pub fn show(
         }
     }
     let Some(picture) = &b.picture else {
-        for e in [b.sprite, b.front_sprite, b.band_sprite].into_iter().flatten() {
+        for e in [b.sprite, b.front_sprite, b.band_sprite]
+            .into_iter()
+            .flatten()
+        {
             if let Ok((_, _, mut shown)) = sprites.get_mut(e) {
                 shown.set_if_neq(Visibility::Hidden);
             }
@@ -2051,7 +2445,8 @@ mod tests {
                 let mut px = Vec::new();
                 p.frame(n as f32 * 0.137, n as f32 * 3.1, &mut px);
                 glowing += px.iter().filter(|c| c.iter().any(|&v| v > 1.0)).count();
-                let mean: f32 = px.iter().map(|c| (c[0] + c[1] + c[2]) / 3.0).sum::<f32>() / px.len() as f32;
+                let mean: f32 =
+                    px.iter().map(|c| (c[0] + c[1] + c[2]) / 3.0).sum::<f32>() / px.len() as f32;
                 assert!(mean < 0.3, "{}: mean {mean}", p.id);
             }
             let fiery = ["town", "night", "factory", "battle"].contains(&p.id.as_str());
@@ -2093,12 +2488,25 @@ mod tests {
                 assert_eq!(i.depth, 1.0, "{}", p.id);
                 assert!(!i.front);
                 let (_, y0, _, _) = extent(i);
-                assert!(y0 >= BAND_TOP as i32, "{}: ground drawn at row {y0}, above its band", p.id);
+                assert!(
+                    y0 >= BAND_TOP as i32,
+                    "{}: ground drawn at row {y0}, above its band",
+                    p.id
+                );
             }
             for i in p.base.iter().chain(&p.back).chain(&p.front) {
-                assert!((0.0..1.0).contains(&i.depth), "{}: {} above the horizon", p.id, i.depth);
+                assert!(
+                    (0.0..1.0).contains(&i.depth),
+                    "{}: {} above the horizon",
+                    p.id,
+                    i.depth
+                );
             }
-            assert!(p.back.iter().any(|i| i.depth > 0.0), "{}: nothing pans", p.id);
+            assert!(
+                p.back.iter().any(|i| i.depth > 0.0),
+                "{}: nothing pans",
+                p.id
+            );
             let mut shifts = Vec::new();
             p.shifts(100.0, &mut shifts);
             for (i, s) in p.back.iter().zip(&shifts) {
@@ -2140,7 +2548,9 @@ mod tests {
             assert!(n > 0.0);
             sum.map(|v| v / n)
         };
-        let off = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        let off = |a: [f32; 3], b: [f32; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
         let mut wrong = Vec::new();
         for p in pictures() {
             let sky = p.horizon;
@@ -2149,7 +2559,10 @@ mod tests {
             let (far_c, mid_c) = (far, mid);
             let (far, mid, near) = (off(far, sky), off(mid, sky), off(p.ground, sky));
             if !(far < mid && mid < near) {
-                let hex = |c: [f32; 3]| c.map(|v| format!("{:02X}", (v * 255.0).round() as u8)).concat();
+                let hex = |c: [f32; 3]| {
+                    c.map(|v| format!("{:02X}", (v * 255.0).round() as u8))
+                        .concat()
+                };
                 wrong.push(format!(
                     "{}: far {far:.3} ({}), middle {mid:.3} ({}), ground {near:.3} ({}), sky {}",
                     p.id,
@@ -2166,10 +2579,14 @@ mod tests {
     /// Every level has a scene, and every scene it names exists.
     #[test]
     fn every_level_has_a_backdrop() {
-        let levels = overmatch_core::attack::Levels::embedded(&overmatch_core::GameData::embedded());
+        let levels =
+            overmatch_core::attack::Levels::embedded(&overmatch_core::GameData::embedded());
         let ids: Vec<String> = scenes().iter().map(|d| d.id.clone()).collect();
         for l in &levels.levels {
-            let b = l.backdrop.as_ref().unwrap_or_else(|| panic!("{} has none", l.id));
+            let b = l
+                .backdrop
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} has none", l.id));
             assert!(ids.contains(b), "{}: no scene {b}", l.id);
         }
     }
@@ -2182,8 +2599,18 @@ mod tests {
         for tank in &data.tanks {
             let solids = parts(tank.section(overmatch_core::Facing::Front), &data);
             let t0 = std::time::Instant::now();
-            std::hint::black_box(Enclosed::new(&solids, V2::new(3000.0, 0.0), 2.0, None, None));
-            println!("{:10} {:.1} ms at 2 mm", tank.id, t0.elapsed().as_secs_f64() * 1e3);
+            std::hint::black_box(Enclosed::new(
+                &solids,
+                V2::new(3000.0, 0.0),
+                2.0,
+                None,
+                None,
+            ));
+            println!(
+                "{:10} {:.1} ms at 2 mm",
+                tank.id,
+                t0.elapsed().as_secs_f64() * 1e3
+            );
         }
     }
 
@@ -2202,11 +2629,17 @@ mod tests {
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
                     for seat in &section.crew {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
-                        assert!(e.inside(i, j), "{} {facing:?} {mm} mm: {} out in the open", tank.id, seat.role);
+                        assert!(
+                            e.inside(i, j),
+                            "{} {facing:?} {mm} mm: {} out in the open",
+                            tank.id,
+                            seat.role
+                        );
                     }
                     // The air at the corners of its box is outside, and so is most of the box.
                     assert!(!e.inside(e.i0, e.j0) && !e.inside(e.i0 + e.w - 1, e.j0 + e.h - 1));
-                    let shut = e.inside.iter().filter(|&&s| s).count() as f64 / e.inside.len() as f64;
+                    let shut =
+                        e.inside.iter().filter(|&&s| s).count() as f64 / e.inside.len() as f64;
                     assert!(shut < 0.9, "{} {facing:?}: {shut:.2} of its box", tank.id);
                 }
             }
@@ -2218,8 +2651,13 @@ mod tests {
     fn every_tank_has_an_interior_paint() {
         let data = overmatch_core::GameData::embedded();
         for tank in &data.tanks {
-            let paint = tank.interior_paint.as_deref().unwrap_or_else(|| panic!("{}: no interior_paint", tank.id));
-            let ok = paint.len() == 7 && paint.starts_with('#') && paint[1..].chars().all(|c| c.is_ascii_hexdigit());
+            let paint = tank
+                .interior_paint
+                .as_deref()
+                .unwrap_or_else(|| panic!("{}: no interior_paint", tank.id));
+            let ok = paint.len() == 7
+                && paint.starts_with('#')
+                && paint[1..].chars().all(|c| c.is_ascii_hexdigit());
             assert!(ok, "{}: {paint} is not #RRGGBB", tank.id);
         }
     }
@@ -2240,7 +2678,10 @@ mod tests {
                 // The track under the middle road wheel, on the ground.
                 let w = gear.wheels[gear.wheels.len() / 2];
                 let (i, _) = cell(V2::new(w.x, 0.0));
-                assert!((0..3).any(|j| e.track(i, j)), "{what}: no track on the ground");
+                assert!(
+                    (0..3).any(|j| e.track(i, j)),
+                    "{what}: no track on the ground"
+                );
                 for (c, _, part) in gear.circles() {
                     let (i, j) = cell(c);
                     let shown = e.gear(i, j).is_some() || e.inside(i, j) || e.covers(i, j);
@@ -2249,7 +2690,10 @@ mod tests {
                 for j in e.j0..e.j0 + e.h {
                     for i in e.i0..e.i0 + e.w {
                         if let Some(c) = e.gear(i, j) {
-                            assert!(!e.inside(i, j) && !e.covers(i, j), "{what}: drawn over the tank");
+                            assert!(
+                                !e.inside(i, j) && !e.covers(i, j),
+                                "{what}: drawn over the tank"
+                            );
                             assert!(c.iter().all(|&v| v < 0.3), "{what}: {c:?}");
                         }
                     }
@@ -2277,7 +2721,12 @@ mod tests {
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
                     for seat in &section.crew {
                         let (i, j) = cell(seat.at + at + V2::new(0.0, 300.0));
-                        assert!(e.wall(i, j).is_some(), "{} {facing:?} {mm} mm: no wall behind {}", tank.id, seat.role);
+                        assert!(
+                            e.wall(i, j).is_some(),
+                            "{} {facing:?} {mm} mm: no wall behind {}",
+                            tank.id,
+                            seat.role
+                        );
                     }
                     let mut seen = [false; WALL_LOOKS];
                     for j in e.j0..e.j0 + e.h {
@@ -2297,12 +2746,23 @@ mod tests {
                     // Shaded next to the armor, plain further off, ribs and rivets somewhere.
                     assert!(seen[0] || seen[1], "{}: no shade by the armor", tank.id);
                     assert!(seen[12], "{} {facing:?} {mm} mm: no plain wall", tank.id);
-                    assert!(seen[13] && seen[15], "{} {facing:?} {mm} mm: no ribs or rivets", tank.id);
+                    assert!(
+                        seen[13] && seen[15],
+                        "{} {facing:?} {mm} mm: no ribs or rivets",
+                        tank.id
+                    );
                     // The shell's own cells show the scene once shot away.
-                    let shell = section.solids(&data).into_iter().find(|s| matches!(s.from, overmatch_core::tank::Origin::Armor(_)));
+                    let shell = section
+                        .solids(&data)
+                        .into_iter()
+                        .find(|s| matches!(s.from, overmatch_core::tank::Origin::Armor(_)));
                     let p = shell.unwrap().shape.outline()[0] + at;
                     let mid = shell_cell(&e, cell(p));
-                    assert!(mid.is_some_and(|(i, j)| !e.covers(i, j)), "{}: the shell is wall", tank.id);
+                    assert!(
+                        mid.is_some_and(|(i, j)| !e.covers(i, j)),
+                        "{}: the shell is wall",
+                        tank.id
+                    );
                 }
             }
         }
@@ -2310,7 +2770,9 @@ mod tests {
 
     /// A cell of the shell near (i, j) (a corner of a plate sits on its edge).
     fn shell_cell(e: &Enclosed, (i, j): (usize, usize)) -> Option<(usize, usize)> {
-        (0..9).map(|q| (i + q % 3 - 1, j + q / 3 - 1)).find(|&(i, j)| e.inside(i, j) && !e.covers(i, j))
+        (0..9)
+            .map(|q| (i + q % 3 - 1, j + q / 3 - 1))
+            .find(|&(i, j)| e.inside(i, j) && !e.covers(i, j))
     }
 
     /// At most 0.3 ms a frame on average over ten seconds at 120 fps, the texture's bytes included.
@@ -2339,7 +2801,10 @@ mod tests {
             let ms = start.elapsed().as_secs_f64() * 1e3 / frames as f64;
             each.sort_by(f64::total_cmp);
             let (p99, worst) = (each[frames * 99 / 100], each[frames - 1]);
-            println!("{:8} {ms:.3} ms a frame, 99% {p99:.3}, worst {worst:.3} ms, drawn {drawn_n} of {frames}", p.id);
+            println!(
+                "{:8} {ms:.3} ms a frame, 99% {p99:.3}, worst {worst:.3} ms, drawn {drawn_n} of {frames}",
+                p.id
+            );
             assert!(ms <= 0.3, "{}: {ms:.3} ms", p.id);
         }
     }

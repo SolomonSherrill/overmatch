@@ -499,7 +499,8 @@ impl Player {
         }
         let live = self.live;
         let ahead = t.rec.frames.iter().filter(|f| f.screen_s > live);
-        let slow = |f: &&Frame| f.rate < overmatch_core::recording::FLIGHT || f.motion == Motion::Impact;
+        let slow =
+            |f: &&Frame| f.rate < overmatch_core::recording::FLIGHT || f.motion == Motion::Impact;
         let Some(to) = ahead.clone().find(slow).map(|f| f.screen_s) else {
             return false;
         };

@@ -10,9 +10,9 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
-use overmatch_core::{AIR, V2};
 use overmatch_core::grid::CHUNK;
 use overmatch_core::tank::owner;
+use overmatch_core::{AIR, V2};
 use std::collections::BTreeMap;
 
 /// Over the cells (and the ground under them), under the bodies and the crew.
@@ -37,7 +37,11 @@ pub enum Kind {
 
 /// The shadow's cells and how dark each is (row 0 or 1 under the contact), for the tanks whose
 /// lowest cells lie in `bands` (columns i0..i1, rows j0..j1), cells read through `kind`.
-pub fn cells(bands: &[(isize, isize, isize, isize)], wider: isize, kind: impl Fn(isize, isize) -> Kind) -> BTreeMap<(isize, isize), u8> {
+pub fn cells(
+    bands: &[(isize, isize, isize, isize)],
+    wider: isize,
+    kind: impl Fn(isize, isize) -> Kind,
+) -> BTreeMap<(isize, isize), u8> {
     let mut out = BTreeMap::new();
     for &(i0, i1, j0, j1) in bands {
         for i in i0..i1 {
@@ -76,8 +80,20 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ..default()
     };
     let at = Transform::from_xyz(0.0, 0.0, Z);
-    let sprite = commands.spawn((sprite, Anchor::BOTTOM_LEFT, at, Visibility::Hidden, NoFrustumCulling)).id();
-    commands.insert_resource(Contact { image, sprite, key: None });
+    let sprite = commands
+        .spawn((
+            sprite,
+            Anchor::BOTTOM_LEFT,
+            at,
+            Visibility::Hidden,
+            NoFrustumCulling,
+        ))
+        .id();
+    commands.insert_resource(Contact {
+        image,
+        sprite,
+        key: None,
+    });
 }
 
 fn image(w: usize, h: usize, bytes: &[u8]) -> Image {
@@ -125,7 +141,10 @@ pub fn draw(
             let spec = &range.setup.tanks[t];
             let at = spec.at;
             // (Lengthwise its tracks are drawn beside the cut, down to the ground.)
-            let gear = range.data.tank(&spec.tank).and_then(|d| d.running_gear.as_ref());
+            let gear = range
+                .data
+                .tank(&spec.tank)
+                .and_then(|d| d.running_gear.as_ref());
             if let Some(g) = gear.filter(|_| spec.facing == overmatch_core::Facing::Front) {
                 for p in g.outline() {
                     lo = V2::new(lo.x.min(p.x), lo.y.min(p.y));
@@ -133,7 +152,12 @@ pub fn draw(
                 }
             }
             let j0 = to_cell(lo.y + at.y) - 1;
-            Some((to_cell(lo.x + at.x), to_cell(hi.x + at.x) + 1, j0, j0 + look))
+            Some((
+                to_cell(lo.x + at.x),
+                to_cell(hi.x + at.x) + 1,
+                j0,
+                j0 + look,
+            ))
         })
         .collect();
     // Drawn anew when the cells it is worked out from change.
@@ -141,7 +165,8 @@ pub fn draw(
     let mut key = vec![s.generation(), cell.to_bits() as u64, backdrop.version];
     for &(i0, i1, j0, j1) in &bands {
         key.extend([i0, i1, j0, j1].map(|v| v as u64));
-        let rows = (j0 - 2).clamp(0, h - 1) as usize / CHUNK..=(j1.clamp(0, h - 1) as usize / CHUNK);
+        let rows =
+            (j0 - 2).clamp(0, h - 1) as usize / CHUNK..=(j1.clamp(0, h - 1) as usize / CHUNK);
         for cy in rows {
             for cx in i0.clamp(0, w - 1) as usize / CHUNK..=(i1.clamp(0, w - 1) as usize / CHUNK) {
                 key.push(s.version[cy * s.chunks_w + cx] as u64);
@@ -160,7 +185,9 @@ pub fn draw(
             return Kind::Air;
         }
         let (i, j) = (i as usize, j as usize);
-        let c = s.chunk(j / CHUNK * s.chunks_w + i / CHUNK).map(|l| l.at(j % CHUNK * CHUNK + i % CHUNK).0);
+        let c = s
+            .chunk(j / CHUNK * s.chunks_w + i / CHUNK)
+            .map(|l| l.at(j % CHUNK * CHUNK + i % CHUNK).0);
         match c {
             Some(c) if c.mat == AIR && backdrop.track(i, j) => Kind::Tank,
             Some(c) if c.mat == AIR => Kind::Air,
@@ -172,11 +199,17 @@ pub fn draw(
     };
     let wider = (WIDER_MM / cell).round().max(1.0) as isize;
     let shade = cells(&bands, wider, kind);
-    let (Some(x0), Some(x1)) = (shade.keys().map(|k| k.0).min(), shade.keys().map(|k| k.0).max()) else {
+    let (Some(x0), Some(x1)) = (
+        shade.keys().map(|k| k.0).min(),
+        shade.keys().map(|k| k.0).max(),
+    ) else {
         shown.set_if_neq(Visibility::Hidden);
         return;
     };
-    let (y0, y1) = (shade.keys().map(|k| k.1).min().unwrap_or(0), shade.keys().map(|k| k.1).max().unwrap_or(0));
+    let (y0, y1) = (
+        shade.keys().map(|k| k.1).min().unwrap_or(0),
+        shade.keys().map(|k| k.1).max().unwrap_or(0),
+    );
     let (iw, ih) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
     let mut bytes = vec![0u8; iw * ih * 4];
     for (&(x, y), &row) in &shade {
@@ -226,7 +259,11 @@ mod tests {
             "....TTTT..TTTT........",
         ]);
         let s = cells(&[(0, 22, 0, 5)], 1, kind);
-        let row = |y: isize| (0..22).filter(|&x| s.contains_key(&(x, y))).collect::<Vec<_>>();
+        let row = |y: isize| {
+            (0..22)
+                .filter(|&x| s.contains_key(&(x, y)))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(row(-1), vec![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
         assert_eq!(row(-2), row(-1));
         assert!(s.iter().all(|(&(_, y), &d)| d == (-1 - y) as u8));
@@ -237,13 +274,15 @@ mod tests {
     fn on_terrain_too() {
         let kind = grid(&[
             "..TTTT..", //
-            "..####..",
-            "########",
+            "..####..", "########",
         ]);
         let s = cells(&[(0, 8, 0, 4)], 1, kind);
         let got: Vec<_> = s.keys().copied().collect();
         // (Row 1 is the berm's top, as wide as the tank; row 0 has ground a cell further out.)
-        let mut want: Vec<_> = (2..6).map(|x| (x, 1)).chain((1..7).map(|x| (x, 0))).collect();
+        let mut want: Vec<_> = (2..6)
+            .map(|x| (x, 1))
+            .chain((1..7).map(|x| (x, 0)))
+            .collect();
         want.sort();
         assert_eq!(got, want);
     }

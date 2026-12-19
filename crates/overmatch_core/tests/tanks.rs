@@ -74,7 +74,8 @@ fn a_tank_stands_where_its_data_puts_it() {
                     let mut cells = 0;
                     for k in g.solid_cells() {
                         // (The rounds of the chambers and the water of wet racks are no solid's.)
-                        let Some((0, s)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED) else {
+                        let Some((0, s)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED)
+                        else {
                             continue;
                         };
                         cells += 1;
@@ -568,7 +569,8 @@ fn the_later_tanks_fit_together() {
                             wrong.push(format!("{id} {f:?} {c} mm: {} at {:?}", m.0.role, p - at));
                         }
                     }
-                    let Some((_, n)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED) else {
+                    let Some((_, n)) = owner::tank(g.owner[k]).filter(|o| o.1 != owner::STOWED)
+                    else {
                         continue;
                     };
                     if n >= built {
@@ -738,7 +740,10 @@ fn owners_are_told_apart() {
     let g = owner::of_terrain(5, 63);
     assert_eq!(owner::terrain(g), Some((5, 63)));
     assert_eq!((owner::plate(g), owner::tank(g)), (None, None));
-    assert_eq!((owner::terrain(owner::of_plate(7)), owner::terrain(o)), (None, None));
+    assert_eq!(
+        (owner::terrain(owner::of_plate(7)), owner::terrain(o)),
+        (None, None)
+    );
     let last = owner::of_terrain(owner::MAX_TERRAIN - 1, 63);
     assert_eq!(owner::terrain(last), Some((owner::MAX_TERRAIN - 1, 63)));
     assert!(last < owner::of_tank(0, 0));
@@ -930,7 +935,9 @@ fn a_barrel_is_one_piece_with_its_gun() {
                 let at = setup.tanks[0].at;
                 let solids = t.section(f).solids(&data);
                 let of_gun = |k: usize| {
-                    let n = owner::tank(g.owner[k]).map(|o| o.1).filter(|&n| n != owner::STOWED);
+                    let n = owner::tank(g.owner[k])
+                        .map(|o| o.1)
+                        .filter(|&n| n != owner::STOWED);
                     g.mat[k] != AIR && n.is_some_and(|n| solids[n].from == Origin::Module(i))
                 };
                 // The bore is open all the way, but for the round in its chamber.
@@ -1015,7 +1022,8 @@ fn a_shot_cuts_a_barrel_off() {
         assert!(after.0 * 20 < before.0, "{what}");
         // The stump keeps all but a tenth of itself; on a short gun (the Renault FT's stump is
         // under 300 mm long), all but about the width of the shot that cut it.
-        let lost_mm = before.1.saturating_sub(after.1) as f64 / before.1 as f64 * (b.length - CUT_MM);
+        let lost_mm =
+            before.1.saturating_sub(after.1) as f64 / before.1 as f64 * (b.length - CUT_MM);
         let width = data.shell("ap").unwrap().caliber_mm;
         assert!(after.1 * 10 > before.1 * 9 || lost_mm < width, "{what}");
         let pieces = sim
@@ -1084,10 +1092,15 @@ fn running_gear_is_cells_only_across() {
             wrong.push(format!("{}: no running gear", t.id));
             continue;
         };
-        assert!(!t.front.modules.iter().any(|m| m.kind.is_gear()), "{}", t.id);
+        assert!(
+            !t.front.modules.iter().any(|m| m.kind.is_gear()),
+            "{}",
+            t.id
+        );
         let s = &t.side;
         let solids = s.solids(&data);
-        let is_gear = |n: usize| matches!(solids[n].from, Origin::Module(i) if s.modules[i].kind.is_gear());
+        let is_gear =
+            |n: usize| matches!(solids[n].from, Origin::Module(i) if s.modules[i].kind.is_gear());
         let made = s.modules.iter().filter(|m| m.kind.is_gear()).count();
         assert_eq!(made, gear.across().len(), "{}", t.id);
         for c in [2.0, 4.0] {
@@ -1117,14 +1130,22 @@ fn running_gear_is_cells_only_across() {
                     wrong.push(format!("{what}: {here:?} meet at {:?}", p - at));
                 }
                 let crew = setup.dummies.iter().filter(|d| {
-                    data.crew.body(d).part_at(&data.crew.posture(d), p).is_some()
+                    data.crew
+                        .body(d)
+                        .part_at(&data.crew.posture(d), p)
+                        .is_some()
                 });
                 if is_gear(n) && crew.count() > 0 {
-                    wrong.push(format!("{what}: someone is in the running gear at {:?}", p - at));
+                    wrong.push(format!(
+                        "{what}: someone is in the running gear at {:?}",
+                        p - at
+                    ));
                 }
             }
             for n in (0..solids.len()).filter(|&n| is_gear(n) && cells[n] == 0) {
-                wrong.push(format!("{what}: solid {n} of the running gear has no cells"));
+                wrong.push(format!(
+                    "{what}: solid {n} of the running gear has no cells"
+                ));
             }
             if !low_track {
                 wrong.push(format!("{what}: the track is not on the ground"));

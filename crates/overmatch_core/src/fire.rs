@@ -388,7 +388,9 @@ impl Sim {
                 self.scatter_grain(si, burn_s - left);
             } else {
                 let fuel = self.bodies[si].cells.iter().filter(|c| c.alive);
-                let fuel = fuel.filter_map(|c| Some(c.mass * self.data.mat(c.mat).burns.as_ref()?.energy_mj_kg as f64 * 1e6));
+                let fuel = fuel.filter_map(|c| {
+                    Some(c.mass * self.data.mat(c.mat).burns.as_ref()?.energy_mj_kg as f64 * 1e6)
+                });
                 self.fire.bodies.insert(id, (left, fuel.sum()));
             }
         }
@@ -610,7 +612,8 @@ impl Sim {
                     let p = &self.props[c.mat as usize];
                     if c.alive && p.flame_k > 0.0 {
                         let heat_cap = c.mass * p.cp as f64;
-                        let pay = (heat_cap * (p.flame_k - c.temp).max(0.0) as f64).min(fuel.max(0.0));
+                        let pay =
+                            (heat_cap * (p.flame_k - c.temp).max(0.0) as f64).min(fuel.max(0.0));
                         fuel -= pay;
                         self.ledger.burnt_j += pay;
                         c.temp += (pay / heat_cap.max(1e-12)) as f32;

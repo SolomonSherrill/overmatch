@@ -29,8 +29,15 @@ fn main() {
             }],
             ..RangeSetup::single_plate(Resolution { cell_mm }, "rha", 10.0, 0.0)
         };
-        let setup = RangeSetup { plates: Vec::new(), ..setup };
-        let params = SimParams { window_w_mm: 4000.0, window_h_mm: 1400.0, ..Default::default() };
+        let setup = RangeSetup {
+            plates: Vec::new(),
+            ..setup
+        };
+        let params = SimParams {
+            window_w_mm: 4000.0,
+            window_h_mm: 1400.0,
+            ..Default::default()
+        };
         let mut sim = Sim::new(&data, params, &setup, 1);
         sim.fire(&FireCommand {
             shell: "ap".into(),
@@ -49,7 +56,12 @@ fn main() {
                     loose += (g.integ[k] < 0.75) as usize;
                 }
             }
-            format!("cells {n} loose {loose} mean integ {:.3} destroyed {} moved {}", sum / n as f32, sim.report.cells_destroyed, sim.grains.moved)
+            format!(
+                "cells {n} loose {loose} mean integ {:.3} destroyed {} moved {}",
+                sum / n as f32,
+                sim.report.cells_destroyed,
+                sim.grains.moved
+            )
         };
         if !quiet {
             println!("start {}", stats(&sim));
@@ -57,7 +69,13 @@ fn main() {
         for _ in 0..if quiet { 0 } else { 6 } {
             sim.advance_to(sim.time + 1e-3, 1_000_000);
             let b = sim.bodies.iter().find(|b| b.primary).unwrap();
-            println!("t {:.4} nose {:.0} v {:.0} {}", sim.time, b.nose_world().x, b.speed(), stats(&sim));
+            println!(
+                "t {:.4} nose {:.0} v {:.0} {}",
+                sim.time,
+                b.nose_world().x,
+                b.speed(),
+                stats(&sim)
+            );
         }
         finish(&mut sim, 0.0);
         let b = sim.bodies.iter().find(|b| b.primary).unwrap();

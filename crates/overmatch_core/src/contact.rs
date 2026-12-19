@@ -433,7 +433,9 @@ impl Sim {
                     .grid
                     .cell_at(ahead.x, ahead.y)
                     .map(|(i, j)| self.grid.idx(i, j));
-                let zone = zone.filter(|&z| self.grid.mat[z] == self.grid.mat[k]).unwrap_or(k);
+                let zone = zone
+                    .filter(|&z| self.grid.mat[z] == self.grid.mat[k])
+                    .unwrap_or(k);
                 tp.flow(rate, self.grid.temp[zone])
             } else {
                 1.0
@@ -1271,7 +1273,11 @@ impl Sim {
             };
             // (Against armor the plate holds the cells back and throws them about; a piece
             // cracking in the open sheds them at the speed they had, keeping momentum and energy.)
-            let v = if self.bodies[si].in_contact { scatter(vel * 0.9, jitter, vel.len()) } else { vel };
+            let v = if self.bodies[si].in_contact {
+                scatter(vel * 0.9, jitter, vel.len())
+            } else {
+                vel
+            };
             self.shed(pos, v, source, mass as f32, mat, temp, kind);
         }
         if in_one_piece {

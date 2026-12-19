@@ -299,13 +299,22 @@ fn petrol_burns_fast_and_hot_and_never_goes_off() {
             sim.ignite(sim.grid.idx(i, j));
             let m = mat(&sim, fuel);
             // (The block's cells, found once: the grid is the whole range.)
-            let (lo, hi) = (sim.grid.cell_at(700.0, 260.0).unwrap(), sim.grid.cell_at(900.0, 540.0).unwrap());
-            let block: Vec<usize> = (lo.1..=hi.1).flat_map(|j| (lo.0..=hi.0).map(move |i| (i, j))).map(|(i, j)| sim.grid.idx(i, j)).collect();
+            let (lo, hi) = (
+                sim.grid.cell_at(700.0, 260.0).unwrap(),
+                sim.grid.cell_at(900.0, 540.0).unwrap(),
+            );
+            let block: Vec<usize> = (lo.1..=hi.1)
+                .flat_map(|j| (lo.0..=hi.0).map(move |i| (i, j)))
+                .map(|(i, j)| sim.grid.idx(i, j))
+                .collect();
             let mut hottest = 0.0f32;
             let mut shot = false;
             while sim.on_fire() && sim.time < 20.0 {
                 sim.step();
-                let mine = block.iter().filter(|&&k| sim.grid.mat[k] == m).map(|&k| sim.grid.temp[k]);
+                let mine = block
+                    .iter()
+                    .filter(|&&k| sim.grid.mat[k] == m)
+                    .map(|&k| sim.grid.temp[k]);
                 hottest = mine.fold(hottest, f32::max);
                 // (Then the fastest shell into it while it burns.)
                 if !shot && sim.time > 0.05 {
@@ -325,8 +334,14 @@ fn petrol_burns_fast_and_hot_and_never_goes_off() {
         };
         let (diesel, petrol) = (burn("fuel"), burn("petrol"));
         println!("{cell} mm: diesel {diesel:?}, petrol {petrol:?}");
-        assert!(petrol.0 < diesel.0, "{cell} mm: petrol {petrol:?}, diesel {diesel:?}");
-        assert!(petrol.1 > diesel.1, "{cell} mm: petrol {petrol:?}, diesel {diesel:?}");
+        assert!(
+            petrol.0 < diesel.0,
+            "{cell} mm: petrol {petrol:?}, diesel {diesel:?}"
+        );
+        assert!(
+            petrol.1 > diesel.1,
+            "{cell} mm: petrol {petrol:?}, diesel {diesel:?}"
+        );
     }
 }
 
@@ -618,4 +633,3 @@ fn a_shell_through_the_engine_compartment_damages_the_engine() {
         );
     }
 }
-

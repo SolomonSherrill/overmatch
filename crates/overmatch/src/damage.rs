@@ -355,7 +355,8 @@ mod tests {
         let crew = ["Driver", "Commander", "Gunner", "Loader", "Radio", "Dummy"];
         let module = |all: &[(Vec2, String)]| {
             let mut all = all.iter();
-            all.find(|s| !crew.iter().any(|c| s.1.starts_with(c))).cloned()
+            all.find(|s| !crew.iter().any(|c| s.1.starts_with(c)))
+                .cloned()
         };
         assert_eq!(module(&again), module(&said), "{again:?} {said:?}");
         assert!(module(&said).is_some(), "{said:?}");

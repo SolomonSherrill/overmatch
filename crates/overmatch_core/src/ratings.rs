@@ -33,7 +33,11 @@ const IMPACT_M_S: f64 = 750.0;
 pub fn material(m: &MaterialDef) -> [Rating; 4] {
     let params = SimParams::default();
     // (As `MatProps::shot_pa`: a ductile metal opens a cavity, anything else is pushed aside.)
-    let k = if m.flow.is_some() { params.shot_k } else { params.resist_k };
+    let k = if m.flow.is_some() {
+        params.shot_k
+    } else {
+        params.resist_k
+    };
     let strength = k as f64 * m.yield_mpa as f64 * 1e6;
     let inertia = 0.5 * m.density as f64 * IMPACT_M_S * IMPACT_M_S;
     let hardness = (m.hardness_bhn as f64 / 10.0).max(1.0).ln();

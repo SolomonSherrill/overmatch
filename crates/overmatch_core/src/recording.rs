@@ -2414,7 +2414,11 @@ mod tests {
         let state = scene.tank_state(&data.modules, 0);
         assert_eq!(state, s.sim.tank_state(0));
         // (Hit and burning, not all gone: the rounds burn one by one, from their broken cases.)
-        let rack = state.modules.iter().find(|m| m.kind == ModuleKind::AmmoRack).unwrap();
+        let rack = state
+            .modules
+            .iter()
+            .find(|m| m.kind == ModuleKind::AmmoRack)
+            .unwrap();
         assert!(rack.lost > 0.0);
         for (n, m) in state.modules.iter().enumerate() {
             let card = scene.module_card(&data.modules, 0, n).unwrap();

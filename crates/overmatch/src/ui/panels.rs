@@ -331,7 +331,10 @@ fn terrain_tab(k: Kit, p: &mut Spawner, range: &Range, ui: &UiState) {
         Some(Act::GroundPart(g)) => Some(g.clone()),
         _ => None,
     };
-    let Some(g) = hovered.or_else(|| ui.ground.clone()).or(all.first().cloned()) else {
+    let Some(g) = hovered
+        .or_else(|| ui.ground.clone())
+        .or(all.first().cloned())
+    else {
         return;
     };
     let Some(m) = data.material_id(g.material()).map(|m| data.mat(m)) else {

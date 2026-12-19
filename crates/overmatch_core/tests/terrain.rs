@@ -64,7 +64,10 @@ fn more_soil_leaves_a_shell_slower() {
             .iter()
             .map(|&mm| into_soil(cell_mm, mm).1)
             .collect();
-        assert!(speeds[0] > 0.0, "{cell_mm} mm: 300 mm of soil stops it: {speeds:?}");
+        assert!(
+            speeds[0] > 0.0,
+            "{cell_mm} mm: 300 mm of soil stops it: {speeds:?}"
+        );
         assert!(
             speeds.windows(2).all(|w| w[0] > w[1]),
             "{cell_mm} mm: {speeds:?}"
@@ -77,8 +80,15 @@ fn more_soil_leaves_a_shell_slower() {
 fn two_metres_of_packed_soil_stop_ap() {
     for (_, cell_mm) in Resolution::PRESETS {
         let (outcome, left, depth) = into_soil(cell_mm, 2000.0);
-        assert_ne!(outcome, Some(Outcome::Penetrated), "{cell_mm} mm: {left} m/s left");
-        assert!(depth < 2000.0 && depth > 800.0, "{cell_mm} mm: {depth:.0} mm deep");
+        assert_ne!(
+            outcome,
+            Some(Outcome::Penetrated),
+            "{cell_mm} mm: {left} m/s left"
+        );
+        assert!(
+            depth < 2000.0 && depth > 800.0,
+            "{cell_mm} mm: {depth:.0} mm deep"
+        );
     }
 }
 
@@ -134,11 +144,20 @@ fn cells_of(sim: &Sim, m: u8) -> f64 {
 /// to where it is three quarters as high.
 fn flank_deg(sim: &Sim, m: u8) -> f64 {
     let g = &sim.grid;
-    let top = |i: usize| (1..g.h).rev().find(|&j| g.mat[g.idx(i, j)] == m).unwrap_or(0);
+    let top = |i: usize| {
+        (1..g.h)
+            .rev()
+            .find(|&j| g.mat[g.idx(i, j)] == m)
+            .unwrap_or(0)
+    };
     let tops: Vec<usize> = (0..g.w).map(top).collect();
     let high = *tops.iter().max().unwrap() as f64;
     let peak = tops.iter().position(|&t| t as f64 == high).unwrap();
-    let at = |share: f64| (0..=peak).find(|&i| tops[i] as f64 >= share * high).unwrap() as f64;
+    let at = |share: f64| {
+        (0..=peak)
+            .find(|&i| tops[i] as f64 >= share * high)
+            .unwrap() as f64
+    };
     let (a, b) = (at(0.25), at(0.75));
     (0.5 * high / (b - a).max(0.5)).atan().to_degrees()
 }
@@ -157,9 +176,15 @@ fn dropped_sand_heaps_up_at_its_angle_of_repose() {
         settle(&mut sim, 5.0);
         assert_eq!(sim.phase(), SimPhase::Idle, "{cell_mm} mm: still moving");
         let after = cells_of(&sim, sand);
-        assert!((after - before).abs() < 1e-3 * before, "{cell_mm} mm: {before} -> {after}");
+        assert!(
+            (after - before).abs() < 1e-3 * before,
+            "{cell_mm} mm: {before} -> {after}"
+        );
         let deg = flank_deg(&sim, sand);
-        assert!((24.0..=40.0).contains(&deg), "{cell_mm} mm: {deg:.1} degrees");
+        assert!(
+            (24.0..=40.0).contains(&deg),
+            "{cell_mm} mm: {deg:.1} degrees"
+        );
         angles.push(deg);
     }
     assert!((angles[0] - angles[1]).abs() < 8.0, "{angles:?}");
@@ -190,9 +215,15 @@ fn packed_soil_spans_a_narrow_gap_and_falls_into_a_wide_one() {
             (low.unwrap_or(g.h) as f64 * cell_mm as f64, sim.grains.moved)
         };
         let (narrow, moved) = lowest_soil(120.0);
-        assert!(narrow >= 290.0 && moved == 0, "{cell_mm} mm: down to {narrow} mm, {moved} moved");
+        assert!(
+            narrow >= 290.0 && moved == 0,
+            "{cell_mm} mm: down to {narrow} mm, {moved} moved"
+        );
         let (wide, _) = lowest_soil(500.0);
-        assert!(wide < 50.0, "{cell_mm} mm: soil only down to {wide} mm in the wide gap");
+        assert!(
+            wide < 50.0,
+            "{cell_mm} mm: soil only down to {wide} mm in the wide gap"
+        );
     }
 }
 
@@ -229,13 +260,20 @@ fn sand_runs_out_of_a_cut_sandbag() {
             sim.grid.clear_cell(i, j);
         }
         settle(&mut sim, 3.0);
-        assert!(sim.grains.moved > 50, "{cell_mm} mm: {} moved", sim.grains.moved);
+        assert!(
+            sim.grains.moved > 50,
+            "{cell_mm} mm: {} moved",
+            sim.grains.moved
+        );
         let g = &sim.grid;
         let spilled = g
             .solid_cells()
             .filter(|&k| g.center_of(k).y < 190.0 && g.mat[k] != cloth)
             .count();
-        assert!(spilled > 20, "{cell_mm} mm: {spilled} cells of sand under the bag");
+        assert!(
+            spilled > 20,
+            "{cell_mm} mm: {spilled} cells of sand under the bag"
+        );
     }
 }
 
@@ -323,7 +361,10 @@ fn an_untouched_berm_lies_still() {
             sim.step();
         }
         assert_eq!(sim.grains.moved, 0, "{cell_mm} mm");
-        assert!(!sim.grid.grains.any(), "{cell_mm} mm: chunks still looked at");
+        assert!(
+            !sim.grid.grains.any(),
+            "{cell_mm} mm: chunks still looked at"
+        );
         assert_eq!(sim.phase(), SimPhase::Idle, "{cell_mm} mm");
     }
 }

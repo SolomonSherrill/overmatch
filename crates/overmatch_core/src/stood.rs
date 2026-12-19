@@ -52,9 +52,9 @@ impl Stood {
             // (Not ammo racks: rounds lie in them with room between, so a rack's shape does not
             // say which cells were filled.)
             let rack = |s: &&crate::tank::Solid| match s.from {
-                crate::tank::Origin::Module(i) => {
-                    section.and_then(|x| x.modules.get(i)).is_some_and(|m| m.kind == ModuleKind::AmmoRack)
-                }
+                crate::tank::Origin::Module(i) => section
+                    .and_then(|x| x.modules.get(i))
+                    .is_some_and(|m| m.kind == ModuleKind::AmmoRack),
                 crate::tank::Origin::Armor(_) => false,
             };
             let solids = solids.iter().filter(|s| !rack(s));

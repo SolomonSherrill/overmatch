@@ -190,9 +190,10 @@ impl Terrain {
                 points: points.clone(),
             }
             .contains(p),
-            Terrain::Sandbags { .. } => self.bags().into_iter().any(|points| {
-                Shape::Polygon { points }.contains(p)
-            }),
+            Terrain::Sandbags { .. } => self
+                .bags()
+                .into_iter()
+                .any(|points| Shape::Polygon { points }.contains(p)),
         }
     }
 
@@ -511,7 +512,11 @@ impl Sim {
             for j in j0.max(1)..j1 {
                 let rightward = (pass + j as u64).is_multiple_of(2);
                 for n in 0..row.len() {
-                    let c = if rightward { row[n] } else { row[row.len() - 1 - n] };
+                    let c = if rightward {
+                        row[n]
+                    } else {
+                        row[row.len() - 1 - n]
+                    };
                     let x0 = (c % cw) * CHUNK;
                     let x1 = (x0 + CHUNK).min(self.grid.w - 1);
                     for x in 0..x1.saturating_sub(x0.max(1)) {
@@ -551,10 +556,16 @@ impl Sim {
                         if integ >= LOOSE_BELOW {
                             continue;
                         }
-                        let s0: isize = if (i + j + pass as usize).is_multiple_of(2) { 1 } else { -1 };
+                        let s0: isize = if (i + j + pass as usize).is_multiple_of(2) {
+                            1
+                        } else {
+                            -1
+                        };
                         let mut done = false;
                         for s in [s0, -s0] {
-                            if self.open_for_grain(ii + s, jj) && self.open_for_grain(ii + s, jj - 1) {
+                            if self.open_for_grain(ii + s, jj)
+                                && self.open_for_grain(ii + s, jj - 1)
+                            {
                                 self.move_grain(k, to(s, -1), rule.loose);
                                 moved_to.push(to(s, -1));
                                 done = true;

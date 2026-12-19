@@ -784,8 +784,16 @@ impl RunningGear {
             v.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
             v
         };
-        let road = by_x(self.wheels.iter().map(|w| (V2::new(w.x, self.link_mm + w.r), w.r)).collect());
-        let ends = by_x(vec![(self.sprocket.at, self.sprocket.r), (self.idler.at, self.idler.r)]);
+        let road = by_x(
+            self.wheels
+                .iter()
+                .map(|w| (V2::new(w.x, self.link_mm + w.r), w.r))
+                .collect(),
+        );
+        let ends = by_x(vec![
+            (self.sprocket.at, self.sprocket.r),
+            (self.idler.at, self.idler.r),
+        ]);
         let top = match self.rollers.is_empty() {
             true => road.clone(),
             false => by_x(self.rollers.iter().map(|r| (r.at, r.r)).collect()),
@@ -793,9 +801,13 @@ impl RunningGear {
         let mut points: Vec<V2> = road.iter().map(|&(c, r)| out(c, r, -90.0)).collect();
         // (Round the back end from its bottom to its top, then the front one from top to bottom.)
         let (front, back) = (ends[0], ends[1]);
-        points.extend((0..=STEPS).map(|k| out(back.0, back.1, -90.0 + 180.0 * k as f64 / STEPS as f64)));
+        points.extend(
+            (0..=STEPS).map(|k| out(back.0, back.1, -90.0 + 180.0 * k as f64 / STEPS as f64)),
+        );
         points.extend(top.iter().rev().map(|&(c, r)| out(c, r, 90.0)));
-        points.extend((0..=STEPS).map(|k| out(front.0, front.1, 90.0 + 180.0 * k as f64 / STEPS as f64)));
+        points.extend(
+            (0..=STEPS).map(|k| out(front.0, front.1, 90.0 + 180.0 * k as f64 / STEPS as f64)),
+        );
         points
     }
 
@@ -867,7 +879,12 @@ impl RunningGear {
             for &(y0, y1) in &runs {
                 let shape = rect(c - half, y0, c + half, y1);
                 let critical = whole("links", &shape);
-                out.push(module(ModuleKind::Track, &self.track_material, shape, critical));
+                out.push(module(
+                    ModuleKind::Track,
+                    &self.track_material,
+                    shape,
+                    critical,
+                ));
             }
             let Some(w) = wheel else { continue };
             let chord = (w.r * w.r - (w.x - self.cut_at).powi(2)).sqrt();
@@ -879,7 +896,12 @@ impl RunningGear {
                 name: "hub".into(),
                 shape: rect(c - wide, mid - hub, c + wide, mid + hub),
             }];
-            out.push(module(ModuleKind::RoadWheel, &self.wheel_material, shape, critical));
+            out.push(module(
+                ModuleKind::RoadWheel,
+                &self.wheel_material,
+                shape,
+                critical,
+            ));
             // The arm, from the inner face of the wheel to the hull.
             let from = c + inward * wide;
             let to = V2::new(c + inward * (self.arm_to.x - self.near_mm), self.arm_to.y);
@@ -896,7 +918,12 @@ impl RunningGear {
                 ],
             };
             let critical = whole("arm", &shape);
-            out.push(module(ModuleKind::Suspension, &self.wheel_material, shape, critical));
+            out.push(module(
+                ModuleKind::Suspension,
+                &self.wheel_material,
+                shape,
+                critical,
+            ));
         }
         out
     }
@@ -906,7 +933,11 @@ impl RunningGear {
     fn wheel_across(&self, x0: f64, mid: f64, chord: f64, hub: f64) -> Shape {
         let n = self.discs.max(1) as usize;
         let t = self.disc_mm.min(self.wheel_mm / n as f64);
-        let step = if n > 1 { (self.wheel_mm - t) / (n - 1) as f64 } else { 0.0 };
+        let step = if n > 1 {
+            (self.wheel_mm - t) / (n - 1) as f64
+        } else {
+            0.0
+        };
         let at = |k: usize| x0 + step * k as f64;
         let mut points = Vec::new();
         for k in 0..n {
@@ -939,7 +970,14 @@ impl RunningGear {
                 return Err(format!("running gear: unknown material {m}"));
             }
         }
-        let sizes = [self.track_mm, self.link_mm, self.wheel_mm, self.arm_mm, self.disc_mm, self.hub_mm];
+        let sizes = [
+            self.track_mm,
+            self.link_mm,
+            self.wheel_mm,
+            self.arm_mm,
+            self.disc_mm,
+            self.hub_mm,
+        ];
         let radii = self.circles().into_iter().map(|c| c.1);
         if !sizes.into_iter().chain(radii).all(|v| v > 0.0) || self.wheels.is_empty() {
             return Err("running gear: needs a size".into());
@@ -950,7 +988,6 @@ impl RunningGear {
         Ok(())
     }
 }
-
 
 /// Which side of it faces the gun.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1031,14 +1068,25 @@ impl TankDef {
 
     pub fn validate(&self, data: &GameData) -> Result<(), String> {
         if let Some(g) = &self.running_gear {
-            g.validate(data).map_err(|e| format!("tank {}: {e}", self.id))?;
+            g.validate(data)
+                .map_err(|e| format!("tank {}: {e}", self.id))?;
         }
-        let made = self.running_gear.as_ref().map_or(Vec::new(), |g| g.across());
+        let made = self
+            .running_gear
+            .as_ref()
+            .map_or(Vec::new(), |g| g.across());
         let gear = |s: &Section| -> Vec<Module> {
-            s.modules.iter().filter(|m| m.kind.is_gear()).cloned().collect()
+            s.modules
+                .iter()
+                .filter(|m| m.kind.is_gear())
+                .cloned()
+                .collect()
         };
         if gear(&self.side) != made || !gear(&self.front).is_empty() {
-            return Err(format!("tank {}: tracks and wheels come from its running gear", self.id));
+            return Err(format!(
+                "tank {}: tracks and wheels come from its running gear",
+                self.id
+            ));
         }
         for (name, s) in [("front", &self.front), ("side", &self.side)] {
             s.validate(data)
@@ -1202,7 +1250,9 @@ impl Section {
 
     /// The bore of the first barrel in it, mm.
     pub fn calibre(&self) -> Option<f64> {
-        self.modules.iter().find_map(|m| m.barrel.as_ref().map(|b| b.bore))
+        self.modules
+            .iter()
+            .find_map(|m| m.barrel.as_ref().map(|b| b.bore))
     }
 
     /// Box round everything in it but the crew.

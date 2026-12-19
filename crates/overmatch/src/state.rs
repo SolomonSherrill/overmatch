@@ -247,7 +247,12 @@ impl Range {
     }
 
     /// A new piece of terrain with the middle of its foot under `at`: on the floor if it is near.
-    pub fn add_terrain(&mut self, what: &Ground, at: V2, player: &mut Player) -> Result<(), String> {
+    pub fn add_terrain(
+        &mut self,
+        what: &Ground,
+        at: V2,
+        player: &mut Player,
+    ) -> Result<(), String> {
         if self.setup.terrain.len() >= overmatch_core::tank::owner::MAX_TERRAIN {
             return Err("the range is full".into());
         }

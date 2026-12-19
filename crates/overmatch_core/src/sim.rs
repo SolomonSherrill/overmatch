@@ -437,7 +437,14 @@ impl Sim {
             let section = def.section(spec.facing);
             let number = |n| owner::of_tank(t, n);
             let calibre = def.calibre().unwrap_or(self.data.modules.rounds.calibre_mm);
-            modules::fill_racks(&mut self.grid, &self.data, section, spec.at, number, calibre);
+            modules::fill_racks(
+                &mut self.grid,
+                &self.data,
+                section,
+                spec.at,
+                number,
+                calibre,
+            );
         }
         TankModules::find(&self.grid, &self.data, t, spec)
     }
@@ -469,7 +476,8 @@ impl Sim {
     fn terrain_raster(&self, t: usize, piece: &Terrain) -> Vec<(Shape, MatId, u16)> {
         let solids = piece.solids(&self.data).into_iter();
         let mine = solids.filter(|s| s.2 < crate::terrain::MAX_SOLIDS);
-        mine.map(|(s, m, n)| (s, m, owner::of_terrain(t, n))).collect()
+        mine.map(|(s, m, n)| (s, m, owner::of_terrain(t, n)))
+            .collect()
     }
 
     /// Grains in what was just put down that have nothing under them fall.
@@ -875,7 +883,11 @@ impl Sim {
         if self.any_mech_active() {
             return fine;
         }
-        let mut dt = self.crew_dt().min(self.fire_dt()).min(self.grain_dt()).min(10e-3);
+        let mut dt = self
+            .crew_dt()
+            .min(self.fire_dt())
+            .min(self.grain_dt())
+            .min(10e-3);
         if self.any_heat() {
             dt = dt.min(5e-3);
         }
@@ -1688,8 +1700,13 @@ impl Sim {
         let grains = &self.grain_mats;
         let g = &mut self.grid;
         let has_barrels = (barrels.iter().zip(&self.tank_shapes)).any(|(&b, s)| b < s.len());
-        let of_barrel =
-            |o: u16| owner::tank(o).is_some_and(|(t, n)| barrels.get(t).is_some_and(|&b| n >= b && n != owner::STOWED));
+        let of_barrel = |o: u16| {
+            owner::tank(o).is_some_and(|(t, n)| {
+                barrels
+                    .get(t)
+                    .is_some_and(|&b| n >= b && n != owner::STOWED)
+            })
+        };
         let up = g.stride();
         let disturbed = std::mem::take(&mut g.disturbed);
         let reshaped = std::mem::take(&mut g.reshaped);

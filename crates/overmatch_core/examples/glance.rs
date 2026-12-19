@@ -25,7 +25,11 @@ fn main() {
                     plates: Vec::new(),
                     ..RangeSetup::single_plate(Resolution { cell_mm }, "rha", 10.0, 0.0)
                 };
-                let params = SimParams { window_w_mm: 4000.0, window_h_mm: 1500.0, ..Default::default() };
+                let params = SimParams {
+                    window_w_mm: 4000.0,
+                    window_h_mm: 1500.0,
+                    ..Default::default()
+                };
                 let mut sim = Sim::new(&data, params, &setup, 1 + n);
                 let d = V2::from_angle(-f64::to_radians(deg));
                 let hit = V2::new(1200.0 + 37.0 * n as f64, 400.0);

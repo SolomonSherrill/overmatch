@@ -46,7 +46,10 @@ pub fn mouse(ctx: &mut Ctx, hover: &Hover, press: Press, mm: f32) {
         (!press.shift).then(|| joint(&joints, at, reach)).flatten()
     };
     let n = ctx.editor.doc.section().crew.len();
-    let under = ctx.editor.under(hover).filter(|p| !matches!(p, Part::Seat(i) if *i >= n));
+    let under = ctx
+        .editor
+        .under(hover)
+        .filter(|p| !matches!(p, Part::Seat(i) if *i >= n));
     if press.down {
         ctx.editor.let_go();
         let tool = ctx.editor.tool.clone();

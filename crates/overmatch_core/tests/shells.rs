@@ -381,6 +381,9 @@ fn yaw_costs_a_long_rod_depth() {
         let straight = rod_depth(&data, res, 0.0);
         let yawed = rod_depth(&data, res, 5.0);
         println!("{res:?}: {straight:.0} mm straight, {yawed:.0} mm at 5 degrees of yaw");
-        assert!(yawed < 0.9 * straight, "{res:?}: {straight} mm, {yawed} mm yawed");
+        assert!(
+            yawed < 0.9 * straight,
+            "{res:?}: {straight} mm, {yawed} mm yawed"
+        );
     }
 }

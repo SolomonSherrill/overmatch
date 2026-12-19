@@ -555,7 +555,11 @@ pub fn cell_colors(
             let (dark, light) = (pal.dark, pal.light);
             // Armor that is still whole is drawn as cut (in this view `armor` marks it).
             let whole = c.sound() >= 1.0 && armor.get(c.owner).is_some();
-            let mut rgb = if whole { cut(pal, i, j) } else { texture(pal, i, j) };
+            let mut rgb = if whole {
+                cut(pal, i, j)
+            } else {
+                texture(pal, i, j)
+            };
             if !whole && let Some((nx, ny)) = c.normal() {
                 let l = -0.55 * nx + 0.83 * ny;
                 rgb = if l > 0.0 {

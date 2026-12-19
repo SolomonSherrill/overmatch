@@ -139,21 +139,37 @@ impl ModuleRules {
         }
         let r = &self.rounds;
         let bodies = r.kinds.iter().map(|k| &k.body);
-        for m in [&r.case, &r.filler, &r.water, &r.propellant].into_iter().chain(bodies) {
+        for m in [&r.case, &r.filler, &r.water, &r.propellant]
+            .into_iter()
+            .chain(bodies)
+        {
             if data.material_id(m).is_none() {
                 return Err(format!("modules.ron: unknown material {m}"));
             }
         }
-        let sizes = [r.case_long, r.case_wide, r.shot_long, r.wall_mm, r.base_mm, r.calibre_mm];
+        let sizes = [
+            r.case_long,
+            r.case_wide,
+            r.shot_long,
+            r.wall_mm,
+            r.base_mm,
+            r.calibre_mm,
+        ];
         if !(sizes.iter().all(|&v| v > 0.0) && r.shot_in < r.shot_long && r.gap_mm >= 0.0) {
             return Err("modules.ron: rounds need a size".into());
         }
         for k in [RoundKind::Ap, RoundKind::Aphe, RoundKind::He] {
             let Some(d) = r.kinds.iter().find(|d| d.kind == k) else {
-                return Err(format!("modules.ron: nothing says what a round of {k:?} is"));
+                return Err(format!(
+                    "modules.ron: nothing says what a round of {k:?} is"
+                ));
             };
-            if d.filler.is_some_and(|(long, wide, nose)| nose + long > r.shot_long || wide >= 1.0) {
-                return Err(format!("modules.ron: the filler of {k:?} is bigger than its shot"));
+            if d.filler
+                .is_some_and(|(long, wide, nose)| nose + long > r.shot_long || wide >= 1.0)
+            {
+                return Err(format!(
+                    "modules.ron: the filler of {k:?} is bigger than its shot"
+                ));
             }
         }
         match ModuleKind::ALL
@@ -196,7 +212,14 @@ pub(crate) fn fill_racks(
         seen.push(m);
         let module = &section.modules[m];
         let stowed = owner(crate::tank::owner::STOWED);
-        let fill = Fill { grid: &mut *grid, owner: owner(n), stowed, mats: &mats, rounds, calibre };
+        let fill = Fill {
+            grid: &mut *grid,
+            owner: owner(n),
+            stowed,
+            mats: &mats,
+            rounds,
+            calibre,
+        };
         match module.kind {
             ModuleKind::AmmoRack => fill.rack(module, s.material, at),
             ModuleKind::Breech => fill.chamber(module, at),
@@ -219,7 +242,11 @@ struct Mats {
 impl Mats {
     fn of(data: &GameData, r: &Rounds) -> Option<Mats> {
         let id = |m: &str| data.material_id(m);
-        let bodies = r.kinds.iter().map(|k| Some((k.kind, id(&k.body)?))).collect::<Option<_>>()?;
+        let bodies = r
+            .kinds
+            .iter()
+            .map(|k| Some((k.kind, id(&k.body)?)))
+            .collect::<Option<_>>()?;
         Some(Mats {
             propellant: id(&r.propellant)?,
             case: id(&r.case)?,
@@ -272,7 +299,9 @@ impl Round {
         let d = p - self.nose;
         let (u, v) = (d.dot(self.dir), d.dot(self.dir.perp()).abs());
         if (0.0..self.shot).contains(&u) && v < self.shot_r {
-            let filled = self.filler.is_some_and(|(a, b, w)| (a..b).contains(&u) && v < w);
+            let filled = self
+                .filler
+                .is_some_and(|(a, b, w)| (a..b).contains(&u) && v < w);
             return if filled { Part::Filler } else { Part::Body };
         }
         if !((self.case_from..self.case_to).contains(&u) && v < self.case_r) {
@@ -312,7 +341,12 @@ impl Fill<'_> {
     fn round(&self, kind: RoundKind, nose: V2, dir: V2, scale: f64, wide: f64) -> Round {
         let (r, c) = (self.rounds, self.calibre);
         let def = r.kinds.iter().find(|d| d.kind == kind);
-        let body = self.mats.bodies.iter().find(|b| b.0 == kind).map_or(self.mats.case, |b| b.1);
+        let body = self
+            .mats
+            .bodies
+            .iter()
+            .find(|b| b.0 == kind)
+            .map_or(self.mats.case, |b| b.1);
         let shot = r.shot_long * c * scale;
         let case_from = (r.shot_long - r.shot_in) * c * scale;
         let case_r = 0.5 * (r.case_wide * c).min(wide);
@@ -343,12 +377,17 @@ impl Fill<'_> {
         let (lo, hi) = (lo + at, hi + at);
         let size = hi - lo;
         let along_x = size.x >= size.y;
-        let (long, wide) = if along_x { (size.x, size.y) } else { (size.y, size.x) };
+        let (long, wide) = if along_x {
+            (size.x, size.y)
+        } else {
+            (size.y, size.x)
+        };
         let full = (r.shot_long - r.shot_in + r.case_long) * c;
         let room = (long - 2.0 * r.gap_mm).max(0.25 * full);
         let scale = (room / full).min(1.0);
         let thick = (r.case_wide * c).min((wide - 2.0 * r.gap_mm).max(0.5 * c));
-        let count = |space: f64, each: f64| ((space - r.gap_mm) / (each + r.gap_mm)).floor().max(1.0);
+        let count =
+            |space: f64, each: f64| ((space - r.gap_mm) / (each + r.gap_mm)).floor().max(1.0);
         let (n_long, n_wide) = (count(long, full * scale), count(wide, thick));
         let pitch = |space: f64, n: f64| space / n;
         let (p_long, p_wide) = (pitch(long, n_long), pitch(wide, n_wide));
@@ -368,7 +407,11 @@ impl Fill<'_> {
                 let round = self.round(kind, nose, dir, scale, thick);
                 // (Only rounds that lie wholly in the rack: one cut by its edge would leave its
                 // powder open.)
-                if round.corners().iter().all(|&p| module.shape.contains(p - at)) {
+                if round
+                    .corners()
+                    .iter()
+                    .all(|&p| module.shape.contains(p - at))
+                {
                     all.push(round);
                 }
             }
@@ -379,7 +422,9 @@ impl Fill<'_> {
             hi,
             |g, k| g.owner[k] == owner && g.mat[k] == powder,
             |p, cell| {
-                let mut parts = all.iter().map(|round| (round, round.at(p, cell, r, rack.cased)));
+                let mut parts = all
+                    .iter()
+                    .map(|round| (round, round.at(p, cell, r, rack.cased)));
                 match parts.find(|(_, part)| *part != Part::Outside) {
                     Some((round, part)) => Fit::Round(part, round.body),
                     None if wet => Fit::Water,
@@ -403,7 +448,11 @@ impl Fill<'_> {
         // (The base of the case at the breech, the nose toward the muzzle.)
         let dir = b.dir() * -1.0;
         let nose = b.at + at - dir * (full * scale);
-        let fill = Fill { calibre: c, owner: self.stowed, ..self };
+        let fill = Fill {
+            calibre: c,
+            owner: self.stowed,
+            ..self
+        };
         let round = fill.round(kind, nose, dir, scale, b.bore);
         let ends = [nose, nose + dir * (full * scale)];
         let out = V2::new(0.5 * b.bore, 0.5 * b.bore);

@@ -284,8 +284,17 @@ fn every_flame_holds_less_than_its_fuel() {
         let Some(b) = &m.burns else { continue };
         let held = m.heat_capacity as f64 * (b.flame_k - AMBIENT_K) as f64;
         let fuel = b.energy_mj_kg as f64 * 1e6;
-        println!("{}: flame holds {:.2} MJ/kg of {:.2}", m.id, held / 1e6, fuel / 1e6);
-        assert!(held < fuel, "{}: {held} J/kg at its flame, {fuel} J/kg in it", m.id);
+        println!(
+            "{}: flame holds {:.2} MJ/kg of {:.2}",
+            m.id,
+            held / 1e6,
+            fuel / 1e6
+        );
+        assert!(
+            held < fuel,
+            "{}: {held} J/kg at its flame, {fuel} J/kg in it",
+            m.id
+        );
     }
 }
 
@@ -293,12 +302,23 @@ fn every_flame_holds_less_than_its_fuel() {
 #[test]
 fn fragments_make_no_energy() {
     for cell in CELLS {
-        let mut sim = world(cell, vec![block("rha", 800.0, 30.0), block("mild_steel", 1000.0, 10.0)], Vec::new());
+        let mut sim = world(
+            cell,
+            vec![block("rha", 800.0, 30.0), block("mild_steel", 1000.0, 10.0)],
+            Vec::new(),
+        );
         let rha = mat(&sim, "rha");
         for n in 0..60 {
             let at = V2::new(500.0 + (n % 6) as f64 * 15.0, 300.0 + (n / 6) as f64 * 20.0);
             let v = V2::new(900.0 + 25.0 * n as f64, 40.0 * ((n % 5) as f64 - 2.0));
-            sim.spawn_debris(at, v, 0.004 + 0.001 * (n % 4) as f32, rha, 500.0, DebrisKind::Spall);
+            sim.spawn_debris(
+                at,
+                v,
+                0.004 + 0.001 * (n % 4) as f32,
+                rha,
+                500.0,
+                DebrisKind::Spall,
+            );
         }
         let start = books(&sim);
         let what = format!("{cell} mm, fragments");
@@ -316,7 +336,10 @@ fn fragments_make_no_energy() {
 fn a_blast_makes_no_energy() {
     for cell in CELLS {
         for kg in [0.05, 0.5] {
-            let plates = vec![block("rha", 1500.0, 30.0), block("mild_steel", 2300.0, 20.0)];
+            let plates = vec![
+                block("rha", 1500.0, 30.0),
+                block("mild_steel", 2300.0, 20.0),
+            ];
             let dummy = DummySpec {
                 role: "loader".into(),
                 pose: "standing".into(),
@@ -353,7 +376,11 @@ fn a_blast_makes_no_energy() {
 fn a_fire_makes_no_energy() {
     for cell in CELLS {
         for fuel in ["propellant", "fuel"] {
-            let plates = vec![block(fuel, 800.0, 40.0), block("rha", 844.0, 48.0), block("rha", 758.0, 40.0)];
+            let plates = vec![
+                block(fuel, 800.0, 40.0),
+                block("rha", 844.0, 48.0),
+                block("rha", 758.0, 40.0),
+            ];
             let mut sim = world(cell, plates, Vec::new());
             let start = books(&sim);
             let had = fuel_j(&sim);
@@ -367,7 +394,11 @@ fn a_fire_makes_no_energy() {
             let seconds = if fuel == "fuel" { 6.0 } else { 1.0 };
             let r = audit(&what, &mut sim, &start, seconds, limits);
             assert!(!sim.on_fire(), "{what}: still burning");
-            assert!(fuel_j(&sim) < 0.05 * had, "{what}: {:.0} of {had:.0} J left", fuel_j(&sim));
+            assert!(
+                fuel_j(&sim) < 0.05 * had,
+                "{what}: {:.0} of {had:.0} J left",
+                fuel_j(&sim)
+            );
             report(&what, &sim, &start, r);
         }
     }
@@ -424,8 +455,14 @@ fn an_aphe_burst_makes_no_energy() {
     let data = GameData::embedded();
     for cell in CELLS {
         for (file, text) in [
-            ("aphe_behind", include_str!("../examples/setups/aphe_behind.ron")),
-            ("aphe_stuck", include_str!("../examples/setups/aphe_stuck.ron")),
+            (
+                "aphe_behind",
+                include_str!("../examples/setups/aphe_behind.ron"),
+            ),
+            (
+                "aphe_stuck",
+                include_str!("../examples/setups/aphe_stuck.ron"),
+            ),
         ] {
             let mut setup = SavedSetup::from_ron(text).unwrap();
             setup.range.resolution = Resolution { cell_mm: cell };
@@ -527,7 +564,11 @@ fn a_blast_in_empty_space_keeps_momentum() {
             let momentum = |sim: &Sim| {
                 let d = sim.debris.iter().filter(|d| d.alive);
                 let d = d.map(|d| V2::new(d.vx as f64, d.vy as f64) * d.mass as f64);
-                let b = sim.bodies.iter().filter(|b| b.alive).map(|b| b.vel * b.mass);
+                let b = sim
+                    .bodies
+                    .iter()
+                    .filter(|b| b.alive)
+                    .map(|b| b.vel * b.mass);
                 d.chain(b).fold(sim.ledger.gas_n_s, |s, p| s + p)
             };
             let mut trail = vec![(0.0, momentum(&sim))];
@@ -539,7 +580,11 @@ fn a_blast_in_empty_space_keeps_momentum() {
                     trail.push((sim.time * 1e3, momentum(&sim)));
                 }
             }
-            let cracked = sim.events.iter().filter(|e| matches!(e.kind, EventKind::ChunkFracture { .. })).count();
+            let cracked = sim
+                .events
+                .iter()
+                .filter(|e| matches!(e.kind, EventKind::ChunkFracture { .. }))
+                .count();
             let worst = trail.iter().map(|(_, p)| p.len()).fold(0.0, f64::max);
             let (mut p, mut size) = (sim.ledger.gas_n_s, sim.ledger.gas_n_s.len());
             let mut things = 0.0;
@@ -555,8 +600,18 @@ fn a_blast_in_empty_space_keeps_momentum() {
                 add(b.mass, b.vel);
             }
             // (Gravity pulls on it all for the whole time.)
-            let kg: f64 = sim.debris.iter().filter(|d| d.alive).map(|d| d.mass as f64).sum::<f64>()
-                + sim.bodies.iter().filter(|b| b.alive).map(|b| b.mass).sum::<f64>();
+            let kg: f64 = sim
+                .debris
+                .iter()
+                .filter(|d| d.alive)
+                .map(|d| d.mass as f64)
+                .sum::<f64>()
+                + sim
+                    .bodies
+                    .iter()
+                    .filter(|b| b.alive)
+                    .map(|b| b.mass)
+                    .sum::<f64>();
             let fell = V2::new(0.0, -9.81 * kg * 2e-3);
             let left = p - fell;
             let case = if cased { "in a case" } else { "bare" };
@@ -565,9 +620,18 @@ fn a_blast_in_empty_space_keeps_momentum() {
                 left.len() / size,
                 sim.ledger.gas_n_s.len()
             );
-            assert!(things > 0.0 && cracked > 0, "{cell} mm, cased {cased}: nothing moved or cracked");
-            assert!(worst <= 0.01 * size, "{cell} mm, cased {cased}: {worst} N s on the way");
-            assert!(left.len() <= 0.01 * size, "{cell} mm, {case}: {left:?} of {size:.1} N s");
+            assert!(
+                things > 0.0 && cracked > 0,
+                "{cell} mm, cased {cased}: nothing moved or cracked"
+            );
+            assert!(
+                worst <= 0.01 * size,
+                "{cell} mm, cased {cased}: {worst} N s on the way"
+            );
+            assert!(
+                left.len() <= 0.01 * size,
+                "{cell} mm, {case}: {left:?} of {size:.1} N s"
+            );
         }
     }
 }

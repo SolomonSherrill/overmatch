@@ -220,7 +220,12 @@ mod tests {
             range.rebuild(&mut player);
             // (Out of the way of the shot, for its inside and the ground under it to be drawn.)
             range
-                .add_tank("hartmann", overmatch_core::Facing::Front, overmatch_core::V2::new(10500.0, 0.0), &mut player)
+                .add_tank(
+                    "hartmann",
+                    overmatch_core::Facing::Front,
+                    overmatch_core::V2::new(10500.0, 0.0),
+                    &mut player,
+                )
                 .unwrap();
             w.insert_resource(range);
             w.insert_resource(player);
@@ -265,20 +270,35 @@ mod tests {
                 held |= w.resource::<crate::cinematic::Cine>().holds();
                 if cycle {
                     n += 1;
-                    let views = [View::Normal, View::Stress, View::Normal, View::Temperature, View::Armor, View::Damage];
+                    let views = [
+                        View::Normal,
+                        View::Stress,
+                        View::Normal,
+                        View::Temperature,
+                        View::Armor,
+                        View::Damage,
+                    ];
                     let view = views[n % views.len()];
                     {
                         let mut s = w.resource_mut::<Settings>();
                         (s.backdrop, s.view) = (scenes[n % scenes.len()].clone(), view);
                     }
-                    w.get_mut::<Transform>(camera).unwrap().translation.x = 3000.0 + (n % 97) as f32 * 61.0;
+                    w.get_mut::<Transform>(camera).unwrap().translation.x =
+                        3000.0 + (n % 97) as f32 * 61.0;
                     w.resource_mut::<Time<bevy::time::Real>>()
                         .update_with_duration(Duration::from_millis(8));
                     w.run_system_once(crate::backdrop::show).unwrap();
                     w.run_system_once(crate::canvas::paint).unwrap();
                     w.run_system_once(crate::contact::draw).unwrap();
-                    let drawn = w.resource::<crate::backdrop::Backdrop>().shown().map(String::from);
-                    let want = if view == View::Normal { scenes[n % scenes.len()].clone() } else { None };
+                    let drawn = w
+                        .resource::<crate::backdrop::Backdrop>()
+                        .shown()
+                        .map(String::from);
+                    let want = if view == View::Normal {
+                        scenes[n % scenes.len()].clone()
+                    } else {
+                        None
+                    };
                     assert_eq!(drawn, want);
                 }
             };

@@ -84,7 +84,11 @@ fn split(mut session: Session) {
         laps.last = Instant::now();
         sim.step_probed(&mut laps);
         if after.is_none() && sim.report.decided_at_s.is_some() {
-            println!("  decided at {:.2} ms after {} steps:", sim.time * 1e3, sim.steps);
+            println!(
+                "  decided at {:.2} ms after {} steps:",
+                sim.time * 1e3,
+                sim.steps
+            );
             for (p, s) in Part::ALL.iter().zip(&mut laps.s) {
                 print!(" {p:?} {:.0} ms", *s * 1e3);
                 *s = 0.0;
@@ -101,7 +105,9 @@ fn split(mut session: Session) {
 }
 
 fn main() {
-    let most_s: f64 = std::env::args().nth(1).map_or(4.0, |s| s.parse().expect("seconds"));
+    let most_s: f64 = std::env::args()
+        .nth(1)
+        .map_or(4.0, |s| s.parse().expect("seconds"));
     let data = GameData::embedded();
     let text = include_str!("setups/berm.ron");
     for (name, cell_mm) in Resolution::PRESETS {

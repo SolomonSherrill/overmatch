@@ -101,7 +101,9 @@ const DUCTILE: f32 = 0.1;
 fn rod_of(data: &GameData, def: &crate::data::ShellDef) -> (f64, f64, f64, bool) {
     let (d, m) = penetrator_of_def(data, def);
     let pen = def.legend.iter().find(|e| e.penetrator);
-    let mat = pen.and_then(|e| data.material_id(&e.material)).map(|id| data.mat(id));
+    let mat = pen
+        .and_then(|e| data.material_id(&e.material))
+        .map(|id| data.mat(id));
     let rho = mat.map_or(7850.0, |m| m.density as f64);
     let length = m / (rho * std::f64::consts::PI * 0.25 * (d * 1e-3).powi(2)) * 1e3;
     (d, length, rho, mat.is_some_and(|m| m.elongation >= DUCTILE))

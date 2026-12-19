@@ -270,7 +270,8 @@ impl Level {
 
     /// The shells for its gun, the cheapest first.
     pub fn shells<'a>(&self, data: &'a GameData) -> Vec<&'a ShellDef> {
-        let fits = |s: &&ShellDef| (s.gun_mm.unwrap_or(s.caliber_mm) - self.caliber_mm).abs() < 0.05;
+        let fits =
+            |s: &&ShellDef| (s.gun_mm.unwrap_or(s.caliber_mm) - self.caliber_mm).abs() < 0.05;
         let mut all: Vec<&ShellDef> = data.shells.iter().filter(fits).collect();
         all.sort_by_key(|s| price(data, s));
         all

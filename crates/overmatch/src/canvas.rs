@@ -510,10 +510,15 @@ impl Painter<'_> {
                 return (gear, [0.0; 3]);
             }
         }
-        let (mut rgb, glow) = cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j);
+        let (mut rgb, glow) =
+            cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j);
         // A cut face's outer edge, where it meets the air outside the tank, is bright.
         let c = at.0;
-        if self.view == View::Normal && c.mat != AIR && c.sound() >= 1.0 && self.armor.get(c.owner).is_some() {
+        if self.view == View::Normal
+            && c.mat != AIR
+            && c.sound() >= 1.0
+            && self.armor.get(c.owner).is_some()
+        {
             let outside = |x: Option<usize>, y: Option<usize>| match (x, y) {
                 (Some(x), Some(y)) if x < self.s.w && y < self.s.h => {
                     self.mat_at(x, y) == AIR && !self.walls.iter().any(|e| e.covers(x, y))
@@ -534,7 +539,9 @@ impl Painter<'_> {
     /// The material of cell (i, j).
     fn mat_at(&self, i: usize, j: usize) -> overmatch_core::MatId {
         let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
-        self.s.chunk(c).map_or(AIR, |l| l.at(j % CHUNK * CHUNK + i % CHUNK).0.mat)
+        self.s
+            .chunk(c)
+            .map_or(AIR, |l| l.at(j % CHUNK * CHUNK + i % CHUNK).0.mat)
     }
 
     /// Surface colour and glow of any cell of the range.
@@ -553,7 +560,10 @@ impl Painter<'_> {
             let x = (i + q % lod).min(self.s.w - 1);
             let y = (j + q / lod).min(self.s.h - 1);
             let c = y / CHUNK * self.s.chunks_w + x / CHUNK;
-            let at = self.s.chunk(c).map_or_else(Default::default, |l| l.at(y % CHUNK * CHUNK + x % CHUNK));
+            let at = self
+                .s
+                .chunk(c)
+                .map_or_else(Default::default, |l| l.at(y % CHUNK * CHUNK + x % CHUNK));
             let held = at.0.mat == AIR && self.stood.is_some_and(|s| s.held(x, y));
             solid += (at.0.mat != AIR || held || backdrop.sheltered(x, y)) as usize;
         }
@@ -671,7 +681,14 @@ pub fn paint(
     let stood = (view == View::Damage).then_some(&*s.stood);
     // With a backdrop the air is clear, except inside the tanks (visual only).
     let clear = backdrop.on() && view == View::Normal;
-    let key = (view, pal.generation, block, lod, levels, (clear, backdrop.version));
+    let key = (
+        view,
+        pal.generation,
+        block,
+        lod,
+        levels,
+        (clear, backdrop.version),
+    );
     // Texels and slots along a chunk and along the texture.
     let side = CHUNK / lod;
     let (nx, ny) = (size.0 / side, size.1 / side);
@@ -1348,7 +1365,8 @@ mod tests {
         w.insert_resource(backdrop);
         w.run_system_once(setup).unwrap();
         w.run_system_once(crate::contact::setup).unwrap();
-        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(crate::attacker::Screen::Range))).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(crate::attacker::Screen::Range)))
+            .unwrap();
         w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
             .unwrap();
         settle(&mut w);
@@ -1356,7 +1374,11 @@ mod tests {
             let mut r = w.resource_mut::<Range>();
             let s = r.section(0).unwrap().clone();
             let at = r.setup.tanks[0].at;
-            let rack = s.modules.iter().find(|m| m.kind == overmatch_core::tank::ModuleKind::AmmoRack).unwrap();
+            let rack = s
+                .modules
+                .iter()
+                .find(|m| m.kind == overmatch_core::tank::ModuleKind::AmmoRack)
+                .unwrap();
             let (lo, hi) = rack.shape.bbox();
             // (APCR from close by, through the front and low into the rack, where the shot meets
             // rounds and not the gap between two rows.)
@@ -1378,7 +1400,8 @@ mod tests {
             let mut cam = w.resource_mut::<CamState>();
             (cam.window, cam.ppc, cam.at) = (Vec2::new(2560.0, 1440.0), 0.5, middle);
         }
-        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire)).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Fire))
+            .unwrap();
         // (One schedule for all frames, as in the game: what only changes with the range is kept.)
         let mut drawing = Schedule::default();
         drawing.add_systems((crate::backdrop::show, paint, crate::contact::draw).chain());
@@ -1434,7 +1457,8 @@ mod tests {
         let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
         w.insert_resource(backdrop);
         w.run_system_once(setup).unwrap();
-        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(Screen::Range))).unwrap();
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Go(Screen::Range)))
+            .unwrap();
         w.run_system_once(|mut ctx: Ctx| ctx.place_tank("hartmann", Vec2::new(6000.0, 1000.0)))
             .unwrap();
         settle(&mut w);
@@ -1447,12 +1471,20 @@ mod tests {
             let s = r.section(0).unwrap();
             let (_, hi) = s.bounds().unwrap();
             let at = r.setup.tanks[0].at;
-            (at + s.crew[0].at + V2::new(0.0, 300.0), at + V2::new(s.crew[0].at.x, hi.y + 400.0), r.cell_mm())
+            (
+                at + s.crew[0].at + V2::new(0.0, 300.0),
+                at + V2::new(s.crew[0].at.x, hi.y + 400.0),
+                r.cell_mm(),
+            )
         };
         // (The back wall's light comes from the lit interior, the same with a backdrop or none.)
         let bg = Look::new(w.resource::<Palettes>(), &w.resource::<Range>().data).bg;
         let mut walls = Vec::new();
-        for (view, scene) in [(View::Normal, Some("night")), (View::Stress, Some("night")), (View::Normal, None)] {
+        for (view, scene) in [
+            (View::Normal, Some("night")),
+            (View::Stress, Some("night")),
+            (View::Normal, None),
+        ] {
             w.resource_mut::<crate::backdrop::Backdrop>().choose(scene);
             let clear = view == View::Normal && scene.is_some();
             let mut tex = Vec::new();
@@ -1463,18 +1495,32 @@ mod tests {
                 let c = w.resource::<Canvas>();
                 let (i, j) = ((p.x / mm) as usize, (p.y / mm) as usize);
                 for &e in &c.sprites {
-                    let (rect, tf) = (w.get::<Sprite>(e).unwrap().rect.unwrap(), w.get::<Transform>(e).unwrap());
-                    let (x0, y0) = ((tf.translation.x as f64 / mm).round() as usize, (tf.translation.y as f64 / mm).round() as usize);
+                    let (rect, tf) = (
+                        w.get::<Sprite>(e).unwrap().rect.unwrap(),
+                        w.get::<Transform>(e).unwrap(),
+                    );
+                    let (x0, y0) = (
+                        (tf.translation.x as f64 / mm).round() as usize,
+                        (tf.translation.y as f64 / mm).round() as usize,
+                    );
                     let (rw, rh) = (rect.width() as usize, rect.height() as usize);
                     if !(x0..x0 + rw).contains(&i) || !(y0..y0 + rh).contains(&j) {
                         continue;
                     }
-                    let (tx, ty) = (rect.min.x as usize + i - x0, rect.min.y as usize + (rh - 1 - (j - y0)));
+                    let (tx, ty) = (
+                        rect.min.x as usize + i - x0,
+                        rect.min.y as usize + (rh - 1 - (j - y0)),
+                    );
                     for p in &w.resource::<CanvasPatches>().0 {
                         let (px, py) = (p.x as usize, p.y as usize);
-                        if (px..px + p.w as usize).contains(&tx) && (py..py + p.h as usize).contains(&ty) {
+                        if (px..px + p.w as usize).contains(&tx)
+                            && (py..py + p.h as usize).contains(&ty)
+                        {
                             let n = ((ty - py) * p.w as usize + tx - px) * 8;
-                            let v = |k: usize| f16::from_le_bytes([p.bytes[n + 2 * k], p.bytes[n + 2 * k + 1]]).to_f32();
+                            let v = |k: usize| {
+                                f16::from_le_bytes([p.bytes[n + 2 * k], p.bytes[n + 2 * k + 1]])
+                                    .to_f32()
+                            };
                             return Some(([v(0), v(1), v(2)], v(3)));
                         }
                     }
@@ -1489,11 +1535,18 @@ mod tests {
             // than the empty background (never black); in the data views it is not drawn.
             let (rgb, _) = texel(&w, seat).unwrap();
             let brighter = rgb.iter().zip(bg).all(|(v, b)| *v > b * 1.5 + 1e-3);
-            assert_eq!(brighter, view == View::Normal, "{view:?} {scene:?}: {rgb:?} against {bg:?}");
+            assert_eq!(
+                brighter,
+                view == View::Normal,
+                "{view:?} {scene:?}: {rgb:?} against {bg:?}"
+            );
             if view == View::Normal {
                 walls.push(rgb);
             }
         }
-        assert_eq!(walls[0], walls[1], "the back wall with and without a backdrop");
+        assert_eq!(
+            walls[0], walls[1],
+            "the back wall with and without a backdrop"
+        );
     }
 }
