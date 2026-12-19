@@ -90,14 +90,16 @@
             backdrop: Some("steppe"),
             tank: "tiger",
             facing: Front,
-            range_m: 500.0,
+            // Far enough that plain AP no longer gets through the 100 mm front (at 1500 m it still
+            // does, in 8 of 16 runs): APHE in the corner under the driver's plate does.
+            range_m: 2000.0,
             gun_height_m: 2.0,
             gun: "m1_76",
             objective: Knockout,
             budget: 1720,
-            par: 348,
+            par: 398,
             solution: [
-                (shell: "ap", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -118,7 +120,7 @@
                 Hedgerow(points: [(x: -3300.0, y: 0.0), (x: -300.0, y: 0.0), (x: -800.0, y: 1150.0), (x: -2800.0, y: 1150.0)], brush_mm: 450.0),
             ],
             solution: [
-                (shell: "ap", at: (x: 137.0, y: 1350.0), gun_height_m: 2.0),
+                (shell: "ap", at: (x: 660.0, y: 1200.0), gun_height_m: 2.0),
             ],
         ),
         (
