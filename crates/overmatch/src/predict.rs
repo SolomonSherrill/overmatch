@@ -499,11 +499,13 @@ impl Prediction {
     }
 }
 
-/// A shot is still being worked out, and either its impact is on screen or the display is about
-/// to catch up with it. (What is recorded needs no more than to be drawn.)
+/// A shot plays (from firing until all it set moving has come to rest on screen: the shot under
+/// way gets the cores), or something is still being worked out and either an impact is on
+/// screen or the display is about to catch up with it. (What is recorded needs no more than to
+/// be drawn.)
 fn needs_the_machine(player: &Player) -> bool {
     let hit = || player.frame().is_some_and(|f| f.motion == Motion::Impact);
-    player.computing() && (hit() || player.ahead_s() < CLOSE_S)
+    player.playing_shot() || player.computing() && (hit() || player.ahead_s() < CLOSE_S)
 }
 
 /// What firing now would do. None if what it would be fired at is not settled yet.
@@ -623,6 +625,22 @@ mod tests {
             }
             panic!("it never came to that");
         }
+    }
+
+    /// From firing until the shot has come to rest on screen, the prediction waits.
+    #[test]
+    fn the_prediction_waits_while_a_shot_plays() {
+        let mut g = Game::new();
+        g.finish(false);
+        assert!(!needs_the_machine(&g.player));
+        g.range.fire(&mut g.player, 0.0).unwrap();
+        assert!(needs_the_machine(&g.player));
+        g.until(false, |g| {
+            g.player.computing() && g.player.frame().is_some()
+        });
+        assert!(needs_the_machine(&g.player));
+        g.finish(false);
+        assert!(!needs_the_machine(&g.player));
     }
 
     /// Two shots, one at what the other left, with and without predictions before each.
