@@ -4,7 +4,7 @@
 
 use crate::autorun::AutoRun;
 use crate::player::Player;
-use crate::reel::{self, Clip, Kind, MOMENTS, Moment, Reel};
+use crate::reel::{self, Clip, MOMENTS, Moment, Reel};
 use crate::state::*;
 use crate::storage::Store;
 use crate::ui::Popup;
@@ -716,16 +716,8 @@ impl Attacker {
                 spent: play.attempt.spent,
                 shots: fired,
             };
-            // Won with one round, at Standard: a moment for the reel.
-            let one = fired == 1 && range.setup.resolution == Resolution::DEFAULT;
-            let moment = play.aims.first().filter(|_| one).map(|shot| Moment {
-                level: level.id.clone(),
-                shot: shot.clone(),
-                kind: match play.progress.cook_off {
-                    true => Kind::CookOff,
-                    false => Kind::OneRound,
-                },
-            });
+            let at = range.setup.resolution;
+            let moment = reel::moment(&level.id, &play.aims, fired, at, play.progress.cook_off);
             if let Some(m) = moment
                 && reel::keep(&mut self.moments, m)
                 && let Err(e) = self.store.save_list(MOMENTS, &self.moments)

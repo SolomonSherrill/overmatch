@@ -22,6 +22,8 @@ pub enum Shows {
     Stopped,
     /// The ammunition cooks off.
     CookOff,
+    /// The plate is not pierced, yet what comes off its inside face (a HESH scab) puts crew down.
+    Scab,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -51,6 +53,7 @@ impl Seen {
             Shows::Ricochet => self.outcome == Some(Outcome::Ricochet),
             Shows::Stopped => self.outcome == Some(Outcome::Stopped),
             Shows::CookOff => self.progress.cook_off,
+            Shows::Scab => self.outcome != Some(Outcome::Penetrated) && self.progress.crew_down > 0,
         }
     }
 }

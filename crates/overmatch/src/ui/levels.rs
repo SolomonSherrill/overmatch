@@ -181,7 +181,7 @@ pub fn caption(k: Kit, p: &mut Spawner, what: &str, yours: bool) {
             ..default()
         };
         k.button(p, Act::NextClip, Tone::Normal, node, |p, c| {
-            p.spawn(k.text("Next  N", Face::Strong, 12.0, c));
+            p.spawn(k.text("Next  Right", Face::Strong, 12.0, c));
         });
     });
 }

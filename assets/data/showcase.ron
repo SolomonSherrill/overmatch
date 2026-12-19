@@ -12,9 +12,9 @@
     ),
     (
         id: "is2_cooks_off",
-        caption: "APFSDS: an IS-2's ammunition cooks off",
+        caption: "APFSDS: an IS-2's propellant charges cook off",
         level: "is2_front",
-        shot: (shell: "apfsds_120", at: (x: 1855.0, y: 2160.0), gun_height_m: 1.89),
+        shot: (shell: "apfsds_120", at: (x: 1855.0, y: 645.0), gun_height_m: 1.89),
         shows: CookOff,
     ),
     (
@@ -37,5 +37,19 @@
         level: "sherman_front",
         shot: (shell: "aphe", at: (x: 2885.0, y: 1450.0), gun_height_m: 2.29),
         shows: Penetration,
+    ),
+    (
+        id: "heat_into_t55",
+        caption: "HEAT: the jet reaches a T-55's rounds",
+        level: "kupol_front",
+        shot: (shell: "heat_105", at: (x: 1525.0, y: 480.0), gun_height_m: 2.11),
+        shows: CookOff,
+    ),
+    (
+        id: "hesh_scab_t55",
+        caption: "HESH: the T-55's plate holds, the scab off its inside does not",
+        level: "kupol_front",
+        shot: (shell: "hesh_105", at: (x: 1525.0, y: 780.0), gun_height_m: 2.11),
+        shows: Scab,
     ),
 ]

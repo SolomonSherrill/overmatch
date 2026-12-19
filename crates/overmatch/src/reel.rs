@@ -6,7 +6,7 @@
 //! size is kept aside for when they leave the menus (`Attacker::cells`).
 
 use overmatch_core::attack::{Aimed, Levels};
-use overmatch_core::showcase;
+use overmatch_core::{Resolution, showcase};
 use serde::{Deserialize, Serialize};
 
 /// Name the player's moments are kept under, and how many are kept (the oldest go first).
@@ -145,6 +145,26 @@ impl Reel {
     }
 }
 
+/// The moment a win leaves for the reel: only a win with one round (Solomon), at Standard (the
+/// reel's size). `aims` are the shots fired, in order.
+pub fn moment(
+    level: &str,
+    aims: &[Aimed],
+    fired: u32,
+    at: Resolution,
+    cook_off: bool,
+) -> Option<Moment> {
+    let one = fired == 1 && aims.len() == 1 && at == Resolution::DEFAULT;
+    aims.first().filter(|_| one).map(|shot| Moment {
+        level: level.into(),
+        shot: shot.clone(),
+        kind: match cook_off {
+            true => Kind::CookOff,
+            false => Kind::OneRound,
+        },
+    })
+}
+
 /// Keep a moment (the same one once), dropping the oldest past `MOMENTS_KEPT`.
 pub fn keep(moments: &mut Vec<Moment>, new: Moment) -> bool {
     if moments.contains(&new) {
@@ -223,6 +243,23 @@ mod tests {
     }
 
     /// A few dozen moments are kept, the oldest dropped, each once.
+    /// Only a win with one round, at Standard, joins the reel.
+    #[test]
+    fn only_one_round_wins_join_the_reel() {
+        let shot = moment(0).shot;
+        let two = [shot.clone(), shot.clone()];
+        let fine = Resolution {
+            cell_mm: Resolution::PRESETS[0].1,
+        };
+        assert_ne!(fine, Resolution::DEFAULT);
+        let one = super::moment("tiger_front", &two[..1], 1, Resolution::DEFAULT, false);
+        assert_eq!(one.map(|m| m.kind), Some(Kind::OneRound));
+        let cooked = super::moment("tiger_front", &two[..1], 1, Resolution::DEFAULT, true);
+        assert_eq!(cooked.map(|m| m.kind), Some(Kind::CookOff));
+        assert!(super::moment("tiger_front", &two, 2, Resolution::DEFAULT, true).is_none());
+        assert!(super::moment("tiger_front", &two[..1], 1, fine, false).is_none());
+    }
+
     #[test]
     fn moments_are_kept_up_to_a_few_dozen() {
         let mut all = Vec::new();

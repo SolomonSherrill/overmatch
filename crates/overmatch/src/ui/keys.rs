@@ -255,11 +255,11 @@ pub const KEYS: [Key; 59] = [
     ),
     key("drag or wheel", "scroll the road", None, Menus, &[]),
     key(
-        "N",
+        "Right",
         "next clip behind the main menu",
         Some(Other),
         Menus,
-        &[K::KeyN],
+        &[K::ArrowRight],
     ),
 ];
 

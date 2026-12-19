@@ -506,8 +506,10 @@ pub fn keyboard(
             .as_ref()
             .is_some_and(|p| p.ending.is_some());
     let ended = ended && ctx.player.replay.is_none();
+    // (On the home screen the Right arrow skips to the next clip of the reel.)
+    let home = ctx.attacker.screen == Screen::Home;
     for (key, act) in table {
-        if !keys.just_pressed(key) || (level && level_key(key)) {
+        if !keys.just_pressed(key) || (level && level_key(key)) || (home && key == K::ArrowRight) {
             continue;
         }
         if paging && let Act::View(v) = act {
@@ -574,9 +576,10 @@ pub fn keyboard(
             }
         }
     }
-    if keys.just_pressed(K::KeyN) && ctx.attacker.screen == Screen::Home {
+    if keys.just_pressed(K::ArrowRight) && home {
         ctx.run(Act::NextClip);
     } else if keys.just_pressed(K::KeyN)
+        && !home
         && let Some(at) = hover.world
     {
         ctx.run(Act::NewPlate(at));
