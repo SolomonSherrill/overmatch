@@ -42,7 +42,7 @@ struct Second {
 
 /// Is this an unattended run? Its window opens below the others and without the focus.
 pub fn wanted() -> bool {
-    std::env::var_os("OM_AUTORUN").is_some()
+    std::env::var_os("OM_AUTORUN").is_some() || crate::bench_wanted()
 }
 
 /// Size of the window in points.
@@ -53,6 +53,20 @@ pub fn window_size() -> (u32, u32) {
         Some((w.parse().ok()?, h.parse().ok()?))
     };
     wanted.and_then(parse).unwrap_or((1440, 860))
+}
+
+impl AutoRun {
+    /// One that only keeps the player's settings and progress out of it (for `bench`).
+    #[cfg(feature = "native")]
+    pub fn quiet() -> AutoRun {
+        AutoRun {
+            until: f64::INFINITY,
+            next_fire: f64::INFINITY,
+            next_log: f64::INFINITY,
+            least_lead_s: f64::MAX,
+            ..default()
+        }
+    }
 }
 
 pub fn from_env() -> Option<AutoRun> {

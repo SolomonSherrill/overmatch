@@ -8,6 +8,8 @@ mod assets;
 mod attacker;
 mod autorun;
 mod backdrop;
+#[cfg(feature = "native")]
+mod bench;
 mod canvas;
 mod cinematic;
 mod contact;
@@ -73,11 +75,28 @@ fn full_speed() -> WinitSettings {
     let timer = std::time::Duration::from_secs_f64(1.0 / 240.0);
     WinitSettings {
         focused_mode: UpdateMode::Continuous,
-        unfocused_mode: UpdateMode::reactive_low_power(timer),
+        // (A benchmark's window has no focus, and its frames must not wait for a timer.)
+        unfocused_mode: if bench_wanted() {
+            UpdateMode::Continuous
+        } else {
+            UpdateMode::reactive_low_power(timer)
+        },
     }
 }
 
+/// A frame-time benchmark is running (see `bench`).
+fn bench_wanted() -> bool {
+    #[cfg(feature = "native")]
+    return bench::wanted();
+    #[cfg(not(feature = "native"))]
+    false
+}
+
 fn main() {
+    #[cfg(feature = "native")]
+    if bench::run_all() {
+        return;
+    }
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -91,7 +110,12 @@ fn main() {
                         min_height: ui::MIN_WINDOW.y,
                         ..default()
                     },
-                    present_mode: PresentMode::AutoVsync,
+                    // (A frame being timed takes as long as its work, not as long as the display.)
+                    present_mode: if bench_wanted() {
+                        PresentMode::AutoNoVsync
+                    } else {
+                        PresentMode::AutoVsync
+                    },
                     // (Measuring must not pull the player out of what they are doing.)
                     focused: !autorun::wanted(),
                     window_level: if autorun::wanted() {
@@ -181,6 +205,10 @@ fn main() {
     );
     if let Some(a) = autorun::from_env() {
         app.insert_resource(a);
+    }
+    #[cfg(feature = "native")]
+    if let Some(b) = bench::from_args() {
+        bench::add(&mut app, b);
     }
     app.run();
 }
