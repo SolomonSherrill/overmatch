@@ -242,7 +242,11 @@ impl Sim {
                 }
                 self.bodies[i].fresh_shape();
                 self.bodies[j].fresh_shape();
+                let marked =
+                    self.marks.body(self.bodies[i].id) || self.marks.body(self.bodies[j].id);
+                let (was, n0) = (self.marks.begin(marked), self.removed_since_islands);
                 self.collide_pair(i, j, dt);
+                self.marks.end(was, self.removed_since_islands > n0);
             }
         }
     }

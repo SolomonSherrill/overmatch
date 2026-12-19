@@ -94,6 +94,8 @@ impl Sim {
             unpacked: _,
             contacts: _,
             no_filler: _,
+            // Only playback reads it.
+            marks: _,
         } = self;
         let mut h = Fnv::default();
         hash_grid(&mut h, grid);

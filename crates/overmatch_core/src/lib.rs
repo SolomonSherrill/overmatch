@@ -40,6 +40,7 @@ pub mod gun;
 pub mod hash;
 pub mod jet;
 pub mod loose;
+pub mod marks;
 pub mod modules;
 pub mod nose;
 pub mod outcome;

@@ -118,6 +118,11 @@ impl Sim {
         for id in due {
             self.fuzes.armed.insert(id, f64::MAX);
             let here = |b: &crate::shell::Body| b.id == id && b.alive && !b.exited;
+            // (A charge of the shot: its blast, jet and fragments are the shot's, as are the waves
+            // it starts and what they knock loose.)
+            let marked = self.marks.body(id);
+            let (was, n0) = (self.marks.begin(marked), self.removed_since_islands);
+            self.marks.waves |= marked;
             match self.bodies.iter().position(here) {
                 Some(si) => {
                     self.burst(si);
@@ -127,6 +132,7 @@ impl Sim {
                     self.pad_goes_off(id, &[]);
                 }
             }
+            self.marks.end(was, self.removed_since_islands > n0);
         }
     }
 

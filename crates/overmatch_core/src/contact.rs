@@ -112,7 +112,12 @@ impl Sim {
             if !self.bodies[si].alive || self.bodies[si].asleep || self.bodies[si].exited {
                 continue;
             }
+            let marked = self.marks.body(self.bodies[si].id);
+            let (was, n0) = (self.marks.begin(marked), self.removed_since_islands);
             self.step_body(si, dt, probe);
+            // (What it hits rings with waves it started.)
+            self.marks.waves |= marked && self.bodies[si].in_contact;
+            self.marks.end(was, self.removed_since_islands > n0);
         }
     }
 
@@ -1430,7 +1435,10 @@ impl Sim {
                     // left, with its share of the fuel.)
                     let share = nb_body.mass / self.bodies[si].mass.max(1e-12);
                     let whole = self.bodies[si].id;
+                    // (A piece of the shot is the shot's, wherever it breaks.)
+                    let was = self.marks.begin(self.marks.on || self.marks.body(whole));
                     self.add_body(nb_body);
+                    self.marks.end(was, false);
                     let piece = self.bodies.last().expect("it was just added").id;
                     self.arm_fuze(si);
                     self.fuzes.pass_on(whole, piece, idx == base);

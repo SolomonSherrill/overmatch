@@ -95,7 +95,11 @@ impl Sim {
                 .iter()
                 .position(|b| b.id == id && b.alive && !b.exited)
             {
+                let marked = self.marks.body(id);
+                let (was, n0) = (self.marks.begin(marked), self.removed_since_islands);
+                self.marks.waves |= marked;
                 self.set_off_loose(si);
+                self.marks.end(was, self.removed_since_islands > n0);
             }
         }
     }

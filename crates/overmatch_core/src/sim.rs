@@ -191,6 +191,8 @@ pub struct Sim {
     pub crew: Crew,
     pub fire: Fire,
     pub fuzes: crate::fuze::Fuzes,
+    /// What the fired shell has turned into (see `marks`): read by playback only.
+    pub marks: crate::marks::Marks,
     /// Jets of shaped charges in flight.
     pub jets: crate::jet::Jets,
     /// Filler in loose pieces: what has struck it and how long it has been beside a fire.
@@ -374,6 +376,7 @@ impl Sim {
             crew: Crew::new(&data.crew, window_mm, cell as f64),
             fire: Fire::default(),
             fuzes: Default::default(),
+            marks: Default::default(),
             jets: Default::default(),
             loose: Default::default(),
         };
@@ -748,6 +751,9 @@ impl Sim {
     pub(crate) fn add_body(&mut self, mut body: Body) {
         body.id = self.next_body;
         self.next_body += 1;
+        if self.marks.on {
+            self.marks.bodies.insert(body.id);
+        }
         self.bodies.push(body);
     }
 
@@ -763,6 +769,7 @@ impl Sim {
             b.primary = false;
         }
         self.add_body(body);
+        self.marks.new_shot(self.bodies.last().unwrap().id);
         let ke_fired_j = {
             let b = self.bodies.last().unwrap();
             0.5 * b.mass * b.vel.len2() + 0.5 * b.inertia * b.omega * b.omega
@@ -1037,6 +1044,9 @@ impl Sim {
     /// `step`, telling `probe` when each part of it is done.
     pub fn step_probed(&mut self, probe: &mut impl Probe) -> f64 {
         self.seat_crew();
+        if !self.any_mech_active() {
+            self.marks.waves = false;
+        }
         let dt = self.choose_dt();
         probe.lap(Part::ChooseDt);
         self.step_bodies(dt, probe);
@@ -1048,7 +1058,12 @@ impl Sim {
         if self.any_mech_active() {
             // A coarser step can only be the one on which contact began, somewhere in its
             // span: the waves start at its end (one step within the solver's CFL limit).
+            let (was, n0) = (
+                self.marks.begin(self.marks.waves),
+                self.removed_since_islands,
+            );
             self.step_fields(dt.min(self.dt_fine));
+            self.marks.end(was, self.removed_since_islands > n0);
             self.unpacked = true;
         } else if self.unpacked && self.steps.is_multiple_of(256) {
             self.pack();
@@ -1169,8 +1184,14 @@ impl Sim {
         } else {
             None
         };
+        let id = self.report.debris_spawned as u32;
+        if self.marks.on {
+            self.marks.debris.insert(id);
+        } else {
+            self.marks.debris.remove(&id);
+        }
         let new = Debris {
-            id: self.report.debris_spawned as u32,
+            id,
             x: pos.x as f32,
             y: pos.y as f32,
             vx: vel.x as f32,
@@ -1246,8 +1267,13 @@ impl Sim {
         let (w, h) = (self.grid.w as i64, self.grid.h as i64);
         // Cells particles broke this step: rubble does not refill a fresh hole.
         self.fresh_holes.clear();
+        let mut took_at = self.removed_since_islands;
         for di in 0..n {
             let mut d = self.debris[di].clone();
+            let took = self.removed_since_islands > took_at;
+            took_at = self.removed_since_islands;
+            self.marks
+                .switch(d.alive && self.marks.particle(d.id), took);
             if !d.alive {
                 continue;
             }
@@ -1551,6 +1577,8 @@ impl Sim {
             }
             self.debris[di] = d;
         }
+        self.marks
+            .switch(false, self.removed_since_islands > took_at);
         self.after_hits();
         // Compact dead particles occasionally (order-preserving, deterministic).
         if self.debris.len() > 256
@@ -1762,6 +1790,15 @@ impl Sim {
     /// holds any more fall, whatever their size.
     #[inline(never)]
     fn detach_islands(&mut self) {
+        // (Pieces cut loose by what something of the shot took away are part of the shot.)
+        let was = self.marks.begin(self.marks.islands);
+        self.marks.islands = false;
+        self.detach_islands_now();
+        self.marks.end(was, false);
+        self.marks.islands = false;
+    }
+
+    fn detach_islands_now(&mut self) {
         self.removed_since_islands = 0;
         self.steps_since_islands = 0;
         let cell2 = (self.cell_mm * self.cell_mm) as f32;

@@ -847,9 +847,11 @@ impl Sim {
             let at = b.com_world();
             let near = around(at, at, b.radius() + self.cell_mm);
             let mut met = false;
+            let was = self.marks.begin(self.marks.body(b.id));
             for (k, st) in stances.iter().enumerate().filter(|s| s.1.near(near)) {
                 met |= self.body_meets_dummy(si, k, st, dt);
             }
+            self.marks.end(was, false);
             if met {
                 self.arm_fuze(si);
             }

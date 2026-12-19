@@ -28,7 +28,7 @@ use crate::shell::{Body, BodyKind, ShellCell};
 use crate::sim::{Sim, SimPhase};
 use crate::stood::Stood;
 use crate::tracks::{Stretch, Tracker};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -141,6 +141,12 @@ fn contact_in(sim: &Sim, b: &Body, most: f64) -> f64 {
 /// steel, it has 1 % of its energy left and less than a millimetre to go.)
 const SPENT_M_S: f64 = 50.0;
 
+/// What the shell has turned into (see `marks`) has slowed down below this, m/s, as far as slow
+/// playback goes. (Placeholder: at 1/1000 it still crosses 15 cm of the screen in a second at the
+/// impact zoom. At 50 m/s, the shell's own, an APHE burst kept playback slow for 38 s on screen; at
+/// 150, 5 to 12 s for every kind of shell.)
+const SLOWED_M_S: f64 = 150.0;
+
 /// A shell that has gone this far past the last thing it touched, with nothing ahead of it, is as
 /// good as out of the range, mm.
 const GONE_MM: f64 = 1500.0;
@@ -149,17 +155,21 @@ const GONE_MM: f64 = 1500.0;
 /// nothing would be seen for a long time but a shell flying off.)
 /// `last` is where it last touched something, or came in.
 fn gone(sim: &Sim, b: &Body, last: V2) -> bool {
-    if (b.pos - last).len() < GONE_MM {
-        return false;
-    }
+    (b.pos - last).len() >= GONE_MM && nothing_ahead(sim, b.pos, b.vel, b.radius(), Some(b.id))
+}
+
+/// Is there nothing ahead of something at `pos` going at `vel` (`radius` round, mm; `id` its
+/// own if it is a body) that it could still meet: no material, no piece it would catch up with
+/// and no crew?
+fn nothing_ahead(sim: &Sim, pos: V2, vel: V2, radius: f64, id: Option<u32>) -> bool {
     let g = &sim.grid;
-    let way = b.vel * (1.0 / b.speed().max(1e-9));
+    let way = vel * (1.0 / vel.len().max(1e-9));
     // (By chunks, and a chunk to either side of its path: near misses count as something ahead.)
     let step = 0.5 * CHUNK as f64 * sim.cell_mm;
-    let wide = b.radius() + 2.0 * step;
+    let wide = radius + 2.0 * step;
     let lanes = (2.0 * wide / step).ceil() as usize;
     for lane in 0..=lanes {
-        let mut p = b.pos + way.perp() * (2.0 * wide * lane as f64 / lanes as f64 - wide);
+        let mut p = pos + way.perp() * (2.0 * wide * lane as f64 / lanes as f64 - wide);
         // (One beside the range comes in later, if at all.)
         while let Some((i, j)) = g.cell_at(p.x, p.y.max(0.0)) {
             if !g.mat.is_blank(g.tile(j / CHUNK * g.chunks_w + i / CHUNK)) {
@@ -169,18 +179,61 @@ fn gone(sim: &Sim, b: &Body, last: V2) -> bool {
         }
     }
     let near = |at: V2| {
-        let d = at - b.pos;
+        let d = at - pos;
         d.dot(way) > 0.0 && d.cross(way).abs() < 300.0
     };
     // Pieces that it will catch up with. (A plug flies along in front of it.)
     let caught = |o: &Body| {
-        let lies = o.alive && !o.exited && (o.asleep || (b.vel - o.vel).dot(way) > SPENT_M_S);
-        lies && o.id != b.id && near(o.pos)
+        let lies = o.alive && !o.exited && (o.asleep || (vel - o.vel).dot(way) > SPENT_M_S);
+        lies && Some(o.id) != id && near(o.pos)
     };
     if sim.bodies.iter().any(caught) {
         return false;
     }
     !(0..sim.crew.dummies.len()).any(|k| sim.crew.places(k).iter().any(|p| near(p.pos)))
+}
+
+/// Does anything that the fired shell has turned into (see `marks`) still fly: not yet slowed down
+/// (`SLOWED_M_S`), and not yet gone (`GONE_MM` from where it came from, with nothing ahead of it)? `gone`:
+/// pieces and particles (false, true) already found gone, which they stay: they only fly off.
+fn marked_flies(sim: &Sim, last: Option<V2>, gone: &mut BTreeSet<(bool, u32)>) -> bool {
+    let marks = &sim.marks;
+    let bodies = sim.bodies.iter().filter(|b| {
+        b.alive
+            && !b.exited
+            && !b.asleep
+            && !b.primary
+            && b.speed() > SLOWED_M_S
+            && marks.body(b.id)
+    });
+    for b in bodies {
+        if gone.contains(&(false, b.id)) {
+            continue;
+        }
+        // (Pieces come from where the shell hit.)
+        if !self::gone(sim, b, last.unwrap_or(b.pos)) {
+            return true;
+        }
+        gone.insert((false, b.id));
+    }
+    let fast = |d: &&crate::debris::Debris| {
+        d.alive && !d.resting && d.speed() as f64 > SLOWED_M_S && marks.particle(d.id)
+    };
+    for d in sim.debris.iter().filter(fast) {
+        if gone.contains(&(true, d.id)) {
+            continue;
+        }
+        let (at, v) = (
+            V2::new(d.x as f64, d.y as f64),
+            V2::new(d.vx as f64, d.vy as f64),
+        );
+        let from = V2::new(d.ox as f64, d.oy as f64);
+        if (at - from).len() < GONE_MM || !nothing_ahead(sim, at, v, 0.0, None) {
+            return true;
+        }
+        gone.insert((true, d.id));
+    }
+    false
 }
 
 /// Is the shell that was fired last still on its way: not stopped, out of the range or broken up?
@@ -845,6 +898,8 @@ pub struct Recorder {
     ramp: Option<(f64, f64)>,
     /// Where it last touched something, or came in.
     last: Option<V2>,
+    /// What it turned into that has nothing ahead of it any more (see `marked_flies`).
+    gone: BTreeSet<(bool, u32)>,
     /// Display rate reached (sim s per display s).
     rate: f64,
     screen_s: f64,
@@ -888,6 +943,7 @@ impl Recorder {
             frame: 0,
             motion: Motion::of(sim),
             last: None,
+            gone: BTreeSet::new(),
             slow,
             met: false,
             ramp: None,
@@ -992,9 +1048,13 @@ impl Recorder {
         if let Some(e) = fired {
             self.last = Some(e.pos);
             (self.met, self.ramp) = (false, None);
+            self.gone.clear();
         }
         let was = self.slow;
-        self.slow = (self.slow || fired.is_some()) && under_way(sim, self.last);
+        // (Until the shell and everything it has turned into have stopped, gone out of the slice
+        // or have nothing more ahead of them.)
+        self.slow = (self.slow || fired.is_some())
+            && (under_way(sim, self.last) || marked_flies(sim, self.last, &mut self.gone));
         if self.slow {
             let shell = sim.bodies.iter().rfind(|b| b.primary && b.alive);
             self.met |= sim.report.first_contact_s.is_some() || shell.is_some_and(|b| b.in_contact);
@@ -2043,7 +2103,8 @@ mod tests {
                 rec.observe(&sim, &mut batch);
             }
             assert!(shell(&sim) >= 4550.0, "the shell did not get there");
-            rec.slow
+            // (The shell alone: the spall it knocked out of the thin plate has a rule of its own.)
+            under_way(&sim, rec.last)
         };
         assert!(!rate_at_far_plate(None), "slow with nothing ahead");
         for over in [-150.0, 0.0, 10.0, 30.0] {
@@ -2311,6 +2372,7 @@ mod tests {
             let mut rec = Recording::new(&s.sim);
             let mut recorder = Recorder::new(&s.sim, 0);
             let (mut met, mut gone) = (None, None);
+            let mut away = BTreeSet::new();
             while gone.is_none_or(|t| s.sim.time < t + 0.3) {
                 let mut b = Batch::default();
                 recorder.observe(&s.sim, &mut b);
@@ -2319,7 +2381,10 @@ mod tests {
                 if met.is_none() && s.sim.report.first_contact_s.is_some() {
                     met = Some(s.sim.time);
                 }
-                if gone.is_none() && !under_way(&s.sim, recorder.last) {
+                // (The shell, and what it has turned into.)
+                let flies = under_way(&s.sim, recorder.last)
+                    || marked_flies(&s.sim, recorder.last, &mut away);
+                if gone.is_none() && !flies {
                     gone = Some(s.sim.time);
                 }
             }
@@ -2341,7 +2406,7 @@ mod tests {
                         at(b)
                     );
                 } else if b.slow {
-                    assert!(b.time < gone + 1e-9, "{}: slow after the shell", at(b));
+                    assert!(b.time < gone + 1e-9, "{}: slow after the shot", at(b));
                     assert_eq!(b.rate, SLOW, "{}", at(b));
                 } else {
                     assert!(b.rate >= a.rate, "{}: slower again", at(b));
@@ -2371,6 +2436,92 @@ mod tests {
                 "{cell_mm} mm: eases for {ease_s:.3} s, ramps for {:.3}-{:.3} s on screen",
                 took.0, took.1
             );
+        }
+    }
+
+    /// Everything the fired shell turns into is marked, and slow playback lasts until all of it has
+    /// stopped or left: the shell's pieces, the spall it knocks loose, APHE's burst, HEAT's jet,
+    /// HESH's scab. Checked against what is still flying near the plate when it ends, for every
+    /// kind of shell.
+    #[test]
+    fn slow_playback_lasts_while_anything_of_the_shot_flies() {
+        use crate::debris::DebrisKind;
+        use crate::scenario::ScenarioSpec;
+        let data = GameData::embedded();
+        // (Shell, plate: each where its own way of working shows.)
+        let cases = [
+            ("ap", 50.0),
+            ("apcr", 60.0),
+            ("aphe", 40.0),
+            ("heat_105", 150.0),
+            ("hesh_105", 100.0),
+            ("apfsds_120", 200.0),
+        ];
+        for res in crate::testing::presets() {
+            for (shell, mm) in cases {
+                let v = data.shell(shell).unwrap().muzzle_velocity;
+                let spec = ScenarioSpec::single_plate(res, "rha", mm, 0.0, shell, v);
+                let mut sim = Sim::new(&data, SimParams::test_range(), &spec.setup, spec.seed);
+                sim.fire(&spec.fire_command());
+                let plate = spec.setup.plates[0].center;
+                let mut recorder = Recorder::new(&sim, 0);
+                let (mut shell_done, mut ended) = (None, None);
+                let mut marked = (0usize, 0usize, 0usize);
+                // (What still flies of the shot, as the playback rule says: not slowed down, and not
+                // yet that far from where it came from.)
+                let near = |p: V2| (p - plate).len() < GONE_MM;
+                let flying = |s: &Sim| {
+                    let b = s
+                        .bodies
+                        .iter()
+                        .filter(|b| b.alive && !b.exited && !b.asleep && s.marks.body(b.id));
+                    let b = b.filter(|b| b.speed() > SLOWED_M_S && near(b.pos)).count();
+                    let d = s.debris.iter().filter(|d| {
+                        let at = V2::new(d.x as f64, d.y as f64);
+                        let from = V2::new(d.ox as f64, d.oy as f64);
+                        let near = (at - from).len() < GONE_MM;
+                        d.alive && !d.resting && s.marks.particle(d.id) && near
+                    });
+                    b + d.filter(|d| d.speed() as f64 > SLOWED_M_S).count()
+                };
+                while ended.is_none() && sim.time < 0.5 {
+                    sim.step();
+                    recorder.observe(&sim, &mut Batch::default());
+                    if shell_done.is_none() && !under_way(&sim, recorder.last) {
+                        shell_done = Some(sim.time);
+                    }
+                    let m = &sim.marks;
+                    marked.0 = marked.0.max(m.bodies.len());
+                    let kinds = |k: DebrisKind| {
+                        let d = sim
+                            .debris
+                            .iter()
+                            .filter(|d| d.kind == k && m.particle(d.id));
+                        d.count()
+                    };
+                    marked.1 = marked
+                        .1
+                        .max(kinds(DebrisKind::ShellFragment) + kinds(DebrisKind::Jet));
+                    marked.2 = marked.2.max(m.debris.len());
+                    if !recorder.slow {
+                        ended = Some(sim.time);
+                        let left = flying(&sim);
+                        assert_eq!(left, 0, "{shell} at {} mm: {left} still fly", res.cell_mm);
+                    }
+                }
+                let (shell_done, ended) = (shell_done.unwrap_or(f64::NAN), ended.unwrap());
+                println!(
+                    "{shell:>10} into {mm} mm at {} mm: the shell done at {:.2} ms, slow until {:.2} ms; marked: {} pieces, {} fragments or jet, {} particles in all",
+                    res.cell_mm,
+                    shell_done * 1e3,
+                    ended * 1e3,
+                    marked.0,
+                    marked.1,
+                    marked.2
+                );
+                assert!(marked.2 > 0, "{shell}: nothing marked");
+                assert!(ended >= shell_done || shell_done.is_nan());
+            }
         }
     }
 
