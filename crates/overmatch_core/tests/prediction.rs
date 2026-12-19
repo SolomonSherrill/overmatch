@@ -30,7 +30,10 @@ fn clear_cases_are_clear() {
         assert!(thin.share(thin.penetrated) >= 0.9, "{cell} mm: {thin:?}");
         let thick = odds(&data, cell, 200.0, 0.0);
         assert!(thick.share(thick.stopped) >= 0.9, "{cell} mm: {thick:?}");
-        let steep = odds(&data, cell, 20.0, 75.0);
+        // (Not 20 mm: a 76 mm shot nearly four times as wide as the plate is on the edge of
+        // overmatching it, and whether it glances then turns on the shape of its nose. The
+        // drawn M79 and the hand-drawn one before it both glance off 30 mm.)
+        let steep = odds(&data, cell, 30.0, 75.0);
         assert!(steep.share(steep.ricochet) >= 0.5, "{cell} mm: {steep:?}");
     }
 }

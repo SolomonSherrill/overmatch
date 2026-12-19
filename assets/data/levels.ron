@@ -41,8 +41,8 @@
             gun_height_m: 2.0,
             gun: "m3_75",
             objective: Knockout,
-            budget: 1020,
-            par: 333,
+            budget: 1010,
+            par: 331,
             solution: [
                 (shell: "ap_75", at: (x: 1502.0, y: 1800.0), gun_height_m: 2.0),
             ],
@@ -56,8 +56,8 @@
             gun_height_m: 2.0,
             gun: "m3_75",
             objective: Knockout,
-            budget: 1020,
-            par: 333,
+            budget: 1010,
+            par: 331,
             solution: [
                 (shell: "ap_75", at: (x: 1338.0, y: 1650.0), gun_height_m: 2.0),
             ],
@@ -71,8 +71,8 @@
             gun_height_m: 2.0,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
+            budget: 1750,
+            par: 346,
             // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
             // shot under it (the search found one there without it).
             terrain: [
@@ -91,8 +91,8 @@
             gun_height_m: 2.0,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
+            budget: 1750,
+            par: 346,
             solution: [
                 (shell: "ap", at: (x: 455.0, y: 1050.0), gun_height_m: 2.0),
             ],
@@ -108,10 +108,10 @@
             gun_height_m: 2.0,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1720,
-            par: 398,
+            budget: 1750,
+            par: 395,
             solution: [
-                (shell: "aphe", at: (x: 542.0, y: 1200.0), gun_height_m: 2.0),
+                (shell: "aphe", at: (x: 565.0, y: 1350.0), gun_height_m: 2.0),
             ],
         ),
         (
@@ -123,8 +123,8 @@
             gun_height_m: 2.0,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1720,
-            par: 348,
+            budget: 1750,
+            par: 346,
             // Behind a hedgerow, as Panthers waited in Normandy (Solomon): a bank of packed soil
             // held by roots, up to the lower hull's top, with brush on it hiding the bottom of the
             // upper side. The player looks for the upper side or the turret, or goes through it.
@@ -180,7 +180,7 @@
             budget: 2840,
             par: 945,
             solution: [
-                (shell: "apfsds_120", at: (x: 1437.0, y: 2250.0), gun_height_m: 2.0),
+                (shell: "apfsds_120", at: (x: 1209.0, y: 1350.0), gun_height_m: 2.0),
             ],
         ),
     ],

@@ -237,9 +237,13 @@ fn main() {
     }
     let (data, refs, params) = (GameData::embedded(), embedded(), tried());
     let mut jobs = Vec::new();
-    for shell in SHELLS
-        .iter()
-        .filter(|s| only.is_empty() || only.iter().any(|o| o == *s))
+    let named: Vec<&str> = only.iter().map(|s| s.as_str()).collect();
+    for shell in if named.is_empty() {
+        SHELLS.to_vec()
+    } else {
+        named
+    }
+    .iter()
     {
         for range in RANGES {
             for &(_, cell_mm) in Resolution::PRESETS.iter() {

@@ -222,6 +222,60 @@ fn lattice_size(def: &ShellDef, cell_mm: f64) -> (i32, i32) {
 
 /// Build the shell's cells at a given cell size. Positions are relative to the centre of
 /// mass. Returns (cells, total mass, transverse moment of inertia kg m^2).
+/// The painted outside of a fresh round (visual only): each cell of its outline, by lattice
+/// coordinates, with the colour of the paint band it lies in. The driving band (bare metal) and
+/// cells no band covers are left out.
+pub fn painted_skin(
+    def: &ShellDef,
+    data: &GameData,
+    cell_mm: f64,
+) -> std::collections::BTreeMap<(i32, i32), (f32, f32, f32)> {
+    let mut out = std::collections::BTreeMap::new();
+    if def.paint.is_empty() {
+        return out;
+    }
+    let cells = build_cells(def, data, cell_mm);
+    let there: std::collections::BTreeSet<(i32, i32)> =
+        cells.iter().map(|c| (c.ka, c.kb)).collect();
+    let bare = def
+        .profile
+        .as_ref()
+        .and_then(|p| p.band)
+        .and_then(|b| def.legend_for(b.ch))
+        .and_then(|e| data.material_id(&e.material));
+    let (na, nb) = lattice_size(def, cell_mm);
+    // The air outside it, from the edge of the lattice in (a hollow inside is not outside).
+    let mut outside = std::collections::BTreeSet::new();
+    let mut todo = vec![(-1, -1)];
+    while let Some((a, b)) = todo.pop() {
+        if a < -1 || b < -1 || a > na || b > nb || there.contains(&(a, b)) {
+            continue;
+        }
+        if outside.insert((a, b)) {
+            todo.extend([(a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)]);
+        }
+    }
+    for c in &cells {
+        let (ka, kb) = (c.ka, c.kb);
+        let edge = [(0, 1), (0, -1), (1, 0), (-1, 0)]
+            .iter()
+            .any(|(da, db)| outside.contains(&(ka + da, kb + db)));
+        if !edge || Some(c.mat) == bare {
+            continue;
+        }
+        let a = def.length_mm * 0.5 + (ka as f64 - (na - 1) as f64 * 0.5) * cell_mm;
+        if let Some(p) = def
+            .paint
+            .iter()
+            .rev()
+            .find(|p| a >= p.from_mm && a <= p.to_mm)
+        {
+            out.insert((ka, kb), p.colour);
+        }
+    }
+    out
+}
+
 pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCell> {
     let prof = Profile::new(def);
     // Frontal area belongs to the whole lateral strip: in 3D the strip at lateral b
@@ -330,7 +384,10 @@ pub fn build_cells(def: &ShellDef, data: &GameData, cell_mm: f64) -> Vec<ShellCe
         for n in (0..cells.len()).filter(mine) {
             cells[n].mass *= kg / has.max(1e-12);
         }
-        fixed_kg += kg;
+        // (A part too small to get a cell at this size leaves its weight to the others.)
+        if has > 0.0 {
+            fixed_kg += kg;
+        }
     }
     // Normalise the rest to the data's total mass while keeping the penetrator's
     // geometric 3D mass (the rest of the mass is carrier / body).
@@ -1301,6 +1358,36 @@ impl Body {
 
 #[cfg(test)]
 mod tests {
+    /// The outline of a painted round is painted and its inside is not; the driving band stays bare.
+    #[test]
+    fn a_round_is_painted_on_its_outline_only() {
+        let data = GameData::embedded();
+        let def = data.shell("ap_75").unwrap();
+        for cell in [2.0, 4.0] {
+            let skin = painted_skin(def, &data, cell);
+            let cells = build_cells(def, &data, cell);
+            assert!(!skin.is_empty());
+            assert!(
+                skin.len() < cells.len() / 3,
+                "{} of {}",
+                skin.len(),
+                cells.len()
+            );
+            let copper = data.material_id("copper").unwrap();
+            assert!(
+                cells
+                    .iter()
+                    .filter(|c| c.mat == copper)
+                    .all(|c| !skin.contains_key(&(c.ka, c.kb)))
+            );
+            // (Inside the body, past the tracer's cavity.)
+            let mid = cells.iter().map(|c| c.kb).sum::<i32>() / cells.len() as i32;
+            let na = cells.iter().map(|c| c.ka).max().unwrap();
+            let inner = |ka: i32| ka > na * 3 / 10 && ka < na * 6 / 10;
+            assert!(!skin.keys().any(|&(ka, kb)| kb == mid && inner(ka)));
+        }
+    }
+
     use super::*;
     #[test]
     fn strip_areas_sum_to_disc() {

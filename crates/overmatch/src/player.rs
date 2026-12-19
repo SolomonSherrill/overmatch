@@ -927,9 +927,13 @@ mod tests {
         let live = pace(&mut p, end);
         assert!(p.start_replay());
         let again = pace(&mut p, end);
+        // (Sim time at display time `at`, between the ticks around it: the live picture's ticks
+        // and the replay's need not fall on the same display times.)
         let time_at = |seen: &[(f64, f64, bool)], at: f64| {
-            let n = seen.partition_point(|s| s.0 < at).min(seen.len() - 1);
-            seen[n].1
+            let n = seen.partition_point(|s| s.0 < at).clamp(1, seen.len() - 1);
+            let (a, b) = (seen[n - 1], seen[n]);
+            let k = ((at - a.0) / (b.0 - a.0).max(1e-12)).clamp(0.0, 1.0);
+            a.1 + k * (b.1 - a.1)
         };
         let ticks = (end - from) / (TICK.dt * TICK.speed);
         assert!(

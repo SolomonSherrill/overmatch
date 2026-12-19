@@ -58,6 +58,7 @@ pub mod recording;
 pub mod references;
 pub mod rest;
 pub mod rng;
+pub mod round;
 pub mod scenario;
 pub mod session;
 pub mod setup;

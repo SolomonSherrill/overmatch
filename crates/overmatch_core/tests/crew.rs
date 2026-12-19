@@ -675,9 +675,9 @@ fn a_new_role_or_pose_heals_nothing() {
         let (mut setup, cmd) = crewed(res);
         setup.dummies.truncate(1);
         // (Thick enough that the forearm stays in one piece: behind 60 mm nothing is left of it. Near
-        // what the shot goes through, since the recalibration about 155 mm; with this seed the arm
-        // falls clear of where the body is put back seated.)
-        setup.plates = RangeSetup::single_plate(res, "rha", 145.0, 0.0).plates;
+        // what the shot goes through, since the real rounds' shapes about 145 mm; with this seed the
+        // arm falls clear of where the body is put back seated.)
+        setup.plates = RangeSetup::single_plate(res, "rha", 140.0, 0.0).plates;
         setup.plates[0].center = V2::new(700.0, 1250.0);
         let mut s = Session::new(&data, SimParams::test_range(), &setup, 1);
         s.fire(&cmd);

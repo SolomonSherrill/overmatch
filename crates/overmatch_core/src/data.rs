@@ -284,8 +284,25 @@ pub struct ShellDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fuze: Option<Fuze>,
     pub legend: Vec<LegendEntry>,
-    /// Longitudinal section: rows across the calibre, columns tail -> nose.
+    /// The shape of the real round, from which `layout` is drawn when the data are read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::round::RoundProfile>,
+    /// Longitudinal section: rows across the calibre, columns tail -> nose. (Drawn from `profile`
+    /// where there is one.)
+    #[serde(default)]
     pub layout: Vec<String>,
+    /// How the outside of the round is painted, base to nose (visual only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<PaintBand>,
+}
+
+/// A band of paint round a shell (visual only): from and to, mm from the base, and its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaintBand {
+    pub from_mm: f64,
+    pub to_mm: f64,
+    pub colour: (f32, f32, f32),
 }
 
 /// The fuze in the base of a shell.
@@ -423,8 +440,32 @@ impl GameData {
         let layers: Vec<_> = later.iter().flat_map(|m| m.layers()).collect();
         materials.extend(later);
         materials.extend(layers);
-        let shells: Vec<ShellDef> =
+        let mut shells: Vec<ShellDef> =
             ron::from_str(t.shells).map_err(|e| format!("shells.ron: {e}"))?;
+        for s in &mut shells {
+            if let Some(p) = &s.profile {
+                if !s.layout.is_empty() {
+                    return Err(format!("shell {}: a profile and a layout", s.id));
+                }
+                s.layout = p.draw(s.length_mm, s.caliber_mm);
+                // (The band is a thin ring: as a strip of the slice it would stand for a solid
+                // disc. It weighs what the ring does.)
+                if let Some(b) = p.band {
+                    let r = 0.5 * s.caliber_mm;
+                    let ring =
+                        std::f64::consts::PI * (r * r - (r - b.depth_mm).powi(2)) * b.width_mm;
+                    let entry = s.legend.iter_mut().find(|e| e.ch == b.ch);
+                    if let Some(e) = entry.filter(|e| e.kg.is_none()) {
+                        let rho = materials
+                            .iter()
+                            .find(|m| m.id == e.material)
+                            .map(|m| m.density as f64)
+                            .ok_or_else(|| format!("shell {}: unknown material", s.id))?;
+                        e.kg = Some(rho * ring * 1e-9);
+                    }
+                }
+            }
+        }
         let mut crew: CrewDef = ron::from_str(t.crew).map_err(|e| format!("crew.ron: {e}"))?;
         crew.bodies = ron::from_str(t.bodies).map_err(|e| format!("bodies.ron: {e}"))?;
         let number = |id: &str| materials.iter().position(|m| m.id == id);

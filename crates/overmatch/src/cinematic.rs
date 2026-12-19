@@ -1185,6 +1185,7 @@ pub fn draw(
                     &mut shapes,
                     &b,
                     (&look, View::Normal, None),
+                    crate::render::paint_of(&range.data, &b, plan.cell).as_deref(),
                     (plan.cell, n),
                     &light,
                 );

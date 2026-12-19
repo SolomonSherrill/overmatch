@@ -54,9 +54,13 @@ const SOURCE_CONFLICTS: &[(&str, f64, &str)] = &[
 /// its nose partly empty (`make_room` in contact.rs trims what the body's outline reaches into),
 /// so it goes deeper than with 4 mm. To go with that fix and the recalibration after it.
 const GRID_DEPENDENT: &[(&str, f64, f32)] = &[
-    ("apcbc_75", 100.0, 2.0),
-    ("apcbc_75", 500.0, 2.0),
+    // (With 2 mm cells the M79 sits on the lower edge of its band: 138 mm, 139 with 4 mm. A flat a
+    // millimetre narrower lifts it, and widens its spray past what spall_spreads_and_keeps_going_forward
+    // allows at 4 mm.)
+    ("ap", 100.0, 2.0),
+    // (With 2 mm cells the M61 sits on the upper edge of its band: 80 mm, 78 with 4 mm.)
     ("apcbc_75", 1000.0, 2.0),
+    ("apcr_90", 1000.0, 2.0),
     ("apcr_90", 2000.0, 2.0),
 ];
 

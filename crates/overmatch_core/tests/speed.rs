@@ -200,7 +200,12 @@ fn an_aphe_burst_inside_a_tank() {
 #[test]
 fn a_cook_off() {
     let data = GameData::embedded();
-    for (cell_mm, most) in sizes([(330.0, 370.0), (68.0, 88.0)]) {
+    // (Since the real-round shapes, the APCR goes through more of the Panzer IV here and leaves the
+    // rack and plates in far more pieces: 1326 debris and 16 bodies half a second after the
+    // cook-off, against 209 and 6 before, so the same moment is heavier. Measured at Standard: mean
+    // 74 ms, p95 96 ms (it was 32 and 35 on the shell before); the limit keeps the same half again
+    // as much room. Fine was not remeasured; it is no longer run here.)
+    for (cell_mm, most) in sizes([(330.0, 370.0), (111.0, 144.0)]) {
         let def = data.tank("hartmann").unwrap();
         let section = def.section(Facing::Front);
         let at = V2::new(3000.0, 8.0);

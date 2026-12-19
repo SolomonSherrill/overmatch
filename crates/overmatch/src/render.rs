@@ -702,8 +702,48 @@ impl BodyLoad {
     }
 }
 
+/// The paint on a round's outline, by lattice cell (linear colour).
+pub type Paint = std::collections::BTreeMap<(i32, i32), C3>;
+
+thread_local! {
+    /// Each round's paint at each cell size, worked out once.
+    static PAINTS: std::cell::RefCell<std::collections::BTreeMap<(String, u32), std::rc::Rc<Paint>>> =
+        Default::default();
+}
+
+/// The paint of a body that is a round (visual only; none for pieces of plate).
+pub fn paint_of(data: &GameData, b: &Body, cell: f32) -> Option<std::rc::Rc<Paint>> {
+    if b.shell_id.is_empty() {
+        return None;
+    }
+    let def = data.shell(&b.shell_id)?;
+    if def.paint.is_empty() {
+        return None;
+    }
+    PAINTS.with(|p| {
+        p.borrow_mut()
+            .entry((b.shell_id.clone(), cell.to_bits()))
+            .or_insert_with(|| {
+                let skin = overmatch_core::shell::painted_skin(def, data, cell as f64);
+                std::rc::Rc::new(
+                    skin.into_iter()
+                        .map(|(k, (r, g, b))| (k, crate::palette::Rgb(r, g, b).lin()))
+                        .collect(),
+                )
+            })
+            .clone()
+            .into()
+    })
+}
+
 /// Surface colour and glow of one body cell.
-fn body_cell_colors(look: &Look, view: View, load: Option<&BodyLoad>, c: &ShellCell) -> (C3, C3) {
+fn body_cell_colors(
+    look: &Look,
+    view: View,
+    load: Option<&BodyLoad>,
+    paint: Option<&Paint>,
+    c: &ShellCell,
+) -> (C3, C3) {
     match view {
         View::Stress => {
             let mpa = load.map_or(0.0, |l| l.at(c));
@@ -714,7 +754,10 @@ fn body_cell_colors(look: &Look, view: View, load: Option<&BodyLoad>, c: &ShellC
         View::Normal | View::Armor => {}
     }
     let pal = look.mat(c.mat);
-    let mut rgb = texture(pal, c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF);
+    let mut rgb = match paint.and_then(|p| p.get(&(c.ka, c.kb))) {
+        Some(&painted) => painted,
+        None => texture(pal, c.ka as usize & 0xFFFF, c.kb as usize & 0xFFFF),
+    };
     let integ = c.integ.clamp(0.0, 1.0);
     rgb = mix(scale(pal.dark, 0.4), rgb, 0.4 + 0.6 * integ);
     let glow = glow(c.temp);
@@ -753,6 +796,7 @@ pub fn body_quads(
     shapes: &mut Shapes,
     b: &Body,
     (look, view, load): (&Look, View, Option<&BodyLoad>),
+    paint: Option<&Paint>,
     (cell, n): (f32, i32),
     light: &dyn Fn(Vec2) -> C3,
 ) {
@@ -767,7 +811,7 @@ pub fn body_quads(
     b.each_block(cell as f64, n, |key, members, corners| {
         let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
         for &ci in members {
-            let (a, e) = body_cell_colors(look, view, load, &b.cells[ci]);
+            let (a, e) = body_cell_colors(look, view, load, paint, &b.cells[ci]);
             add(&mut surface, a, 1.0);
             add(&mut glow, e, 1.0);
         }
@@ -859,7 +903,10 @@ pub fn bodies(
             View::Stress => BodyLoad::of(b),
             _ => None,
         };
-        let cell_colors = |ci: usize| body_cell_colors(&look, view, load.as_ref(), &b.cells[ci]);
+        let paint = paint_of(&range.data, b, cell);
+        let cell_colors = |ci: usize| {
+            body_cell_colors(&look, view, load.as_ref(), paint.as_deref(), &b.cells[ci])
+        };
         if settings.snap_chunks {
             // Exactly what settling would put into the grid, averaged into blocks.
             let mut blocks: std::collections::BTreeMap<(i32, i32), (C3, C3, f32)> =
@@ -884,6 +931,7 @@ pub fn bodies(
                 &mut shapes,
                 b,
                 (&look, view, load.as_ref()),
+                paint.as_deref(),
                 (cell, n),
                 &light,
             );
