@@ -186,3 +186,125 @@ impl Sim {
         self.go_off(at, kg, m);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::data::GameData;
+    use crate::geom::V2;
+    use crate::{EventKind, FireCommand, RangeSetup, Resolution, Sim, SimParams};
+
+    fn explosions(sim: &Sim) -> usize {
+        sim.events
+            .iter()
+            .filter(|e| matches!(e.kind, EventKind::Explosion { .. }))
+            .count()
+    }
+
+    /// A fuzed APHE lying still at (2000, 1500), pointing right, whose fuze has armed (it has
+    /// touched something), cut through between its base and its filler: the piece with the filler
+    /// has lost the base and its fuze. Body numbers of (the piece with the base, the one with the
+    /// filler).
+    fn cut_apart(data: &GameData, cell_mm: f32) -> (Sim, u32, u32) {
+        let setup = RangeSetup {
+            terrain: Vec::new(),
+            resolution: Resolution { cell_mm },
+            plates: Vec::new(),
+            dummies: Vec::new(),
+            tanks: Vec::new(),
+        };
+        let mut sim = Sim::new(data, SimParams::test_range(), &setup, 3);
+        let at = V2::new(2000.0, 1500.0);
+        let round = FireCommand {
+            shell: "aphe".into(),
+            pos_mm: at,
+            vel: V2::new(1e-3, 0.0),
+            yaw_deg: 0.0,
+        };
+        assert!(sim.fire(&round));
+        sim.arm_fuze(0);
+        // (The filler starts 28 mm from the base, the fuze's part is the last 10 mm: cut 14 to 24.)
+        let b = &mut sim.bodies[0];
+        let rear = b.cells.iter().map(|c| c.a).fold(f64::MAX, f64::min);
+        let cut = |a: f64| (14.0..24.0).contains(&(a - rear));
+        let lost: Vec<usize> = (0..b.cells.len()).filter(|&i| cut(b.cells[i].a)).collect();
+        for &i in &lost {
+            b.cells[i].alive = false;
+        }
+        b.recompute_after_loss(&lost);
+        sim.part_body(0);
+        let filler = data.material_id("explosive").unwrap();
+        let has = |b: &crate::shell::Body| b.cells.iter().any(|c| c.alive && c.mat == filler);
+        let live: Vec<usize> = (0..sim.bodies.len())
+            .filter(|&i| sim.bodies[i].alive)
+            .collect();
+        assert_eq!(live.len(), 2, "{cell_mm} mm: two pieces");
+        let (with, without): (Vec<usize>, Vec<usize>) =
+            live.into_iter().partition(|&i| has(&sim.bodies[i]));
+        let (front, base) = (with[0], without[0]);
+        assert!(
+            sim.fuze_will_go(base),
+            "{cell_mm} mm: the base keeps the fuze"
+        );
+        assert!(
+            !sim.fuze_will_go(front),
+            "{cell_mm} mm: the filler has none"
+        );
+        let ids = (sim.bodies[base].id, sim.bodies[front].id);
+        (sim, ids.0, ids.1)
+    }
+
+    fn run(sim: &mut Sim, seconds: f64) {
+        let end = sim.time + seconds;
+        while sim.time < end {
+            sim.step();
+        }
+    }
+
+    /// A fuzed APHE broken so that its filler is on the piece without the base: the fuze goes on
+    /// in the base, which holds no filler, and sets nothing off; the filler is a loose piece's and
+    /// follows the loose rules. Left alone it stays whole; struck hard by a shot it goes off.
+    #[test]
+    fn filler_cut_off_from_its_fuze_follows_the_loose_rules() {
+        let data = GameData::embedded();
+        let filler = data.material_id("explosive").unwrap();
+        for cell in crate::testing::cells() {
+            // Left alone, past the fuze's delay and well after.
+            let (mut sim, _, front) = cut_apart(&data, cell);
+            run(&mut sim, 0.02);
+            assert_eq!(explosions(&sim), 0, "{cell} mm: {:?}", sim.events);
+            let piece = sim.bodies.iter().find(|b| b.id == front).unwrap();
+            assert!(piece.alive, "{cell} mm");
+            let kg: f64 = piece
+                .cells
+                .iter()
+                .filter(|c| c.alive && c.mat == filler)
+                .map(|c| c.mass)
+                .sum();
+            let least = data.mat(filler).detonates.as_ref().unwrap().least_kg as f64;
+            assert!(kg >= least, "{cell} mm: {kg} kg");
+
+            // Struck end on by AP at 800 m/s, as a round without a fuze is in tests/loose.rs.
+            let (mut sim, _, front) = cut_apart(&data, cell);
+            let shot = FireCommand {
+                shell: "ap".into(),
+                pos_mm: V2::new(2700.0, 1500.0),
+                vel: V2::new(-800.0, 0.0),
+                yaw_deg: 0.0,
+            };
+            assert!(sim.fire(&shot));
+            run(&mut sim, 0.02);
+            assert_eq!(explosions(&sim), 1, "{cell} mm: {:?}", sim.events);
+            let piece = sim.bodies.iter().find(|b| b.id == front).unwrap();
+            let left = piece
+                .cells
+                .iter()
+                .filter(|c| c.alive && c.mat == filler)
+                .count();
+            assert!(
+                !piece.alive || left == 0,
+                "{cell} mm: {left} filler cells left"
+            );
+            assert!(sim.ledger.blast_j > 0.0, "{cell} mm");
+        }
+    }
+}
