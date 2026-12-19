@@ -25,7 +25,11 @@
             gun_height_m: 2.0,
             gun: "m6_37",
             objective: Knockout,
-            closed: Some("No rounds for the 37 mm M6 yet"),
+            budget: 150,
+            par: 47,
+            solution: [
+                (shell: "ap_37", at: (x: 188.0, y: 600.0), gun_height_m: 2.0),
+            ],
             // No berm (Solomon): the first level shows the whole tank.
         ),
         (
@@ -37,7 +41,11 @@
             gun_height_m: 2.0,
             gun: "m3_75",
             objective: Knockout,
-            closed: Some("No rounds for the 75 mm M3 yet"),
+            budget: 1020,
+            par: 333,
+            solution: [
+                (shell: "ap_75", at: (x: 1502.0, y: 1800.0), gun_height_m: 2.0),
+            ],
         ),
         (
             id: "zorin_front",
@@ -48,7 +56,11 @@
             gun_height_m: 2.0,
             gun: "m3_75",
             objective: Knockout,
-            closed: Some("No rounds for the 75 mm M3 yet"),
+            budget: 1020,
+            par: 333,
+            solution: [
+                (shell: "ap_75", at: (x: 1338.0, y: 1650.0), gun_height_m: 2.0),
+            ],
         ),
         (
             id: "sherman_front",

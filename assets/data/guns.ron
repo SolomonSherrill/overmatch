@@ -13,7 +13,7 @@
         year: 1941,
         tank: "stuart",
         tank_name: "M3 Stuart",
-        rounds: [],
+        rounds: ["ap_37", "apcbc_37"],
     ),
     (
         id: "m3_75",
@@ -22,7 +22,7 @@
         year: 1942,
         tank: "sherman75",
         tank_name: "M4 Sherman",
-        rounds: [],
+        rounds: ["ap_75", "apcbc_75"],
     ),
     (
         id: "m1_76",

@@ -753,6 +753,12 @@ mod tests {
             .position(|l| l.closed.is_none())
             .unwrap();
         act(&mut w, Act::Play(n));
+        // (A round of the level's own gun.)
+        let shell = {
+            let gun = &w.resource::<crate::attacker::Attacker>().levels.levels[n].gun;
+            let data = &w.resource::<Range>().data;
+            data.guns.iter().find(|g| &g.id == gun).unwrap().rounds[0].clone()
+        };
         let budget = |w: &World| {
             w.resource::<crate::attacker::Attacker>()
                 .play
@@ -761,7 +767,7 @@ mod tests {
                 .attempt
                 .spent
         };
-        act(&mut w, Act::Buy("ap".into()));
+        act(&mut w, Act::Buy(shell));
         assert!(budget(&w) > 0);
         // R once asks; the question goes after a while; R twice starts over (nothing bought).
         press(&mut w, Some(KeyCode::KeyR), &[], 0.0);
@@ -804,6 +810,20 @@ mod tests {
         let open: Vec<usize> = (0..levels.len())
             .filter(|&i| levels[i].closed.is_none())
             .collect();
+        // (Every level won before, so that every gun is open and a win has a next level.)
+        let ids: Vec<String> = open.iter().map(|&i| levels[i].id.clone()).collect();
+        let mut a = w.resource_mut::<crate::attacker::Attacker>();
+        for level in ids {
+            a.best.push(crate::attacker::Best {
+                level,
+                stars: 1,
+                earned: Default::default(),
+                tags: None,
+                cell_mm: 4.0,
+                spent: 0,
+                shots: 1,
+            });
+        }
         let end = |w: &mut World, won: bool| {
             let mut a = w.resource_mut::<crate::attacker::Attacker>();
             let p = a.play.as_mut().unwrap();

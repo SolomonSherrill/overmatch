@@ -1097,11 +1097,16 @@ mod tests {
             act(&mut w, a);
             assert_ne!(w.resource::<Range>().setup, before);
         }
-        // Other cells: the level begins again, with what was bought.
-        act(&mut w, Act::Buy("ap".into()));
+        // Other cells: the level begins again, with what was bought (a round of the level's gun).
+        let shell = {
+            let gun = &w.resource::<Attacker>().levels.levels[n].gun;
+            let data = &w.resource::<Range>().data;
+            data.guns.iter().find(|g| &g.id == gun).unwrap().rounds[0].clone()
+        };
+        act(&mut w, Act::Buy(shell.clone()));
         let i = Resolution::PRESETS.iter().position(|p| p.1 == 4.0).unwrap();
         act(&mut w, Act::Resolution(i));
-        assert_eq!(play(&w).attempt.rounds("ap"), 1);
+        assert_eq!(play(&w).attempt.rounds(&shell), 1);
         assert_eq!(w.resource::<Range>().setup.tanks.len(), 1);
         act(&mut w, Act::Go(Screen::Range));
         let range = w.resource::<Range>();
