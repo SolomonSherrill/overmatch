@@ -1857,7 +1857,9 @@ pub struct Enclosed {
     gear_colors: [[f32; 3]; GEAR_LOOKS.len()],
     /// For each cell: 0, or where something off the cut is drawn over the back wall (a seat, an
     /// extinguisher), 1 + its colour in `behind_colors`.
-    behind: Vec<u8>,
+    behind: Vec<u16>,
+    /// The back wall's plain colour, sRGB: what is behind the cut is dimmed toward it.
+    paint: [f32; 3],
     /// Those colours, linear and dimmed: each thing's own, then darker for its edge.
     behind_colors: Vec<[f32; 3]>,
 }
@@ -1878,37 +1880,67 @@ const GEAR_DIM: f32 = 0.6;
 const LINK_PITCH_MM: f64 = 140.0;
 const TEETH: f64 = 14.0;
 
-/// The back wall: ribs and frame lines every so many mm, rivets along the ribs, all in whole cells,
-/// and darker near the armor. Placeholders, visual only.
-const RIB_EVERY_MM: f64 = 400.0;
-const RIB_MM: f64 = 16.0;
+/// The back wall (the CutawaySpec board): the tank's own paint a third of the way toward the scene's
+/// dark; within a hand's width of the armor further toward it, dithered between the two a little
+/// further off; ribs across it with rivets down them, and faint frame lines. All in whole cells.
+/// Placeholders, visual only.
+const SCENE_DARK: [f32; 3] = [0.165, 0.165, 0.188];
+const WALL_TOWARD: f32 = 0.32;
+const NEAR_TOWARD: f32 = 0.52;
+const RIB_TOWARD: f32 = 0.42;
+/// How much darker (toward black) a rivet is than its rib, and a frame line than the wall.
+const RIVET_DARKER: f32 = 0.25;
+const FRAME_DARKER: f32 = 0.06;
+const NEAR_MM: f64 = 140.0;
+const DITHER_MM: f64 = 220.0;
+const RIB_EVERY_MM: f64 = 550.0;
+const RIB_MM: f64 = 28.0;
 const FRAME_EVERY_MM: f64 = 500.0;
 const FRAME_MM: f64 = 8.0;
-const RIVET_EVERY_MM: f64 = 80.0;
-/// Within these of the armor, the wall is shaded in three steps, mm.
-const SHADE_MM: [f64; 3] = [8.0, 20.0, 40.0];
-const SHADE: [f32; 4] = [0.5, 0.68, 0.84, 1.0];
-/// Plain wall, rib, frame line, rivet.
-const FEATURE: [f32; 4] = [1.0, 1.18, 0.8, 1.45];
-/// How bright the back wall is drawn against its paint: dim, so the cut reads first.
-const WALL_DIM: f32 = 0.2;
-const WALL_LOOKS: usize = 16;
+const RIVET_EVERY_MM: f64 = 100.0;
+/// The wall's looks: by the armor, then away from it; each plain, rib, frame line, rivet.
+const WALL_LOOKS: usize = 8;
+const BY_ARMOR: usize = 0;
+const AWAY: usize = 4;
 const BORE: u8 = 255;
 /// The paint of a tank without one.
 const PAINT: [f32; 3] = [0.78, 0.79, 0.79];
 
-/// The back wall's colours, linear, by look: 4 shades x (plain, rib, frame line, rivet).
+/// `c` mixed `k` of the way toward `to` (sRGB, as the boards mix).
+fn toward(c: [f32; 3], to: [f32; 3], k: f32) -> [f32; 3] {
+    [0, 1, 2].map(|n| c[n] + (to[n] - c[n]) * k)
+}
+
+/// The back wall's plain colour, sRGB.
+fn wall_paint(paint: [f32; 3]) -> [f32; 3] {
+    toward(paint, SCENE_DARK, WALL_TOWARD)
+}
+
+/// The back wall's colours, linear, by look (see `WALL_LOOKS`).
 fn wall_colors(paint: [f32; 3]) -> [[f32; 3]; WALL_LOOKS] {
     let table = lin_table();
-    let base = lin(paint, &table);
+    let rib = toward(paint, SCENE_DARK, RIB_TOWARD);
     std::array::from_fn(|n| {
-        let k = WALL_DIM * SHADE[n / 4] * FEATURE[n % 4];
-        base.map(|v| v * k)
+        let wall = match n / 4 {
+            0 => toward(paint, SCENE_DARK, NEAR_TOWARD),
+            _ => wall_paint(paint),
+        };
+        let c = match n % 4 {
+            0 => wall,
+            1 => rib,
+            2 => toward(wall, [0.0; 3], FRAME_DARKER),
+            _ => toward(rib, [0.0; 3], RIVET_DARKER),
+        };
+        lin(c, &table)
     })
 }
 
-/// How much darker the edge of something drawn behind the cut is than the rest of it.
-const BEHIND_EDGE: f32 = 0.7;
+/// What lies behind the cut is drawn this far toward the back wall's colour (sRGB), so that it
+/// reads as further off but is never lost in the wall.
+const BEHIND_TOWARD: f32 = 0.38;
+/// Each thing behind the cut has these looks: plain, lit under its top edge, shaded over its
+/// bottom edge, and its outline.
+const BEHIND_LOOKS: usize = 4;
 
 /// The running gear's colours, linear and dimmed, by look.
 fn gear_colors() -> [[f32; 3]; GEAR_LOOKS.len()] {
@@ -1961,6 +1993,7 @@ impl Enclosed {
                 gear_colors: gear_colors(),
                 behind: Vec::new(),
                 behind_colors: Vec::new(),
+                paint: wall_paint(paint.unwrap_or(PAINT)),
             };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
@@ -2037,7 +2070,7 @@ impl Enclosed {
         for &b in &todo {
             out[b] = true;
         }
-        let near = |k: usize, w: usize, h: usize| {
+        let near_of = |k: usize, w: usize, h: usize| {
             let (x, y) = (k % w, k / w);
             [
                 (x > 0).then(|| k - 1),
@@ -2047,7 +2080,7 @@ impl Enclosed {
             ]
         };
         while let Some(b) = todo.pop() {
-            for n in near(b, bw, bh).into_iter().flatten() {
+            for n in near_of(b, bw, bh).into_iter().flatten() {
                 if !out[n] && !blocked[n] {
                     out[n] = true;
                     todo.push(n);
@@ -2057,7 +2090,7 @@ impl Enclosed {
         // Then cell by cell: from the air of those blocks into the air of the blocks with material
         // in them that touch one, and no further (so a gap along a wall can't lead inside).
         let edge: Vec<bool> = (0..bw * bh)
-            .map(|b| blocked[b] && near(b, bw, bh).into_iter().flatten().any(|n| out[n]))
+            .map(|b| blocked[b] && near_of(b, bw, bh).into_iter().flatten().any(|n| out[n]))
             .collect();
         let block = |k: usize| (k / w) / seal * bw + (k % w) / seal;
         let mut reached = vec![false; w * h];
@@ -2066,7 +2099,7 @@ impl Enclosed {
             reached[k] = true;
         }
         while let Some(k) = todo.pop() {
-            for n in near(k, w, h).into_iter().flatten() {
+            for n in near_of(k, w, h).into_iter().flatten() {
                 let b = block(n);
                 if !reached[n] && !solid[n] && (out[b] || edge[b]) {
                     reached[n] = true;
@@ -2075,10 +2108,13 @@ impl Enclosed {
             }
         }
         let inside: Vec<bool> = reached.into_iter().map(|r| !r).collect();
-        // The back wall, where the air inside is (and where what is inside it was): shaded by how
-        // far the shell is, in steps of whole cells.
-        let steps = SHADE_MM.map(|d| (d / mm).round().max(1.0) as u16);
-        let far = steps[2] + 1;
+        // The back wall, where the air inside is (and where what is inside it was): darker within a
+        // hand's width of the shell, dithered a little further off, in whole cells.
+        let (near, dither) = (
+            (NEAR_MM / mm).round().max(1.0) as u16,
+            (DITHER_MM / mm).round().max(2.0) as u16,
+        );
+        let far = dither + 1;
         let mut dist = vec![far; w * h];
         let mut todo: std::collections::VecDeque<usize> =
             (0..w * h).filter(|&k| part[k] == 1).collect();
@@ -2090,7 +2126,7 @@ impl Enclosed {
             if d >= far {
                 continue;
             }
-            for n in near(k, w, h).into_iter().flatten() {
+            for n in near_of(k, w, h).into_iter().flatten() {
                 if dist[n] > d && inside[n] && part[n] != 1 {
                     dist[n] = d;
                     todo.push_back(n);
@@ -2105,10 +2141,13 @@ impl Enclosed {
                 1 => 0,
                 3 => BORE,
                 _ => {
-                    let (x, y) = (
-                        ((i0 + k % w) as f64 + 0.5) * mm - at.x,
-                        ((j0 + k / w) as f64 + 0.5) * mm - at.y,
-                    );
+                    let (i, j) = (i0 + k % w, j0 + k / w);
+                    let by_armor =
+                        dist[k] <= near || (dist[k] <= dither && (i + j).is_multiple_of(2));
+                    if by_armor {
+                        return 1 + BY_ARMOR as u8;
+                    }
+                    let (x, y) = ((i as f64 + 0.5) * mm - at.x, (j as f64 + 0.5) * mm - at.y);
                     let on_rib = x.rem_euclid(RIB_EVERY_MM) < rib;
                     let mid_rib = (x.rem_euclid(RIB_EVERY_MM) - 0.5 * rib).abs() < 0.5 * mm + 1e-9;
                     let feature = if on_rib && mid_rib && y.rem_euclid(RIVET_EVERY_MM) < rivet {
@@ -2120,8 +2159,7 @@ impl Enclosed {
                     } else {
                         0
                     };
-                    let shade = steps.iter().position(|&s| dist[k] <= s).unwrap_or(3);
-                    1 + (shade * 4 + feature) as u8
+                    1 + (AWAY + feature) as u8
                 }
             })
             .collect();
@@ -2147,20 +2185,23 @@ impl Enclosed {
             gear_colors: gear_colors(),
             behind: Vec::new(),
             behind_colors: Vec::new(),
+            paint: wall_paint(paint.unwrap_or(PAINT)),
         }
     }
 
-    /// With what lies off the cut drawn over the back wall, dimmed (`Section::behind`, in the
-    /// tank's frame, the tank at `at`, cells of `mm`): only where the back wall shows. Drawn in
-    /// order, each over the one before, with a darker edge a cell wide so that each reads.
+    /// With what lies off the cut drawn over the back wall (`Section::behind`, in the tank's frame,
+    /// the tank at `at`, cells of `mm`): only where the back wall shows. Drawn in order, each over
+    /// the one before, as a part is (CutawaySpec): its own colour dimmed toward the wall, outlined a
+    /// cell wide in a darker shade of it, lit under its top edge and shaded over its bottom edge.
     pub fn with_behind(mut self, behind: &[Behind], at: V2, mm: f64) -> Self {
-        if behind.is_empty() || self.w == 0 || behind.len() > 120 {
+        let most = (u16::MAX as usize - 1) / BEHIND_LOOKS;
+        if behind.is_empty() || self.w == 0 || behind.len() > most {
             return self;
         }
         let table = lin_table();
         let (w, h) = (self.w, self.h);
-        let mut drawn = vec![0u8; w * h];
-        let mut colors = Vec::with_capacity(2 * behind.len());
+        let mut drawn = vec![0u16; w * h];
+        let mut colors = Vec::with_capacity(BEHIND_LOOKS * behind.len());
         let centre = |x: usize, y: usize| {
             V2::new(
                 ((self.i0 + x) as f64 + 0.5) * mm - at.x,
@@ -2171,9 +2212,15 @@ impl Enclosed {
             ((v / mm).floor() as isize - o as isize).clamp(0, n as isize - 1) as usize
         };
         for (n, b) in behind.iter().enumerate() {
-            let base = lin(hex(&b.paint), &table).map(|v| v * GEAR_DIM);
-            colors.push(base);
-            colors.push(base.map(|v| v * BEHIND_EDGE));
+            let base = toward(hex(&b.paint), self.paint, BEHIND_TOWARD);
+            for c in [
+                base,
+                toward(base, [1.0; 3], crate::palette::TILE_LIT),
+                toward(base, [0.0; 3], crate::palette::TILE_SHADED),
+                toward(base, [0.0; 3], crate::palette::TILE_OUTLINE),
+            ] {
+                colors.push(lin(c, &table));
+            }
             let (lo, hi) = b.shape.bbox();
             let (x0, x1) = (cell(lo.x + at.x, self.i0, w), cell(hi.x + at.x, self.i0, w));
             let (y0, y1) = (cell(lo.y + at.y, self.j0, h), cell(hi.y + at.y, self.j0, h));
@@ -2190,7 +2237,16 @@ impl Enclosed {
                     let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
                         .iter()
                         .any(|(dx, dy)| !within(xi + dx, yi + dy));
-                    drawn[k] = (1 + 2 * n + usize::from(edge)) as u8;
+                    let look = if edge {
+                        3
+                    } else if !within(xi, yi + 2) {
+                        1
+                    } else if !within(xi, yi - 2) {
+                        2
+                    } else {
+                        0
+                    };
+                    drawn[k] = (1 + BEHIND_LOOKS * n + look) as u16;
                 }
             }
         }
@@ -2908,8 +2964,8 @@ mod tests {
                             if let Some(c) = e.wall(i, j) {
                                 assert!(e.inside(i, j));
                                 seen[e.wall[k] as usize - 1] = true;
-                                // (Under the bloom threshold and darker than the paint by far.)
-                                assert!(c.iter().all(|&v| v < 0.3), "{}: {c:?}", tank.id);
+                                // (Under the bloom threshold.)
+                                assert!(c.iter().all(|&v| v < 1.0), "{}: {c:?}", tank.id);
                             }
                             if !e.inside(i, j) {
                                 assert!(!e.covers(i, j));
@@ -2917,10 +2973,10 @@ mod tests {
                         }
                     }
                     // Shaded next to the armor, plain further off, ribs and rivets somewhere.
-                    assert!(seen[0] || seen[1], "{}: no shade by the armor", tank.id);
-                    assert!(seen[12], "{} {facing:?} {mm} mm: no plain wall", tank.id);
+                    assert!(seen[BY_ARMOR], "{}: no shade by the armor", tank.id);
+                    assert!(seen[AWAY], "{} {facing:?} {mm} mm: no plain wall", tank.id);
                     assert!(
-                        seen[13] && seen[15],
+                        seen[AWAY + 1] && seen[AWAY + 3],
                         "{} {facing:?} {mm} mm: no ribs or rivets",
                         tank.id
                     );
@@ -2939,6 +2995,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The back wall is the tank's own paint only lightly dimmed (a third of the way toward the
+    /// scene's dark, the CutawaySpec board), darker by the armor, and what lies behind the cut is
+    /// between its own paint and the wall's.
+    #[test]
+    fn the_back_wall_is_lightly_dimmed() {
+        let ivory = hex("#E4D9BC");
+        let table = lin_table();
+        let c = wall_colors(ivory);
+        let want = lin(toward(ivory, SCENE_DARK, 0.32), &table);
+        assert!(
+            (0..3).all(|k| (c[AWAY][k] - want[k]).abs() < 1e-3),
+            "{:?}",
+            c[AWAY]
+        );
+        assert!((0..3).all(|k| c[BY_ARMOR][k] < c[AWAY][k]));
+        // Light: brighter than half the paint (linear), so it never reads as a black hole.
+        let paint = lin(ivory, &table);
+        assert!((0..3).all(|k| c[AWAY][k] > 0.4 * paint[k]), "{:?}", c[AWAY]);
+        let solids = parts(
+            overmatch_core::GameData::embedded()
+                .tank("tiger")
+                .unwrap()
+                .section(overmatch_core::Facing::Front),
+            &overmatch_core::GameData::embedded(),
+        );
+        let at = V2::new(3000.0, 0.0);
+        let behind = [Behind {
+            name: "Radio".into(),
+            shape: overmatch_core::Shape::Polygon {
+                points: vec![
+                    V2::new(1000.0, 1250.0),
+                    V2::new(1280.0, 1250.0),
+                    V2::new(1280.0, 1500.0),
+                    V2::new(1000.0, 1500.0),
+                ],
+            },
+            paint: "#4E5A48".into(),
+        }];
+        let e = Enclosed::new(&solids, at, 4.0, Some(ivory), None).with_behind(&behind, at, 4.0);
+        let mid = e.wall(
+            ((1140.0 + at.x) / 4.0) as usize,
+            ((1375.0 + at.y) / 4.0) as usize,
+        );
+        let want = lin(
+            toward(hex("#4E5A48"), wall_paint(ivory), BEHIND_TOWARD),
+            &table,
+        );
+        let mid = mid.expect("the radio is drawn");
+        assert!(
+            (0..3).all(|k| (mid[k] - want[k]).abs() < 1e-3),
+            "{mid:?} {want:?}"
+        );
     }
 
     /// What lies off the cut is drawn only where the back wall shows (never over armor, the scene
@@ -2976,8 +3086,8 @@ mod tests {
                             tank.id
                         );
                         let c = e.wall(i, j).unwrap();
-                        assert!(c.iter().all(|&v| v < 0.3), "{}: {c:?}", tank.id);
-                        if b.is_multiple_of(2) {
+                        assert!(c.iter().all(|&v| v < 1.0), "{}: {c:?}", tank.id);
+                        if (b as usize - 1) % BEHIND_LOOKS == 3 {
                             edge += 1
                         } else {
                             inner += 1

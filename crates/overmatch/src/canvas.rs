@@ -8,6 +8,7 @@
 //! that come into it; up to four sprites put the pieces together. Only chunks whose cells or
 //! light changed are painted, and only those are sent to the GPU (`upload`).
 
+use crate::palette::Band;
 use crate::palette::Palettes;
 use crate::player::Player;
 use crate::render::*;
@@ -29,7 +30,9 @@ use overmatch_core::{AIR, V2};
 
 /// Light with nothing in the way, and inside (behind armor), as a share of full colour.
 pub const AMBIENT: f32 = 0.9;
-pub const INTERIOR: f32 = 0.42;
+/// (Only a little dimmer than outside: the back wall and the parts in front of it are drawn in
+/// their own colours, as on the CutawaySpec board, with the wall already dimmed toward the dark.)
+pub const INTERIOR: f32 = 0.82;
 const WARM: C3 = [1.0, 0.55, 0.25];
 
 /// Light is kept for squares of 4 x 4 cells: so many of them along a chunk.
@@ -83,10 +86,10 @@ pub struct Canvas {
     blur: Vec<C3>,
     /// What is drawn as cut armor, worked out when the range changes.
     shells: Option<Owners<C3>>,
-    /// Per chunk, as last painted: which cells along each side (left, right, bottom, top) are
-    /// air. A cut face's bright edge looks at the next cell, so when these change the chunk on
-    /// that side is painted again too.
-    borders: Vec<[u32; 4]>,
+    /// Per chunk, as last painted: a digest of the parts of the cells along each side (left, right,
+    /// bottom, top), as far in as a cell's outline and light look. A cell's look depends on the
+    /// parts next to it, so when these change the chunk on that side is painted again too.
+    borders: Vec<[u64; 4]>,
 }
 
 /// The texture's size for a window: there is always room for what is in view and a chunk more
@@ -499,11 +502,136 @@ struct Painter<'a> {
     stood: Option<&'a Stood>,
     /// The tanks' insides, where their back walls are drawn (only in the Normal view).
     walls: &'a [crate::backdrop::Enclosed],
+    /// Cells per display block: the unit of tiles, outlines and light from above, so that they read
+    /// as whole blocks at any zoom.
+    unit: usize,
+}
+
+/// Which part a cell is of, for the cutaway's outlines (Normal view): air outside a tank, air
+/// inside one, or else its material and owner.
+const OUTSIDE: u32 = 0;
+const INSIDE: u32 = 1;
+#[inline]
+fn part_key(c: CellLook) -> u32 {
+    ((c.mat as u32 + 1) << 16) | c.owner as u32
+}
+/// The material of a part (0 for air).
+#[inline]
+fn key_mat(k: u32) -> u32 {
+    k >> 16
+}
+
+/// The parts of a chunk's cells and of those within `reach` of it (see `Painter::hood`).
+struct Hood {
+    x0: isize,
+    y0: isize,
+    w: usize,
+    keys: Vec<u32>,
+}
+
+impl Hood {
+    #[inline]
+    fn get(&self, i: isize, j: isize) -> u32 {
+        self.keys[(j - self.y0) as usize * self.w + (i - self.x0) as usize]
+    }
 }
 
 impl Painter<'_> {
-    /// Surface colour and glow of cell (i, j), which looks like `at`.
-    fn color(&self, at: (CellLook, i8, u8), i: usize, j: usize) -> (C3, C3) {
+    /// How far from a cell its look depends on other cells: its outline looks a block away, the
+    /// light under its top edge two.
+    fn reach(&self) -> usize {
+        2 * self.unit
+    }
+
+    /// The part of cell (i, j) (see `part_key`); off the range is air outside.
+    fn key_at(&self, i: isize, j: isize) -> u32 {
+        if i < 0 || j < 0 || i as usize >= self.s.w || j as usize >= self.s.h {
+            return OUTSIDE;
+        }
+        let (i, j) = (i as usize, j as usize);
+        let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
+        let cell = self
+            .s
+            .chunk(c)
+            .map_or_else(CellLook::default, |l| l.at(j % CHUNK * CHUNK + i % CHUNK).0);
+        if cell.mat != AIR {
+            part_key(cell)
+        } else if self.walls.iter().any(|e| e.covers(i, j)) {
+            INSIDE
+        } else {
+            OUTSIDE
+        }
+    }
+
+    /// The parts of chunk `c`'s cells and of all within `reach` of them.
+    fn hood(&self, c: usize) -> Hood {
+        let r = self.reach() as isize;
+        let (x0, y0) = (
+            (c % self.s.chunks_w * CHUNK) as isize - r,
+            (c / self.s.chunks_w * CHUNK) as isize - r,
+        );
+        let w = CHUNK + 2 * r as usize;
+        let mut keys = Vec::with_capacity(w * w);
+        for y in 0..w as isize {
+            for x in 0..w as isize {
+                keys.push(self.key_at(x0 + x, y0 + y));
+            }
+        }
+        Hood { x0, y0, w, keys }
+    }
+
+    /// Where cell (i, j), which looks like `c`, lies in its part, for its tile (Normal view); none
+    /// for air or a material without a tile. `key` gives the part of any cell within `reach`.
+    /// Cut armor (whole or not) gets the bright edge where it meets the air outside and an outline
+    /// only where it meets another material (its inner face sits on the back wall's shade, and
+    /// plates of one material run on without a seam); every other part an outline wherever it meets
+    /// something else, the block under its top edge lit and the one over its bottom edge shaded.
+    fn place(
+        &self,
+        c: CellLook,
+        i: usize,
+        j: usize,
+        key: impl Fn(isize, isize) -> u32,
+    ) -> Option<Place> {
+        if c.mat == AIR || self.view != View::Normal {
+            return None;
+        }
+        let tile = self.look.mat(c.mat).tile?;
+        let k = part_key(c);
+        let cut = tile.cut && self.armor.get(c.owner).is_some();
+        let u = self.unit as isize;
+        let (x, y) = (i as isize, j as isize);
+        let sides = [key(x - u, y), key(x + u, y), key(x, y - u), key(x, y + u)];
+        let (bright, outline, band, top) = if cut {
+            let bright = sides.contains(&OUTSIDE);
+            let other = sides
+                .iter()
+                .any(|&n| n > INSIDE && key_mat(n) != key_mat(k));
+            (bright, !bright && other, Band::Plain, false)
+        } else {
+            let top = key(x, y + 2 * u) != k;
+            let band = if top {
+                Band::Lit
+            } else if key(x, y - 2 * u) != k {
+                Band::Shaded
+            } else {
+                Band::Plain
+            };
+            (false, sides.iter().any(|&n| n != k), band, top)
+        };
+        Some(Place {
+            x: (i / self.unit) as i64,
+            y: -((j / self.unit) as i64),
+            band,
+            outline,
+            bright,
+            top,
+        })
+    }
+
+    /// Surface colour and glow of cell (i, j), which looks like `at` and lies at `place` in its
+    /// part.
+    fn color(&self, at: (CellLook, i8, u8), i: usize, j: usize, place: Option<Place>) -> (C3, C3) {
         if at.0.mat == AIR {
             if self.stood.is_some_and(|s| s.held(i, j)) {
                 return (self.look.gone, [0.0; 3]);
@@ -515,11 +643,21 @@ impl Painter<'_> {
                 return (gear, [0.0; 3]);
             }
         }
-        let (mut rgb, glow) =
-            cell_colors(self.look, self.view, self.armor, at, self.s.cell_mm, i, j);
-        // A cut face's outer edge, where it meets the air outside the tank, is bright.
+        let (mut rgb, glow) = cell_colors(
+            self.look,
+            self.view,
+            self.armor,
+            at,
+            self.s.cell_mm,
+            i,
+            j,
+            place,
+        );
+        // A cut face's outer edge, where it meets the air outside the tank, is bright. (Tiled
+        // materials have theirs from `place`.)
         let c = at.0;
         if self.view == View::Normal
+            && place.is_none()
             && c.mat != AIR
             && c.sound() >= 1.0
             && self.armor.get(c.owner).is_some()
@@ -554,7 +692,8 @@ impl Painter<'_> {
         let c = j / CHUNK * self.s.chunks_w + i / CHUNK;
         let look = self.s.chunk(c);
         let at = look.map_or_else(Default::default, |l| l.at(j % CHUNK * CHUNK + i % CHUNK));
-        self.color(at, i, j)
+        let place = self.place(at.0, i, j, |x, y| self.key_at(x, y));
+        self.color(at, i, j, place)
     }
 
     /// How much of the `lod` x `lod` cells from (i, j) on hide a backdrop: what is not air, or
@@ -591,18 +730,30 @@ impl Painter<'_> {
         (scale(sum.0, share), scale(sum.1, share))
     }
 
-    /// Which cells along each side of chunk `c` (left, right, bottom, top) are air.
-    fn sides(&self, c: usize) -> [u32; 4] {
+    /// A digest of the parts of the cells along each side of chunk `c` (left, right, bottom, top),
+    /// `reach` deep.
+    fn sides(&self, c: usize) -> [u64; 4] {
         let Some(look) = self.s.chunk(c) else {
-            return [u32::MAX; 4];
+            return [u64::MAX; 4];
         };
-        let air = |x: usize, y: usize| (look.at(y * CHUNK + x).0.mat == AIR) as u32;
-        let mut out = [0u32; 4];
+        let r = self.reach().min(CHUNK);
+        let key = |x: usize, y: usize| {
+            let cell = look.at(y * CHUNK + x).0;
+            if cell.mat == AIR {
+                0
+            } else {
+                part_key(cell) as u64
+            }
+        };
+        let mut out = [0xcbf2_9ce4_8422_2325u64; 4];
+        let mut add = |s: usize, v: u64| out[s] = (out[s] ^ v).wrapping_mul(0x0100_0000_01b3);
         for n in 0..CHUNK {
-            out[0] |= air(0, n) << n;
-            out[1] |= air(CHUNK - 1, n) << n;
-            out[2] |= air(n, 0) << n;
-            out[3] |= air(n, CHUNK - 1) << n;
+            for d in 0..r {
+                add(0, key(d, n));
+                add(1, key(CHUNK - 1 - d, n));
+                add(2, key(n, d));
+                add(3, key(n, CHUNK - 1 - d));
+            }
         }
         out
     }
@@ -618,11 +769,15 @@ impl Painter<'_> {
         let side = CHUNK / lod;
         let mut out = vec![([0.0; 3], [0.0; 3]); side * side];
         let share = 1.0 / (lod * lod) as f32;
+        let hood = (self.view == View::Normal && look.is_some()).then(|| self.hood(c));
         for q in 0..PAGE {
             let (x, y) = (q % CHUNK, q / CHUNK);
             let (i, j) = (x0 + x, y0 + y);
             let at = look.as_ref().map_or_else(Default::default, |l| l.at(q));
-            let (b, e) = self.color(at, i, j);
+            let place = hood
+                .as_ref()
+                .and_then(|h| self.place(at.0, i, j, |x, y| h.get(x, y)));
+            let (b, e) = self.color(at, i, j, place);
             let o = &mut out[y / lod * side + x / lod];
             for n in 0..3 {
                 o.0[n] += b[n] * share;
@@ -670,7 +825,7 @@ pub fn paint(
         c.borders.clear();
     }
     if c.borders.len() != s.chunks_w * s.chunks_h {
-        c.borders = vec![[u32::MAX; 4]; s.chunks_w * s.chunks_h];
+        c.borders = vec![[u64::MAX; 4]; s.chunks_w * s.chunks_h];
     }
     let size = texture_size(cam.window);
     if size != c.size {
@@ -744,6 +899,7 @@ pub fn paint(
         armor: &armor,
         stood,
         walls,
+        unit: block,
     };
     let visible = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
     let slot_of = |cx: usize, cy: usize| cy % ny * nx + cx % nx;
@@ -1149,6 +1305,7 @@ mod tests {
             armor: &armor,
             stood: (view == View::Damage).then_some(&*s.stood),
             walls,
+            unit: c.block as usize,
         };
         let lod = (1.0 / ppc).round().max(1.0) as usize;
         let block = c.block as usize / lod;
@@ -1280,6 +1437,85 @@ mod tests {
         }
     }
 
+    /// Visual settings never change the simulation (hard invariant 2): the same shot into a tank,
+    /// once painted plainly and once with every drawing setting changing from frame to frame while
+    /// it plays (each view in turn, the palettes, each display pixel size, gore, snapped bodies,
+    /// the zoom, the back walls worked out again), ends in the same world.
+    #[test]
+    fn drawing_settings_never_change_the_sim() {
+        use crate::player::Tick;
+        use bevy::ecs::system::RunSystemOnce;
+        use overmatch_core::tank::ModuleKind;
+        use overmatch_core::{Facing, V2};
+        let run = |busy: bool| {
+            let mut w = crate::ui::world_for_tests();
+            w.init_resource::<Assets<Image>>();
+            w.init_resource::<CanvasPatches>();
+            w.init_resource::<DrawTimes>();
+            let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+            w.insert_resource(backdrop);
+            w.run_system_once(setup).unwrap();
+            settle(&mut w);
+            let fire = |mut range: ResMut<Range>, mut player: ResMut<Player>| {
+                let at = V2::new(6000.0, 1300.0);
+                range
+                    .add_tank("ft", Facing::Front, at, &mut player)
+                    .unwrap();
+                let section = range.section(0).unwrap();
+                let mut all = section.modules.iter();
+                let engine = all.find(|m| m.kind == ModuleKind::Engine).unwrap();
+                let (lo, hi) = engine.shape.bbox();
+                let at = (lo + hi) * 0.5 + range.setup.tanks[0].at;
+                (range.gun.aim_x_mm, range.gun.aim_mm) = (at.x, at.y);
+                range.solve_aim();
+                range.fire(&mut player, 0.0).unwrap();
+            };
+            w.run_system_once(fire).unwrap();
+            let walls =
+                |range: Res<Range>, mut b: ResMut<crate::backdrop::Backdrop>| b.shelter(&range);
+            w.run_system_once(walls).unwrap();
+            let views = [
+                View::Normal,
+                View::Stress,
+                View::Temperature,
+                View::Armor,
+                View::Damage,
+            ];
+            let start = std::time::Instant::now();
+            for n in 0.. {
+                if w.resource::<Player>().at_rest().is_some() {
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 900, "it never comes to rest");
+                if busy {
+                    let mut s = w.resource_mut::<Settings>();
+                    s.view = views[n % views.len()];
+                    s.pixel_size = PixelSize::ALL[n % PixelSize::ALL.len()];
+                    s.gore = crate::state::Gore::ALL[n % 3];
+                    s.snap_chunks = n % 2 == 1;
+                    s.shake = n % 3 == 0;
+                    if n % 7 == 0 {
+                        w.resource_mut::<Palettes>().cycle(false);
+                    }
+                    let mut cam = w.resource_mut::<CamState>();
+                    (cam.window, cam.ppc) = (Vec2::new(1600.0, 900.0), [0.5, 1.0, 3.0, 8.0][n % 4]);
+                    w.run_system_once(walls).unwrap();
+                }
+                w.run_system_once(paint).unwrap();
+                w.resource_mut::<CanvasPatches>().0.clear();
+                w.resource_mut::<Player>().advance(Tick {
+                    dt: 0.05,
+                    speed: 1.0,
+                    step: false,
+                });
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let end = w.resource::<Player>().at_rest().unwrap();
+            end.sim.state_hash()
+        };
+        assert_eq!(run(false), run(true));
+    }
+
     /// A cut face's bright outer edge follows the air next to it, also across a chunk border:
     /// when cells along one chunk's side are lost, the unchanged chunk beside it is painted again
     /// where its edge now meets that air (lane 3 saw stale edges there).
@@ -1329,6 +1565,7 @@ mod tests {
                 armor: &armor,
                 stood: None,
                 walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
+                unit: 1,
             };
             painter.chunk(c, 1)
         };
@@ -1469,6 +1706,7 @@ mod tests {
             armor: &Owners::default(),
             stood: None,
             walls: &[],
+            unit: 1,
         };
         let solid = (0..scene.chunks_w * scene.chunks_h)
             .find(|&c| painter.chunk(c, 1).is_some())

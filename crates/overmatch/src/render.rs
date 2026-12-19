@@ -3,7 +3,7 @@
 //! painted in `canvas`.
 
 use crate::canvas::Canvas;
-use crate::palette::{Ground, MatCols, Palettes, Pattern};
+use crate::palette::{Band, Ground, MatCols, Palettes, Pattern};
 use crate::player::Player;
 use crate::state::*;
 use bevy::asset::RenderAssetUsages;
@@ -36,6 +36,8 @@ pub struct Look {
     pub armor: Vec<C3>,
     other: C3,
     spall: C3,
+    /// Cut armor's bright edge where it meets the air outside.
+    pub cut_edge: C3,
     /// By how whole a cell still is; none if it is.
     damage: Vec<Option<C3>>,
     pub gone: C3,
@@ -66,6 +68,7 @@ impl Look {
             armor: r.armor.iter().map(|c| c.lin()).collect(),
             other: r.other.lin(),
             spall: pal.file.scene.spall.lin(),
+            cut_edge: pal.file.scene.cut_edge.lin(),
             damage: (0..=255)
                 .map(|sound| {
                     let step = damage_step(1.0 - sound as f32 / 255.0, r.damage.len())?;
@@ -125,9 +128,13 @@ pub fn hash(i: usize, j: usize) -> f32 {
 }
 
 /// A cut face of armor: the material's colour as sliced metal (brighter than its surface, its own
-/// grain kept) with a diagonal hatch fixed to the grid. Visual only.
+/// grain kept) with a diagonal hatch fixed to the grid. Visual only. (A material with a tile is cut
+/// as its tile shows it.)
 #[inline]
 pub fn cut(c: &MatCols, i: usize, j: usize) -> C3 {
+    if c.tile.is_some() {
+        return texture(c, i, j);
+    }
     let face = mix(texture(c, i, j), c.light, CUT_LIGHT);
     if (i + j).is_multiple_of(HATCH) {
         mix(face, c.dark, CUT_HATCH)
@@ -143,9 +150,13 @@ const CUT_HATCH: f32 = 0.3;
 const HATCH: usize = 4;
 pub const CUT_EDGE: f32 = 0.55;
 
-/// A material's colour at cell (i, j), before light, wear and heat.
+/// A material's colour at cell (i, j) (j up), before light, wear and heat: its tile, a cell to a
+/// block, or else its pattern.
 #[inline]
 pub fn texture(c: &MatCols, i: usize, j: usize) -> C3 {
+    if let Some(t) = &c.tile {
+        return t.color(i as i64, -(j as i64), Band::Plain, false);
+    }
     let fine = hash(i, j);
     let v = match c.pattern {
         Pattern::Grain => fine,
@@ -534,8 +545,69 @@ pub fn air(look: &Look, cell: f32, i: usize, j: usize) -> C3 {
     if line { look.bg_line } else { look.bg }
 }
 
+/// Where a cell lies in its part, for its tile in the Normal view (see `canvas::Painter::place`):
+/// its display block (y down), and whether it is on the part's outline, on cut armor's bright
+/// edge to the air outside, in the band under the part's top edge or over its bottom edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub x: i64,
+    pub y: i64,
+    pub band: Band,
+    pub outline: bool,
+    pub bright: bool,
+    pub top: bool,
+}
+
+/// A tiled cell as the cutaway draws it (CutawaySpec, MaterialTiles): cut armor's bright edge to
+/// the air outside, else the outline in a darker shade of its own colour, else its tile in its band.
+#[inline]
+pub fn tiled(look: &Look, t: &crate::palette::TileCols, p: Place) -> C3 {
+    if p.bright {
+        look.cut_edge
+    } else if p.outline {
+        t.outline
+    } else {
+        t.color(p.x, p.y, p.band, p.top)
+    }
+}
+
+/// Surface colour and glow of a tiled cell in the Normal view, at `p` in its part.
+fn tiled_cell(
+    look: &Look,
+    (t, p): (&crate::palette::TileCols, Place),
+    (c, heat): (CellLook, u8),
+    i: usize,
+    j: usize,
+) -> (C3, C3) {
+    let pal = look.mat(c.mat);
+    let cov = c.cover().clamp(0.35, 1.0);
+    let mut rgb = tiled(look, t, p);
+    // (Bent and broken surfaces still catch the light by their normals.)
+    if c.sound() < 1.0
+        && let Some((nx, ny)) = c.normal()
+    {
+        let l = -0.55 * nx + 0.83 * ny;
+        rgb = if l > 0.0 {
+            mix(rgb, pal.light, l * 0.4)
+        } else {
+            mix(rgb, pal.dark, -l * 0.45)
+        };
+    }
+    if cracked(c.sound(), i, j) {
+        let crack = if hash(j * 7 + 3, i * 13 + 1) > 0.2 {
+            0.25
+        } else {
+            0.5
+        };
+        rgb = mix(scale(pal.dark, crack), rgb, 0.5 * c.sound());
+    }
+    let glow = look.glow[heat as usize];
+    (heated(mix(look.bg, rgb, cov), glow), glow)
+}
+
 /// Surface colour and glow of a grid cell that looks like `c`, with these stress and heat
-/// codes.
+/// codes; in the Normal view, where it lies in its part, if that is known.
+#[allow(clippy::too_many_arguments)]
 pub fn cell_colors(
     look: &Look,
     view: View,
@@ -544,6 +616,7 @@ pub fn cell_colors(
     cell: f32,
     i: usize,
     j: usize,
+    place: Option<Place>,
 ) -> (C3, C3) {
     const NONE: C3 = [0.0; 3];
     if c.mat == overmatch_core::AIR {
@@ -553,6 +626,9 @@ pub fn cell_colors(
     match view {
         View::Normal => {
             let pal = look.mat(c.mat);
+            if let (Some(t), Some(p)) = (&pal.tile, place) {
+                return tiled_cell(look, (t, p), (c, heat), i, j);
+            }
             let (dark, light) = (pal.dark, pal.light);
             // Armor that is still whole is drawn as cut (in this view `armor` marks it).
             let whole = c.sound() >= 1.0 && armor.get(c.owner).is_some();

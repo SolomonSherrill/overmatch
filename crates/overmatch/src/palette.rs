@@ -53,6 +53,47 @@ pub struct Texture {
     pub amount: f32,
 }
 
+/// One mark of a tile: where `(a x + b y) mod every == at` (x, y in display blocks, y down), this
+/// colour; with `top`, only along a part's top edge.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct TileMark {
+    pub a: i16,
+    pub b: i16,
+    pub every: u16,
+    #[serde(default)]
+    pub at: u16,
+    pub colour: String,
+    #[serde(default)]
+    pub top: bool,
+}
+
+/// How a material looks in the Normal view (the MaterialTiles board): its colour and marks, and
+/// whether it is drawn as cut armor.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Tile {
+    pub material: String,
+    pub base: String,
+    #[serde(default)]
+    pub marks: Vec<TileMark>,
+    #[serde(default)]
+    pub cut: bool,
+}
+
+/// sRGB "#RRGGBB" as components 0..1.
+pub fn hex(s: &str) -> Result<Rgb, String> {
+    let s = s
+        .strip_prefix('#')
+        .filter(|s| s.len() == 6)
+        .ok_or(format!("{s}: not #RRGGBB"))?;
+    let c = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).map(|v| v as f32 / 255.0);
+    let bad = |_| format!("#{s}: not #RRGGBB");
+    Ok(Rgb(
+        c(0).map_err(bad)?,
+        c(2).map_err(bad)?,
+        c(4).map_err(bad)?,
+    ))
+}
+
 /// Steps of the data views, low to high.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Ramps {
@@ -100,6 +141,8 @@ pub struct SceneCols {
     pub flight: Rgb,
     pub hover: Rgb,
     pub spall: Rgb,
+    /// The bright outer edge of cut armor where it meets the air outside.
+    pub cut_edge: Rgb,
     pub warning: Rgb,
     pub label: Rgb,
     pub debug_normal: Rgb,
@@ -158,6 +201,8 @@ pub struct UiCols {
 pub struct Colours {
     pub default: String,
     pub textures: Vec<Texture>,
+    #[serde(default)]
+    pub tiles: Vec<Tile>,
     pub ramps: Ramps,
     pub marks: Marks,
     pub scene: SceneCols,
@@ -185,6 +230,97 @@ pub struct MatCols {
     pub light: [f32; 3],
     pub pattern: Pattern,
     pub amount: f32,
+    /// Its tile, if it has one (all but tissue).
+    pub tile: Option<TileCols>,
+}
+
+/// The most marks a tile has.
+pub const MAX_MARKS: usize = 4;
+/// How a part is shaded, as on the CutawaySpec board (sRGB mixes): the block under its top edge
+/// toward white, the one over its bottom edge toward black, and its outline (a darker shade of
+/// its own colour) further toward black.
+pub const TILE_LIT: f32 = 0.16;
+pub const TILE_SHADED: f32 = 0.18;
+pub const TILE_OUTLINE: f32 = 0.45;
+
+/// Where in a part a cell is, for its shade: inside, in the band under its top edge, over its
+/// bottom edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    Plain = 0,
+    Lit = 1,
+    Shaded = 2,
+}
+
+/// A tile in linear colours, ready to paint.
+#[derive(Clone, Copy, Debug)]
+pub struct TileCols {
+    /// The base colour and then each mark's: plain, lit, shaded.
+    pub cols: [[[f32; 3]; 3]; MAX_MARKS + 1],
+    /// Each mark: a, b, every, at, top only.
+    pub marks: [(i16, i16, u16, u16, bool); MAX_MARKS],
+    pub n: u8,
+    pub outline: [f32; 3],
+    pub cut: bool,
+}
+
+impl TileCols {
+    fn new(t: &Tile) -> Result<Self, String> {
+        if t.marks.len() > MAX_MARKS {
+            return Err(format!("{}: more than {MAX_MARKS} marks", t.material));
+        }
+        let shades = |c: Rgb| {
+            let to = |c: Rgb, w: f32, k: f32| {
+                Rgb(
+                    c.0 + (w - c.0) * k,
+                    c.1 + (w - c.1) * k,
+                    c.2 + (w - c.2) * k,
+                )
+            };
+            [
+                c.lin(),
+                to(c, 1.0, TILE_LIT).lin(),
+                to(c, 0.0, TILE_SHADED).lin(),
+            ]
+        };
+        let base = hex(&t.base)?;
+        let mut cols = [shades(base); MAX_MARKS + 1];
+        let mut marks = [(0, 0, 1, 0, false); MAX_MARKS];
+        for (k, m) in t.marks.iter().enumerate() {
+            if m.every == 0 {
+                return Err(format!("{}: a mark every 0", t.material));
+            }
+            cols[k + 1] = shades(hex(&m.colour)?);
+            marks[k] = (m.a, m.b, m.every, m.at, m.top);
+        }
+        let k = 1.0 - TILE_OUTLINE;
+        Ok(TileCols {
+            cols,
+            marks,
+            n: t.marks.len() as u8,
+            outline: Rgb(base.0 * k, base.1 * k, base.2 * k).lin(),
+            cut: t.cut,
+        })
+    }
+
+    /// Which colour (0 the base, else 1 + a mark) is at display block (x, y), y down; `top`:
+    /// on the part's top edge.
+    #[inline]
+    pub fn at(&self, x: i64, y: i64, top: bool) -> usize {
+        for (k, &(a, b, every, at, only_top)) in self.marks[..self.n as usize].iter().enumerate() {
+            let v = (a as i64 * x + b as i64 * y).rem_euclid(every as i64);
+            if v == at as i64 && (top || !only_top) {
+                return k + 1;
+            }
+        }
+        0
+    }
+
+    /// The colour at display block (x, y), y down, in this band.
+    #[inline]
+    pub fn color(&self, x: i64, y: i64, band: Band, top: bool) -> [f32; 3] {
+        self.cols[self.at(x, y, top)][band as usize]
+    }
 }
 
 #[derive(Resource)]
@@ -239,7 +375,10 @@ impl Palettes {
         let p = self.cur();
         let mut out = vec![neutral(); data.materials.len() + 1];
         for (i, m) in data.materials.iter().enumerate() {
-            if let Some(c) = p.materials.iter().find(|c| c.material == m.known_as()) {
+            if let Some(t) = self.file.tiles.iter().find(|t| t.material == m.known_as()) {
+                // (Checked when the file was read.)
+                out[i + 1] = tiled(t).unwrap_or_else(|_| neutral());
+            } else if let Some(c) = p.materials.iter().find(|c| c.material == m.known_as()) {
                 let mut textures = self.file.textures.iter();
                 let texture = textures.find(|t| t.material == m.known_as());
                 out[i + 1] = cols(c, texture);
@@ -271,7 +410,26 @@ pub fn parse(text: &str) -> Result<Colours, String> {
             return Err(format!("the {name} ramp needs {steps} colours"));
         }
     }
+    for t in &file.tiles {
+        TileCols::new(t)?;
+    }
     Ok(file)
+}
+
+/// A material drawn by its tile.
+fn tiled(t: &Tile) -> Result<MatCols, String> {
+    let base = hex(&t.base)?;
+    let mut c = cols(
+        &MatColor {
+            material: t.material.clone(),
+            base,
+            dark: Some(Rgb(base.0 * 0.68, base.1 * 0.68, base.2 * 0.68)),
+            light: None,
+        },
+        None,
+    );
+    c.tile = Some(TileCols::new(t)?);
+    Ok(c)
 }
 
 fn neutral() -> MatCols {
@@ -298,6 +456,7 @@ fn cols(c: &MatColor, texture: Option<&Texture>) -> MatCols {
         light: light.lin(),
         pattern: texture.map_or(Pattern::Grain, |t| t.pattern),
         amount: texture.map_or(0.3, |t| t.amount),
+        tile: None,
     }
 }
 
@@ -334,8 +493,13 @@ mod tests {
         let data = GameData::embedded();
         assert!(p.file.palettes.len() >= 3);
         assert_eq!(p.cur().id, p.file.default);
-        for pal in &p.file.palettes {
-            for m in &data.materials {
+        // Every material has a tile, or else (the crew's tissue) a colour in every palette and a
+        // texture.
+        for m in &data.materials {
+            if p.file.tiles.iter().any(|t| t.material == m.known_as()) {
+                continue;
+            }
+            for pal in &p.file.palettes {
                 assert!(
                     pal.materials.iter().any(|c| c.material == m.known_as()),
                     "palette {} has no colour for {}",
@@ -343,8 +507,6 @@ mod tests {
                     m.id
                 );
             }
-        }
-        for m in &data.materials {
             let textures = &p.file.textures;
             assert!(
                 textures.iter().any(|t| t.material == m.known_as()),
@@ -352,6 +514,21 @@ mod tests {
                 m.id
             );
         }
+        // Only tissue goes without a tile.
+        for m in &data.materials {
+            let tiled = p.file.tiles.iter().any(|t| t.material == m.known_as());
+            let tissue = m.category == overmatch_core::data::MaterialCategory::Tissue;
+            assert!(tiled || tissue, "{} has no tile", m.id);
+        }
+    }
+
+    /// A material's colour in the current palette: its tile's, or the palette's.
+    fn base_of(p: &Palettes, id: &str) -> Rgb {
+        if let Some(t) = p.file.tiles.iter().find(|t| t.material == id) {
+            return hex(&t.base).unwrap();
+        }
+        let mut all = p.cur().materials.iter();
+        all.find(|m| m.material == id).unwrap().base
     }
 
     /// Perceived difference between two colours (CIELAB; about 2 is just noticeable).
@@ -379,10 +556,7 @@ mod tests {
     fn shell_materials_are_distinct() {
         let p = Palettes::embedded();
         let data = GameData::embedded();
-        let colour = |id: &str| {
-            let mut all = p.cur().materials.iter();
-            all.find(|m| m.material == id).unwrap().base
-        };
+        let colour = |id: &str| base_of(&p, id);
         let mut parts: Vec<&str> = Vec::new();
         for e in data.shells.iter().flat_map(|s| &s.legend) {
             if !parts.contains(&&*e.material) {
@@ -401,13 +575,42 @@ mod tests {
         }
     }
 
+    /// Armor and the crew are muted; inside a tank, brass, fuel and filler may be warm and bright
+    /// (the MaterialTiles board: rounds must be easy to spot).
     #[test]
     fn the_default_palette_is_muted() {
         let p = Palettes::embedded();
-        for m in &p.cur().materials {
-            let Rgb(r, g, b) = m.base;
+        let data = GameData::embedded();
+        let armor = data.armor_materials().map(|(_, m)| m.id.clone());
+        let crew = p.cur().materials.iter().map(|m| m.material.clone());
+        for id in armor.chain(crew) {
+            let Rgb(r, g, b) = base_of(&p, &id);
             let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-            assert!(hi - lo <= 0.2, "{} is too colourful", m.material);
+            assert!(hi - lo <= 0.2, "{id} is too colourful");
         }
+    }
+
+    /// The tiles follow the MaterialTiles board: a few of its colours and marks.
+    #[test]
+    fn tiles_follow_the_board() {
+        let p = Palettes::embedded();
+        let tile = |id: &str| p.file.tiles.iter().find(|t| t.material == id).unwrap();
+        let rha = TileCols::new(tile("rha")).unwrap();
+        assert!(rha.cut);
+        // Hatched every third block along the diagonal.
+        assert_eq!(rha.at(0, 0, false), 1);
+        assert_eq!(rha.at(1, 0, false), 0);
+        assert_eq!(rha.at(2, 1, false), 1);
+        assert_eq!(tile("brass").base, "#C9A04A");
+        assert_eq!(tile("glass").base, "#6F9AAE");
+        // A battery's terminals only along its top edge.
+        let bat = TileCols::new(tile("lead_acid")).unwrap();
+        assert_ne!(bat.at(2, 0, true), 0);
+        assert_eq!(bat.at(2, 0, false), 0);
+        // The outline is the base 45 % of the way to black.
+        let base = hex(&tile("rubber").base).unwrap();
+        let want = Rgb(base.0 * 0.55, base.1 * 0.55, base.2 * 0.55).lin();
+        let got = TileCols::new(tile("rubber")).unwrap().outline;
+        assert!((0..3).all(|k| (got[k] - want[k]).abs() < 1e-6));
     }
 }

@@ -8,32 +8,9 @@
     // Palette at start (id).
     default: "high_contrast",
 
-    // Pixel texture of each material, the same in every palette: a pattern, and how far it
-    // goes towards the material's dark and light colours (0 = flat, 1 = all the way).
+    // Pixel texture of each material without a tile (below), the same in every palette: a pattern,
+    // and how far it goes towards the material's dark and light colours (0 = flat, 1 = all the way).
     textures: [
-        (material: "mild_steel", pattern: Grain, amount: 0.50),
-        (material: "rha", pattern: Rolled, amount: 0.65),
-        (material: "hhs", pattern: Rolled, amount: 0.45),
-        (material: "cast_steel", pattern: Cast, amount: 0.80),
-        (material: "rubber", pattern: Grain, amount: 0.45),
-        (material: "ceramic", pattern: Tiles, amount: 0.55),
-        (material: "spall_liner", pattern: Weave, amount: 0.75),
-        (material: "ap_steel", pattern: Grain, amount: 0.30),
-        (material: "tungsten_carbide", pattern: Grain, amount: 0.30),
-        (material: "aluminium", pattern: Grain, amount: 0.30),
-        (material: "face_hardened", pattern: Rolled, amount: 0.55),
-        (material: "fuel", pattern: Grain, amount: 0.15),
-        (material: "petrol", pattern: Grain, amount: 0.3),
-        (material: "hydraulic_oil", pattern: Grain, amount: 0.25),
-        (material: "glass", pattern: Grain, amount: 0.25),
-        (material: "lead_acid", pattern: Tiles, amount: 0.40),
-        (material: "manganese_steel", pattern: Cast, amount: 0.55),
-        (material: "propellant", pattern: Cast, amount: 0.60),
-        (material: "brass", pattern: Rolled, amount: 0.25),
-        (material: "copper", pattern: Rolled, amount: 0.25),
-        (material: "water", pattern: Grain, amount: 0.35),
-        (material: "explosive", pattern: Cast, amount: 0.30),
-        (material: "engine_metal", pattern: Tiles, amount: 0.45),
         (material: "skin", pattern: Grain, amount: 0.45),
         (material: "flesh", pattern: Grain, amount: 0.45),
         (material: "bone", pattern: Grain, amount: 0.50),
@@ -41,16 +18,88 @@
         (material: "heart", pattern: Grain, amount: 0.45),
         (material: "lung", pattern: Grain, amount: 0.60),
         (material: "artery", pattern: Grain, amount: 0.45),
-        (material: "cap_steel", pattern: Grain, amount: 0.30),
-        (material: "soil", pattern: Grain, amount: 0.70),
-        (material: "sand", pattern: Grain, amount: 0.55),
-        (material: "rock", pattern: Cast, amount: 0.65),
-        (material: "burlap", pattern: Weave, amount: 0.60),
-        (material: "roots", pattern: Grain, amount: 0.55),
-        (material: "brush", pattern: Grain, amount: 0.85),
-        (material: "tungsten_alloy", pattern: Grain, amount: 0.30),
-        (material: "ceramic_rubble", pattern: Grain, amount: 0.70),
-        (material: "rock_rubble", pattern: Grain, amount: 0.70),
+    ],
+
+    // The Normal view's tile of each material (the MaterialTiles and Rounds boards), the same in
+    // every palette: its colour, sRGB hex, and marks laid over it. Marks are counted in display blocks
+    // (cells at the finest), x to the right and y down: a mark shows where (a x + b y) mod every == at,
+    // the first that does wins; "top" ones only along a part's top edge. "cut": drawn as cut armor
+    // (a bright edge where it meets the air outside). Every part is then outlined in a darker shade of
+    // its own colour and lit from above (see render.rs). Tissue has none: the crew keep their greys.
+    tiles: [
+        // Steel and armor.
+        // Hatched steel; bright outer edge where it meets the air.
+        (material: "rha", base: "#A9B1B6", marks: [(a: 1, b: 1, every: 3, colour: "#7F888D")], cut: true),
+        // Speckled, so cast parts read differently from rolled plate.
+        (material: "cast_steel", base: "#9EA39F", marks: [(a: 3, b: 5, every: 7, colour: "#82877F")], cut: true),
+        // Finer, brighter hatch than RHA.
+        (material: "hhs", base: "#B6BCC2", marks: [(a: 1, b: 1, every: 2, colour: "#93999E")], cut: true),
+        // (No board tile.) RHA-like hatch, bluer, a second glint line for the hard face.
+        (material: "face_hardened", base: "#A2AAB4", marks: [(a: 1, b: 1, every: 3, colour: "#7A828E"), (a: 1, b: -1, every: 6, colour: "#C4CAD2")], cut: true),
+        // Firewalls, floors, brackets: plain, faint lines.
+        (material: "mild_steel", base: "#8A9095", marks: [(a: 0, b: 1, every: 4, colour: "#797F83")]),
+        // (No board tile.) Track links: dark speckled cast steel.
+        (material: "manganese_steel", base: "#6E6A64", marks: [(a: 3, b: 5, every: 7, colour: "#5A5650")]),
+        // Off-white tiles with a grid. (A shade darker than the board's #D8D4CA / #B8B2A6, so that
+        // flying spall still stands out on it.)
+        (material: "ceramic", base: "#CAC6BC", marks: [(a: 1, b: 0, every: 5, colour: "#ABA599"), (a: 0, b: 1, every: 5, colour: "#ABA599")], cut: true),
+        // (No board tile.) Crushed ceramic: broken specks.
+        (material: "ceramic_rubble", base: "#BDB7AA", marks: [(a: 3, b: 5, every: 7, colour: "#9C9688"), (a: 2, b: 1, every: 5, colour: "#D0CBC0")]),
+        // Near black, a little grain.
+        (material: "rubber", base: "#2E2C2A", marks: [(a: 5, b: 3, every: 9, colour: "#3C3A37")]),
+        // Woven check pattern. (A duller khaki than the board's #B8A86A / #9E8F56: armor stays muted.)
+        (material: "spall_liner", base: "#AFA67E", marks: [(a: 1, b: 1, every: 2, colour: "#968D66")]),
+        // Inside the tank.
+        // Fins in rows; heads and crankcase as separate parts.
+        (material: "engine_metal", base: "#6B6F68", marks: [(a: 0, b: 1, every: 3, colour: "#5A5D57")]),
+        // Warm and bright: rounds must be easy to spot.
+        (material: "brass", base: "#C9A04A", marks: [(a: 0, b: 1, every: 6, colour: "#E8C877", at: 1), (a: 0, b: 1, every: 6, colour: "#8E6E2C", at: 4)]),
+        // Grainy; seen where a case is cut or broken.
+        (material: "propellant", base: "#8A7A4A", marks: [(a: 3, b: 1, every: 4, colour: "#6B5E36")]),
+        // Putty yellow, as in the HEAT and HESH look.
+        (material: "explosive", base: "#CDBB6E", marks: [(a: 1, b: 2, every: 5, colour: "#A8994F")]),
+        // Amber, with a lighter line at the surface. (A shade darker than the board's #A9782E, so
+        // that a hot cell still stands out on it.)
+        (material: "petrol", base: "#A0722C", marks: [(a: 0, b: 1, every: 5, colour: "#C08838")]),
+        // (No board tile.) Diesel: darker amber than petrol.
+        (material: "fuel", base: "#8C6A34", marks: [(a: 0, b: 1, every: 5, colour: "#A47D3E")]),
+        // Dark brown, a faint sheen.
+        (material: "hydraulic_oil", base: "#4A3A24", marks: [(a: 1, b: 1, every: 6, colour: "#6E5634")]),
+        // (No board tile.) Water jackets: blue-grey, lighter lines.
+        (material: "water", base: "#3E5C6E", marks: [(a: 0, b: 1, every: 5, colour: "#557488")]),
+        // Blue-grey with a diagonal glint.
+        (material: "glass", base: "#6F9AAE", marks: [(a: 1, b: -1, every: 5, colour: "#CFE6F0")]),
+        // Dark box, terminals on top (and faint ribs between its cells, so it is not flat).
+        (material: "lead_acid", base: "#2F3438", marks: [(a: 1, b: 0, every: 8, colour: "#B8443A", at: 2, top: true), (a: 1, b: 0, every: 8, colour: "#1A1C1E", at: 6, top: true), (a: 1, b: 0, every: 8, at: 4, colour: "#3D4348")]),
+        // Rounds (the Rounds board).
+        // Hatched steel, a little warmer than plate so a shell reads inside armor.
+        (material: "ap_steel", base: "#ADA38C", marks: [(a: 1, b: 1, every: 3, colour: "#8A8270")]),
+        // Cap: darker steel.
+        (material: "cap_steel", base: "#6E767C", marks: [(a: 1, b: 1, every: 3, colour: "#585F64")]),
+        // Light body round a tungsten core; fins, sabot petals. (A fine hatch, so flying spall still
+        // stands out on it.)
+        (material: "aluminium", base: "#C9D3DC", marks: [(a: 1, b: 1, every: 2, colour: "#979EA5")]),
+        // Dense dark slug.
+        (material: "tungsten_alloy", base: "#3A3D40", marks: [(a: 3, b: 5, every: 7, colour: "#2E3033")]),
+        // (No board tile.) Dense dark core, a violet cast to tell it from the alloy.
+        (material: "tungsten_carbide", base: "#5E5470", marks: [(a: 3, b: 5, every: 7, colour: "#4C4459")]),
+        // Driving bands and HEAT cones.
+        (material: "copper", base: "#B8733A", marks: [(a: 1, b: 1, every: 3, colour: "#935C2E")]),
+        // Ground.
+        // Earth with specks.
+        (material: "soil", base: "#5A4632", marks: [(a: 7, b: 3, every: 11, colour: "#6A4E34")]),
+        // Roots in the earth.
+        (material: "roots", base: "#4E3A28", marks: [(a: 2, b: 1, every: 5, colour: "#6A4E34")]),
+        // Brush on top, sparse.
+        (material: "brush", base: "#3E4A2A", marks: [(a: 1, b: 1, every: 3, colour: "#4E5A34")]),
+        // (No board tile.) Sand.
+        (material: "sand", base: "#A08A62", marks: [(a: 3, b: 5, every: 7, colour: "#8C774F")]),
+        // (No board tile.) Rock.
+        (material: "rock", base: "#6E6C68", marks: [(a: 3, b: 5, every: 7, colour: "#5A5854")]),
+        // (No board tile.) Crushed rock.
+        (material: "rock_rubble", base: "#64625E", marks: [(a: 1, b: 2, every: 5, colour: "#52504C")]),
+        // (No board tile.) Sandbag cloth, woven.
+        (material: "burlap", base: "#8A7550", marks: [(a: 1, b: 1, every: 2, colour: "#76643F")]),
     ],
 
     // Hard steps of the data views, from low to high.
@@ -87,6 +136,8 @@
         hover: (0.60, 0.80, 0.90),
         // Broken-off pieces in flight: bare metal, brighter than any material.
         spall: (1.00, 0.985, 0.95),
+        // Cut armor's bright outer edge where it meets the air outside (#E3E8EB, CutawaySpec).
+        cut_edge: (0.890, 0.910, 0.922),
         warning: (1.00, 0.40, 0.30),
         label: (1.00, 1.00, 1.00),
         debug_normal: (0.40, 1.00, 0.50),
@@ -156,30 +207,6 @@
             ground: (0.045, 0.040, 0.035),
             clear: (0.008, 0.010, 0.012),
             materials: [
-                (material: "mild_steel", base: (0.36, 0.37, 0.38), dark: Some((0.24, 0.25, 0.26)), light: Some((0.46, 0.47, 0.48))),
-                (material: "rha", base: (0.30, 0.34, 0.31), dark: Some((0.20, 0.23, 0.21)), light: Some((0.40, 0.44, 0.40))),
-                (material: "hhs", base: (0.32, 0.33, 0.40), dark: Some((0.21, 0.22, 0.28)), light: Some((0.43, 0.44, 0.52))),
-                (material: "cast_steel", base: (0.35, 0.31, 0.27), dark: Some((0.24, 0.21, 0.18)), light: Some((0.45, 0.40, 0.35))),
-                (material: "rubber", base: (0.12, 0.12, 0.12), dark: Some((0.08, 0.08, 0.08)), light: Some((0.17, 0.17, 0.16))),
-                (material: "ceramic", base: (0.62, 0.60, 0.53), dark: Some((0.50, 0.48, 0.42)), light: Some((0.72, 0.70, 0.63))),
-                (material: "ceramic_rubble", base: (0.53, 0.51, 0.45)),
-                (material: "spall_liner", base: (0.55, 0.48, 0.20), dark: Some((0.43, 0.37, 0.14)), light: Some((0.64, 0.57, 0.27))),
-                (material: "ap_steel", base: (0.70, 0.66, 0.58), dark: Some((0.55, 0.51, 0.44)), light: Some((0.82, 0.78, 0.70))),
-                (material: "tungsten_carbide", base: (0.50, 0.52, 0.58), dark: Some((0.38, 0.40, 0.45)), light: Some((0.62, 0.64, 0.70))),
-                (material: "aluminium", base: (0.66, 0.68, 0.70), dark: Some((0.52, 0.54, 0.56)), light: Some((0.78, 0.80, 0.82))),
-                (material: "face_hardened", base: (0.27, 0.31, 0.36)),
-                (material: "fuel", base: (0.42, 0.34, 0.18)),
-                (material: "petrol", base: (0.46, 0.40, 0.22)),
-                (material: "hydraulic_oil", base: (0.36, 0.27, 0.14)),
-                (material: "glass", base: (0.52, 0.62, 0.62)),
-                (material: "lead_acid", base: (0.22, 0.23, 0.24)),
-                (material: "manganese_steel", base: (0.27, 0.26, 0.25)),
-                (material: "propellant", base: (0.58, 0.55, 0.38)),
-                (material: "brass", base: (0.58, 0.50, 0.39)),
-                (material: "copper", base: (0.54, 0.45, 0.35)),
-                (material: "water", base: (0.20, 0.30, 0.38)),
-                (material: "explosive", base: (0.44, 0.27, 0.21)),
-                (material: "engine_metal", base: (0.25, 0.25, 0.27)),
                 (material: "skin", base: (0.38, 0.39, 0.40)),
                 (material: "flesh", base: (0.50, 0.51, 0.52)),
                 (material: "bone", base: (0.66, 0.67, 0.68)),
@@ -187,15 +214,6 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
-                (material: "cap_steel", base: (0.34, 0.45, 0.43)),
-                (material: "soil", base: (0.27, 0.22, 0.17)),
-                (material: "sand", base: (0.47, 0.42, 0.32)),
-                (material: "rock", base: (0.35, 0.34, 0.33)),
-                (material: "rock_rubble", base: (0.30, 0.29, 0.28)),
-                (material: "burlap", base: (0.40, 0.34, 0.24)),
-                (material: "roots", base: (0.33, 0.25, 0.17)),
-                (material: "brush", base: (0.19, 0.24, 0.14)),
-                (material: "tungsten_alloy", base: (0.47, 0.47, 0.57)),
             ],
         ),
         (
@@ -206,30 +224,6 @@
             ground: (0.070, 0.055, 0.040),
             clear: (0.014, 0.011, 0.008),
             materials: [
-                (material: "mild_steel", base: (0.42, 0.38, 0.34)),
-                (material: "rha", base: (0.36, 0.38, 0.30)),
-                (material: "hhs", base: (0.34, 0.35, 0.40)),
-                (material: "cast_steel", base: (0.46, 0.36, 0.26)),
-                (material: "rubber", base: (0.14, 0.12, 0.11)),
-                (material: "ceramic", base: (0.72, 0.66, 0.54)),
-                (material: "ceramic_rubble", base: (0.61, 0.56, 0.46)),
-                (material: "spall_liner", base: (0.66, 0.52, 0.18)),
-                (material: "ap_steel", base: (0.78, 0.70, 0.56)),
-                (material: "tungsten_carbide", base: (0.56, 0.56, 0.58)),
-                (material: "aluminium", base: (0.74, 0.72, 0.68)),
-                (material: "face_hardened", base: (0.31, 0.34, 0.36)),
-                (material: "fuel", base: (0.48, 0.36, 0.16)),
-                (material: "petrol", base: (0.52, 0.42, 0.20)),
-                (material: "hydraulic_oil", base: (0.40, 0.29, 0.13)),
-                (material: "glass", base: (0.56, 0.62, 0.58)),
-                (material: "lead_acid", base: (0.24, 0.23, 0.22)),
-                (material: "manganese_steel", base: (0.33, 0.29, 0.25)),
-                (material: "propellant", base: (0.66, 0.60, 0.40)),
-                (material: "brass", base: (0.64, 0.55, 0.45)),
-                (material: "copper", base: (0.55, 0.45, 0.36)),
-                (material: "water", base: (0.22, 0.33, 0.42)),
-                (material: "explosive", base: (0.50, 0.29, 0.21)),
-                (material: "engine_metal", base: (0.28, 0.26, 0.25)),
                 (material: "skin", base: (0.38, 0.39, 0.40)),
                 (material: "flesh", base: (0.50, 0.51, 0.52)),
                 (material: "bone", base: (0.66, 0.67, 0.68)),
@@ -237,15 +231,6 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
-                (material: "cap_steel", base: (0.38, 0.47, 0.43)),
-                (material: "soil", base: (0.29, 0.23, 0.17)),
-                (material: "sand", base: (0.50, 0.43, 0.31)),
-                (material: "rock", base: (0.38, 0.36, 0.34)),
-                (material: "rock_rubble", base: (0.32, 0.31, 0.29)),
-                (material: "burlap", base: (0.43, 0.36, 0.24)),
-                (material: "roots", base: (0.35, 0.26, 0.17)),
-                (material: "brush", base: (0.21, 0.25, 0.14)),
-                (material: "tungsten_alloy", base: (0.49, 0.47, 0.57)),
             ],
         ),
         (
@@ -255,35 +240,8 @@
             grid_line: (0.110, 0.110, 0.125),
             ground: (0.020, 0.020, 0.020),
             clear: (0.000, 0.000, 0.000),
-            // Muted, like the real things.
+            // (The crew's greys; everything else has its tile above.)
             materials: [
-                (material: "mild_steel", base: (0.46, 0.46, 0.45)),
-                (material: "rha", base: (0.35, 0.39, 0.35)),
-                (material: "hhs", base: (0.36, 0.40, 0.47)),
-                (material: "cast_steel", base: (0.43, 0.38, 0.33)),
-                (material: "rubber", base: (0.115, 0.11, 0.11)),
-                (material: "ceramic", base: (0.68, 0.67, 0.62)),
-                (material: "ceramic_rubble", base: (0.58, 0.57, 0.53)),
-                (material: "spall_liner", base: (0.49, 0.45, 0.31)),
-                // Inside a shell these lie side by side, so they differ in brightness as well
-                // as tint: warm mid steel, dark blue-grey tungsten, pale aluminium. (Room is
-                // left for a dull red-brown explosive filler.)
-                (material: "ap_steel", base: (0.56, 0.50, 0.42)),
-                (material: "tungsten_carbide", base: (0.25, 0.28, 0.36)),
-                (material: "aluminium", base: (0.72, 0.74, 0.75)),
-                (material: "face_hardened", base: (0.30, 0.35, 0.38)),
-                (material: "fuel", base: (0.40, 0.33, 0.20)),
-                (material: "petrol", base: (0.44, 0.39, 0.24)),
-                (material: "hydraulic_oil", base: (0.35, 0.28, 0.16)),
-                (material: "glass", base: (0.50, 0.60, 0.62)),
-                (material: "lead_acid", base: (0.21, 0.22, 0.24)),
-                (material: "manganese_steel", base: (0.31, 0.30, 0.29)),
-                (material: "propellant", base: (0.58, 0.55, 0.40)),
-                (material: "brass", base: (0.56, 0.48, 0.37)),
-                (material: "copper", base: (0.39, 0.35, 0.20)),
-                (material: "water", base: (0.20, 0.29, 0.36)),
-                (material: "explosive", base: (0.42, 0.27, 0.22)),
-                (material: "engine_metal", base: (0.27, 0.27, 0.28)),
                 (material: "skin", base: (0.38, 0.39, 0.40)),
                 (material: "flesh", base: (0.50, 0.51, 0.52)),
                 (material: "bone", base: (0.66, 0.67, 0.68)),
@@ -291,15 +249,6 @@
                 (material: "heart", base: (0.40, 0.41, 0.43)),
                 (material: "lung", base: (0.44, 0.45, 0.46)),
                 (material: "artery", base: (0.36, 0.37, 0.39)),
-                (material: "cap_steel", base: (0.33, 0.45, 0.43)),
-                (material: "soil", base: (0.28, 0.22, 0.16)),
-                (material: "sand", base: (0.49, 0.43, 0.32)),
-                (material: "rock", base: (0.36, 0.35, 0.34)),
-                (material: "rock_rubble", base: (0.31, 0.30, 0.29)),
-                (material: "burlap", base: (0.42, 0.35, 0.24)),
-                (material: "roots", base: (0.34, 0.26, 0.17)),
-                (material: "brush", base: (0.20, 0.25, 0.14)),
-                (material: "tungsten_alloy", base: (0.47, 0.47, 0.57)),
             ],
         ),
     ],
