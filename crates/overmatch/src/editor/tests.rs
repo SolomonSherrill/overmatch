@@ -38,8 +38,10 @@ fn close(a: V2, b: V2) -> bool {
 
 /// Is there armor at this point of the cross-section?
 fn solid(d: &Doc, x: f64, y: f64) -> bool {
-    let data = GameData::embedded();
-    let solids = d.section().solids(&data);
+    // (Read once: parsing every data file takes a quarter of a second, and this is asked
+    // thousands of times.)
+    static DATA: std::sync::LazyLock<GameData> = std::sync::LazyLock::new(GameData::embedded);
+    let solids = d.section().solids(&DATA);
     solids.iter().any(|s| s.shape.contains(V2::new(x, y)))
 }
 
