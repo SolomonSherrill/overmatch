@@ -771,7 +771,7 @@ mod tests {
     /// a world pixel.
     #[test]
     fn pictures_show_the_cells_that_are_left() {
-        for cell in [2.0, 4.0] {
+        for cell in overmatch_core::testing::cells() {
             let whole = hurt(Cut::SideOn, cell, |_, _| ());
             let cut = hurt(Cut::SideOn, cell, |d, crew| {
                 d.destroy(crew, 0, |p| (p.y - 300.0).abs() < 40.0);

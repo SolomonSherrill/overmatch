@@ -67,6 +67,8 @@ mod state_hash;
 pub mod stood;
 pub mod tank;
 pub mod terrain;
+#[doc(hidden)]
+pub mod testing;
 pub mod tracks;
 mod wave;
 

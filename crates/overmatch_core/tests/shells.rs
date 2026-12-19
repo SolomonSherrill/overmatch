@@ -9,9 +9,9 @@ use overmatch_core::{
     SimParams, V2,
 };
 
+/// Every preset (Standard alone in the quick tier).
 fn presets() -> Vec<Resolution> {
-    let all = Resolution::PRESETS.iter();
-    all.map(|&(_, cell_mm)| Resolution { cell_mm }).collect()
+    overmatch_core::testing::presets()
 }
 
 /// 0 degree limit at 75% and 100% of the muzzle velocity, against the empirical formula for that
@@ -60,7 +60,8 @@ fn series(
         spec.aim.y += 8.0 * ((k * 5 % SHOTS) as f64 / SHOTS as f64 - 0.5);
         run_with(data, &SimParams::default(), &spec).0
     };
-    (0..SHOTS).map(one).collect()
+    // (Each shot a sim of its own, side by side.)
+    overmatch_core::testing::par_map((0..SHOTS).collect(), one)
 }
 
 /// How many of them broke their nose (or worse).
@@ -320,15 +321,23 @@ fn long_rods_beat_apcr_by_more_the_further_away() {
     let data = GameData::embedded();
     let params = SimParams::default();
     for res in presets() {
-        let through = |shell: &str, range_m: f64| {
+        let through = |(shell, range_m): (&str, f64)| {
             let v = arrives(&data, shell, range_m);
             let formula = empirical_mm(&data, shell, v);
             let (lo, hi) = (0.4 * formula, 1.8 * formula);
             ballistic_limit(&data, &params, res, shell, v, lo, hi, 7)
         };
-        let apcr = [500.0, 2000.0].map(|m| through("apcr", m));
-        for rod in ["apfsds_120", "apfsds_125"] {
-            let far = [500.0, 2000.0].map(|m| through(rod, m));
+        // (All six limits side by side.)
+        let shells = ["apcr", "apfsds_120", "apfsds_125"];
+        let cases = shells
+            .iter()
+            .flat_map(|&s| [(s, 500.0), (s, 2000.0)])
+            .collect();
+        let mm = overmatch_core::testing::par_map(cases, through);
+        let at = |n: usize| [mm[2 * n], mm[2 * n + 1]];
+        let apcr = at(0);
+        for (n, rod) in ["apfsds_120", "apfsds_125"].into_iter().enumerate() {
+            let far = at(1 + n);
             println!("{res:?}: at 500 and 2000 m {rod} {far:.0?} mm, APCR {apcr:.0?} mm");
             assert!(
                 far[1] - apcr[1] > far[0] - apcr[0],

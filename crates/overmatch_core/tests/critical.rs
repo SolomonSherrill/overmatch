@@ -12,8 +12,9 @@ use overmatch_core::{FireCommand, GameData, RangeSetup, Resolution, Sim, SimPara
 /// Where the tank stands: far enough from the left edge that its gun is all in the window.
 const AT: V2 = V2 { x: 2500.0, y: 0.0 };
 
+/// The cell sizes (Standard alone in the quick tier).
 fn sizes() -> impl Iterator<Item = f32> {
-    Resolution::PRESETS.iter().map(|p| p.1)
+    overmatch_core::testing::cells().into_iter()
 }
 
 fn tank(id: &str, facing: Facing, cell_mm: f32) -> Sim {

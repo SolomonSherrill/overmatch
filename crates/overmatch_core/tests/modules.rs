@@ -8,7 +8,10 @@ use overmatch_core::tank::{
 };
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Shape {
     Shape::Polygon {
@@ -118,7 +121,7 @@ fn condition(s: &TankState, kind: ModuleKind) -> (ModuleCondition, f64) {
 #[test]
 fn a_module_is_as_damaged_as_its_cells() {
     use ModuleCondition::*;
-    for cell in CELLS {
+    for cell in cells() {
         for (share, want) in [
             (0.0, Intact),
             (0.02, Intact),
@@ -201,7 +204,7 @@ fn a_breech_or_a_turret_ring_gone_disables_the_gun() {
 
 #[test]
 fn a_barrel_cut_through_disables_the_gun() {
-    for cell in CELLS {
+    for cell in cells() {
         let fresh = with_tank(bench_tank(), cell);
         // One wall gone: it still holds together along the other.
         let mut sim = fresh.clone();
@@ -229,7 +232,7 @@ fn a_barrel_cut_through_disables_the_gun() {
 fn the_barrel_of_every_tank_can_be_cut() {
     let data = GameData::embedded();
     let mut guns = 0;
-    for cell in CELLS {
+    for cell in cells() {
         for tank in &data.tanks {
             for facing in [Facing::Front, Facing::Side] {
                 let section = tank.section(facing).clone();
@@ -252,7 +255,7 @@ fn the_barrel_of_every_tank_can_be_cut() {
             }
         }
     }
-    assert!(guns >= CELLS.len() * 9, "{guns}");
+    assert!(guns >= cells().len() * 9, "{guns}");
 }
 
 /// Every rack holds rounds: brass cases of propellant shut in all round, by their walls and by the
@@ -264,7 +267,7 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
     let data = GameData::embedded();
     let id = |m: &str| data.material_id(m).unwrap();
     let round = ["brass", "propellant", "explosive", "ap_steel", "mild_steel"].map(id);
-    for cell in CELLS {
+    for cell in cells() {
         for tank in &data.tanks {
             for facing in [Facing::Front, Facing::Side] {
                 let spec = TankSpec {

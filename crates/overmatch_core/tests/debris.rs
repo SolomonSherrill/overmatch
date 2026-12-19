@@ -7,10 +7,9 @@ use overmatch_core::range::PlateSpec;
 use overmatch_core::scenario::ScenarioSpec;
 use overmatch_core::{GameData, Resolution, Sim, SimParams};
 
+/// Every preset (Standard alone in the quick tier).
 fn presets() -> impl Iterator<Item = Resolution> {
-    Resolution::PRESETS
-        .iter()
-        .map(|&(_, cell_mm)| Resolution { cell_mm })
+    overmatch_core::testing::presets().into_iter()
 }
 
 /// Shell, plate material, thickness, angle.

@@ -1157,7 +1157,7 @@ mod tests {
                 .unwrap();
             settle(w);
         };
-        for cell_mm in [4.0f32, 2.0] {
+        for cell_mm in overmatch_core::testing::cells().into_iter().rev() {
             let mut w = crate::ui::world_for_tests();
             w.resource_mut::<Range>().setup.resolution = overmatch_core::Resolution { cell_mm };
             w.init_resource::<Assets<Image>>();

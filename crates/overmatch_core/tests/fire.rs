@@ -9,7 +9,10 @@ use overmatch_core::setup::DirectShot;
 use overmatch_core::tank::{Facing, ModuleKind, TankSpec};
 use overmatch_core::{EventKind, Outcome, PlateSpec, RangeSetup, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 fn block(material: &str, x: f64, thickness_mm: f64) -> PlateSpec {
     PlateSpec {
@@ -74,7 +77,7 @@ fn fragment(sim: &mut Sim, joules: f64, kelvin: f32) {
 
 #[test]
 fn a_hard_enough_fragment_lights_propellant() {
-    for cell in CELLS {
+    for cell in cells() {
         for (joules, burns) in [(80.0, false), (130.0, false), (200.0, true), (500.0, true)] {
             let mut sim = world(cell, vec![block("propellant", 800.0, 160.0)], Vec::new());
             fragment(&mut sim, joules, 293.0);
@@ -86,7 +89,7 @@ fn a_hard_enough_fragment_lights_propellant() {
 
 #[test]
 fn hot_enough_propellant_burns_with_no_hit() {
-    for cell in CELLS {
+    for cell in cells() {
         for (kelvin, burns) in [(430.0, false), (445.0, true)] {
             let mut sim = world(cell, vec![block("propellant", 800.0, 160.0)], Vec::new());
             let (i, j) = sim.grid.cell_at(800.0, 400.0).unwrap();
@@ -103,7 +106,7 @@ fn hot_enough_propellant_burns_with_no_hit() {
 #[test]
 fn propellant_burns_for_a_while_and_is_gone() {
     let mut times = Vec::new();
-    for cell in CELLS {
+    for cell in cells() {
         let mut sim = world(cell, vec![block("propellant", 800.0, 240.0)], Vec::new());
         let (i, j) = sim.grid.cell_at(690.0, 400.0).unwrap();
         sim.ignite(sim.grid.idx(i, j));
@@ -118,7 +121,8 @@ fn propellant_burns_for_a_while_and_is_gone() {
     println!("{times:?}");
     for t in &times {
         assert!((0.3..1.0).contains(t), "{times:?}");
-        assert!((t / times[1] - 1.0).abs() < 0.25, "{times:?}");
+        // (Against Standard, the last.)
+        assert!((t / times[times.len() - 1] - 1.0).abs() < 0.25, "{times:?}");
     }
 }
 
@@ -138,9 +142,10 @@ fn a_fire_heats_a_wall_alike_at_every_cell_size() {
         let kelvin: f64 = steel.map(|k| sim.grid.temp[k] as f64 - 293.0).sum();
         kelvin * (cell as f64).powi(2)
     };
-    let all = CELLS.map(heat);
+    let all = cells().into_iter().map(heat).collect::<Vec<_>>();
     println!("{all:.0?}");
-    let (lo, hi) = (all[0].min(all[1]), all[0].max(all[1]));
+    let lo = all.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = all.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     assert!(lo > 0.0 && hi / lo < 1.6, "{all:.0?}");
 }
 
@@ -148,7 +153,7 @@ fn a_fire_heats_a_wall_alike_at_every_cell_size() {
 /// what is solid.
 #[test]
 fn loose_pieces_stay_out_of_plates_while_something_burns() {
-    for cell in CELLS {
+    for cell in cells() {
         for (wall, speed) in [(10.0, 24.0), (10.0, 8.0), (20.0, 24.0)] {
             let plates = vec![
                 block("rha", 800.0, 40.0),
@@ -214,7 +219,7 @@ fn spent_shells_stay_out_of_plates_while_something_burns() {
         }
         most
     };
-    for cell in CELLS {
+    for cell in cells() {
         for (speed, yaw) in [(24.0, 0.0), (12.0, 0.0), (24.0, 20.0)] {
             let (calm, fire) = (deep(cell, speed, yaw, false), deep(cell, speed, yaw, true));
             println!("{cell} mm, {speed} m/s, {yaw} deg: {calm:.1} mm deep, {fire:.1} in a fire");
@@ -225,7 +230,7 @@ fn spent_shells_stay_out_of_plates_while_something_burns() {
 
 #[test]
 fn diesel_never_burns_from_a_blow_alone() {
-    for cell in CELLS {
+    for cell in cells() {
         // The fastest shell right into it, and then fragments as fast as any.
         let mut sim = world(cell, vec![block("fuel", 900.0, 300.0)], Vec::new());
         let shot = DirectShot {
@@ -248,7 +253,7 @@ fn diesel_never_burns_from_a_blow_alone() {
 
 #[test]
 fn diesel_burns_from_fire_and_never_goes_off() {
-    for cell in CELLS {
+    for cell in cells() {
         // A burning charge next to it.
         let both = vec![block("propellant", 800.0, 80.0), block("fuel", 880.0, 80.0)];
         let mut sim = world(cell, both, Vec::new());
@@ -278,7 +283,7 @@ fn diesel_burns_from_fire_and_never_goes_off() {
 /// sets petrol alight and not diesel.
 #[test]
 fn petrol_lights_from_a_fragment_that_does_not_light_diesel() {
-    for cell in CELLS {
+    for cell in cells() {
         for (fuel, lights) in [("fuel", false), ("petrol", true)] {
             let mut sim = world(cell, vec![block(fuel, 800.0, 160.0)], Vec::new());
             fragment(&mut sim, 40.0, 480.0);
@@ -292,7 +297,7 @@ fn petrol_lights_from_a_fragment_that_does_not_light_diesel() {
 /// hardest blow while it burns.
 #[test]
 fn petrol_burns_fast_and_hot_and_never_goes_off() {
-    for cell in CELLS {
+    for cell in cells() {
         let burn = |fuel: &str| {
             let mut sim = world(cell, vec![block(fuel, 800.0, 160.0)], Vec::new());
             let (i, j) = sim.grid.cell_at(800.0, 400.0).unwrap();
@@ -347,7 +352,7 @@ fn petrol_burns_fast_and_hot_and_never_goes_off() {
 
 #[test]
 fn filler_goes_off_from_a_blow_heat_or_a_long_fire() {
-    for cell in CELLS {
+    for cell in cells() {
         let filler = || vec![block("explosive", 800.0, 80.0)];
         for (joules, bang) in [(1000.0, false), (4000.0, true)] {
             let mut sim = world(cell, filler(), Vec::new());
@@ -412,7 +417,7 @@ fn blast_at_dummy(cell: f32, away: f64, wall: Option<f64>) -> f64 {
 
 #[test]
 fn a_blast_hurts_less_further_away_and_behind_a_wall() {
-    for cell in CELLS {
+    for cell in cells() {
         let near = blast_at_dummy(cell, 500.0, None);
         let far = blast_at_dummy(cell, 1500.0, None);
         let behind = blast_at_dummy(cell, 500.0, Some(50.0));
@@ -453,7 +458,7 @@ fn motion_j(sim: &Sim) -> f64 {
 
 #[test]
 fn a_blast_gives_no_more_than_the_charge_has() {
-    for cell in CELLS {
+    for cell in cells() {
         for kg in [0.02, 0.2, 1.0] {
             // A charge between a wall and a weak block, with loose steel, particles and a dummy
             // round it.
@@ -561,7 +566,7 @@ fn rack_shot(cell_mm: f32, seed: u64) -> Session {
 
 #[test]
 fn a_cook_off_replays_exactly() {
-    for cell in [2.0, 4.0] {
+    for cell in cells() {
         let go = |seed: u64| {
             let mut s = rack_shot(cell, seed);
             while s.sim.time < 0.2 {
@@ -586,7 +591,7 @@ fn a_cook_off_replays_exactly() {
 #[test]
 fn a_shell_through_the_engine_compartment_damages_the_engine() {
     use overmatch_core::modules::ModuleCondition;
-    for cell in CELLS {
+    for cell in cells() {
         let data = GameData::embedded();
         let section = &data.tank("hartmann").unwrap().front;
         let at = V2::new(2000.0, 8.0);

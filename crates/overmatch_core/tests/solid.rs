@@ -9,7 +9,10 @@ use overmatch_core::{
 };
 
 const CUTS: [Cut; 2] = [Cut::SideOn, Cut::FrontOn];
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 fn dummy(role: &str, pose: &str, cut: Cut, x: f64, y: f64) -> DummySpec {
     DummySpec {
@@ -82,7 +85,7 @@ fn each<T: Send>(cases: Vec<T>, run: impl Fn(T) + Sync) {
 #[test]
 fn nothing_is_ever_where_a_dummy_is() {
     let data = GameData::embedded();
-    let cases = CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut)));
+    let cases = cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut)));
     let cases: Vec<_> = cases
         .flat_map(|(c, cut)| [("ap", 60.0, c, cut), ("apcr", 30.0, c, cut)])
         .collect();
@@ -123,7 +126,7 @@ fn nothing_is_ever_where_a_dummy_is() {
 #[test]
 fn a_bulging_plate_gets_into_nobody() {
     let data = GameData::embedded();
-    let cases = CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut)));
+    let cases = cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut)));
     each(cases.collect(), |(cell, cut)| {
         for mm in [90.0, 100.0, 110.0, 120.0] {
             // Put a little way into the plate, they move over until they touch it.
@@ -180,7 +183,7 @@ fn a_bulging_plate_gets_into_nobody() {
 #[test]
 fn both_halves_of_a_split_limb_hang_on() {
     let data = GameData::embedded();
-    for cell in CELLS {
+    for cell in cells() {
         let setup = range(
             cell,
             Vec::new(),
@@ -203,7 +206,7 @@ fn both_halves_of_a_split_limb_hang_on() {
 fn slow_flecks_stay_outside() {
     let data = GameData::embedded();
     let steel = data.material_id("rha").unwrap();
-    for cell in CELLS {
+    for cell in cells() {
         let setup = range(
             cell,
             Vec::new(),
@@ -240,7 +243,7 @@ fn slow_flecks_stay_outside() {
 fn a_falling_dummy_never_overlaps_itself() {
     let data = GameData::embedded();
     let poses: Vec<String> = data.crew.poses.iter().map(|p| p.id.clone()).collect();
-    let cases = CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut)));
+    let cases = cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut)));
     let cases = cases
         .flat_map(|(c, cut)| poses.iter().map(move |p| (c, cut, p.clone())))
         .collect();
@@ -324,7 +327,7 @@ fn widest_gap(sim: &Sim) -> f64 {
 
 #[test]
 fn a_torso_cut_in_half_comes_apart() {
-    for (cell, cut) in CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut))) {
+    for (cell, cut) in cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut))) {
         let what = format!("{cell} mm, {cut:?}");
         let mut sim = harmed(cell, cut, |d, data| {
             d.destroy(&data.crew, 0, |p| (p.y - 260.0).abs() < 12.0);
@@ -356,7 +359,7 @@ fn a_torso_cut_in_half_comes_apart() {
 
 #[test]
 fn a_forearm_shot_through_drops_the_hand() {
-    for (cell, cut) in CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut))) {
+    for (cell, cut) in cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut))) {
         let what = format!("{cell} mm, {cut:?}");
         let arm = part(PartKind::LowerArm, Side::Left);
         let mut sim = harmed(cell, cut, |d, data| {
@@ -390,7 +393,7 @@ fn a_forearm_shot_through_drops_the_hand() {
 /// Wherever cells are destroyed, what stays linked is linked by cells that touch.
 #[test]
 fn nothing_hangs_across_a_gap() {
-    for (cell, cut) in CELLS.iter().flat_map(|c| CUTS.map(|cut| (*c, cut))) {
+    for (cell, cut) in cells().into_iter().flat_map(|c| CUTS.map(|cut| (c, cut))) {
         for (kind, r) in [
             (PartKind::Head, 60.0),
             (PartKind::UpperArm, 56.0),
@@ -429,7 +432,7 @@ fn nothing_hangs_across_a_gap() {
 #[test]
 fn a_chunk_lies_on_a_dummy() {
     let data = GameData::embedded();
-    each(CELLS.to_vec(), |cell| {
+    each(cells().to_vec(), |cell| {
         let dummies = vec![dummy("none", "seated", Cut::SideOn, 1500.0, 0.0)];
         let block = PlateSpec {
             material: "rha".into(),

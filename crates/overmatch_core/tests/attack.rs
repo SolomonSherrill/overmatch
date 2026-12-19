@@ -353,8 +353,9 @@ fn every_stored_solution_is_sure_enough() {
         objective: l.objective,
         rules: rules.clone(),
     };
-    let mut unsure = Vec::new();
-    for l in levels.iter().filter(|l| l.closed.is_none()) {
+    // (The levels side by side.)
+    let open = levels.iter().filter(|l| l.closed.is_none()).collect();
+    let odds = overmatch_core::testing::par_map(open, |l| {
         let mut s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
         let (last, before) = l.solution.split_last().unwrap();
         for shot in before {
@@ -366,9 +367,14 @@ fn every_stored_solution_is_sure_enough() {
             .unwrap();
         let (runs, spread) = (data.prediction.runs, Some(l.spread_mm(&data)));
         let odds = predict_spread(&s.sim, &cmd, Some(&goal(l)), rules.seed, runs, spread);
-        println!("{}: wins {} of {runs}", l.id, odds.won);
-        if odds.won < rules.par_wins {
-            unsure.push(format!("{}: {} of {runs}", l.id, odds.won));
+        (l, odds.won)
+    });
+    let runs = data.prediction.runs;
+    let mut unsure = Vec::new();
+    for (l, won) in odds {
+        println!("{}: wins {won} of {runs}", l.id);
+        if won < rules.par_wins {
+            unsure.push(format!("{}: {won} of {runs}", l.id));
         }
     }
     assert!(unsure.is_empty(), "not sure enough:\n{}", unsure.join("\n"));

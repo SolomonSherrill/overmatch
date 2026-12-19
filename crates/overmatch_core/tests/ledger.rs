@@ -22,7 +22,10 @@ use overmatch_core::setup::DirectShot;
 use overmatch_core::tank::{Facing, ModuleKind, TankSpec};
 use overmatch_core::{EventKind, GameData, RangeSetup, Resolution, SavedSetup, Sim, SimParams};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 /// How far out may exceed in: rounding in the solvers.
 const SLACK: f64 = 0.01;
 
@@ -256,7 +259,7 @@ fn a_shell_makes_no_energy() {
         ("ap", "ceramic", 40.0, 0.0),
         ("apfsds_120", "rha", 300.0, 0.0),
     ];
-    for cell in CELLS {
+    for cell in cells() {
         let res = Resolution { cell_mm: cell };
         for (shell, m, mm, deg) in shots {
             let v = data.shell(shell).unwrap().muzzle_velocity;
@@ -301,7 +304,7 @@ fn every_flame_holds_less_than_its_fuel() {
 /// Fast fragments into a plate, with no shell.
 #[test]
 fn fragments_make_no_energy() {
-    for cell in CELLS {
+    for cell in cells() {
         let mut sim = world(
             cell,
             vec![block("rha", 800.0, 30.0), block("mild_steel", 1000.0, 10.0)],
@@ -334,7 +337,7 @@ fn fragments_make_no_energy() {
 /// A charge between a wall and loose pieces, particles and a dummy.
 #[test]
 fn a_blast_makes_no_energy() {
-    for cell in CELLS {
+    for cell in cells() {
         for kg in [0.05, 0.5] {
             let plates = vec![
                 block("rha", 1500.0, 30.0),
@@ -374,7 +377,7 @@ fn a_blast_makes_no_energy() {
 /// Fuel and propellant burning beside steel, until they are gone.
 #[test]
 fn a_fire_makes_no_energy() {
-    for cell in CELLS {
+    for cell in cells() {
         for fuel in ["propellant", "fuel"] {
             let plates = vec![
                 block(fuel, 800.0, 40.0),
@@ -408,7 +411,7 @@ fn a_fire_makes_no_energy() {
 #[test]
 fn a_cook_off_makes_no_energy() {
     let data = GameData::embedded();
-    for cell in CELLS {
+    for cell in cells() {
         let section = &data.tank("hartmann").unwrap().front;
         let at = V2::new(3000.0, 8.0);
         let mut racks = section.modules.iter();
@@ -453,7 +456,7 @@ fn a_cook_off_makes_no_energy() {
 #[test]
 fn an_aphe_burst_makes_no_energy() {
     let data = GameData::embedded();
-    for cell in CELLS {
+    for cell in cells() {
         for (file, text) in [
             (
                 "aphe_behind",
@@ -495,7 +498,7 @@ fn a_struck_round_makes_no_energy() {
     dud.id = "aphe_dud".into();
     dud.fuze = None;
     data.shells.push(dud);
-    for cell in CELLS {
+    for cell in cells() {
         let setup = RangeSetup {
             terrain: Vec::new(),
             resolution: Resolution { cell_mm: cell },
@@ -533,7 +536,7 @@ fn a_struck_round_makes_no_energy() {
 /// to no momentum.
 #[test]
 fn a_blast_in_empty_space_keeps_momentum() {
-    for cell in CELLS {
+    for cell in cells() {
         for cased in [true, false] {
             let mut sim = world(cell, Vec::new(), Vec::new());
             let (explosive, steel) = (mat(&sim, "explosive"), mat(&sim, "rha"));

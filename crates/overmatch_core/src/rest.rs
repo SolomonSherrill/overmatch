@@ -273,7 +273,10 @@ mod tests {
     use crate::sim::FireCommand;
     use crate::{BodyKind, GameData, Sim};
 
-    const CELLS: [f32; 2] = [2.0, 4.0];
+    /// The cell sizes (Standard alone in the quick tier).
+    fn cells() -> Vec<f32> {
+        crate::testing::cells()
+    }
 
     fn plate(thick: f64, height: f64, center: V2) -> PlateSpec {
         PlateSpec {
@@ -336,7 +339,7 @@ mod tests {
 
     #[test]
     fn large_chunk_sleeps_as_a_body_and_keeps_its_mass() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = world(cell, vec![plate(48.0, 48.0, V2::new(800.0, 90.0))]);
             let si = cut(&mut sim, 1, V2::new(1.0, 0.0));
             let (kg, grid) = (sim.bodies[si].mass, grid_kg(&sim));
@@ -360,7 +363,7 @@ mod tests {
 
     #[test]
     fn small_chunk_settles_into_the_grid_with_its_mass() {
-        for cell in CELLS {
+        for cell in cells() {
             // 128 mm^2, below the threshold.
             let mut sim = world(cell, vec![plate(16.0, 8.0, V2::new(800.0, 60.0))]);
             let kg = grid_kg(&sim);
@@ -377,7 +380,7 @@ mod tests {
 
     #[test]
     fn stopped_plug_stays_a_body_whatever_its_size() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = world(cell, vec![plate(8.0, 16.0, V2::new(800.0, 60.0))]);
             let ks: Vec<usize> = sim.grid.solid_cells().collect();
             sim.cells_to_chunk(&ks, true, V2::new(2.0, 0.0));
@@ -393,7 +396,7 @@ mod tests {
 
     #[test]
     fn debris_wakes_and_moves_a_sleeping_chunk() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = sleeping_block(cell);
             let steel = sim.data.material_id("rha").unwrap();
             let x0 = sim.bodies[0].com_world().x;
@@ -440,7 +443,7 @@ mod tests {
 
     #[test]
     fn gentle_body_contact_does_no_damage_and_stacks() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = world(
                 cell,
                 vec![
@@ -473,7 +476,7 @@ mod tests {
     /// pass through a sleeping chunk, and the books still balance.
     #[test]
     fn shell_hits_a_sleeping_chunk_hard() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = sleeping_block(cell);
             let fire = FireCommand {
                 shell: "ap".into(),
@@ -507,7 +510,7 @@ mod tests {
 
     #[test]
     fn stopped_shell_stays_a_body_and_wakes_when_its_plate_goes() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = world(cell, vec![plate(150.0, 500.0, V2::new(800.0, 450.0))]);
             sim.fire(&FireCommand {
                 shell: "ap".into(),
@@ -594,7 +597,7 @@ mod tests {
             ("apcr", false, 0.02),
         ];
         std::thread::scope(|threads| {
-            for (cell, (shell, thin, wait_s)) in CELLS
+            for (cell, (shell, thin, wait_s)) in cells()
                 .into_iter()
                 .flat_map(|cell| cases.map(|case| (cell, case)))
             {
@@ -615,7 +618,7 @@ mod tests {
     /// Struck by the next one, a lodged shell does break.
     #[test]
     fn a_lodged_shell_breaks_when_another_hits_it() {
-        for cell in CELLS {
+        for cell in cells() {
             let alone = volley(cell, "ap", false, &[450.0], 0.02)[0];
             let hit = volley(cell, "ap", false, &[450.0, 450.0], 0.02)[0];
             assert!(
@@ -630,7 +633,7 @@ mod tests {
     #[test]
     fn a_shell_that_hits_only_a_lodged_one_is_judged_at_once() {
         let mut only = 0;
-        for cell in CELLS {
+        for cell in cells() {
             for (shell, y) in [
                 ("ap", 450.0),
                 ("ap", 470.0),
@@ -671,7 +674,7 @@ mod tests {
 
     #[test]
     fn heavy_debris_settles_over_several_cells_with_its_mass() {
-        for cell in CELLS {
+        for cell in cells() {
             let mut sim = world(cell, vec![plate(40.0, 200.0, V2::new(800.0, 100.0))]);
             let steel = sim.data.material_id("rha").unwrap();
             let before = grid_kg(&sim);

@@ -59,7 +59,7 @@ fn into_soil(cell_mm: f32, mm: f64) -> (Option<Outcome>, f64, f64) {
 
 #[test]
 fn more_soil_leaves_a_shell_slower() {
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let speeds: Vec<f64> = [300.0, 600.0, 900.0]
             .iter()
             .map(|&mm| into_soil(cell_mm, mm).1)
@@ -78,7 +78,7 @@ fn more_soil_leaves_a_shell_slower() {
 /// 76.2 mm AP at 760 m/s is stopped by at most about 2 m of packed soil.
 #[test]
 fn two_metres_of_packed_soil_stop_ap() {
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let (outcome, left, depth) = into_soil(cell_mm, 2000.0);
         assert_ne!(
             outcome,
@@ -96,7 +96,7 @@ fn two_metres_of_packed_soil_stop_ap() {
 #[test]
 fn flat_ground_glances_a_shallow_shot_more_than_a_steep_one() {
     let data = GameData::embedded();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let glances = |deg: f64| {
             (0..4)
                 .filter(|&n| {
@@ -169,7 +169,7 @@ fn dropped_sand_heaps_up_at_its_angle_of_repose() {
     let data = GameData::embedded();
     let sand = data.material_id("sand").unwrap();
     let mut angles = Vec::new();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let setup = ground(cell_mm, vec![block("sand", 950.0, 100.0, 1050.0, 400.0)]);
         let mut sim = Sim::new(&data, params(2000.0, 1000.0), &setup, 1);
         let before = cells_of(&sim, sand);
@@ -187,7 +187,10 @@ fn dropped_sand_heaps_up_at_its_angle_of_repose() {
         );
         angles.push(deg);
     }
-    assert!((angles[0] - angles[1]).abs() < 8.0, "{angles:?}");
+    let spread = angles
+        .iter()
+        .fold(0.0f64, |m, a| m.max((a - angles[0]).abs()));
+    assert!(spread < 8.0, "{angles:?}");
 }
 
 /// Packed soil bridges a gap a little wider than a shell, but not one of half a metre: there the
@@ -196,7 +199,7 @@ fn dropped_sand_heaps_up_at_its_angle_of_repose() {
 fn packed_soil_spans_a_narrow_gap_and_falls_into_a_wide_one() {
     let data = GameData::embedded();
     let soil = data.material_id("soil").unwrap();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let lowest_soil = |gap: f64| {
             let (a, b) = (1000.0 - 0.5 * gap, 1000.0 + 0.5 * gap);
             let setup = ground(
@@ -232,7 +235,7 @@ fn packed_soil_spans_a_narrow_gap_and_falls_into_a_wide_one() {
 fn sand_runs_out_of_a_cut_sandbag() {
     let data = GameData::embedded();
     let cloth = data.material_id("burlap").unwrap();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let setup = ground(
             cell_mm,
             vec![Terrain::Sandbags {
@@ -282,7 +285,7 @@ fn sand_runs_out_of_a_cut_sandbag() {
 #[test]
 fn a_shot_into_the_ground_replays_exactly() {
     let data = GameData::embedded();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let setup = ground(cell_mm, vec![block("soil", 600.0, 0.0, 1400.0, 600.0)]);
         let mut s = Session::new(&data, params(2000.0, 1000.0), &setup, 7);
         let cmd = FireCommand {
@@ -352,7 +355,7 @@ fn a_level_puts_its_terrain_where_its_tank_is() {
 #[test]
 fn an_untouched_berm_lies_still() {
     let data = GameData::embedded();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         let berm = Terrain::berm("soil", 600.0, 2600.0, 700.0, 500.0);
         let sand = block("sand", 2800.0, 0.0, 3200.0, 300.0);
         let setup = ground(cell_mm, vec![berm, sand]);
@@ -373,7 +376,7 @@ fn an_untouched_berm_lies_still() {
 #[test]
 fn a_hit_packs_loose_sand() {
     let data = GameData::embedded();
-    for (_, cell_mm) in Resolution::PRESETS {
+    for cell_mm in overmatch_core::testing::cells() {
         // (Dropped a little, so that every grain of it has fallen.)
         let setup = ground(cell_mm, vec![block("sand", 900.0, 20.0, 1500.0, 420.0)]);
         let mut sim = Sim::new(&data, params(2400.0, 1000.0), &setup, 1);

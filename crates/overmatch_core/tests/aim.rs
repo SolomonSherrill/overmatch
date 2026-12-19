@@ -12,7 +12,10 @@ use overmatch_core::tank::owner;
 use overmatch_core::terrain::Terrain;
 use overmatch_core::{Facing, GameData, RangeSetup, Resolution, Sim, SimParams, TankSpec, V2};
 
-const SIZES: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn sizes() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 fn gun(data: &GameData, aim: V2) -> Gun {
     let mut g = Gun {
@@ -100,7 +103,7 @@ fn predicted(data: &GameData, setup: &RangeSetup, g: &Gun) -> FirstContact {
 #[test]
 fn a_plate_is_met_where_the_line_of_fire_meets_it() {
     let data = GameData::embedded();
-    for cell in SIZES {
+    for cell in sizes() {
         for angle in [0.0, 30.0, 60.0] {
             let setup = RangeSetup {
                 plates: vec![plate(angle)],
@@ -151,7 +154,7 @@ fn against_the_shot(data: &GameData, id: &str, aim: V2, cell: f32) -> f64 {
 #[test]
 fn a_tank_is_met_where_the_shell_meets_it() {
     let data = GameData::embedded();
-    for cell in SIZES {
+    for cell in sizes() {
         for id in ["hartmann", "zorin", "kupol", "sherman"] {
             // (Not the Sherman low: see `a_shell_grazing_a_corner_is_met_where_it_touches`.)
             let low = if id == "sherman" { 1000.0 } else { 800.0 };
@@ -175,7 +178,7 @@ fn a_tank_is_met_where_the_shell_meets_it() {
 #[ignore = "the sim's free-flight step tunnels 20-40 mm into a corner it grazes (Sherman)"]
 fn a_shell_grazing_a_corner_is_met_where_it_touches() {
     let data = GameData::embedded();
-    for cell in SIZES {
+    for cell in sizes() {
         let off = against_the_shot(&data, "sherman", V2::new(5000.0, 800.0), cell);
         assert!(off <= cell as f64, "{cell} mm: {off:.2} mm from the shot's");
     }
@@ -190,7 +193,7 @@ fn a_berm_or_the_sky_takes_what_misses() {
     let params = SimParams::test_range();
     let h = params.window_h_mm as f64;
     let shell = data.shell("ap").unwrap();
-    for cell in SIZES {
+    for cell in sizes() {
         let mut setup = tank("hartmann", cell);
         setup.terrain = vec![Terrain::berm("soil", 2500.0, 3800.0, 900.0, 600.0)];
         let sim = Sim::new(&data, params.clone(), &setup, 1);
@@ -232,7 +235,7 @@ fn a_berm_or_the_sky_takes_what_misses() {
 #[test]
 fn a_dummy_in_the_way_is_met_first() {
     let data = GameData::embedded();
-    for cell in SIZES {
+    for cell in sizes() {
         let setup = RangeSetup {
             plates: vec![plate(0.0)],
             dummies: vec![DummySpec {
@@ -265,7 +268,7 @@ fn something_loose_in_the_way_is_met_first() {
     let data = GameData::embedded();
     let params = SimParams::test_range();
     let shell = data.shell("ap").unwrap();
-    for cell in SIZES {
+    for cell in sizes() {
         let setup = RangeSetup {
             plates: vec![plate(0.0)],
             ..empty(cell)

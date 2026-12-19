@@ -2623,7 +2623,7 @@ mod tests {
             for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
                 let section = tank.section(facing);
                 let solids = parts(section, &data);
-                for mm in [2.0, 4.0] {
+                for mm in overmatch_core::testing::cells().into_iter().map(f64::from) {
                     let at = V2::new(3000.0, 0.0);
                     let e = Enclosed::new(&solids, at, mm, None, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);
@@ -2670,7 +2670,7 @@ mod tests {
         for tank in &data.tanks {
             let gear = tank.running_gear.as_ref().unwrap();
             let solids = parts(&tank.front, &data);
-            for mm in [2.0, 4.0] {
+            for mm in overmatch_core::testing::cells().into_iter().map(f64::from) {
                 let at = V2::new(3000.0, 0.0);
                 let e = Enclosed::new(&solids, at, mm, None, Some(gear));
                 let what = format!("{} at {mm} mm", tank.id);
@@ -2715,7 +2715,7 @@ mod tests {
             for facing in [overmatch_core::Facing::Front, overmatch_core::Facing::Side] {
                 let section = tank.section(facing);
                 let solids = parts(section, &data);
-                for mm in [2.0, 4.0] {
+                for mm in overmatch_core::testing::cells().into_iter().map(f64::from) {
                     let at = V2::new(3000.0, 0.0);
                     let e = Enclosed::new(&solids, at, mm, paint, None);
                     let cell = |p: V2| ((p.x / mm) as usize, (p.y / mm) as usize);

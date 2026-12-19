@@ -4,7 +4,10 @@ use overmatch_core::predict::predict;
 use overmatch_core::scenario::{ScenarioSpec, finish};
 use overmatch_core::{GameData, Odds, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 const SEED: u64 = 7;
 
 fn odds(data: &GameData, cell_mm: f32, thick: f64, angle: f64) -> Odds {
@@ -22,7 +25,7 @@ fn odds(data: &GameData, cell_mm: f32, thick: f64, angle: f64) -> Odds {
 #[test]
 fn clear_cases_are_clear() {
     let data = GameData::embedded();
-    for cell in CELLS {
+    for cell in cells() {
         let thin = odds(&data, cell, 20.0, 0.0);
         assert!(thin.share(thin.penetrated) >= 0.9, "{cell} mm: {thin:?}");
         let thick = odds(&data, cell, 200.0, 0.0);

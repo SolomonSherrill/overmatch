@@ -61,7 +61,7 @@ fn a_tank_stands_where_its_data_puts_it() {
                 V2::new(3001.3, 0.0),
                 V2::new(2777.7, 0.0),
             ];
-            for cell_mm in [2.0f32, 4.0] {
+            for cell_mm in overmatch_core::testing::cells() {
                 for at in places {
                     let mut setup = on_range(&data, &t.id, facing, cell_mm);
                     let by = at - setup.tanks[0].at;
@@ -129,7 +129,8 @@ fn a_tank_stands_where_its_data_puts_it() {
             }
         }
     }
-    assert_eq!(tried, data.tanks.len() * 2 * 2 * 3);
+    let sizes = overmatch_core::testing::cells().len();
+    assert_eq!(tried, data.tanks.len() * 2 * sizes * 3);
 }
 
 /// Outlines of modules are drawn from their cells as they are: whole, they go round the module's
@@ -147,7 +148,7 @@ fn a_module_outline_goes_with_its_cells() {
         .iter()
         .find_map(|m| m.barrel.as_ref())
         .unwrap();
-    for cell_mm in [2.0f32, 4.0] {
+    for cell_mm in overmatch_core::testing::cells() {
         let mut setup = on_range(&data, &t.id, Facing::Front, cell_mm);
         (setup.dummies, setup.tanks[0].crew) = (Vec::new(), Vec::new());
         let at = setup.tanks[0].at;
@@ -301,7 +302,7 @@ fn graded_armor_has_its_hard_face_outside() {
     let fha = data.material_id("face_hardened").unwrap();
     let layers = data.grades(fha);
     assert!(layers.len() > 2 && layers.last().unwrap().0 > 0.999);
-    for c in [2.0, 4.0] {
+    for c in overmatch_core::testing::cells() {
         let solid = || Fill::Solid("face_hardened".into());
         let t = data.tanks.iter_mut().find(|t| t.id == "kupol").unwrap();
         t.front.armor.iter_mut().for_each(|p| p.fill = solid());
@@ -426,7 +427,7 @@ fn the_crew_has_room() {
                 assert!(inside, "{} {f:?}: the {} sticks out", t.id, seat.role);
             }
             // Who has no room is moved when the range is set up: nobody is.
-            for (_, cell_mm) in Resolution::PRESETS {
+            for cell_mm in overmatch_core::testing::cells() {
                 let place = |setup: &RangeSetup, k: usize| {
                     let sim = Sim::new(&data, SimParams::test_range(), setup, 1);
                     sim.crew.places(k)[0].pos
@@ -529,7 +530,7 @@ fn the_later_tanks_fit_together() {
                 })
                 .collect();
             let built = Section::first_barrel(&solids);
-            for c in [2.0, 4.0] {
+            for c in overmatch_core::testing::cells() {
                 let setup = on_range(&data, id, f, c);
                 let at = setup.tanks[0].at;
                 let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
@@ -839,7 +840,8 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
 fn the_modern_front_holds() {
     let data = GameData::embedded();
     let every_80: Vec<f64> = (0..27).map(|n| 440.0 + n as f64 * 80.0).collect();
-    for (cell_mm, heights) in [
+    let sizes = overmatch_core::testing::cells();
+    let rows = [
         (4.0, &every_80[..]),
         (
             4.0,
@@ -849,34 +851,32 @@ fn the_modern_front_holds() {
             ],
         ),
         (2.0, &[850.0, 1200.0, 1560.0, 1950.0, 2200.0]),
-    ] {
-        let shots = heights.iter().flat_map(|&y| [(y, "ap"), (y, "apcr")]);
-        std::thread::scope(|threads| {
-            for (y, shell) in shots {
-                let data = &data;
-                threads.spawn(move || {
-                    let setup = on_range(data, "warden", Facing::Front, cell_mm);
-                    let mut sim = Sim::new(data, SimParams::test_range(), &setup, 1);
-                    // (At the muzzle's speed: faster than it ever arrives.)
-                    let v = data.shell(shell).unwrap().muzzle_velocity;
-                    sim.fire(&FireCommand {
-                        shell: shell.into(),
-                        vel: V2::new(v, 0.0),
-                        ..shot(V2::new(0.0, y))
-                    });
-                    overmatch_core::scenario::finish(&mut sim, 3e-3);
-                    let what = format!("{shell} at {y} mm, {cell_mm} mm cells");
-                    let outcome = sim.report.outcome.unwrap();
-                    assert_ne!(outcome.label(), "penetrated", "{what}");
-                    for d in &sim.crew.dummies {
-                        assert_eq!(d.state, overmatch_core::CrewState::Fine, "{what}");
-                    }
-                    let hit: f64 = sim.report.crew.iter().map(|c| c.energy_j).sum();
-                    assert_eq!(hit, 0.0, "{what}");
-                });
-            }
+    ];
+    let rows = rows.into_iter().filter(|r| sizes.contains(&r.0));
+    // (Every shot side by side.)
+    let shots =
+        rows.flat_map(|(c, hs)| hs.iter().flat_map(move |&y| [(c, y, "ap"), (c, y, "apcr")]));
+    overmatch_core::testing::par_map(shots.collect(), |(cell_mm, y, shell)| {
+        let data = &data;
+        let setup = on_range(data, "warden", Facing::Front, cell_mm);
+        let mut sim = Sim::new(data, SimParams::test_range(), &setup, 1);
+        // (At the muzzle's speed: faster than it ever arrives.)
+        let v = data.shell(shell).unwrap().muzzle_velocity;
+        sim.fire(&FireCommand {
+            shell: shell.into(),
+            vel: V2::new(v, 0.0),
+            ..shot(V2::new(0.0, y))
         });
-    }
+        overmatch_core::scenario::finish(&mut sim, 3e-3);
+        let what = format!("{shell} at {y} mm, {cell_mm} mm cells");
+        let outcome = sim.report.outcome.unwrap();
+        assert_ne!(outcome.label(), "penetrated", "{what}");
+        for d in &sim.crew.dummies {
+            assert_eq!(d.state, overmatch_core::CrewState::Fine, "{what}");
+        }
+        let hit: f64 = sim.report.crew.iter().map(|c| c.energy_j).sum();
+        assert_eq!(hit, 0.0, "{what}");
+    });
 }
 
 /// A shell that goes through the Panzer IV-like side and knocks out the crew has penetrated,
@@ -884,7 +884,7 @@ fn the_modern_front_holds() {
 #[test]
 fn a_shell_that_gets_in_has_penetrated() {
     let data = GameData::embedded();
-    for cell_mm in [2.0, 4.0] {
+    for cell_mm in overmatch_core::testing::cells() {
         for y in [1200.0, 1300.0] {
             let setup = on_range(&data, "hartmann", Facing::Side, cell_mm);
             let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
@@ -925,7 +925,11 @@ fn a_barrel_is_one_piece_with_its_gun() {
             "{}",
             t.id
         );
-        for (f, c) in FACINGS.into_iter().flat_map(|f| [2.0, 4.0].map(|c| (f, c))) {
+        for (f, c) in FACINGS.into_iter().flat_map(|f| {
+            overmatch_core::testing::cells()
+                .into_iter()
+                .map(move |c| (f, c))
+        }) {
             let setup = on_range(&data, &t.id, f, c);
             let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
             let g = &sim.grid;
@@ -1103,7 +1107,7 @@ fn running_gear_is_cells_only_across() {
             |n: usize| matches!(solids[n].from, Origin::Module(i) if s.modules[i].kind.is_gear());
         let made = s.modules.iter().filter(|m| m.kind.is_gear()).count();
         assert_eq!(made, gear.across().len(), "{}", t.id);
-        for c in [2.0, 4.0] {
+        for c in overmatch_core::testing::cells() {
             let setup = on_range(&data, &t.id, Facing::Side, c);
             let at = setup.tanks[0].at;
             let sim = Sim::new(&data, SimParams::test_range(), &setup, 1);
@@ -1176,7 +1180,7 @@ fn running_gear_is_cells_only_across() {
 #[test]
 fn a_shot_through_a_road_wheel_immobilizes() {
     let data = GameData::embedded();
-    for c in [2.0, 4.0] {
+    for c in overmatch_core::testing::cells() {
         let setup = on_range(&data, "tiger", Facing::Side, c);
         let gear = data.tank("tiger").unwrap().running_gear.clone().unwrap();
         let mut sim = Sim::new(&data, SimParams::test_range(), &setup, 1);

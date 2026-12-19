@@ -11,10 +11,9 @@ use overmatch_core::{
     Sim, SimParams, SimPhase, V2,
 };
 
+/// Every preset (Standard alone in the quick tier).
 fn presets() -> impl Iterator<Item = Resolution> {
-    Resolution::PRESETS
-        .into_iter()
-        .map(|(_, cell_mm)| Resolution { cell_mm })
+    overmatch_core::testing::presets().into_iter()
 }
 
 fn dummy(role: &str, pose: &str, x: f64, y: f64) -> DummySpec {

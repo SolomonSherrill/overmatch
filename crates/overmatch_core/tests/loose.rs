@@ -8,7 +8,10 @@ use overmatch_core::range::PlateSpec;
 use overmatch_core::tank::{Facing, TankSpec};
 use overmatch_core::{EventKind, FireCommand, RangeSetup, Resolution, Sim, SimParams, SimPhase};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 /// The game's data, with an APHE round whose fuze is gone ("aphe_dud"): a shell whose base came
 /// off, or one that never armed.
@@ -91,7 +94,7 @@ fn struck(cell: f32, speed: f64) -> Sim {
 
 #[test]
 fn a_round_without_a_fuze_struck_by_a_shot_goes_off() {
-    for cell in CELLS {
+    for cell in cells() {
         for speed in [600.0, 800.0] {
             let sim = struck(cell, speed);
             assert_eq!(
@@ -112,7 +115,7 @@ fn a_round_without_a_fuze_struck_by_a_shot_goes_off() {
 fn a_fuzed_round_waits_for_its_fuze() {
     let data = GameData::embedded();
     let delay = data.shell("aphe").unwrap().fuze.unwrap().delay_ms * 1e-3;
-    for cell in CELLS {
+    for cell in cells() {
         for speed in [500.0, 760.0] {
             let mut sim = world(&data, cell, Vec::new());
             put(&mut sim, "ap", V2::new(2000.0, 1500.0), V2::new(1e-3, 0.0));
@@ -145,7 +148,7 @@ fn a_fuzed_round_waits_for_its_fuze() {
 
 #[test]
 fn the_same_blow_goes_the_same_way() {
-    for cell in CELLS {
+    for cell in cells() {
         let (a, b) = (struck(cell, 650.0), struck(cell, 650.0));
         assert_eq!(a.result_hash(), b.result_hash(), "{cell} mm");
     }
@@ -155,7 +158,7 @@ fn the_same_blow_goes_the_same_way() {
 #[test]
 fn a_nudge_sets_nothing_off() {
     let data = with_dud();
-    for cell in CELLS {
+    for cell in cells() {
         for speed in [1.0, 5.0] {
             let mut sim = world(&data, cell, Vec::new());
             put(
@@ -187,7 +190,7 @@ fn heat_sets_a_loose_round_off() {
     let data = with_dud();
     let filler = data.material_id("explosive").unwrap();
     let at = data.mat(filler).detonates.as_ref().unwrap().ignition_k;
-    for cell in CELLS {
+    for cell in cells() {
         for (kelvin, goes) in [(at - 30.0, false), (at + 10.0, true)] {
             let mut sim = world(&data, cell, Vec::new());
             put(
@@ -218,7 +221,7 @@ fn a_fire_sets_a_loose_round_off_in_time() {
     let (s, varies) = (d.beside_fire_s as f64, d.varies as f64);
     let (soonest, latest) = (s * (1.0 - varies), s * (1.0 + varies));
     let fuel = data.material_id("fuel").unwrap();
-    for cell in CELLS {
+    for cell in cells() {
         let slab = PlateSpec {
             material: "fuel".into(),
             thickness_mm: 60.0,
@@ -285,7 +288,7 @@ fn a_round_in_a_barrel_is_never_left_whole() {
         .find_map(|m| m.barrel.clone())
         .unwrap();
     let at = V2::new(7000.0, 100.0);
-    for cell in CELLS {
+    for cell in cells() {
         let spec = TankSpec {
             tank: "sherman".into(),
             facing: Facing::Front,

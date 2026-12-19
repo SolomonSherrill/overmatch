@@ -9,11 +9,9 @@ use overmatch_core::overlap::overlaps;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::{GameData, Resolution, Sim, SimParams};
 
+/// Every preset (Standard alone in the quick tier).
 fn presets() -> Vec<Resolution> {
-    Resolution::PRESETS
-        .iter()
-        .map(|&(_, c)| Resolution { cell_mm: c })
-        .collect()
+    overmatch_core::testing::presets()
 }
 
 fn shot(
@@ -320,7 +318,8 @@ fn series(
         let back = own.any(|b| b.vel.dot(out) > 0.0);
         (r, back)
     };
-    (0..shots).map(one).collect()
+    // (Each shot a sim of its own, side by side.)
+    overmatch_core::testing::par_map((0..shots).collect(), one)
 }
 
 fn went_through(r: &(overmatch_core::ShotReport, bool)) -> bool {
@@ -650,18 +649,16 @@ fn apcr_on_slopes_agrees_at_every_resolution() {
     let data = GameData::embedded();
     let params = SimParams::default();
     let mut failures = Vec::new();
-    for deg in [30.0, 45.0, 60.0] {
+    // (Every angle at every preset side by side.)
+    const DEGS: [f64; 3] = [30.0, 45.0, 60.0];
+    let cases = DEGS
+        .iter()
+        .flat_map(|&d| presets().into_iter().map(move |r| (d, r)));
+    let all = overmatch_core::testing::par_map(cases.collect(), |(deg, res)| {
         let sweep = LimitSweep::for_angle(deg, 6);
-        let mm: Vec<f64> = std::thread::scope(|s| {
-            let runs: Vec<_> = presets()
-                .into_iter()
-                .map(|res| {
-                    let (data, params, sweep) = (&data, &params, &sweep);
-                    s.spawn(move || angled_limit(data, params, res, "apcr", deg, sweep).mm)
-                })
-                .collect();
-            runs.into_iter().map(|r| r.join().unwrap()).collect()
-        });
+        angled_limit(&data, &params, res, "apcr", deg, &sweep).mm
+    });
+    for (deg, mm) in DEGS.into_iter().zip(all.chunks(presets().len())) {
         let mean = mm.iter().sum::<f64>() / mm.len() as f64;
         println!("apcr at {deg} deg: {mm:.1?} mm at 2/4 mm cells, mean {mean:.1}");
         if mm.iter().any(|x| (x / mean - 1.0).abs() > TOL) {

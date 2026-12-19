@@ -6,7 +6,10 @@ use overmatch_core::geom::V2;
 use overmatch_core::tank::{Facing, ModuleKind, Stowage, TankSpec};
 use overmatch_core::{PlateSpec, RangeSetup, Resolution, Sim, SimParams};
 
-const CELLS: [f32; 2] = [2.0, 4.0];
+/// The cell sizes (Standard alone in the quick tier).
+fn cells() -> Vec<f32> {
+    overmatch_core::testing::cells()
+}
 
 fn block(material: &str, from: f64, thickness_mm: f64) -> PlateSpec {
     PlateSpec {
@@ -70,7 +73,7 @@ fn at_powder(cased: bool, joules: f64, cell: f32) -> bool {
 /// it breaks the case; one that breaks it does.
 #[test]
 fn powder_in_its_case_lights_only_when_the_case_is_broken() {
-    for cell in CELLS {
+    for cell in cells() {
         assert!(at_powder(false, 20.0, cell), "{cell} mm: bare powder");
         assert!(
             !at_powder(true, 20.0, cell),
@@ -140,7 +143,7 @@ fn spray(sim: &mut Sim, (lo, hi): (V2, V2), seed: u64) {
 /// and takes their heat.
 #[test]
 fn wet_racks_cook_off_less_often_than_dry_ones() {
-    for cell in CELLS {
+    for cell in cells() {
         let mut cooked = [0, 0];
         for (n, stowage) in [Stowage::Dry, Stowage::Wet].into_iter().enumerate() {
             for seed in 0..24 {

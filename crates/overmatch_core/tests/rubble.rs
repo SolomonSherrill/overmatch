@@ -7,9 +7,9 @@ use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::sim::RUBBLE_INTEG;
 use overmatch_core::{GameData, Resolution, ShotReport, Sim, SimParams, V2};
 
+/// Every preset (Standard alone in the quick tier).
 fn presets() -> Vec<Resolution> {
-    let all = Resolution::PRESETS.iter();
-    all.map(|&(_, cell_mm)| Resolution { cell_mm }).collect()
+    overmatch_core::testing::presets()
 }
 
 /// `ceramic_mm` of ceramic in front of `steel_mm` of RHA, face to face, hit head on.
