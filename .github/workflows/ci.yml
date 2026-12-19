@@ -9,37 +9,41 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The slow tests side by side, each building only what it needs (the examples are left to
-  # clippy). Golden runs and what else could depend on threads run with threads and without.
+  # The full tier (see .config/nextest.toml), built in the play profile. The core's tests are
+  # shared out over several jobs by nextest (every test binary, so none is left out); the golden
+  # runs and what else could depend on threads run with threads and without.
   core:
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: physics
-            tests: --test physics
-          - name: tanks
-            tests: --test tanks --test crew --test solid --test modules --test fire --test damage --test ammo --test loose
-          - name: the rest
-            tests: --lib --test golden --test debris --test ledger --test world --test prediction
-          - name: levels
-            tests: --test attack
-          - name: shells
-            tests: --test shells --test references
-          - name: ground
-            tests: --test terrain --test rubble
+          - name: 1 of 6
+            run: --partition count:1/6
+          - name: 2 of 6
+            run: --partition count:2/6
+          - name: 3 of 6
+            run: --partition count:3/6
+          - name: 4 of 6
+            run: --partition count:4/6
+          - name: 5 of 6
+            run: --partition count:5/6
+          - name: 6 of 6
+            run: --partition count:6/6
           - name: threads
-            tests: --features native --lib --test golden
+            run: --features native --lib --test golden
     name: core (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.name }}
+          key: ${{ matrix.name == 'threads' && 'threads' || 'core' }}
       - name: Test
-        run: cargo test -p overmatch_core --release ${{ matrix.tests }}
+        run: cargo nextest run -p overmatch_core --cargo-profile play ${{ matrix.run }}
 
   game:
     runs-on: macos-latest
@@ -48,9 +52,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: cargo test -p overmatch
+        run: cargo nextest run -p overmatch --cargo-profile play
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 

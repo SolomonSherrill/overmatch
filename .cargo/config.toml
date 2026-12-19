@@ -11,3 +11,8 @@ play = "run --profile play -p overmatch"
 frames = "run --profile play -p overmatch -- bench"
 # The game in the dev profile with Bevy linked as a shared library (native only).
 dev = "run -p overmatch --features dev"
+# The test tiers (cargo-nextest; see .config/nextest.toml). quick while working; full and
+# full-alone (the core without threads) before every push to main.
+quick = "nextest run --workspace --cargo-profile play -P quick"
+full = "nextest run --workspace --cargo-profile play"
+full-alone = "nextest run -p overmatch_core --cargo-profile play --lib --test golden"

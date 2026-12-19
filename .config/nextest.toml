@@ -1,0 +1,46 @@
+# cargo-nextest: each test in a process of its own, all cores busy.
+#
+# Two tiers (see overmatch_core::testing):
+# - quick: `cargo quick` while working: unit tests and the sims at the Standard cell size,
+#   without the golden runs, the published figures, the calibration sweeps, the par searches
+#   and the prediction.
+# - full: `cargo full` and `cargo full-alone` before every push to main: every test at every
+#   preset, the golden runs with threads and without.
+
+[profile.default]
+# (Some sims take minutes at Fine; a test that hangs still shows up as slow.)
+slow-timeout = { period = "60s" }
+failure-output = "immediate-final"
+fail-fast = false
+
+# Tests that run their cases side by side (overmatch_core::testing::par_map, THREADS) take that
+# many of nextest's slots, so the machine is never asked for more threads than it has.
+[[profile.default.overrides]]
+filter = """
+binary(physics) & test(/a_hard_face_breaks_uncapped_ap|thick_armor_breaks_fast|steeper_angle_more_ricochets|wider_than_the_plate_minds_slopes_less|apcr_on_slopes_agrees/)
+| binary(shells) & test(/a_cap_saves_the_nose|long_rods_beat_apcr/)
+| binary(tanks) & test(the_modern_front_holds)
+| binary(attack) & test(every_stored_solution_is_sure_enough)
+"""
+threads-required = 4
+
+# The longest tests start first, so none of them is left running alone at the end.
+[[profile.default.overrides]]
+filter = """
+test(/every_solution_wins|every_stored_solution|a_level_is_lost_when_nothing|looking_changes_nothing|firing_again_starts_at_once|the_texture_shows_the_cells|two_things_at_once|golden_runs_give|long_rods_beat_apcr|the_modern_front_holds|a_shot_cuts_a_barrel_off|running_gear_is_cells_only_across|a_shot_at_a_tank_runs_again|a_cook_off_replays_exactly|apcr_on_slopes_agrees|thick_armor_breaks_fast|calibration_matches_demarre|capped_shot_matches_demarre|spall_liner_narrows|a_liner_protects_the_crew|our_band_is_around|a_cap_saves_the_nose|an_ap_round_through_the_engine_block/)
+"""
+priority = 50
+
+[profile.default.junit]
+path = "junit.xml"
+
+[profile.quick]
+default-filter = """
+not (
+    binary(golden) | binary(references) | binary(prediction)
+    | test(/every_stored_solution|every_solution_wins|calibration_matches|matches_demarre|our_band_is_around/)
+)
+"""
+
+[profile.quick.junit]
+path = "junit.xml"
