@@ -1,0 +1,233 @@
+// Approximate values, simplified for the game; inspired by the KV-1 "s ekranami" (with screens) of
+// 1941, often called KV-1E: a KV-1 of the Leningrad Kirov plant with armor plates bolted onto the
+// hull front and the turret, because thicker plate could not yet be rolled.
+// Everything but the screens is the KV-1 of kv1.ron (same hull, turret, insides and crew); see
+// that file for those sources and guesses.
+// The screens (armor steel, flush on the main plates; the small gap some had between screen and
+// turret is not published as a figure, so there is none here):
+//   - Hull front (lower nose, glacis, driver's plate): 25 mm, so 75 + 25 = 100 mm on the nose and the
+//     driver's plate and 60 + 25 mm on the glacis. Source: the order of 19 June 1941 quoted on the
+//     War Thunder wiki (old-wiki.warthunder.ru/КВ-1Э): screens of 30 mm on the turret sides and
+//     25 mm on the hull front and parts of the hull sides; kv1ehkranami.narod.ru/kv1_F32_371.html:
+//     25 mm screens on the front and glacis plates of the hull.
+//   - Turret front: 25 mm round the mantlet (the mantlet itself was not screened, to keep the gun
+//     balanced). Sources: War Thunder wiki (25 mm add-on plates on the turret);
+//     kv1ehkranami.narod.ru (screens on the front plate of the turret, from about August 1941). Other
+//     accounts give 20 mm soft steel (tanks-encyclopedia.com) or 30-35 mm.
+//   - Turret sides (the cut across): 30 mm, from the same order of 19 June 1941.
+//   - Not modelled: the screens "in places" on the hull sides (where is not published).
+// The driver's visor keeps its slit through the screen.
+(
+    id: "kv1e", name: "KV-1 Ekranami", short: "KV1E",
+    description: "A KV-1 of summer 1941 with armor plates bolted onto its front and turret: 100 mm on the hull front and round the mantlet. The 76 mm guns of its day bounced off it at ordinary ranges. Armor values are approximate and simplified for the game.",
+    // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
+    interior_paint: Some("#B9C3B0"),
+    // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.
+    running_gear: Some((
+        track_mm: 700.0, link_mm: 22.0, track_material: "manganese_steel",
+        wheels: [(x: 1000.0, r: 300.0), (x: 1880.0, r: 300.0), (x: 2760.0, r: 300.0), (x: 3640.0, r: 300.0), (x: 4520.0, r: 300.0), (x: 5400.0, r: 300.0)],
+        wheel_mm: 400.0, discs: 2, disc_mm: 15.0, hub_mm: 105.0,
+        wheel_material: "mild_steel",
+        sprocket: (at: (x: 6400.0, y: 620.0), r: 330.0),
+        idler: (at: (x: 350.0, y: 600.0), r: 320.0),
+        rollers: [(at: (x: 1400.0, y: 900.0), r: 110.0), (at: (x: 3200.0, y: 900.0), r: 110.0), (at: (x: 5000.0, y: 900.0), r: 110.0)],
+        cut_at: 2750.0, near_mm: 335.0, middle_mm: 1660.0,
+        arm_to: (x: 700.0, y: 480.0), arm_mm: 90.0,
+    )),
+    // Cut lengthwise; the gun fires from the left, at the front.
+    front: (
+        armor: [
+            (name: "Nose, lower", group: Hull, outline: Plate(from: (x: 400.0, y: 440.0), to: (x: 80.0, y: 900.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Glacis", group: Hull, outline: Plate(from: (x: 80.0, y: 900.0), to: (x: 480.0, y: 1060.0), mm: 60.0), fill: Solid("rha")),
+            // The driver's visor: a slit through the front plate with a glass block behind it.
+            (name: "Driver plate", group: Hull, outline: Plate(from: (x: 480.0, y: 1060.0), to: (x: 683.0, y: 1518.2), mm: 75.0), fill: Solid("rha")),
+            (name: "Driver plate, over the visor", group: Hull, outline: Plate(from: (x: 690.0, y: 1534.0), to: (x: 830.0, y: 1850.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Visor block", group: Hull, outline: Polygon([(x: 746.3, y: 1476.0), (x: 763.8, y: 1515.5), (x: 823.2, y: 1489.1), (x: 805.7, y: 1449.6)]), fill: Solid("glass")),
+            // The screens: bolted on, flush, mitred where two of them meet in a hollow.
+            (name: "Screen, lower nose", group: Hull, outline: Polygon([(x: 400.0, y: 440.0), (x: 125.7, y: 834.3), (x: 105.2, y: 820.1), (x: 379.5, y: 425.7)]), fill: Solid("rha")),
+            (name: "Screen, glacis", group: Hull, outline: Polygon([(x: 154.3, y: 929.7), (x: 480.0, y: 1060.0), (x: 461.3, y: 1079.4), (x: 145.0, y: 952.9)]), fill: Solid("rha")),
+            (name: "Screen, driver plate", group: Hull, outline: Polygon([(x: 480.0, y: 1060.0), (x: 683.0, y: 1518.2), (x: 660.1, y: 1528.3), (x: 461.3, y: 1079.4)]), fill: Solid("rha")),
+            (name: "Screen, over the visor", group: Hull, outline: Polygon([(x: 690.0, y: 1534.0), (x: 830.0, y: 1850.0), (x: 807.1, y: 1860.1), (x: 667.1, y: 1544.1)]), fill: Solid("rha")),
+            (name: "Screen, turret front below the mantlet", group: Turret, outline: Polygon([(x: 1900.9, y: 1912.0), (x: 1915.2, y: 2128.0), (x: 1890.2, y: 2129.7), (x: 1876.0, y: 1913.7)]), fill: Solid("rha")),
+            (name: "Screen, turret front above the mantlet", group: Turret, outline: Polygon([(x: 1939.1, y: 2492.0), (x: 1949.5, y: 2650.0), (x: 1924.6, y: 2651.7), (x: 1914.2, y: 2493.7)]), fill: Solid("rha")),
+            (name: "Roof, front", group: Hull, outline: Plate(from: (x: 830.0, y: 1850.0), to: (x: 1800.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 3700.0, y: 1850.0), to: (x: 4400.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            // The grille over the engine.
+            (name: "Engine deck grille, bar 1", group: Hull, outline: Plate(from: (x: 4400.0, y: 1850.0), to: (x: 4460.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 2", group: Hull, outline: Plate(from: (x: 4500.0, y: 1850.0), to: (x: 4560.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 3", group: Hull, outline: Plate(from: (x: 4600.0, y: 1850.0), to: (x: 4660.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 4", group: Hull, outline: Plate(from: (x: 4700.0, y: 1850.0), to: (x: 4760.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 5", group: Hull, outline: Plate(from: (x: 4800.0, y: 1850.0), to: (x: 4860.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 6", group: Hull, outline: Plate(from: (x: 4900.0, y: 1850.0), to: (x: 4960.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 7", group: Hull, outline: Plate(from: (x: 5000.0, y: 1850.0), to: (x: 5060.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck grille, bar 8", group: Hull, outline: Plate(from: (x: 5100.0, y: 1850.0), to: (x: 5160.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Engine deck, rear", group: Hull, outline: Plate(from: (x: 5200.0, y: 1850.0), to: (x: 5900.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Firewall", group: Hull, outline: Plate(from: (x: 3720.0, y: 1820.0), to: (x: 3720.0, y: 470.0), mm: 8.0), fill: Solid("mild_steel")),
+            (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 5900.0, y: 1850.0), to: (x: 6700.0, y: 1300.0), mm: 60.0), fill: Solid("rha")),
+            (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 6700.0, y: 1300.0), to: (x: 6300.0, y: 440.0), mm: 60.0), fill: Solid("rha")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 6300.0, y: 440.0), to: (x: 400.0, y: 440.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Turret front", group: Turret, outline: Plate(from: (x: 1900.0, y: 1890.0), to: (x: 1950.0, y: 2650.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Turret roof", group: Turret, outline: Plate(from: (x: 1950.0, y: 2650.0), to: (x: 2620.0, y: 2650.0), mm: 40.0), fill: Solid("rha")),
+            (name: "Periscope guard", group: Turret, outline: Polygon([(x: 2610.0, y: 2650.0), (x: 2620.0, y: 2650.0), (x: 2620.0, y: 2790.0), (x: 2710.0, y: 2790.0), (x: 2710.0, y: 2650.0), (x: 2720.0, y: 2650.0), (x: 2720.0, y: 2800.0), (x: 2610.0, y: 2800.0)]), fill: Solid("rha")),
+            (name: "Turret roof, behind the periscope", group: Turret, outline: Plate(from: (x: 2720.0, y: 2650.0), to: (x: 3000.0, y: 2650.0), mm: 40.0), fill: Solid("rha")),
+            // The commander's hatch: its own plate, with a seam round it.
+            (name: "Commander's hatch", group: Turret, outline: Plate(from: (x: 3015.0, y: 2650.0), to: (x: 3500.0, y: 2650.0), mm: 40.0), fill: Solid("rha")),
+            (name: "Turret roof, rear", group: Turret, outline: Plate(from: (x: 3515.0, y: 2650.0), to: (x: 3750.0, y: 2650.0), mm: 40.0), fill: Solid("rha")),
+            (name: "Recoil cylinder", group: Turret, outline: Polygon([(x: 2050.0, y: 2415.0), (x: 2450.0, y: 2415.0), (x: 2450.0, y: 2470.0), (x: 2050.0, y: 2470.0)]), fill: Solid("mild_steel")),
+            (name: "Turret rear", group: Turret, outline: Plate(from: (x: 3750.0, y: 2650.0), to: (x: 3950.0, y: 1950.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Turret floor, rear", group: Turret, outline: Plate(from: (x: 3950.0, y: 1950.0), to: (x: 3700.0, y: 1890.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Mantlet", group: Mantlet, outline: Polygon([(x: 1790.0, y: 2140.0), (x: 1790.0, y: 2190.0), (x: 1700.0, y: 2230.0), (x: 1700.0, y: 2390.0), (x: 1790.0, y: 2430.0), (x: 1790.0, y: 2480.0), (x: 1890.0, y: 2480.0), (x: 1890.0, y: 2140.0)]), fill: Solid("cast_steel")),
+            // Seats and footrests (cells); their posts and backs are drawn behind the cut.
+            (name: "Driver's seat", group: Hull, outline: Polygon([(x: 1360.0, y: 528.0), (x: 1710.0, y: 528.0), (x: 1710.0, y: 566.0), (x: 1360.0, y: 566.0)]), fill: Solid("mild_steel")),
+            (name: "Gunner's seat", group: Turret, outline: Polygon([(x: 2500.0, y: 1162.0), (x: 2752.0, y: 1162.0), (x: 2752.0, y: 1198.0), (x: 2500.0, y: 1198.0)]), fill: Solid("mild_steel")),
+            (name: "Commander's seat", group: Turret, outline: Polygon([(x: 3270.0, y: 1162.0), (x: 3580.0, y: 1162.0), (x: 3580.0, y: 1198.0), (x: 3270.0, y: 1198.0)]), fill: Solid("mild_steel")),
+        ],
+        modules: [
+            (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 3740.0, y: 480.0), (x: 3950.0, y: 480.0), (x: 3950.0, y: 1500.0), (x: 3740.0, y: 1500.0)]), casing: Some((material: "mild_steel", mm: 3.0))),
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 4050.0, y: 500.0), (x: 5300.0, y: 500.0), (x: 5300.0, y: 1400.0), (x: 4050.0, y: 1400.0)]), parts: [(name: "oil sump", material: "hydraulic_oil", shape: Polygon(points: [(x: 4300.0, y: 527.0), (x: 5050.0, y: 527.0), (x: 5050.0, y: 608.0), (x: 4300.0, y: 608.0)])), (name: "cylinder heads", material: "aluminium", shape: Polygon(points: [(x: 4200.0, y: 1094.0), (x: 5150.0, y: 1094.0), (x: 5150.0, y: 1220.0), (x: 4200.0, y: 1220.0)])), (name: "flywheel", material: "mild_steel", shape: Polygon(points: [(x: 5200.0, y: 537.8), (x: 5260.0, y: 537.8), (x: 5260.0, y: 912.2), (x: 5200.0, y: 912.2)]))], critical: [(name: "crankcase", shape: Polygon(points: [(x: 4175.0, y: 608.0), (x: 5175.0, y: 608.0), (x: 5175.0, y: 842.0), (x: 4175.0, y: 842.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 4175.0, y: 842.0), (x: 5175.0, y: 842.0), (x: 5175.0, y: 1094.0), (x: 4175.0, y: 1094.0)]))]),
+            (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 5400.0, y: 500.0), (x: 6150.0, y: 500.0), (x: 6150.0, y: 1100.0), (x: 5400.0, y: 1100.0)]), parts: [(name: "oil", material: "hydraulic_oil", shape: Polygon(points: [(x: 5460.0, y: 518.0), (x: 6090.0, y: 518.0), (x: 6090.0, y: 590.0), (x: 5460.0, y: 590.0)])), (name: "gear", material: "mild_steel", shape: Arc(center: (x: 5700.0, y: 788.0), r_inner: 0.0, r_outer: 120.0, start_deg: 0.0, end_deg: 360.0)), (name: "pinion", material: "mild_steel", shape: Arc(center: (x: 5910.0, y: 788.0), r_inner: 0.0, r_outer: 84.0, start_deg: 0.0, end_deg: 360.0))], critical: [(name: "gears", shape: Polygon(points: [(x: 5550.0, y: 620.0), (x: 6000.0, y: 620.0), (x: 6000.0, y: 890.0), (x: 5550.0, y: 890.0)]))]),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2050.0, y: 2210.0), (x: 2600.0, y: 2210.0), (x: 2600.0, y: 2410.0), (x: 2050.0, y: 2410.0)]), barrel: Some((at: (x: 2050.0, y: 2310.0), length: 3160.0, bore: 76.2, outer: 140.0)), loaded: Some(APHE), critical: [(name: "breech block", shape: Polygon(points: [(x: 2325.0, y: 2240.0), (x: 2600.0, y: 2240.0), (x: 2600.0, y: 2380.0), (x: 2325.0, y: 2380.0)]))]),
+            (kind: Sight, material: "glass", shape: Polygon(points: [(x: 2625.0, y: 2500.0), (x: 2705.0, y: 2500.0), (x: 2705.0, y: 2780.0), (x: 2625.0, y: 2780.0)]), critical: [(name: "optics", shape: Polygon(points: [(x: 2625.0, y: 2500.0), (x: 2705.0, y: 2500.0), (x: 2705.0, y: 2780.0), (x: 2625.0, y: 2780.0)]))]),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1800.0, y: 1830.0), (x: 1900.0, y: 1830.0), (x: 1900.0, y: 1890.0), (x: 1800.0, y: 1890.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 1800.0, y: 1830.0), (x: 1900.0, y: 1830.0), (x: 1900.0, y: 1890.0), (x: 1800.0, y: 1890.0)]))]),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3600.0, y: 1830.0), (x: 3700.0, y: 1830.0), (x: 3700.0, y: 1890.0), (x: 3600.0, y: 1890.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 3600.0, y: 1830.0), (x: 3700.0, y: 1830.0), (x: 3700.0, y: 1890.0), (x: 3600.0, y: 1890.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2200.0, y: 470.0), (x: 3400.0, y: 470.0), (x: 3400.0, y: 780.0), (x: 2200.0, y: 780.0)]), rack: Some((holds: [APHE, HE], lie: Across)), critical: [(name: "rounds", shape: Polygon(points: [(x: 2200.0, y: 470.0), (x: 3400.0, y: 470.0), (x: 3400.0, y: 780.0), (x: 2200.0, y: 780.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3590.0, y: 2200.0), (x: 3695.0, y: 2200.0), (x: 3695.0, y: 2550.0), (x: 3590.0, y: 2550.0)]), rack: Some((holds: [APHE, HE], ready: true, lie: Standing)), critical: [(name: "rounds", shape: Polygon(points: [(x: 3590.0, y: 2200.0), (x: 3695.0, y: 2200.0), (x: 3695.0, y: 2550.0), (x: 3590.0, y: 2550.0)]))]),
+        ],
+        crew: [
+            (role: "driver", pose: "reclined", at: (x: 1450.0, y: 470.0)),
+            (role: "gunner", pose: "seated", at: (x: 2650.0, y: 790.0)),
+            (role: "commander", pose: "seated", at: (x: 3420.0, y: 790.0)),
+        ],
+        crew_behind: [
+            (role: "bow_gunner", pose: "reclined", at: (x: 1300.0, y: 470.0)),
+        ],
+        // Beside the cut, drawn dimmed.
+        behind: [
+            (name: "Driver's seat back", shape: Polygon(points: [(x: 1750.0, y: 528.0), (x: 1790.0, y: 528.0), (x: 2010.0, y: 990.0), (x: 1970.0, y: 1010.0)]), paint: "#4A4438"),
+            (name: "Driver's seat post", shape: Polygon(points: [(x: 1510.0, y: 470.0), (x: 1550.0, y: 470.0), (x: 1550.0, y: 528.0), (x: 1510.0, y: 528.0)]), paint: "#4A4D50"),
+            (name: "Gunner's seat post", shape: Polygon(points: [(x: 2710.0, y: 470.0), (x: 2750.0, y: 470.0), (x: 2750.0, y: 1162.0), (x: 2710.0, y: 1162.0)]), paint: "#4A4D50"),
+            (name: "Commander's seat post", shape: Polygon(points: [(x: 3480.0, y: 470.0), (x: 3520.0, y: 470.0), (x: 3520.0, y: 1162.0), (x: 3480.0, y: 1162.0)]), paint: "#4A4D50"),
+            (name: "Radio", shape: Polygon(points: [(x: 1000.0, y: 1300.0), (x: 1260.0, y: 1300.0), (x: 1260.0, y: 1560.0), (x: 1000.0, y: 1560.0)]), paint: "#4E5A48"),
+            (name: "Radio, front panel", shape: Polygon(points: [(x: 1020.8, y: 1326.0), (x: 1239.2, y: 1326.0), (x: 1239.2, y: 1534.0), (x: 1020.8, y: 1534.0)]), paint: "#3C4638"),
+            (name: "Radio, dial", shape: Polygon(points: [(x: 1116.8, y: 1475.1), (x: 1097.1, y: 1494.8), (x: 1069.3, y: 1494.8), (x: 1049.6, y: 1475.1), (x: 1049.6, y: 1447.3), (x: 1069.3, y: 1427.6), (x: 1097.1, y: 1427.6), (x: 1116.8, y: 1447.3)]), paint: "#A8A290"),
+            (name: "Radio, dial 2", shape: Polygon(points: [(x: 1200.8, y: 1471.1), (x: 1186.7, y: 1485.2), (x: 1166.9, y: 1485.2), (x: 1152.8, y: 1471.1), (x: 1152.8, y: 1451.3), (x: 1166.9, y: 1437.2), (x: 1186.7, y: 1437.2), (x: 1200.8, y: 1451.3)]), paint: "#A8A290"),
+            (name: "Radio, knobs", shape: Polygon(points: [(x: 1052.0, y: 1357.2), (x: 1208.0, y: 1357.2), (x: 1208.0, y: 1383.2), (x: 1052.0, y: 1383.2)]), paint: "#1E2022"),
+            (name: "Hull machine gun", shape: Polygon(points: [(x: 650.0, y: 1350.0), (x: 1100.0, y: 1350.0), (x: 1100.0, y: 1390.0), (x: 650.0, y: 1390.0)]), paint: "#3A3D40"),
+            (name: "Steering levers, left", shape: Polygon(points: [(x: 948.2, y: 482.1), (x: 971.8, y: 477.9), (x: 1057.4, y: 963.4), (x: 1033.8, y: 967.6)]), paint: "#4A4D50"),
+            (name: "Steering levers, left, knob", shape: Polygon(points: [(x: 1069.6, y: 975.5), (x: 1055.6, y: 989.5), (x: 1035.7, y: 989.5), (x: 1021.6, y: 975.5), (x: 1021.6, y: 955.6), (x: 1035.7, y: 941.5), (x: 1055.6, y: 941.5), (x: 1069.6, y: 955.6)]), paint: "#202224"),
+            (name: "Steering levers, right", shape: Polygon(points: [(x: 1028.0, y: 479.0), (x: 1052.0, y: 481.0), (x: 1011.5, y: 943.3), (x: 987.6, y: 941.2)]), paint: "#4A4D50"),
+            (name: "Steering levers, right, knob", shape: Polygon(points: [(x: 1023.6, y: 952.2), (x: 1009.5, y: 966.3), (x: 989.6, y: 966.3), (x: 975.5, y: 952.2), (x: 975.5, y: 932.3), (x: 989.6, y: 918.2), (x: 1009.5, y: 918.2), (x: 1023.6, y: 932.3)]), paint: "#202224"),
+            (name: "Compressed-air bottles", shape: Polygon(points: [(x: 1300.0, y: 900.0), (x: 1700.0, y: 900.0), (x: 1700.0, y: 980.0), (x: 1300.0, y: 980.0)]), paint: "#4E5A48"),
+            (name: "Rounds on the turret wall 1, case", shape: Polygon(points: [(x: 3000.0, y: 2000.0), (x: 3052.0, y: 2000.0), (x: 3052.0, y: 2136.4), (x: 3000.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 1, shot", shape: Polygon(points: [(x: 3006.2, y: 2136.4), (x: 3045.8, y: 2136.4), (x: 3032.2, y: 2200.0), (x: 3019.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 2, case", shape: Polygon(points: [(x: 3064.0, y: 2000.0), (x: 3116.0, y: 2000.0), (x: 3116.0, y: 2136.4), (x: 3064.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 2, shot", shape: Polygon(points: [(x: 3070.2, y: 2136.4), (x: 3109.8, y: 2136.4), (x: 3096.2, y: 2200.0), (x: 3083.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 3, case", shape: Polygon(points: [(x: 3128.0, y: 2000.0), (x: 3180.0, y: 2000.0), (x: 3180.0, y: 2136.4), (x: 3128.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 3, shot", shape: Polygon(points: [(x: 3134.2, y: 2136.4), (x: 3173.8, y: 2136.4), (x: 3160.2, y: 2200.0), (x: 3147.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 4, case", shape: Polygon(points: [(x: 3192.0, y: 2000.0), (x: 3244.0, y: 2000.0), (x: 3244.0, y: 2136.4), (x: 3192.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 4, shot", shape: Polygon(points: [(x: 3198.2, y: 2136.4), (x: 3237.8, y: 2136.4), (x: 3224.2, y: 2200.0), (x: 3211.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 5, case", shape: Polygon(points: [(x: 3256.0, y: 2000.0), (x: 3308.0, y: 2000.0), (x: 3308.0, y: 2136.4), (x: 3256.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 5, shot", shape: Polygon(points: [(x: 3262.2, y: 2136.4), (x: 3301.8, y: 2136.4), (x: 3288.2, y: 2200.0), (x: 3275.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 6, case", shape: Polygon(points: [(x: 3320.0, y: 2000.0), (x: 3372.0, y: 2000.0), (x: 3372.0, y: 2136.4), (x: 3320.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 6, shot", shape: Polygon(points: [(x: 3326.2, y: 2136.4), (x: 3365.8, y: 2136.4), (x: 3352.2, y: 2200.0), (x: 3339.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 7, case", shape: Polygon(points: [(x: 3384.0, y: 2000.0), (x: 3436.0, y: 2000.0), (x: 3436.0, y: 2136.4), (x: 3384.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 7, shot", shape: Polygon(points: [(x: 3390.2, y: 2136.4), (x: 3429.8, y: 2136.4), (x: 3416.2, y: 2200.0), (x: 3403.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rounds on the turret wall 8, case", shape: Polygon(points: [(x: 3448.0, y: 2000.0), (x: 3500.0, y: 2000.0), (x: 3500.0, y: 2136.4), (x: 3448.0, y: 2136.4)]), paint: "#A88A4A"),
+            (name: "Rounds on the turret wall 8, shot", shape: Polygon(points: [(x: 3454.2, y: 2136.4), (x: 3493.8, y: 2136.4), (x: 3480.2, y: 2200.0), (x: 3467.8, y: 2200.0)]), paint: "#3A3D40"),
+            (name: "Rear turret machine gun", shape: Polygon(points: [(x: 3650.0, y: 2280.0), (x: 4050.0, y: 2280.0), (x: 4050.0, y: 2320.0), (x: 3650.0, y: 2320.0)]), paint: "#3A3D40"),
+            (name: "Radiators", shape: Polygon(points: [(x: 4100.0, y: 1420.0), (x: 5250.0, y: 1420.0), (x: 5250.0, y: 1650.0), (x: 4100.0, y: 1650.0)]), paint: "#5B6B4E"),
+            (name: "Radiators, fin 1", shape: Polygon(points: [(x: 4135.1, y: 1430.0), (x: 4147.1, y: 1430.0), (x: 4147.1, y: 1640.0), (x: 4135.1, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 2", shape: Polygon(points: [(x: 4176.1, y: 1430.0), (x: 4188.1, y: 1430.0), (x: 4188.1, y: 1640.0), (x: 4176.1, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 3", shape: Polygon(points: [(x: 4217.2, y: 1430.0), (x: 4229.2, y: 1430.0), (x: 4229.2, y: 1640.0), (x: 4217.2, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 4", shape: Polygon(points: [(x: 4258.3, y: 1430.0), (x: 4270.3, y: 1430.0), (x: 4270.3, y: 1640.0), (x: 4258.3, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 5", shape: Polygon(points: [(x: 4299.4, y: 1430.0), (x: 4311.4, y: 1430.0), (x: 4311.4, y: 1640.0), (x: 4299.4, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 6", shape: Polygon(points: [(x: 4340.4, y: 1430.0), (x: 4352.4, y: 1430.0), (x: 4352.4, y: 1640.0), (x: 4340.4, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 7", shape: Polygon(points: [(x: 4381.5, y: 1430.0), (x: 4393.5, y: 1430.0), (x: 4393.5, y: 1640.0), (x: 4381.5, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 8", shape: Polygon(points: [(x: 4422.6, y: 1430.0), (x: 4434.6, y: 1430.0), (x: 4434.6, y: 1640.0), (x: 4422.6, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 9", shape: Polygon(points: [(x: 4463.6, y: 1430.0), (x: 4475.6, y: 1430.0), (x: 4475.6, y: 1640.0), (x: 4463.6, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 10", shape: Polygon(points: [(x: 4504.7, y: 1430.0), (x: 4516.7, y: 1430.0), (x: 4516.7, y: 1640.0), (x: 4504.7, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 11", shape: Polygon(points: [(x: 4545.8, y: 1430.0), (x: 4557.8, y: 1430.0), (x: 4557.8, y: 1640.0), (x: 4545.8, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 12", shape: Polygon(points: [(x: 4586.9, y: 1430.0), (x: 4598.9, y: 1430.0), (x: 4598.9, y: 1640.0), (x: 4586.9, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 13", shape: Polygon(points: [(x: 4627.9, y: 1430.0), (x: 4639.9, y: 1430.0), (x: 4639.9, y: 1640.0), (x: 4627.9, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 14", shape: Polygon(points: [(x: 4669.0, y: 1430.0), (x: 4681.0, y: 1430.0), (x: 4681.0, y: 1640.0), (x: 4669.0, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 15", shape: Polygon(points: [(x: 4710.1, y: 1430.0), (x: 4722.1, y: 1430.0), (x: 4722.1, y: 1640.0), (x: 4710.1, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 16", shape: Polygon(points: [(x: 4751.1, y: 1430.0), (x: 4763.1, y: 1430.0), (x: 4763.1, y: 1640.0), (x: 4751.1, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 17", shape: Polygon(points: [(x: 4792.2, y: 1430.0), (x: 4804.2, y: 1430.0), (x: 4804.2, y: 1640.0), (x: 4792.2, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 18", shape: Polygon(points: [(x: 4833.3, y: 1430.0), (x: 4845.3, y: 1430.0), (x: 4845.3, y: 1640.0), (x: 4833.3, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 19", shape: Polygon(points: [(x: 4874.4, y: 1430.0), (x: 4886.4, y: 1430.0), (x: 4886.4, y: 1640.0), (x: 4874.4, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 20", shape: Polygon(points: [(x: 4915.4, y: 1430.0), (x: 4927.4, y: 1430.0), (x: 4927.4, y: 1640.0), (x: 4915.4, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 21", shape: Polygon(points: [(x: 4956.5, y: 1430.0), (x: 4968.5, y: 1430.0), (x: 4968.5, y: 1640.0), (x: 4956.5, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 22", shape: Polygon(points: [(x: 4997.6, y: 1430.0), (x: 5009.6, y: 1430.0), (x: 5009.6, y: 1640.0), (x: 4997.6, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 23", shape: Polygon(points: [(x: 5038.6, y: 1430.0), (x: 5050.6, y: 1430.0), (x: 5050.6, y: 1640.0), (x: 5038.6, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 24", shape: Polygon(points: [(x: 5079.7, y: 1430.0), (x: 5091.7, y: 1430.0), (x: 5091.7, y: 1640.0), (x: 5079.7, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 25", shape: Polygon(points: [(x: 5120.8, y: 1430.0), (x: 5132.8, y: 1430.0), (x: 5132.8, y: 1640.0), (x: 5120.8, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 26", shape: Polygon(points: [(x: 5161.9, y: 1430.0), (x: 5173.9, y: 1430.0), (x: 5173.9, y: 1640.0), (x: 5161.9, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Radiators, fin 27", shape: Polygon(points: [(x: 5202.9, y: 1430.0), (x: 5214.9, y: 1430.0), (x: 5214.9, y: 1640.0), (x: 5202.9, y: 1640.0)]), paint: "#3E4A36"),
+            (name: "Air cleaners", shape: Polygon(points: [(x: 5350.0, y: 1200.0), (x: 5700.0, y: 1200.0), (x: 5700.0, y: 1500.0), (x: 5350.0, y: 1500.0)]), paint: "#6B6A52"),
+            (name: "Batteries", shape: Polygon(points: [(x: 3350.0, y: 900.0), (x: 3650.0, y: 900.0), (x: 3650.0, y: 1047.2), (x: 3350.0, y: 1047.2)]), paint: "#2E3236"),
+            (name: "Battery terminal", shape: Polygon(points: [(x: 3395.0, y: 1047.2), (x: 3440.0, y: 1047.2), (x: 3440.0, y: 1060.0), (x: 3395.0, y: 1060.0)]), paint: "#B07A4A"),
+            (name: "Battery terminal 2", shape: Polygon(points: [(x: 3560.0, y: 1047.2), (x: 3605.0, y: 1047.2), (x: 3605.0, y: 1060.0), (x: 3560.0, y: 1060.0)]), paint: "#8A8D90"),
+            (name: "Battery divider", shape: Polygon(points: [(x: 3494.0, y: 900.0), (x: 3506.0, y: 900.0), (x: 3506.0, y: 1047.2), (x: 3494.0, y: 1047.2)]), paint: "#1E2022"),
+            (name: "Coaxial machine gun", shape: Polygon(points: [(x: 1900.0, y: 2160.0), (x: 2400.0, y: 2160.0), (x: 2400.0, y: 2200.0), (x: 1900.0, y: 2200.0)]), paint: "#3A3D40"),
+        ],
+        mounts: [
+            (name: "turret ring", at: (x: 2750.0, y: 1890.0)),
+            (name: "gun trunnion", at: (x: 2050.0, y: 2310.0)),
+        ],
+    ),
+    // Cut across; the gun fires at the side.
+    side: (
+        armor: [
+            (name: "Side", group: Hull, outline: Plate(from: (x: 700.0, y: 440.0), to: (x: 700.0, y: 1850.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Roof", group: Hull, outline: Plate(from: (x: 700.0, y: 1850.0), to: (x: 820.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Far roof", group: Hull, outline: Plate(from: (x: 2500.0, y: 1850.0), to: (x: 2620.0, y: 1850.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Far side", group: Hull, outline: Plate(from: (x: 2620.0, y: 1850.0), to: (x: 2620.0, y: 440.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Floor", group: Hull, outline: Plate(from: (x: 2620.0, y: 440.0), to: (x: 700.0, y: 440.0), mm: 30.0), fill: Solid("rha")),
+            (name: "Turret side", group: Turret, outline: Plate(from: (x: 920.0, y: 1890.0), to: (x: 1100.0, y: 2650.0), mm: 75.0), fill: Solid("rha")),
+            (name: "Turret roof", group: Turret, outline: Plate(from: (x: 1100.0, y: 2650.0), to: (x: 2220.0, y: 2650.0), mm: 40.0), fill: Solid("rha")),
+            (name: "Far turret side", group: Turret, outline: Plate(from: (x: 2220.0, y: 2650.0), to: (x: 2400.0, y: 1890.0), mm: 75.0), fill: Solid("rha")),
+            // The screens on the turret sides.
+            (name: "Screen, turret side", group: Turret, outline: Polygon([(x: 920.0, y: 1890.0), (x: 1100.0, y: 2650.0), (x: 1070.8, y: 2656.9), (x: 890.8, y: 1896.9)]), fill: Solid("rha")),
+            (name: "Screen, far turret side", group: Turret, outline: Polygon([(x: 2220.0, y: 2650.0), (x: 2400.0, y: 1890.0), (x: 2429.2, y: 1896.9), (x: 2249.2, y: 2656.9)]), fill: Solid("rha")),
+        ],
+        modules: [
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 800.0, y: 470.0), (x: 1600.0, y: 470.0), (x: 1600.0, y: 760.0), (x: 800.0, y: 760.0)]), rack: Some((holds: [APHE, HE])), critical: [(name: "rounds", shape: Polygon(points: [(x: 800.0, y: 470.0), (x: 1600.0, y: 470.0), (x: 1600.0, y: 760.0), (x: 800.0, y: 760.0)]))]),
+            (kind: FuelTank, material: "fuel", shape: Polygon(points: [(x: 2410.0, y: 480.0), (x: 2540.0, y: 480.0), (x: 2540.0, y: 1300.0), (x: 2410.0, y: 1300.0)]), casing: Some((material: "mild_steel", mm: 3.0))),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1540.0, y: 2150.0), (x: 1780.0, y: 2150.0), (x: 1780.0, y: 2350.0), (x: 1540.0, y: 2350.0)]), critical: [(name: "breech block", shape: Polygon(points: [(x: 1570.0, y: 2180.0), (x: 1750.0, y: 2180.0), (x: 1750.0, y: 2320.0), (x: 1570.0, y: 2320.0)]))]),
+            (kind: Traverse, material: "mild_steel", shape: Polygon(points: [(x: 1040.0, y: 1900.0), (x: 1150.0, y: 1900.0), (x: 1150.0, y: 1990.0), (x: 1040.0, y: 1990.0)]), critical: [(name: "pump", shape: Polygon(points: [(x: 1040.0, y: 1900.0), (x: 1150.0, y: 1900.0), (x: 1150.0, y: 1990.0), (x: 1040.0, y: 1990.0)]))]),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 820.0, y: 1830.0), (x: 920.0, y: 1830.0), (x: 920.0, y: 1890.0), (x: 820.0, y: 1890.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 820.0, y: 1830.0), (x: 920.0, y: 1830.0), (x: 920.0, y: 1890.0), (x: 820.0, y: 1890.0)]))]),
+            (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2400.0, y: 1830.0), (x: 2500.0, y: 1830.0), (x: 2500.0, y: 1890.0), (x: 2400.0, y: 1890.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 2400.0, y: 1830.0), (x: 2500.0, y: 1830.0), (x: 2500.0, y: 1890.0), (x: 2400.0, y: 1890.0)]))]),
+        ],
+        crew: [
+            (role: "loader", pose: "standing", at: (x: 2000.0, y: 470.0)),
+        ],
+        crew_behind: [
+            (role: "bow_gunner", pose: "seated", at: (x: 1210.0, y: 770.0)),
+        ],
+        behind: [
+            (name: "Coaxial machine gun", shape: Polygon(points: [(x: 1800.0, y: 2200.0), (x: 1880.0, y: 2200.0), (x: 1880.0, y: 2280.0), (x: 1800.0, y: 2280.0)]), paint: "#3A3D40"),
+            (name: "Gunner's telescope", shape: Polygon(points: [(x: 1440.0, y: 2200.0), (x: 1520.0, y: 2200.0), (x: 1520.0, y: 2280.0), (x: 1440.0, y: 2280.0)]), paint: "#2F3336"),
+        ],
+        mounts: [
+            (name: "turret ring", at: (x: 1660.0, y: 1890.0)),
+        ],
+    ),
+    // Seen head-on and from behind, across the tank as in the side cut (approximate).
+    outlines: Some((
+        front: [
+            (name: "Track, left", points: [(x: 0.0, y: 0.0), (x: 700.0, y: 0.0), (x: 700.0, y: 1000.0), (x: 0.0, y: 1000.0)]),
+            (name: "Track, right", points: [(x: 2620.0, y: 0.0), (x: 3320.0, y: 0.0), (x: 3320.0, y: 1000.0), (x: 2620.0, y: 1000.0)]),
+            (name: "Hull front", points: [(x: 700.0, y: 440.0), (x: 2620.0, y: 440.0), (x: 2620.0, y: 1850.0), (x: 700.0, y: 1850.0)]),
+            (name: "Turret", points: [(x: 920.0, y: 1890.0), (x: 2400.0, y: 1890.0), (x: 2220.0, y: 2650.0), (x: 1100.0, y: 2650.0)]),
+            (name: "Mantlet", points: [(x: 1400.0, y: 2140.0), (x: 1920.0, y: 2140.0), (x: 1920.0, y: 2480.0), (x: 1400.0, y: 2480.0)]),
+            (name: "Muzzle", points: [(x: 1730.0, y: 2310.0), (x: 1709.5, y: 2359.5), (x: 1660.0, y: 2380.0), (x: 1610.5, y: 2359.5), (x: 1590.0, y: 2310.0), (x: 1610.5, y: 2260.5), (x: 1660.0, y: 2240.0), (x: 1709.5, y: 2260.5)]),
+            (name: "Periscope", points: [(x: 1250.0, y: 2650.0), (x: 1340.0, y: 2650.0), (x: 1340.0, y: 2800.0), (x: 1250.0, y: 2800.0)]),
+        ],
+        rear: [
+            (name: "Track, left", points: [(x: 0.0, y: 0.0), (x: 700.0, y: 0.0), (x: 700.0, y: 1000.0), (x: 0.0, y: 1000.0)]),
+            (name: "Track, right", points: [(x: 2620.0, y: 0.0), (x: 3320.0, y: 0.0), (x: 3320.0, y: 1000.0), (x: 2620.0, y: 1000.0)]),
+            (name: "Rear plate", points: [(x: 700.0, y: 440.0), (x: 2620.0, y: 440.0), (x: 2620.0, y: 1850.0), (x: 700.0, y: 1850.0)]),
+            (name: "Turret", points: [(x: 920.0, y: 1890.0), (x: 2400.0, y: 1890.0), (x: 2220.0, y: 2650.0), (x: 1100.0, y: 2650.0)]),
+        ],
+    )),
+)

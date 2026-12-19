@@ -267,7 +267,7 @@ fn a_module_outline_goes_with_its_cells() {
 #[test]
 fn tanks_survive_a_round_trip() {
     let data = GameData::embedded();
-    assert_eq!(data.tanks.len(), 11);
+    assert_eq!(data.tanks.len(), 12);
     for t in &data.tanks {
         let pretty = ron::ser::PrettyConfig::default();
         let text = ron::ser::to_string_pretty(t, pretty).unwrap();
@@ -497,9 +497,10 @@ fn saved_crews_sit_in_their_seats() {
 
 /// The tanks added after the first five, with the number of men each has. (Not all of them are in
 /// either cut: the loader stands beside the gun, in the way of nobody only in the cut across.)
-const LATER: [(&str, usize); 7] = [
+const LATER: [(&str, usize); 8] = [
     ("ft", 2),
     ("kv1", 5),
+    ("kv1e", 5),
     ("sherman", 5),
     ("tiger", 5),
     ("panther", 5),
