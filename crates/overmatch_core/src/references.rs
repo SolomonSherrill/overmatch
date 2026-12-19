@@ -305,6 +305,13 @@ mod tests {
             "aphe",
             "apfsds_120",
             "apfsds_125",
+            "ap_37",
+            "apcbc_37",
+            "ap_75",
+            "apcbc_75",
+            "ap_90",
+            "apcbc_90",
+            "apcr_90",
         ] {
             let known = all
                 .iter()

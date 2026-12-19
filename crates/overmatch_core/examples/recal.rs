@@ -8,7 +8,7 @@ use overmatch_core::{GameData, Resolution, SimParams};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const SHELLS: [&str; 7] = [
+const SHELLS: [&str; 14] = [
     "ap",
     "apcr",
     "apc",
@@ -16,6 +16,13 @@ const SHELLS: [&str; 7] = [
     "aphe",
     "apfsds_120",
     "apfsds_125",
+    "ap_37",
+    "apcbc_37",
+    "ap_75",
+    "apcbc_75",
+    "ap_90",
+    "apcbc_90",
+    "apcr_90",
 ];
 const RANGES: [f64; 4] = [100.0, 500.0, 1000.0, 2000.0];
 const THREADS: usize = 3;

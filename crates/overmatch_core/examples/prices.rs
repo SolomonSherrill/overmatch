@@ -15,9 +15,10 @@ fn main() {
             plate_price(m, 1000.0 * 10.0)
         );
     }
-    println!("shell   price");
+    println!("shell       price  core kg");
     for s in &data.shells {
-        println!("{:6} {:6.0}", s.id, shell_price(&data, s));
+        let core = overmatch_core::calibration::core_kg(&data, &s.id);
+        println!("{:10} {:6.0} {core:7.2}", s.id, shell_price(&data, s));
     }
     println!("\nratings (0-5; bar segments in brackets)");
     let show = |short: &str, r: [overmatch_core::ratings::Rating; 4], text: &str| {
