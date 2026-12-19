@@ -1336,7 +1336,13 @@ mod tests {
     }
 
     fn plan() -> Plan {
+        plan_with("sherman76")
+    }
+
+    /// The plan for a shot from one of the player's tanks, along a 76.2 mm gun's flight.
+    fn plan_with(tank: &str) -> Plan {
         let all = PlayerTank::embedded();
+        let tank = all.iter().find(|t| t.id == tank).expect("that tank");
         let at = Setting {
             aim: Vec2::new(3405.0, 903.0),
             aim_ppc: 2.0,
@@ -1354,7 +1360,7 @@ mod tests {
                 )
             })
             .collect();
-        Plan::new(at, &all[0], &flight, 0.66, 0.12, &poses, 330.0, false)
+        Plan::new(at, tank, &flight, 0.66, 0.12, &poses, 330.0, false)
     }
 
     /// The whole of it fits in about 3 s and begins on the view the player aimed from. The camera
