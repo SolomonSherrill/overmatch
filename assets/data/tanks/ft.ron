@@ -1,14 +1,23 @@
 // Approximate values, simplified for the game; inspired by the Renault FT of the First World War.
 // The first tank with its gun in a turret that turns: a small riveted box for two men, the driver in
 // front and the commander, who loads, aims and fires the 37 mm gun, standing behind him in the turret.
+// Inside: a thin fireproof bulkhead between the crew and the engine; the radiator behind the engine
+// with its fan, which drew air in through the crew space and out over the engine; the commander
+// low, on a canvas seat (sources disagree: a seat on the floor or a sling between the turret's sides); vision slits in the driver's hatch and the turret; a split door at the back of the
+// turret and a mushroom cupola with slits on its roof (off the cut, in the outlines only).
 // Not published there, so guesses: where exactly things are inside (the fuel tank at the back,
-// above the gearbox, the rounds in racks along the walls), the shape of the cast turret, the outer
-// diameter of the barrel. The tail skid at the back is left out, and so is the machine-gun version.
+// above the gearbox, the rounds in racks along the walls; no reliable source says where they were
+// racked), the shape of the cast turret, the outer diameter of the barrel, the outlines seen head-on
+// and from behind. The tail skid at the back is left out, and so is the machine-gun version.
 // Seen across, the cut is just behind the gun: the commander is in it, the breech is not.
 // Sources, for dimensions and thicknesses as far as they are published there:
 //   https://en.wikipedia.org/wiki/Renault_FT
 //   https://fr.wikipedia.org/wiki/Renault_FT
 //   https://en.wikipedia.org/wiki/Canon_de_37_mm_Mod%C3%A8le_1916_TRP
+//   https://www.globalsecurity.org/military/systems/ground/m1917-lt-design.htm (the bulkhead, the
+//     radiator fan's air path, 250 rounds of 37 mm per tank)
+//   https://www.historyofwar.org/articles/weapons_ft17.html (the sling seat, the turret's rear door)
+//   https://www.tankarchives.com/2017/12/the-first-classic-tank.html (the driver's hatch, the cupola)
 (
     id: "ft", name: "Renault FT", short: "FT",
     description: "A tiny tank of thin plate with a small turret on top. Almost any round goes through it, so the question is only what it hits inside. Armor values are approximate and simplified for the game.",
@@ -30,22 +39,39 @@
     front: (
         armor: [
             (name: "Nose", group: Hull, outline: Plate(from: (x: 300.0, y: 450.0), to: (x: 0.0, y: 850.0), mm: 16.0), fill: Solid("rha")),
-            (name: "Driver's hatch", group: Hull, outline: Plate(from: (x: 0.0, y: 850.0), to: (x: 850.0, y: 1550.0), mm: 16.0), fill: Solid("rha")),
+            // The driver's front hatch in three leaves, with a vision slit between the lower two.
+            (name: "Driver's hatch, lower", group: Hull, outline: Plate(from: (x: 0.0, y: 850.0), to: (x: 380.0, y: 1163.0), mm: 16.0), fill: Solid("rha")),
+            (name: "Driver's hatch, upper", group: Hull, outline: Plate(from: (x: 395.0, y: 1176.0), to: (x: 850.0, y: 1550.0), mm: 16.0), fill: Solid("rha")),
             (name: "Roof, front", group: Hull, outline: Plate(from: (x: 850.0, y: 1550.0), to: (x: 1800.0, y: 1550.0), mm: 8.0), fill: Solid("rha")),
-            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 2800.0, y: 1540.0), to: (x: 3700.0, y: 1350.0), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck", group: Hull, outline: Plate(from: (x: 2800.0, y: 1540.0), to: (x: 3220.0, y: 1451.3), mm: 8.0), fill: Solid("rha")),
+            // Louvres over the radiator: the air the fan drew through the tank went out here.
+            (name: "Engine deck louvre 1", group: Hull, outline: Plate(from: (x: 3220.0, y: 1451.3), to: (x: 3270.0, y: 1440.8), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck louvre 2", group: Hull, outline: Plate(from: (x: 3310.0, y: 1432.3), to: (x: 3360.0, y: 1421.8), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck louvre 3", group: Hull, outline: Plate(from: (x: 3400.0, y: 1413.3), to: (x: 3450.0, y: 1402.8), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck louvre 4", group: Hull, outline: Plate(from: (x: 3490.0, y: 1394.3), to: (x: 3540.0, y: 1383.8), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck louvre 5", group: Hull, outline: Plate(from: (x: 3580.0, y: 1375.3), to: (x: 3630.0, y: 1364.8), mm: 8.0), fill: Solid("rha")),
+            (name: "Engine deck, rear", group: Hull, outline: Plate(from: (x: 3670.0, y: 1356.3), to: (x: 3700.0, y: 1350.0), mm: 8.0), fill: Solid("rha")),
+            // The thin bulkhead between the crew and the engine.
+            (name: "Firewall", group: Hull, outline: Plate(from: (x: 2860.0, y: 1525.0), to: (x: 2860.0, y: 462.0), mm: 4.0), fill: Solid("mild_steel")),
             (name: "Rear, upper", group: Hull, outline: Plate(from: (x: 3700.0, y: 1350.0), to: (x: 4100.0, y: 950.0), mm: 16.0), fill: Solid("rha")),
             (name: "Rear, lower", group: Hull, outline: Plate(from: (x: 4100.0, y: 950.0), to: (x: 3800.0, y: 450.0), mm: 16.0), fill: Solid("rha")),
             (name: "Floor", group: Hull, outline: Plate(from: (x: 3800.0, y: 450.0), to: (x: 300.0, y: 450.0), mm: 6.0), fill: Solid("rha")),
-            (name: "Turret front", group: Turret, outline: Plate(from: (x: 1900.0, y: 1590.0), to: (x: 1960.0, y: 2080.0), mm: 22.0), fill: Solid("cast_steel")),
+            (name: "Turret front", group: Turret, outline: Plate(from: (x: 1900.0, y: 1590.0), to: (x: 1942.0, y: 1935.0), mm: 22.0), fill: Solid("cast_steel")),
+            // A vision slit over the gun.
+            (name: "Turret front, over the slit", group: Turret, outline: Plate(from: (x: 1944.5, y: 1955.0), to: (x: 1960.0, y: 2080.0), mm: 22.0), fill: Solid("cast_steel")),
             (name: "Turret roof", group: Turret, outline: Plate(from: (x: 1960.0, y: 2080.0), to: (x: 2640.0, y: 2080.0), mm: 8.0), fill: Solid("cast_steel")),
-            (name: "Turret rear", group: Turret, outline: Plate(from: (x: 2640.0, y: 2080.0), to: (x: 2700.0, y: 1590.0), mm: 22.0), fill: Solid("cast_steel")),
+            // The split door the commander got in and out by.
+            (name: "Turret rear door", group: Turret, outline: Plate(from: (x: 2640.0, y: 2080.0), to: (x: 2700.0, y: 1590.0), mm: 22.0), fill: Solid("cast_steel")),
+            (name: "Cooling fan", group: Hull, outline: Polygon([(x: 3490.0, y: 640.0), (x: 3508.0, y: 640.0), (x: 3508.0, y: 1240.0), (x: 3490.0, y: 1240.0)]), fill: Solid("mild_steel")),
             (name: "Mantlet", group: Mantlet, outline: Polygon([(x: 1790.0, y: 1740.0), (x: 1895.0, y: 1740.0), (x: 1895.0, y: 1900.0), (x: 1790.0, y: 1900.0)]), fill: Solid("cast_steel")),
         ],
         modules: [
             (kind: FuelTank, material: "petrol", shape: Polygon(points: [(x: 3600.0, y: 1080.0), (x: 3740.0, y: 1080.0), (x: 3740.0, y: 1260.0), (x: 3600.0, y: 1260.0)])),
-            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 2960.0, y: 520.0), (x: 3560.0, y: 520.0), (x: 3560.0, y: 1200.0), (x: 2960.0, y: 1200.0)]), critical: [(name: "crankcase", shape: Polygon(points: [(x: 3020.0, y: 602.0), (x: 3500.0, y: 602.0), (x: 3500.0, y: 778.0), (x: 3020.0, y: 778.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 3020.0, y: 778.0), (x: 3500.0, y: 778.0), (x: 3500.0, y: 969.0), (x: 3020.0, y: 969.0)]))]),
+            (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 2960.0, y: 520.0), (x: 3470.0, y: 520.0), (x: 3470.0, y: 1200.0), (x: 2960.0, y: 1200.0)]), critical: [(name: "crankcase", shape: Polygon(points: [(x: 3020.0, y: 602.0), (x: 3420.0, y: 602.0), (x: 3420.0, y: 778.0), (x: 3020.0, y: 778.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 3020.0, y: 778.0), (x: 3420.0, y: 778.0), (x: 3420.0, y: 969.0), (x: 3020.0, y: 969.0)]))]),
+            (kind: Radiator, material: "water", shape: Polygon(points: [(x: 3520.0, y: 640.0), (x: 3590.0, y: 640.0), (x: 3590.0, y: 1300.0), (x: 3520.0, y: 1300.0)]), critical: [(name: "core", shape: Polygon(points: [(x: 3520.0, y: 640.0), (x: 3590.0, y: 640.0), (x: 3590.0, y: 1300.0), (x: 3520.0, y: 1300.0)]))]),
             (kind: Transmission, material: "engine_metal", shape: Polygon(points: [(x: 3600.0, y: 600.0), (x: 3800.0, y: 600.0), (x: 3800.0, y: 1050.0), (x: 3600.0, y: 1050.0)]), critical: [(name: "gears", shape: Polygon(points: [(x: 3640.0, y: 690.0), (x: 3760.0, y: 690.0), (x: 3760.0, y: 893.0), (x: 3640.0, y: 893.0)]))]),
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2000.0, y: 1770.0), (x: 2200.0, y: 1770.0), (x: 2200.0, y: 1870.0), (x: 2000.0, y: 1870.0)]), barrel: Some((at: (x: 2000.0, y: 1820.0), length: 777.0, bore: 37.0, outer: 64.0)), loaded: Some(HE), critical: [(name: "breech block", shape: Polygon(points: [(x: 2100.0, y: 1800.0), (x: 2200.0, y: 1800.0), (x: 2200.0, y: 1840.0), (x: 2100.0, y: 1840.0)]))]),
+            (kind: Sight, material: "glass", shape: Polygon(points: [(x: 1990.0, y: 1885.0), (x: 2180.0, y: 1885.0), (x: 2180.0, y: 1925.0), (x: 1990.0, y: 1925.0)]), critical: [(name: "optics", shape: Polygon(points: [(x: 1990.0, y: 1885.0), (x: 2180.0, y: 1885.0), (x: 2180.0, y: 1925.0), (x: 1990.0, y: 1925.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1800.0, y: 1540.0), (x: 1900.0, y: 1540.0), (x: 1900.0, y: 1590.0), (x: 1800.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 1800.0, y: 1540.0), (x: 1900.0, y: 1540.0), (x: 1900.0, y: 1590.0), (x: 1800.0, y: 1590.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2700.0, y: 1540.0), (x: 2800.0, y: 1540.0), (x: 2800.0, y: 1590.0), (x: 2700.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 2700.0, y: 1540.0), (x: 2800.0, y: 1540.0), (x: 2800.0, y: 1590.0), (x: 2700.0, y: 1590.0)]))]),
             (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]), rack: Some((holds: [HE, AP])), critical: [(name: "rounds", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]))]),
@@ -53,6 +79,19 @@
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1250.0, y: 460.0)),
             (role: "commander", pose: "seated", at: (x: 2350.0, y: 460.0)),
+        ],
+        // Beside the cut, drawn dimmed: the driver's levers and pedals, the rounds racked along the
+        // walls, the starting crank, the fuel line.
+        behind: [
+            (name: "Steering levers", shape: Polygon(points: [(x: 560.0, y: 470.0), (x: 600.0, y: 470.0), (x: 760.0, y: 1000.0), (x: 720.0, y: 1010.0)]), paint: "#4A4D50"),
+            (name: "Rounds along the wall", shape: Polygon(points: [(x: 1900.0, y: 900.0), (x: 2500.0, y: 900.0), (x: 2500.0, y: 1060.0), (x: 1900.0, y: 1060.0)]), paint: "#8C7A48"),
+            (name: "Rounds along the wall, lower", shape: Polygon(points: [(x: 1900.0, y: 700.0), (x: 2500.0, y: 700.0), (x: 2500.0, y: 860.0), (x: 1900.0, y: 860.0)]), paint: "#8C7A48"),
+            (name: "Starting crank", shape: Polygon(points: [(x: 2700.0, y: 900.0), (x: 2840.0, y: 900.0), (x: 2840.0, y: 940.0), (x: 2700.0, y: 940.0)]), paint: "#3E4246"),
+            (name: "Fuel line", shape: Polygon(points: [(x: 2880.0, y: 1300.0), (x: 3600.0, y: 1300.0), (x: 3600.0, y: 1312.0), (x: 2880.0, y: 1312.0)]), paint: "#6B5E4A"),
+        ],
+        mounts: [
+            (name: "turret ring", at: (x: 2300.0, y: 1590.0)),
+            (name: "gun trunnion", at: (x: 2000.0, y: 1820.0)),
         ],
     ),
     // Cut across; the gun fires at the side.
@@ -76,5 +115,27 @@
         crew: [
             (role: "commander", pose: "seated", at: (x: 870.0, y: 460.0)),
         ],
+        mounts: [
+            (name: "turret ring", at: (x: 870.0, y: 1590.0)),
+        ],
     ),
+    // Seen head-on and from behind, across the tank as in the side cut (approximate).
+    outlines: Some((
+        front: [
+            (name: "Track, left", points: [(x: 0.0, y: 0.0), (x: 300.0, y: 0.0), (x: 300.0, y: 1250.0), (x: 0.0, y: 1250.0)]),
+            (name: "Track, right", points: [(x: 1440.0, y: 0.0), (x: 1740.0, y: 0.0), (x: 1740.0, y: 1250.0), (x: 1440.0, y: 1250.0)]),
+            (name: "Nose", points: [(x: 300.0, y: 450.0), (x: 1440.0, y: 450.0), (x: 1440.0, y: 850.0), (x: 300.0, y: 850.0)]),
+            (name: "Driver's hatch", points: [(x: 300.0, y: 850.0), (x: 1440.0, y: 850.0), (x: 1440.0, y: 1550.0), (x: 300.0, y: 1550.0)]),
+            (name: "Turret", points: [(x: 440.0, y: 1590.0), (x: 1300.0, y: 1590.0), (x: 1270.0, y: 2080.0), (x: 470.0, y: 2080.0)]),
+            (name: "Cupola", points: [(x: 560.0, y: 2080.0), (x: 860.0, y: 2080.0), (x: 800.0, y: 2240.0), (x: 620.0, y: 2240.0)]),
+            (name: "Muzzle", points: [(x: 902.0, y: 1820.0), (x: 892.6, y: 1842.6), (x: 870.0, y: 1852.0), (x: 847.4, y: 1842.6), (x: 838.0, y: 1820.0), (x: 847.4, y: 1797.4), (x: 870.0, y: 1788.0), (x: 892.6, y: 1797.4)]),
+        ],
+        rear: [
+            (name: "Track, left", points: [(x: 0.0, y: 0.0), (x: 300.0, y: 0.0), (x: 300.0, y: 1250.0), (x: 0.0, y: 1250.0)]),
+            (name: "Track, right", points: [(x: 1440.0, y: 0.0), (x: 1740.0, y: 0.0), (x: 1740.0, y: 1250.0), (x: 1440.0, y: 1250.0)]),
+            (name: "Rear plate", points: [(x: 300.0, y: 450.0), (x: 1440.0, y: 450.0), (x: 1440.0, y: 1350.0), (x: 300.0, y: 1350.0)]),
+            (name: "Turret door", points: [(x: 470.0, y: 1590.0), (x: 1270.0, y: 1590.0), (x: 1270.0, y: 2080.0), (x: 470.0, y: 2080.0)]),
+            (name: "Cupola", points: [(x: 880.0, y: 2080.0), (x: 1180.0, y: 2080.0), (x: 1120.0, y: 2240.0), (x: 940.0, y: 2240.0)]),
+        ],
+    )),
 )
