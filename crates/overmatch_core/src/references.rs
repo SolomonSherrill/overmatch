@@ -226,9 +226,23 @@ pub fn our_band(
     (shell, armor): (&str, &str),
     (v, deg, step): (f64, f64, f64),
 ) -> Band {
+    our_band_from(data, params, res, (shell, armor), (v, deg, step), step)
+}
+
+/// As [`our_band`], taking every plate thinner than `from_mm` as gone through by every shot
+/// without firing at it (for a shell known to go through at least that much).
+pub fn our_band_from(
+    data: &GameData,
+    params: &SimParams,
+    res: Resolution,
+    (shell, armor): (&str, &str),
+    (v, deg, step): (f64, f64, f64),
+    from_mm: f64,
+) -> Band {
     let half = 0.5 * step;
-    let (mut all, mut middle, mut any) = (None, half, half);
-    let (mut misses, mut mm) = (0, step);
+    let first = (from_mm / step).floor().max(1.0) * step;
+    let (mut all, mut middle, mut any) = (None, first - half, first - half);
+    let (mut misses, mut mm) = (0, first);
     while misses < 3 {
         let through = (0..SHOTS).filter(|&k| {
             let mut spec = ScenarioSpec::single_plate(res, armor, mm, deg, shell, v);

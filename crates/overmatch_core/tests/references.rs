@@ -209,3 +209,37 @@ fn ap_matches_its_firing_trials() {
     }
     assert!(off.is_empty(), "outside the trials: {off:#?}");
 }
+
+/// The gun-unlock screen shows what each round gets through head-on as the sim itself measures it
+/// (assets/data/penetration.ron, made by the example "penetration"): the sim must still give those
+/// figures, within one plate step and a twentieth, or the file is made again. Every shell that
+/// pierces has a figure.
+#[test]
+fn the_unlock_figures_are_the_sims_own() {
+    use overmatch_core::penetration::{embedded, measure, step_for};
+    let data = GameData::embedded();
+    let stored = embedded();
+    for s in &data.shells {
+        let squash = s.fuze.is_some_and(|f| f.squash);
+        let has = stored.iter().any(|m| m.shell == s.id);
+        assert_eq!(
+            has, !squash,
+            "{}: in penetration.ron unless a squash head",
+            s.id
+        );
+    }
+    let all = overmatch_core::testing::par_map(stored, |m| {
+        let now = measure(&data, &m.shell, m.mm).expect("pierces");
+        (m, now)
+    });
+    for (m, now) in all {
+        let off = (now - m.mm).abs();
+        let room = step_for(m.mm) + 0.05 * m.mm;
+        assert!(
+            off <= room,
+            "{}: the sim gives {now:.0} mm, penetration.ron {:.0} mm (run the example)",
+            m.shell,
+            m.mm
+        );
+    }
+}

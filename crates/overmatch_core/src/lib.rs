@@ -46,6 +46,7 @@ pub mod outcome;
 pub mod overlap;
 mod pack;
 pub mod params;
+pub mod penetration;
 pub mod plane;
 pub mod predict;
 pub mod probe;

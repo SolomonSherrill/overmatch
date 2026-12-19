@@ -22,6 +22,7 @@ binary(physics) & test(/a_hard_face_breaks_uncapped_ap|thick_armor_breaks_fast|s
 | binary(shells) & test(/a_cap_saves_the_nose|long_rods_beat_apcr/)
 | binary(tanks) & test(the_modern_front_holds)
 | binary(attack) & test(every_stored_solution_is_sure_enough)
+| binary(references) & test(the_unlock_figures_are_the_sims_own)
 """
 threads-required = 4
 

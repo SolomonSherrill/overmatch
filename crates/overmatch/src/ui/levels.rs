@@ -10,8 +10,8 @@ use crate::attacker::{Attacker, Ending, Play, Screen, cell_label};
 use crate::state::Range;
 use bevy::prelude::*;
 use overmatch_core::attack::{Level, Objective, Progress, Rules, Stars, Way, price};
-use overmatch_core::calibration::{demarre_mm, penetrator_of};
 use overmatch_core::data::GunDef;
+use overmatch_core::penetration::{self, Measured};
 use overmatch_core::{Facing, GameData};
 
 fn side(facing: Facing) -> &'static str {
@@ -418,19 +418,17 @@ fn opened(a: &Attacker, data: &GameData, play: &Play) -> Option<usize> {
     new.clone().find(|&g| used(g)).or(new.clone().next())
 }
 
-/// Head-on penetration of a gun's best round at the muzzle, mm of steel (the De Marre estimate
-/// the shells' Penetration rating is made from).
-fn best_mm(data: &GameData, gun: &GunDef) -> Option<f64> {
-    let each = gun.rounds.iter().filter_map(|id| data.shell(id)).map(|s| {
-        let (width, kg) = penetrator_of(data, &s.id);
-        demarre_mm(width, kg, s.muzzle_velocity)
-    });
-    each.reduce(f64::max)
+/// Head-on penetration of a gun's best round at the muzzle, mm of steel: the sim's own figure
+/// (overmatch_core::penetration), not a formula.
+fn best_mm(gun: &GunDef, measured: &[Measured]) -> Option<f64> {
+    let mm = |id: &String| measured.iter().find(|m| &m.shell == id).map(|m| m.mm);
+    gun.rounds.iter().filter_map(mm).reduce(f64::max)
 }
 
 /// On the win screen: the gun the win opened (canvas board UnlockGun).
 fn unlocked(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, (level, g): (&Level, usize)) {
     let gun = &data.guns[g];
+    let measured = penetration::embedded();
     p.spawn(Node {
         width: percent(100.0),
         align_items: AlignItems::Center,
@@ -480,12 +478,12 @@ fn unlocked(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, (level, g): 
                 for (name, m, color) in [
                     (
                         "Best round, head-on".to_string(),
-                        best_mm(data, gun),
+                        best_mm(gun, &measured),
                         k.cols.text,
                     ),
                     (
                         format!("Your {}", old.map_or("gun", |o| o.name.as_str())),
-                        old.and_then(|o| best_mm(data, o)),
+                        old.and_then(|o| best_mm(o, &measured)),
                         k.cols.text_dim,
                     ),
                 ] {
@@ -497,14 +495,25 @@ fn unlocked(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData, (level, g): 
                 }
             });
         });
-        p.spawn(Node {
-            flex_wrap: FlexWrap::Wrap,
-            align_items: AlignItems::Center,
-            ..row(4.0)
-        })
-        .with_children(|p| {
-            p.spawn(k.text("Rounds", Face::Text, 12.0, k.cols.text_dim));
-            rounds(k, p, data, gun);
+        // Each round with what it gets through head-on at the muzzle, as the sim measures it.
+        p.spawn(column(3.0)).with_children(|p| {
+            p.spawn(k.text("Rounds, head-on", Face::Text, 12.0, k.cols.text_dim));
+            let shells = gun.rounds.iter().filter_map(|id| data.shell(id));
+            for s in shells {
+                p.spawn(Node {
+                    width: percent(100.0),
+                    align_items: AlignItems::Center,
+                    ..row(6.0)
+                })
+                .with_children(|p| {
+                    badge(k, p, &s.short);
+                    p.spawn(k.text(s.name.clone(), Face::Text, 12.0, k.cols.text));
+                    p.spawn(filler());
+                    let m = measured.iter().find(|m| m.shell == s.id);
+                    let mm = m.map_or("–".into(), |m| format!("≈ {:.0} mm", m.mm));
+                    p.spawn(k.text(mm, Face::Mono, 12.0, k.cols.text));
+                });
+            }
         });
         let levels = &a.levels.levels;
         let first = (0..levels.len()).find(|&n| levels[n].gun == gun.id && a.playable(data, n));

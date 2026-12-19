@@ -1,0 +1,21 @@
+// What each shell gets through head-on at its muzzle velocity, mm of RHA, as the sim measures
+// it at Standard (made by: cargo run --profile play -p overmatch_core --example penetration).
+// Shown on the gun-unlock screen; tests/references.rs checks the sim still gives them. A
+// shaped charge's figure is how deep its jet digs into a thick block; a squash head has none.
+[
+    (shell: "ap", mm: 139),
+    (shell: "apcr", mm: 217),
+    (shell: "apc", mm: 127),
+    (shell: "apcbc", mm: 122),
+    (shell: "aphe", mm: 129),
+    (shell: "apfsds_120", mm: 585),
+    (shell: "apfsds_125", mm: 439),
+    (shell: "ap_37", mm: 66),
+    (shell: "apcbc_37", mm: 73),
+    (shell: "ap_75", mm: 113),
+    (shell: "apcbc_75", mm: 102),
+    (shell: "ap_90", mm: 185),
+    (shell: "apcbc_90", mm: 164),
+    (shell: "apcr_90", mm: 310),
+    (shell: "heat_105", mm: 414),
+]
