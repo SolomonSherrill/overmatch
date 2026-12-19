@@ -104,6 +104,28 @@ impl Take {
         out
     }
 
+    /// When the dust has settled, if that is recorded: every piece at rest or out of the slice
+    /// and nothing burning any more, or `MOST_S` of sim time after the start, whichever comes
+    /// first (so a level never hangs on a fire). Display time.
+    pub fn dust_s(&self) -> Option<f64> {
+        let frames = &self.rec.frames;
+        let t0 = frames.first()?.time;
+        let cap = frames.partition_point(|f| f.time - t0 < overmatch_core::attack::MOST_S);
+        let busy = |f: &Frame| f.burning() || !matches!(f.motion, Motion::Cooling | Motion::Idle);
+        let Some(n) = frames[..cap].iter().rposition(busy) else {
+            return Some(frames[0].screen_s);
+        };
+        if let Some(f) = frames.get(cap).filter(|_| n + 1 == cap) {
+            // (Still busy at the cap.)
+            return Some(f.screen_s);
+        }
+        // (A recording that ends while something still moves or burns ends there.)
+        let f = frames
+            .get(n + 1)
+            .or(frames.last().filter(|_| self.complete))?;
+        (self.complete || frames.len() > n + 60).then_some(f.screen_s)
+    }
+
     /// When the last piece came to rest, if that is recorded.
     pub fn settled_s(&self) -> Option<f64> {
         let frames = &self.rec.frames;
@@ -441,6 +463,15 @@ impl Player {
         let shot = self.take.as_ref().filter(|t| t.is_shot());
         let moving = shot.is_some_and(|t| t.settled_s().is_none_or(|s| self.live < s));
         fired || moving || self.replay.is_some()
+    }
+
+    /// The dust of the last shot has settled on screen (see `Take::dust_s`): true too when the
+    /// run on screen is no shot.
+    pub fn dust_settled(&self) -> bool {
+        match self.take.as_ref().filter(|t| t.is_shot()) {
+            Some(t) => t.dust_s().is_some_and(|s| self.live >= s),
+            None => true,
+        }
     }
 
     pub fn has_shot(&self) -> bool {

@@ -42,7 +42,7 @@ impl Group {
 }
 
 pub struct Key {
-    /// As written ("F", "PgUp/PgDn", "click or drag").
+    /// As written ("F", "Left/Right", "click or drag").
     pub keys: &'static str,
     pub what: &'static str,
     /// The line of the help window it is on.
@@ -77,7 +77,7 @@ use Group::*;
 use KeyCode as K;
 use Scope::*;
 
-pub const KEYS: [Key; 47] = [
+pub const KEYS: [Key; 46] = [
     key("F", "fire", "Fire", Some(Fire), Both, &[K::KeyF]),
     key("Tab", "shell", "Fire", Some(Fire), Both, &[K::Tab]),
     key(
@@ -111,14 +111,6 @@ pub const KEYS: [Key; 47] = [
         Some(Aim),
         Range,
         &[K::ArrowLeft, K::ArrowRight],
-    ),
-    key(
-        "PgUp/PgDn",
-        "gun height",
-        "Fire",
-        Some(Aim),
-        Both,
-        &[K::PageUp, K::PageDown],
     ),
     key(
         "right-click",

@@ -698,6 +698,13 @@ pub struct Frame {
     burning: bool,
 }
 
+impl Frame {
+    /// Something is on fire.
+    pub fn burning(&self) -> bool {
+        self.burning
+    }
+}
+
 /// The versions of one chunk, packed one behind the other.
 #[derive(Clone, Default)]
 struct Track {

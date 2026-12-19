@@ -65,6 +65,20 @@ pub struct Ramps {
     pub gone: Rgb,
 }
 
+impl Ramps {
+    /// The colours a data view paints with (none for the Normal view).
+    pub fn of(&self, view: crate::state::View) -> Vec<Rgb> {
+        use crate::state::View as V;
+        match view {
+            V::Normal => Vec::new(),
+            V::Stress => [&self.compression[..], &self.tension[..]].concat(),
+            V::Temperature => self.temperature.clone(),
+            V::Armor => [&self.armor[..], &[self.other]].concat(),
+            V::Damage => [&self.damage[..], &[self.gone]].concat(),
+        }
+    }
+}
+
 /// Marks of the Damage view.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Marks {
@@ -77,6 +91,10 @@ pub struct Marks {
 /// Lines over the range.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct SceneCols {
+    /// The range post at the edge marker: the post, its sign's face, and the frame and figures.
+    pub post: Rgb,
+    pub sign: Rgb,
+    pub sign_ink: Rgb,
     pub tank: Rgb,
     pub tank_wheel: Rgb,
     pub flight: Rgb,
@@ -122,6 +140,8 @@ pub struct UiCols {
     pub fire: Rgb,
     pub danger: Rgb,
     pub miss: Rgb,
+    /// The aim marker's ring where the shot lands.
+    pub sight: Rgb,
     pub miss_tag: Rgb,
     pub miss_line: Rgb,
     /// Body diagram, by condition (see `art::patch`).

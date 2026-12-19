@@ -158,22 +158,39 @@ pub fn ring(r: i32) -> Vec<IVec2> {
     out
 }
 
-/// The marker as blocks: (block, colour, opacity), the shadow first.
-pub struct Marker {
-    pub blocks: Vec<(IVec2, bool, f32)>,
+/// What a block of the marker is part of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The drop shadow, one block under the dashes and the ring.
+    Shadow,
+    /// The dashed line from the edge marker.
+    Dash,
+    /// The ring at the first contact, and its middle.
+    Ring,
+    /// The dotted path on to the aim point, and the + there.
+    Path,
 }
 
+/// The marker as blocks: (block, part, opacity), the shadow first.
+pub struct Marker {
+    pub blocks: Vec<(IVec2, Part, f32)>,
+}
+
+/// Blocks between the end of the dashes and the ring, so the ring stands alone.
+const GAP: f32 = 2.0;
+
 /// The marker's blocks for a shot from `entry` meeting something at `at`, aimed at `aim` (all in
-/// block coordinates), a ring of `radius` blocks, the dashes moved `march` blocks. Each block
-/// is (block, true for the shadow, opacity).
+/// block coordinates), a ring of `radius` blocks, the dashes moved `march` blocks.
 pub fn layout(entry: Vec2, at: Vec2, aim: Vec2, radius: i32, march: u32) -> Marker {
+    let middle = at.floor().as_ivec2();
+    // (The dashes stop a little short of the ring.)
+    let short = (radius as f32 + 0.5 + GAP).powi(2);
     let dashes: Vec<IVec2> = blocks(entry, at)
         .into_iter()
         .enumerate()
-        .filter(|&(i, _)| lit(i, march))
+        .filter(|&(i, b)| lit(i, march) && (b - middle).length_squared() as f32 > short)
         .map(|(_, b)| b)
         .collect();
-    let middle = at.floor().as_ivec2();
     let ring: Vec<IVec2> = ring(radius).into_iter().map(|b| middle + b).collect();
     // (On past where it meets something, only if the aim point lies further on.)
     let on = (aim - at).dot(at - entry) > 0.0;
@@ -181,7 +198,7 @@ pub fn layout(entry: Vec2, at: Vec2, aim: Vec2, radius: i32, march: u32) -> Mark
         let all = blocks(at, aim);
         all.into_iter()
             .enumerate()
-            .filter(|&(i, _)| i % 3 == 0 && i > 2)
+            .filter(|&(i, _)| i % 3 == 0 && i as i32 > radius)
             .map(|(_, b)| b)
             .collect()
     } else {
@@ -192,12 +209,35 @@ pub fn layout(entry: Vec2, at: Vec2, aim: Vec2, radius: i32, march: u32) -> Mark
     let mut out = Vec::new();
     // The shadow: one block lower on the screen.
     for &b in dashes.iter().chain(&ring) {
-        out.push((b - IVec2::Y, true, 0.45));
+        out.push((b - IVec2::Y, Part::Shadow, 0.45));
     }
-    out.extend(inside.into_iter().map(|b| (b, false, 0.5)));
-    out.extend(dashes.into_iter().chain(ring).map(|b| (b, false, 1.0)));
-    out.extend(plus.into_iter().map(|b| (b, false, 0.6)));
+    out.extend(inside.into_iter().map(|b| (b, Part::Path, 0.5)));
+    out.extend(dashes.into_iter().map(|b| (b, Part::Dash, 1.0)));
+    out.extend(ring.into_iter().map(|b| (b, Part::Ring, 1.0)));
+    out.extend(plus.into_iter().map(|b| (b, Part::Path, 0.6)));
     Marker { blocks: out }
+}
+
+/// Whether a colour reads as about the same green as `sight` (hue close, clearly coloured).
+pub fn greenish(c: Rgb, sight: Rgb) -> bool {
+    let hue_sat = |c: Rgb| {
+        let (hi, lo) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+        let span = hi - lo;
+        if span <= 1e-6 {
+            return (0.0, 0.0);
+        }
+        let h = if hi == c.0 {
+            ((c.1 - c.2) / span).rem_euclid(6.0)
+        } else if hi == c.1 {
+            (c.2 - c.0) / span + 2.0
+        } else {
+            (c.0 - c.1) / span + 4.0
+        };
+        (h * 60.0, span / hi)
+    };
+    let ((h, s), (sh, _)) = (hue_sat(c), hue_sat(sight));
+    let d = (h - sh).abs();
+    s > 0.4 && d.min(360.0 - d) < 35.0
 }
 
 /// The screen's block grid in the world: its origin (lower left corner of the window) and the
@@ -209,8 +249,8 @@ pub fn grid(cam: &CamState, cell_mm: f32) -> (Vec2, f32) {
     (origin, BLOCK_PX * cam.scale_factor * mm_per_px)
 }
 
-/// Draw the marker: white, or `miss` red when the shot would meet something else first.
-/// Returns where its tag goes (world, mm) and what it says, on a miss.
+/// Draw the marker: white with a `sight` green ring, or all `miss` red when the shot would meet
+/// something else first. Returns where its tag goes (world, mm) and what it says, on a miss.
 pub fn draw(
     lines: &mut Shapes,
     cam: &CamState,
@@ -218,7 +258,7 @@ pub fn draw(
     marker: &AimMarker,
     aim: Vec2,
     terrain: &[Terrain],
-    [white, miss]: [Rgb; 2],
+    [white, sight, miss]: [Rgb; 3],
 ) -> Option<(Vec2, String)> {
     let c = marker.contact?;
     let (origin, size) = grid(cam, cell_mm);
@@ -227,16 +267,22 @@ pub fn draw(
     let radius = marker
         .spread_mm
         .map_or(TIGHT, |s| ((s as f32 / size).round() as i32).max(TIGHT));
-    let colour = if c.met.is_target() { white } else { miss };
+    let target = c.met.is_target();
+    let colour = |part: Part| match part {
+        Part::Shadow => Rgb(0.0, 0.0, 0.0),
+        _ if !target => miss,
+        Part::Ring => sight,
+        Part::Dash | Part::Path => white,
+    };
     let screen = (cam.window / (BLOCK_PX * cam.scale_factor))
         .ceil()
         .as_ivec2()
         + IVec2::ONE;
-    for (b, shadow, alpha) in layout(entry, at, to_block(aim), radius, marker.march).blocks {
+    for (b, part, alpha) in layout(entry, at, to_block(aim), radius, marker.march).blocks {
         if b.x < -1 || b.y < -1 || b.x > screen.x || b.y > screen.y {
             continue;
         }
-        let rgb = if shadow { Rgb(0.0, 0.0, 0.0) } else { colour };
+        let rgb = colour(part);
         let col = Color::srgba(rgb.0, rgb.1, rgb.2, alpha)
             .to_linear()
             .to_f32_array();
@@ -409,8 +455,12 @@ mod tests {
             2,
             0,
         );
-        let at = |b: IVec2| m.blocks.iter().filter(move |x| x.0 == b && !x.1);
-        assert!(at(IVec2::new(40, 5)).any(|x| x.2 == 1.0));
+        let at = |b: IVec2| {
+            m.blocks
+                .iter()
+                .filter(move |x| x.0 == b && x.1 != Part::Shadow)
+        };
+        assert!(at(IVec2::new(40, 5)).any(|x| x.1 == Part::Ring));
         assert!(at(IVec2::new(60, 5)).any(|x| x.2 == 0.6));
         assert!(at(IVec2::new(61, 5)).count() == 1 && at(IVec2::new(60, 6)).count() == 1);
         let dots: Vec<i32> = m
@@ -421,10 +471,18 @@ mod tests {
             .collect();
         assert_eq!(dots, [43, 46, 49, 52, 55, 58]);
         // Each dash and ring block has its shadow one block lower.
-        let shadows = m.blocks.iter().filter(|x| x.1).count();
-        let lit_blocks = m.blocks.iter().filter(|x| !x.1 && x.2 == 1.0).count();
+        let shadows = m.blocks.iter().filter(|x| x.1 == Part::Shadow).count();
+        let lit_blocks = m.blocks.iter().filter(|x| x.2 == 1.0).count();
         assert_eq!(shadows, lit_blocks);
-        assert!(m.blocks.iter().any(|x| x.1 && x.0 == IVec2::new(40, 4)));
+        assert!(
+            m.blocks
+                .iter()
+                .any(|x| x.1 == Part::Shadow && x.0 == IVec2::new(40, 4))
+        );
+        // The dashes stop a few blocks short of the ring: it stands alone.
+        let dashes = m.blocks.iter().filter(|x| x.1 == Part::Dash);
+        let last = dashes.map(|x| x.0.x).max().unwrap();
+        assert!(last <= 40 - 2 - 3, "{last}");
         // An aim point short of where it meets something has no path on.
         let short = layout(
             Vec2::new(0.5, 5.5),
@@ -434,6 +492,20 @@ mod tests {
             0,
         );
         assert!(!short.blocks.iter().any(|x| x.2 == 0.5));
+    }
+
+    /// The ring is sight green, except in a view whose colours have a green like it.
+    #[test]
+    fn the_ring_is_white_where_a_view_is_green() {
+        let pal = crate::palette::Palettes::embedded();
+        let file = &pal.file;
+        let sight = file.ui.sight;
+        assert!(greenish(sight, sight));
+        assert!(!greenish(file.ui.white, sight));
+        assert!(!greenish(file.ui.miss, sight));
+        // (The armor view's ramp starts in greens.)
+        assert!(file.ramps.armor.iter().any(|&c| greenish(c, sight)));
+        assert!(!file.ramps.temperature.iter().any(|&c| greenish(c, sight)));
     }
 
     #[test]

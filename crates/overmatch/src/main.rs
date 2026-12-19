@@ -15,6 +15,7 @@ mod cinematic;
 mod contact;
 mod damage;
 mod dolls;
+mod edge;
 mod editor;
 mod input;
 mod overlay;

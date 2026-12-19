@@ -9,7 +9,7 @@ use crate::storage::Store;
 use crate::ui::Popup;
 use crate::ui::act::Act;
 use bevy::prelude::*;
-use overmatch_core::attack::{Aimed, Attempt, Level, Levels, MOST_S, Progress, Stars, Watch};
+use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Progress, Stars, Watch};
 use overmatch_core::gun;
 use overmatch_core::recording::Motion;
 use overmatch_core::{GameData, RangeSetup, Resolution};
@@ -64,12 +64,6 @@ fn merge_tags(b: &Best, new: &Best) -> Option<[Option<f32>; 3]> {
     tags.iter().any(Option::is_some).then_some(tags)
 }
 
-/// Whether the pause before the end screen may run: not while anything burns, unless the shot is
-/// past the cap (what burns then no longer holds the end back). It starts over after each fire.
-fn pausing(burning: bool, age_s: f64) -> bool {
-    !burning || age_s >= MOST_S
-}
-
 /// How a level went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ending {
@@ -97,9 +91,6 @@ pub struct Play {
     /// The prediction was off for the first shot and has stayed off since: the no-prediction
     /// star is still in play.
     pub blind: bool,
-    /// Where this attempt's shots go within the spread. None: exactly where they are aimed
-    /// (only tests that replay a known shot do that).
-    pub spread_seed: Option<u64>,
 }
 
 impl Play {
@@ -114,7 +105,6 @@ impl Play {
             look_s: 0.0,
             watch: Watch::default(),
             blind: false,
-            spread_seed: None,
         }
     }
 
@@ -151,8 +141,9 @@ impl Play {
     }
 }
 
-/// Once the deciding moment has been shown and nothing burns any more, the end screen comes this
-/// much later, s on screen (at whatever speed it is shown). Placeholder.
+/// Once the deciding moment has been shown and the dust has settled (every piece at rest or out
+/// of the slice, nothing burning, or `MOST_S` of sim time after the shot), the end screen comes
+/// this much later, s on screen. Placeholder.
 const PAUSE_S: f64 = 1.0;
 /// How often the state of the tank is looked at, s.
 const LOOK_S: f64 = 0.1;
@@ -162,7 +153,6 @@ const SHOW_S: f64 = 9.0;
 /// Names the progress is kept under.
 const STARS: &str = "stars";
 const LAST: &str = "last-level";
-const ATTEMPTS: &str = "attempts";
 
 #[derive(Resource)]
 pub struct Attacker {
@@ -179,8 +169,6 @@ pub struct Attacker {
     away: Option<Box<(Range, Player)>>,
     /// Seconds until the next shot behind the main menu.
     show_s: f64,
-    /// Levels begun so far (kept between sessions): each attempt spreads its shots its own way.
-    attempts: u64,
 }
 
 impl Default for Attacker {
@@ -195,7 +183,6 @@ impl Default for Attacker {
             store: Store::default(),
             away: None,
             show_s: 0.0,
-            attempts: 0,
         }
     }
 }
@@ -213,8 +200,6 @@ impl Attacker {
             }
         }
         self.last = store.load(LAST).ok().flatten();
-        let attempts = store.load(ATTEMPTS).ok().flatten();
-        self.attempts = attempts.and_then(|n| n.trim().parse().ok()).unwrap_or(0);
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
         self.store = store;
@@ -242,28 +227,22 @@ impl Attacker {
         }
     }
 
-    /// How far shots spread to either side of the aim (radius), mm: always in a level, and in the
-    /// test range when `dispersion` (the setting) is on. None for no spread.
+    /// How far shots spread to either side of the aim (radius), mm: in the test range when
+    /// `dispersion` (the setting) is on. None for no spread, and never in a level (Solomon: shots
+    /// land exactly where they are aimed there; choosing the spot is the skill).
     pub fn spread_mm(&self, range: &Range, dispersion: bool) -> Option<f64> {
         match self.level() {
-            Some((_, level)) => Some(level.spread_mm(&range.data)),
+            Some(_) => None,
             None => dispersion.then(|| gun::spread_mm(&range.data, range.gun.range_m)),
         }
     }
 
     /// Where the next shot goes, mm across its path from the aim: the same for the same shot of
-    /// an attempt (or of the test range) every time.
+    /// the test range every time.
     pub fn next_aside(&self, range: &Range, dispersion: bool) -> f64 {
-        let Some(r) = self.spread_mm(range, dispersion) else {
-            return 0.0;
-        };
-        match &self.play {
-            Some(play) => {
-                let n = play.attempt.shots.len() as u32;
-                play.spread_seed
-                    .map_or(0.0, |seed| gun::shot_spread(seed, n, r))
-            }
-            None => gun::shot_spread(range.seed, range.shots as u32, r),
+        match self.spread_mm(range, dispersion) {
+            Some(r) => gun::shot_spread(range.seed, range.shots as u32, r),
+            None => 0.0,
         }
     }
 
@@ -331,12 +310,7 @@ impl Attacker {
         );
         let firing = matches!(
             act,
-            A::Open(Popup::Shells)
-                | A::Shell(_)
-                | A::NextShell(_)
-                | A::Height(_)
-                | A::Aim(_)
-                | A::Fire
+            A::Open(Popup::Shells) | A::Shell(_) | A::NextShell(_) | A::Aim(_) | A::Fire
         );
         match self.screen {
             Screen::Range => !shop,
@@ -394,19 +368,7 @@ impl Attacker {
             return;
         };
         let new = range_of(level, &self.levels, range);
-        // (Each attempt spreads its shots its own way: where a shot goes can't be learnt by
-        // trying again. A replay re-runs the shots as they were fired.)
-        self.attempts += 1;
-        if let Err(e) = self.store.save(ATTEMPTS, &self.attempts.to_string()) {
-            warn!("the count of attempts: {e}");
-        }
-        let mut h = overmatch_core::hash::Fnv::default();
-        h.u64(self.levels.rules.seed);
-        h.u64(self.attempts);
-        h.bytes(level.id.as_bytes());
-        let mut play = Play::new(n, Attempt::new(level));
-        play.spread_seed = Some(h.finish());
-        self.play = Some(play);
+        self.play = Some(Play::new(n, Attempt::new(level)));
         self.last = Some(level.id.clone());
         if let Err(e) = self.store.save(LAST, &level.id) {
             warn!("the last level: {e}");
@@ -611,7 +573,9 @@ impl Attacker {
         }
         let slow = player.frame().is_some_and(|f| f.slow);
         let age = player.shot_age_s().unwrap_or(0.0);
-        let (burning, still) = (player.scene.burning, pausing(player.scene.burning, age));
+        let burning = player.scene.burning;
+        // (The pause runs once the dust has settled on screen: nothing moves or burns.)
+        let still = player.dust_settled();
         let wait = |for_s: f64| match () {
             _ if !still => 0.0,
             _ if slow => for_s,
@@ -697,16 +661,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use overmatch_core::attack::price;
 
-    /// Shots go exactly where they are aimed in this attempt: for following a known way to win
-    /// (the spread is tested on its own).
-    fn exactly(w: &mut World) {
-        w.resource_mut::<Attacker>()
-            .play
-            .as_mut()
-            .unwrap()
-            .spread_seed = None;
-    }
-
     fn act(w: &mut World, act: Act) {
         w.run_system_once(move |mut ctx: Ctx| ctx.run(act.clone()))
             .unwrap();
@@ -768,7 +722,6 @@ mod tests {
         );
 
         let solution = w.resource::<Attacker>().levels.levels[n].solution.clone();
-        exactly(&mut w);
         for shot in &solution {
             act(&mut w, Act::Buy(shot.shell.clone()));
         }
@@ -865,7 +818,8 @@ mod tests {
         act(&mut w, Act::HideUi);
         assert!(w.resource::<crate::ui::UiState>().hidden);
         w.resource_mut::<Attacker>().play.as_mut().unwrap().won = Some((Stars::default(), PAUSE_S));
-        for _ in 0..5_000 {
+        // (Once the dust of the shot has settled on screen.)
+        for _ in 0..60_000 {
             w.run_system_once(|mut p: ResMut<Player>| {
                 p.advance(Tick {
                     dt: 0.1,
@@ -874,6 +828,8 @@ mod tests {
                 })
             })
             .unwrap();
+            w.resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(100));
             w.run_system_once(tick).unwrap();
             if play(&w).ending.is_some() {
                 break;
@@ -884,59 +840,52 @@ mod tests {
         assert!(!w.resource::<crate::ui::UiState>().hidden);
     }
 
-    /// Won or lost, the end screen waits while anything burns, then for a short pause.
+    /// The end screen waits until the dust has settled on screen (every piece at rest or out of
+    /// the slice, nothing burning, or the cap of sim time), then for the pause.
     #[test]
-    fn the_end_waits_for_the_fire_and_a_pause() {
+    fn the_end_waits_until_the_dust_has_settled() {
+        use overmatch_core::attack::MOST_S;
+        use overmatch_core::recording::Motion;
         let mut w = world_for_tests();
+        w.resource_mut::<Range>().setup.resolution = Resolution::DEFAULT;
         let n = first_open(&w);
         act(&mut w, Act::Play(n));
         watch(&mut w, 2.0);
-        let two = Stars {
-            par: true,
-            no_prediction: false,
-            bonus: true,
-        };
-        for won in [true, false] {
-            let mut a = w.resource_mut::<Attacker>();
-            let p = a.play.as_mut().unwrap();
-            p.ending = None;
-            (p.won, p.lost) = if won {
-                (Some((two, 0.0)), None)
-            } else {
-                (None, Some(0.0))
-            };
-            let mut judge = |burning: bool, dt: f64| {
-                w.run_system_once(
-                    move |mut a: ResMut<Attacker>, range: Res<Range>, mut p: ResMut<Player>| {
-                        p.scene.burning = burning;
-                        a.judge(dt, &range, &p).unwrap()
-                    },
-                )
-                .unwrap()
-            };
-            // Burning for a minute on screen: no end yet.
-            for _ in 0..600 {
-                assert!(!judge(true, 0.1), "won {won}: told while it burns");
-            }
-            // A fire that flares up again in the pause starts it over.
-            for _ in 0..12 {
-                assert!(!judge(false, 0.05));
-            }
-            assert!(!judge(true, 0.05));
-            // Then the pause, and then the end.
-            let mut shown = 0.0;
-            while !judge(false, 0.05) {
-                shown += 0.05;
-                assert!(shown < 2.0 * PAUSE_S, "won {won}: never told");
-            }
-            assert!(shown >= PAUSE_S - 0.051, "won {won}: told after {shown} s");
-            let end = play(&w).ending.unwrap();
-            let stars = if won { two } else { Stars::default() };
-            assert_eq!((end.won, end.stars), (won, stars));
+        let solution = w.resource::<Attacker>().levels.levels[n].solution.clone();
+        for shot in &solution {
+            act(&mut w, Act::Buy(shot.shell.clone()));
         }
-        // What still burns once the shot is past the cap no longer holds it back.
-        assert!(!pausing(true, MOST_S - 0.1));
-        assert!(pausing(true, MOST_S) && pausing(false, 0.0));
+        for shot in &solution {
+            let mut range = w.resource_mut::<Range>();
+            let data = range.data.clone();
+            range.shell_idx = data.shells.iter().position(|s| s.id == shot.shell).unwrap();
+            let gun = w.resource::<Attacker>().levels.levels[n].gun(&data, shot);
+            w.resource_mut::<Range>().gun = gun.unwrap();
+            act(&mut w, Act::Fire);
+            watch(&mut w, 120.0);
+        }
+        assert!(play(&w).ending.is_some_and(|e| e.won));
+        let p = w.resource::<Player>();
+        let t = p.take.as_ref().unwrap();
+        let dust = t.dust_s().expect("the dust has settled");
+        assert!(p.live >= dust + PAUSE_S - 0.11, "{} {dust}", p.live);
+        // From there on nothing moves or burns (unless past the cap); just before, something did.
+        let t0 = t.rec.frames[0].time;
+        let still = |f: &overmatch_core::recording::Frame| {
+            !f.burning() && matches!(f.motion, Motion::Cooling | Motion::Idle)
+        };
+        let after = t.rec.frames.iter().filter(|f| f.screen_s >= dust);
+        assert!(after.clone().count() > 0);
+        for f in after {
+            assert!(
+                f.time - t0 >= MOST_S || still(f),
+                "{:?} at {}",
+                f.motion,
+                f.time
+            );
+        }
+        let before = t.rec.frames.iter().rev().find(|f| f.screen_s < dust);
+        assert!(before.is_some_and(|f| !still(f)));
     }
 
     #[test]
@@ -965,10 +914,6 @@ mod tests {
         assert_eq!((&range.setup, range.gun.range_m), (&before, far));
         assert!(range.persist_damage);
         assert!(!w.resource::<crate::editor::Editor>().is_open());
-        // The gun's height is free, and so is the aim.
-        let high = range.gun.height_m;
-        act(&mut w, Act::Height(0.1));
-        assert!(w.resource::<Range>().gun.height_m > high);
     }
 
     /// Each level is won by its stored solution under the game's own rule of when a level is over.
@@ -980,7 +925,6 @@ mod tests {
         let all = w.resource::<Attacker>().levels.levels.clone();
         for (n, l) in all.iter().enumerate().filter(|l| l.1.closed.is_none()) {
             act(&mut w, Act::Play(n));
-            exactly(&mut w);
             watch(&mut w, 2.0);
             for shot in &l.solution {
                 act(&mut w, Act::Buy(shot.shell.clone()));
@@ -1205,10 +1149,11 @@ mod tests {
         assert!(!play(&w).star_in_play(true));
     }
 
-    /// In a level every shot lands within the spread at its range; the next shot's place is
-    /// the same every time, and the aim ring and the prediction use the same spread.
+    /// In a level every shot lands exactly where it is aimed, whatever the setting; in the test
+    /// range shots spread by choice (off by default), the same for the same shot every time, and
+    /// the aim ring and the prediction use the same spread.
     #[test]
-    fn shots_spread_in_a_level_and_in_the_range_by_choice() {
+    fn shots_are_exact_in_a_level_and_spread_in_the_range_by_choice() {
         let mut w = world_for_tests();
         let range_spread = |w: &World| {
             let (a, r, s) = (
@@ -1224,37 +1169,26 @@ mod tests {
         let (spread, aside) = range_spread(&w);
         let r = spread.unwrap();
         assert!(r > 0.0 && aside.abs() <= r, "{r} {aside}");
+        assert_eq!(range_spread(&w).1, aside, "the same every time");
         w.resource_mut::<Range>().gun.range_m *= 2.0;
         assert!(
             (range_spread(&w).0.unwrap() - 2.0 * r).abs() < 1e-9,
             "grows with range"
         );
-        w.resource_mut::<Settings>().dispersion = false;
-        // A level: always on, whatever the setting.
+        // A level: exact, whatever the setting.
         let n = first_open(&w);
         act(&mut w, Act::Play(n));
-        let (spread, aside) = range_spread(&w);
-        let level = &w.resource::<Attacker>().levels.levels[n];
-        let data = &w.resource::<Range>().data;
-        assert_eq!(spread, Some(level.spread_mm(data)));
-        assert_eq!(range_spread(&w).1, aside, "the same every time");
-        let (lo, hi) = (-spread.unwrap(), spread.unwrap());
-        assert!((lo..=hi).contains(&aside));
-        // Another attempt spreads its own way.
-        let mut asides = vec![aside];
-        for _ in 0..4 {
-            act(&mut w, Act::Retry);
-            asides.push(range_spread(&w).1);
-        }
-        asides.dedup();
-        assert!(asides.len() > 1, "{asides:?}");
+        assert_eq!(range_spread(&w), (None, 0.0));
+        w.resource_mut::<Settings>().dispersion = false;
+        assert_eq!(range_spread(&w), (None, 0.0));
     }
 
-    /// A shot in a level goes where its spread takes it: the sim is given the dispersed shot,
-    /// across its path, so a replay from seed and inputs re-runs the same shot.
+    /// A shot in a level is what is recorded, exactly as it was aimed, so a replay from seed and
+    /// inputs re-runs the same shot.
     #[test]
-    fn a_dispersed_shot_is_what_is_recorded() {
+    fn a_shot_in_a_level_goes_exactly_where_it_is_aimed() {
         let mut w = world_for_tests();
+        w.resource_mut::<Settings>().dispersion = true;
         let n = first_open(&w);
         act(&mut w, Act::Play(n));
         watch(&mut w, 2.0);
@@ -1265,11 +1199,7 @@ mod tests {
             .attempt
             .budget = 10_000;
         act(&mut w, Act::Buy("ap".into()));
-        let (aimed, aside) = {
-            let (a, r) = (w.resource::<Attacker>(), w.resource::<Range>());
-            (r.shot().unwrap(), a.next_aside(r, false))
-        };
-        assert!(aside != 0.0);
+        let aimed = w.resource::<Range>().shot().unwrap();
         act(&mut w, Act::Fire);
         let mut fired = None;
         for _ in 0..200 {
@@ -1283,11 +1213,7 @@ mod tests {
             }
         }
         let fired = fired.expect("a shot");
-        let moved = fired.pos_mm - aimed.pos_mm;
-        assert!(
-            (moved.len() - aside.abs()).abs() < 1e-6,
-            "{moved:?} {aside}"
-        );
-        assert!(moved.dot(aimed.vel).abs() < 1e-6);
+        assert_eq!(fired.pos_mm, aimed.pos_mm);
+        assert_eq!(fired.vel, aimed.vel);
     }
 }

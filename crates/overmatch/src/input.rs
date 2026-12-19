@@ -384,7 +384,7 @@ fn editor_keys(ctx: &mut Ctx, keys: &ButtonInput<KeyCode>, shift: bool) {
 
 /// What each key does (Shift: the other way, or in finer steps). V, N, Esc and the on/off keys
 /// are read on their own (see `keyboard`).
-fn table(shift: bool) -> [(KeyCode, Act); 36] {
+fn table(shift: bool) -> [(KeyCode, Act); 34] {
     let way = if shift { -1 } else { 1 };
     let fine = if shift { 0.2 } else { 1.0 };
     let aim = if shift { 50.0 } else { 5.0 };
@@ -411,8 +411,6 @@ fn table(shift: bool) -> [(KeyCode, Act); 36] {
         (K::ArrowDown, Act::Aim(-aim)),
         (K::ArrowRight, Act::Range(far)),
         (K::ArrowLeft, Act::Range(-far)),
-        (K::PageUp, Act::Height(0.1)),
-        (K::PageDown, Act::Height(-0.1)),
         (K::KeyQ, Act::Change(Dim::Angle, -5.0 * fine)),
         (K::KeyE, Act::Change(Dim::Angle, 5.0 * fine)),
         (K::KeyW, Act::Change(Dim::Thickness, 5.0 * fine)),

@@ -170,6 +170,10 @@ pub struct Range {
 
 pub const DEFAULT_SEED: u64 = 0x0E7A_A7C4;
 
+/// Height of the test range's gun over the ground, m: the firing tank's own, as in the levels
+/// (an M4 Sherman's), and no player control.
+pub const GUN_HEIGHT_M: f64 = 2.0;
+
 impl Range {
     pub fn new(data: GameData) -> Self {
         let params = SimParams::test_range();
@@ -184,7 +188,7 @@ impl Range {
             shell_idx,
             gun: Gun {
                 range_m: 500.0,
-                height_m: 1.2,
+                height_m: GUN_HEIGHT_M,
                 aim_mm: 450.0,
                 aim_x_mm: 800.0,
                 elevation_deg: 0.0,

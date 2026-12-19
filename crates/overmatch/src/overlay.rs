@@ -23,30 +23,40 @@ pub fn outline(lines: &mut Shapes, shape: &Shape, color: Color, width: f32) {
     }
 }
 
-/// Degrees above the horizontal of something that goes `way`.
-fn angle(way: Vec2) -> f32 {
-    way.y.atan2(way.x).to_degrees()
-}
-
-/// The marker for a shot that enters the range at `at`, going `way`, from any side: an arrow
-/// head with its point there, and a short tail. `px` is a logical pixel in mm.
-fn marker(lines: &mut Shapes, at: Vec2, way: Vec2, px: f32, [color, tail]: [Color; 2]) {
-    let side = way.perp();
-    let place = |along: f32, across: f32| at + (way * along + side * across) * px;
-    let c = color.to_linear().to_f32_array();
-    let wing = |s: f32| {
-        [
-            place(0.0, 0.0),
-            place(-16.0, 10.0 * s),
-            place(-11.0, 0.0),
-            place(-11.0, 0.0),
-        ]
-    };
-    lines.quad(wing(1.0), [c; 4]);
-    lines.quad(wing(-1.0), [c; 4]);
-    for k in 0..4 {
-        let (a, b) = (-20.0 - 12.0 * k as f32, -27.0 - 12.0 * k as f32);
-        lines.line((place(a, 0.0), tail), (place(b, 0.0), tail), 2.0 * px);
+/// The edge marker (`edge`): a chevron where the shot comes in, going `way`, and the range post
+/// under it, in whole blocks of the screen's pixel grid. `colour` is the chevron's.
+fn edge_marker(
+    lines: &mut Shapes,
+    cam: &CamState,
+    cell: f32,
+    (at, way): (Vec2, Vec2),
+    range_m: f64,
+    colour: Rgb,
+    cols: &crate::palette::SceneCols,
+) {
+    use crate::edge::Bit;
+    let (origin, size) = crate::aim::grid(cam, cell);
+    let entry = ((at - origin) / size).floor().as_ivec2();
+    let ground = (-origin.y / size).floor() as i32;
+    for (b, bit) in crate::edge::layout(entry, way, ground, &crate::edge::label(range_m)) {
+        let (rgb, alpha) = match bit {
+            Bit::Shadow => (Rgb(0.0, 0.0, 0.0), 0.45),
+            Bit::Chevron => (colour, 1.0),
+            Bit::Post => (cols.post, 1.0),
+            Bit::Face => (cols.sign, 1.0),
+            Bit::Frame | Bit::Figure => (cols.sign_ink, 1.0),
+        };
+        let col = Color::srgba(rgb.0, rgb.1, rgb.2, alpha)
+            .to_linear()
+            .to_f32_array();
+        let lo = origin + b.as_vec2() * size;
+        let corners = [
+            lo,
+            lo + Vec2::X * size,
+            lo + Vec2::splat(size),
+            lo + Vec2::Y * size,
+        ];
+        lines.quad(corners, [col; 4]);
     }
 }
 
@@ -166,19 +176,20 @@ pub fn draw(
             let playing = player.playing_shot();
             let missed = !playing && aim_marker.contact.is_some_and(|c| !c.met.is_target());
             let edge = if missed { ui.miss } else { white };
-            marker(
-                &mut lines,
-                at,
-                way,
-                px,
-                [edge, cols.flight].map(|c| c.color()),
-            );
-            let label = format!("{:.0} m   {:+.1}°", range.gun.range_m, angle(way));
-            let place = at - way * 40.0 * px + Vec2::Y * 30.0 * px;
-            text(&mut gizmos, place, &label, 13.0, cols.label.color());
+            let range_m = range.gun.range_m;
+            edge_marker(&mut lines, &cam, cell, (at, way), range_m, edge, cols);
             // The aim marker: to the first thing the shot meets, and on to the aim point.
             let aim = Vec2::new(range.gun.aim_x_mm as f32, range.gun.aim_mm as f32);
-            let colours = [white, ui.miss];
+            // (The ring is white in a view that paints with a green like it.)
+            let green_view = pal.file.ramps.of(settings.view);
+            let sight = match green_view
+                .iter()
+                .any(|&c| crate::aim::greenish(c, ui.sight))
+            {
+                true => white,
+                false => ui.sight,
+            };
+            let colours = [white, sight, ui.miss];
             let tag = (!playing).then(|| {
                 crate::aim::draw(
                     &mut lines,

@@ -195,7 +195,6 @@ pub enum Act {
     Shell(usize),
     NextShell(i32),
     Range(f64),
-    Height(f64),
     Aim(f64),
     Fire,
     /// Turn the prediction on in a level after all, losing the no-prediction star.
@@ -818,10 +817,6 @@ impl Ctx<'_> {
             }
             Act::Range(by) => {
                 self.range.gun.range_m = (self.range.gun.range_m + by).clamp(10.0, 4000.0);
-                self.range.solve_aim();
-            }
-            Act::Height(by) => {
-                self.range.gun.height_m = (self.range.gun.height_m + by).clamp(0.3, 4.0);
                 self.range.solve_aim();
             }
             Act::Aim(by) => {

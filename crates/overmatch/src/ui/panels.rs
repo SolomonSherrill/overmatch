@@ -1207,14 +1207,11 @@ pub fn gun(k: Kit, p: &mut Spawner, range: &Range, picking: bool, rounds: Option
                     let acts = (Act::Range(-50.0), Act::Range(50.0));
                     value(k, p, "Range", far, Some(acts));
                 }
-                let acts = (Act::Height(-0.1), Act::Height(0.1));
-                value(
-                    k,
-                    p,
-                    "Gun height",
-                    format!("{:.1} m", gun.height_m),
-                    Some(acts),
-                );
+                // (The arrival angle: how steeply the shell comes down where it enters.)
+                let drop = range.entry().map_or("-".to_string(), |(_, v)| {
+                    format!("{:.1}°", (-v.y).atan2(v.x.abs()).to_degrees())
+                });
+                value(k, p, "Drop", drop, None);
             });
         });
         let node = Node {

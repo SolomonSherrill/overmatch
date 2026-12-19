@@ -71,6 +71,10 @@
 
     // Lines drawn over the range.
     scene: (
+        // The range post under the edge marker: weathered wood, a painted sign, dark figures.
+        post: (0.36, 0.30, 0.22),
+        sign: (0.72, 0.70, 0.62),
+        sign_ink: (0.13, 0.12, 0.11),
         tank: (0.45, 0.50, 0.52),
         tank_wheel: (0.30, 0.33, 0.35),
         flight: (0.60, 0.60, 0.50),
@@ -123,6 +127,8 @@
         // The aim marker when the shot would meet something other than the target first, and
         // its tag: background and inner line.
         miss: (1.000, 0.478, 0.431), // #FF7A6E
+        // The aim marker's ring and dot where the shot lands: a bright sight green.
+        sight: (0.490, 1.000, 0.361), // #7DFF5C
         miss_tag: (0.102, 0.067, 0.071), // #1A1112
         miss_line: (0.420, 0.200, 0.188), // #6B3330
         // Body diagram, in greys only: whole parts, wounded ones and the hatching on them, broken
