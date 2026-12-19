@@ -33,6 +33,20 @@ impl Gun {
         )
     }
 
+    /// The points the shell passes from the muzzle to the window, m from the gun's foot (see
+    /// `flight::fly_path`): for drawing the shot.
+    pub fn path(&self, shell: &ShellDef) -> Vec<V2> {
+        crate::flight::fly_path(
+            self.range_m,
+            self.height_m,
+            self.elevation_deg,
+            shell.muzzle_velocity,
+            shell.mass_kg,
+            shell.caliber_mm,
+            shell.drag_cd,
+        )
+    }
+
     /// Entry point (window left edge, mm) and velocity of the shell; None if it passes
     /// above or below the window.
     pub fn entry(&self, shell: &ShellDef, window_h_mm: f64) -> Option<(V2, V2)> {

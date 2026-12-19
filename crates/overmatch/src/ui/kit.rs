@@ -12,7 +12,7 @@ use overmatch_core::attack::Stars;
 pub struct Fonts {
     pub text: Handle<Font>,
     strong: Handle<Font>,
-    mono: Handle<Font>,
+    pub mono: Handle<Font>,
     logo: Handle<Font>,
 }
 

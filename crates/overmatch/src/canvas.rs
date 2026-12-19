@@ -1340,8 +1340,8 @@ mod tests {
         let mut tex = Vec::new();
         let at = {
             let (x, y) = (
-                (cols[0] as f32 + 0.5) * g.cell_mm as f32,
-                (top as f32 + 0.5) * g.cell_mm as f32,
+                (cols[0] as f32 + 0.5) * g.cell_mm,
+                (top as f32 + 0.5) * g.cell_mm,
             );
             Vec2::new(x, y)
         };

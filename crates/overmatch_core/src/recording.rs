@@ -703,6 +703,13 @@ impl Frame {
     pub fn burning(&self) -> bool {
         self.burning
     }
+
+    /// Where the fired shell is, if it is under way: its body-frame origin (mm) and axis angle
+    /// (radians). For drawing (the cinematic shot ends exactly there).
+    pub fn primary_pose(&self) -> Option<(V2, f64)> {
+        let p = self.poses.iter().find(|p| p.primary)?;
+        Some((p.pos, p.angle))
+    }
 }
 
 /// The versions of one chunk, packed one behind the other.

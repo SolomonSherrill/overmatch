@@ -1,13 +1,15 @@
-//! The cinematic shot (Solomon; CLAUDE.md, Phase 4, and the canvas boards Cine1 to Cine6 and
-//! CinePlay). When a shot is fired the camera whips to the firing tank, which fires (flash,
-//! recoil, smoke, a small shake), then follows the shell in one pan across the backdrop, the gap
-//! drawn shortened, until the target's cutaway has slid in and the view is the one the player
-//! aimed from. Playback of the shot is held at its start meanwhile, and goes on from just before
-//! the hit, where it slows down by itself. The panels are hidden, thin bars close the top and
-//! bottom, and any key or click skips to the hit. Visual only: the sim runs ahead underneath and
-//! nothing here reaches it; replays never play it.
+//! The cinematic shot (Solomon; CLAUDE.md, Phase 4, and the canvas boards Cine1 to Cine6,
+//! CinePlay, BulletRounds, BulletMuzzle, BulletFlight, BulletFlightAnim and BulletArrive). When a
+//! shot is fired the camera whips to the firing tank, zooming out in whole-pixel steps until all
+//! of it is in frame, settles on it, and it fires (flash, recoil, smoke, a small shake); the
+//! camera stays a moment for the recoil and smoke, then catches up with the round, zooms in on it
+//! and rides with it along the shot's real path, the ground streaking past and a range readout
+//! counting up, and zooms back out to the view the player aimed from while the round is still
+//! flying, so that it hands over to playback exactly where and as the sim's shell is, just before
+//! the hit, where playback slows down by itself. The panels are hidden, thin bars close the top
+//! and bottom, and any key or click skips to the hit. Visual only: the sim runs ahead underneath
+//! and nothing here reaches it; replays never play it.
 
-use crate::aim::AimMarker;
 use crate::attacker::{Attacker, Screen};
 use crate::backdrop;
 use crate::player::Player;
@@ -19,20 +21,38 @@ use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite::Anchor;
+use overmatch_core::Body;
 use serde::Deserialize;
 
 pub const EMBEDDED: &str = include_str!("../../../assets/data/player_tanks.ron");
 
-/// The sequence, s of real time (placeholders): the whip pan to the firing tank, the moment it
-/// fires, its flash and recoil, the shell leaving and its flight to the range. All of it within
-/// about 3 s (Solomon).
+/// The sequence, s of real time (placeholders): the whip pan to the firing tank; it settles on
+/// the tank before it fires (Solomon: about half a second longer than at first); its flash and
+/// recoil; the round leaving; the camera staying on the tank for the recoil and smoke (Solomon:
+/// about half a second more), then catching up with the round; the flight, as long as the round's
+/// real flight time asks for within the cap; the zoom back out, done a moment before the end. All
+/// of it within about 3 s (Solomon).
 pub const WHIP_S: f32 = 0.3;
-const FIRE_AT_S: f32 = 0.45;
+const FIRE_AT_S: f32 = 0.95;
 const FLASH_S: f32 = 0.12;
 const RECOIL_S: f32 = 0.3;
-const LAUNCH_S: f32 = FIRE_AT_S + 0.05;
-const FLY_S: f32 = 1.75;
-pub const END_S: f32 = LAUNCH_S + FLY_S;
+const LAUNCH_S: f32 = FIRE_AT_S + 0.03;
+const HOLD_END_S: f32 = FIRE_AT_S + 0.5;
+const CATCH_S: f32 = 0.3;
+/// The flight from the end of the hold: so many seconds per second of the real flight, within
+/// these.
+const FLY_PER_S: f32 = 0.8;
+const FLY_MIN_S: f32 = 0.95;
+const FLY_MAX_S: f32 = 1.55;
+/// The longest it can take (Solomon: about 3 s at most).
+pub const MOST_S: f32 = HOLD_END_S + FLY_MAX_S;
+const _: () = assert!(MOST_S <= 3.0 + 1e-3);
+/// The zoom back out to the aiming view takes so long, and is over so long before the end.
+const OUT_S: f32 = 0.35;
+const OUT_DONE_S: f32 = 0.15;
+/// While the camera is on the tank the round creeps out of the muzzle, in the semi slow motion of
+/// the shot: so far (m of its real flight).
+const HOLD_M: f32 = 1.2;
 /// The shake when it fires: from so long after, so many sprite pixels across and up (from the
 /// design reference).
 const SHAKE: [(f32, f32, f32); 5] = [
@@ -46,19 +66,43 @@ const SHAKE_S: f32 = 0.15;
 /// The smoke drifts up and back a pixel at a time and fades in as many steps, over so long.
 const SMOKE_STEPS: f32 = 12.0;
 const SMOKE_S: f32 = 1.3;
-/// The gap from the firing tank to the range, drawn shortened to so many screen widths.
-const GAP_SCREENS: f32 = 1.5;
-/// Where the muzzle is across the screen while the camera is on the tank (0 left, 1 right): near
-/// the right edge, for as much of the tank to show as fits (it is wider than the screen).
-const MUZZLE_ACROSS: f32 = 0.9;
+/// A sprite pixel of the player's tank, mm: they are drawn at about 38 pixels per metre, so the
+/// tank stands at its true size in the world and its muzzle at its true height.
+pub const SPRITE_MM: f32 = 1000.0 / 38.0;
+/// On the tank: the room left in front of the muzzle for the round to come out into (sprite
+/// pixels), and the share of the window the tank and that room may take.
+const ROOM_PX: f32 = 60.0;
+const TANK_ACROSS: f32 = 0.96;
+/// Where the ground is on the screen while the camera is on the tank (share of the height from
+/// the bottom).
+const GROUND_UP: f32 = 0.22;
+/// The gap from the firing tank to the range, drawn shortened to so many widths of the view on
+/// the tank (heights stay true; only the distance is squeezed).
+const GAP_SCREENS: f32 = 1.3;
+/// Where the round is on the screen while the camera rides with it (from the middle, shares of
+/// the window): a little to the left, with room ahead.
+const LEAD: Vec2 = Vec2::new(-0.15, 0.0);
+/// The ride's zoom: the round about this share of the window wide, at whole pixels per cell, at
+/// most so close.
+const ROUND_ACROSS: f32 = 0.2;
+const CLOSEST: f32 = 12.0;
 /// Each letterbox bar, as a share of the window's height.
 const BAR: f32 = 0.07;
-/// In front of the backdrop and its ground, behind the range's cells; the shell over everything.
+/// In front of the backdrop and its ground, behind the range's cells; the round over everything.
 const TANK_Z: f32 = -0.8;
 const SHELL_Z: f32 = 6.0;
-/// The shell's tracer: a hot core and a dimmer tail behind it, in sprite pixels.
-const CORE_PX: f32 = 3.0;
-const TAIL_PX: f32 = 6.0;
+/// The widest the barrel is drawn (sprite pixels): wider than that is the mantlet or the hull.
+const BORE_MAX_PX: usize = 14;
+/// Speed lines on the near ground while the camera rides with the round: how many, and how many
+/// picture pixels they move per metre of the real flight (the nearest fastest).
+const STREAKS: usize = 26;
+const STREAK_PX_PER_M: f32 = 0.7;
+/// APFSDS: the sabot petals come off so long after the round leaves the muzzle, drift apart at
+/// so many m/s, and tumble through a quarter turn so often.
+const PEEL_S: f32 = 0.06;
+const PETAL_MS: f32 = 0.9;
+const TUMBLE_S: f32 = 0.07;
+const SABOT: [f32; 3] = [0.42, 0.43, 0.45];
 
 /// The player's tank as drawn in the cinematic shot (assets/data/player_tanks.ron).
 #[derive(Deserialize)]
@@ -117,6 +161,88 @@ impl PlayerTank {
         [&f.idle, &f.flash, &f.recoil, &f.smoke, &f.smoke_fx][layer]
     }
 
+    /// The run of opaque pixels in column `x` of `px` that holds row `y`, top and bottom row.
+    fn run(&self, px: &[[u8; 4]], x: usize, y: usize) -> Option<(usize, usize)> {
+        let (w, h) = self.size;
+        let solid = |y: usize| px[y * w + x][3] > 0;
+        if x >= w || y >= h || !solid(y) {
+            return None;
+        }
+        let (mut top, mut bottom) = (y, y);
+        while top > 0 && solid(top - 1) {
+            top -= 1;
+        }
+        while bottom + 1 < h && solid(bottom + 1) {
+            bottom += 1;
+        }
+        Some((top, bottom))
+    }
+
+    /// The first column of the barrel, where it leaves the mantlet: the barrel runs from there to
+    /// the muzzle, no wider than `BORE_MAX_PX`.
+    pub fn barrel_root(&self) -> usize {
+        let Ok(idle) = self.pixels(0) else {
+            return self.muzzle.0;
+        };
+        let mut root = self.muzzle.0;
+        while root > 0 {
+            match self.run(&idle, root - 1, self.muzzle.1) {
+                Some((t, b)) if b - t < BORE_MAX_PX => root -= 1,
+                _ => break,
+            }
+        }
+        root
+    }
+
+    /// How many whole pixels column `x` of the barrel rises at `elevation_deg` (Solomon: the
+    /// barrel is drawn at the shot's real elevation, re-drawn in whole pixels, never turned as a
+    /// picture).
+    fn rise(root: usize, x: usize, elevation_deg: f64) -> i32 {
+        let tan = elevation_deg.to_radians().tan();
+        ((x.saturating_sub(root) as f64 + 0.5) * tan).round() as i32
+    }
+
+    /// How many whole pixels the muzzle rises at `elevation_deg`.
+    pub fn lift(&self, elevation_deg: f64) -> i32 {
+        Self::rise(
+            self.barrel_root(),
+            self.muzzle.0.saturating_sub(1),
+            elevation_deg,
+        )
+    }
+
+    /// A layer with its barrel at `elevation_deg`: each column of the barrel moved up by its rise,
+    /// and what is in front of the muzzle (the flash) with the muzzle.
+    pub fn tilted(&self, layer: usize, elevation_deg: f64) -> Result<Vec<[u8; 4]>, String> {
+        let px = self.pixels(layer)?;
+        let (w, h) = self.size;
+        let root = self.barrel_root();
+        let mut out = px.clone();
+        for x in root..w {
+            let d = Self::rise(root, x.min(self.muzzle.0 - 1), elevation_deg);
+            let rows = match x < self.muzzle.0 {
+                true => match self.run(&px, x, self.muzzle.1) {
+                    Some((t, b)) if b - t < BORE_MAX_PX => t..b + 1,
+                    _ => continue,
+                },
+                false => 0..h,
+            };
+            if d == 0 {
+                continue;
+            }
+            for y in rows.clone() {
+                out[y * w + x] = [0; 4];
+            }
+            for y in rows {
+                let to = y as i32 - d;
+                if (0..h as i32).contains(&to) {
+                    out[to as usize * w + x] = px[y * w + x];
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// The pixels of a layer, RGBA, top row first.
     pub fn pixels(&self, layer: usize) -> Result<Vec<[u8; 4]>, String> {
         let (w, h) = self.size;
@@ -167,33 +293,166 @@ impl PlayerTank {
     }
 }
 
-/// Where everything is for one cinematic shot, mm in the world, fixed when it starts.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The shot's path as drawn: for points along it, the real distance flown to there (m), where it
+/// is drawn in the world (mm) and which way the round points there (radians).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Path {
+    pub pts: Vec<(f32, Vec2, f32)>,
+}
+
+impl Path {
+    /// Its real length, m.
+    pub fn len(&self) -> f32 {
+        self.pts.last().map_or(0.0, |p| p.0)
+    }
+
+    /// Where the round is drawn `s` m into its flight, and which way it points.
+    pub fn at(&self, s: f32) -> (Vec2, f32) {
+        let n = self.pts.len();
+        if n < 2 {
+            return self.pts.first().map_or((Vec2::ZERO, 0.0), |p| (p.1, p.2));
+        }
+        let i = self.pts.partition_point(|p| p.0 < s).clamp(1, n - 1);
+        let (a, b) = (self.pts[i - 1], self.pts[i]);
+        let u = ((s - a.0) / (b.0 - a.0).max(1e-9)).clamp(0.0, 1.0);
+        (a.1.lerp(b.1, u), a.2 + (b.2 - a.2) * u)
+    }
+
+    /// The shot from the muzzle, drawn at `muzzle` (world, mm) `gap` mm before the range's edge,
+    /// along the gun's own flight `flight` (m from the gun's foot to the range's edge, as
+    /// `Gun::path` has it), then through the range as the sim recorded it: `poses` (the shell's
+    /// body-frame origin and angle, world mm, from the frame it is fired on). The distance is
+    /// squeezed into the gap (true near the muzzle and near the range, so neither end bends) and
+    /// the heights stay true; where the sprite's muzzle and the gun's real height differ, and where
+    /// the shot came into the range off the gun's own line (dispersion), the difference is taken
+    /// up evenly along the gap, so it is one smooth curve from the muzzle to the shell.
+    pub fn new(
+        flight: &[overmatch_core::V2],
+        muzzle: Vec2,
+        gap: f32,
+        poses: &[(Vec2, f32)],
+    ) -> Path {
+        let (Some(first), Some(last), Some(&(p0, a0))) =
+            (flight.first(), flight.last(), poses.first())
+        else {
+            return Path::default();
+        };
+        let x_end = last.x * 1000.0;
+        let gap = (gap as f64).min(x_end).max(1.0);
+        let squeeze = squeezer(x_end, gap);
+        // The gun's own line at the range's edge, and where the shell is on it.
+        let slope = match flight.len() {
+            n if n >= 2 => {
+                let d = flight[n - 1] - flight[n - 2];
+                d.y / d.x.max(1e-9)
+            }
+            _ => 0.0,
+        };
+        let edge_y = p0.y as f64 - slope * p0.x as f64;
+        let start = muzzle.y as f64 - first.y * 1000.0;
+        let end = edge_y - last.y * 1000.0;
+        let mut pts: Vec<(f32, Vec2, f32)> = Vec::with_capacity(flight.len() + poses.len());
+        let (mut s, mut was) = (0.0f64, *first);
+        for p in flight {
+            s += (*p - was).len();
+            was = *p;
+            let along = squeeze(p.x * 1000.0);
+            // (Eased in and out, so it leaves along the barrel and meets the shell's own line.)
+            let u = along / gap;
+            let u = u * u * (3.0 - 2.0 * u);
+            let y = p.y * 1000.0 + start * (1.0 - u) + end * u;
+            let at = Vec2::new((muzzle.x as f64 + along) as f32, y as f32);
+            pts.push((s as f32, at, 0.0));
+        }
+        // (Which way it points: along the curve as drawn.)
+        for i in 0..pts.len() {
+            let (a, b) = (
+                pts[i.saturating_sub(1)].1,
+                pts[(i + 1).min(pts.len() - 1)].1,
+            );
+            let d = b - a;
+            pts[i].2 = if d == Vec2::ZERO { 0.0 } else { d.y.atan2(d.x) };
+        }
+        // Into the range: as recorded.
+        let mut at = pts.last().map_or(p0, |p| p.1);
+        for &(p, angle) in poses {
+            s += (p.distance(at) / 1000.0) as f64;
+            at = p;
+            pts.push((s as f32, p, angle));
+        }
+        // (The last point of the gun's flight turns to the shell's own angle.)
+        if let Some(n) = pts.len().checked_sub(poses.len() + 1) {
+            pts[n].2 = a0;
+        }
+        Path { pts }
+    }
+}
+
+/// How far along the gap a point `x` mm from the gun is drawn, for a real distance `x_end` drawn
+/// as `gap`: true distance near both ends, squeezed evenly between, smooth throughout.
+fn squeezer(x_end: f64, gap: f64) -> impl Fn(f64) -> f64 {
+    let l = gap / 4.0;
+    let a = 1.0 - (-x_end / l).exp();
+    let c = ((gap - 2.0 * l * a) / (x_end - 2.0 * l * a)).clamp(0.0, 1.0);
+    move |x: f64| {
+        if x_end <= gap {
+            return x;
+        }
+        let x = x.clamp(0.0, x_end);
+        let near = l * (1.0 - (-x / l).exp());
+        let far = l * ((-(x_end - x) / l).exp() - (-x_end / l).exp());
+        c * x + (1.0 - c) * (near + far)
+    }
+}
+
+/// Where everything is for one cinematic shot, fixed when it starts (mm in the world).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// The middle of the view the player aimed from, and of the one on the firing tank.
+    /// The view the player aimed from: its middle and zoom (pixels per cell).
     pub aim: Vec2,
+    pub aim_ppc: f32,
+    /// The view on the firing tank, the whole tank in it.
     pub tank_view: Vec2,
-    /// The top left corner of the firing tank's picture, and its muzzle.
+    pub hold_ppc: f32,
+    /// The top left corner of the firing tank's picture, and the middle of its muzzle.
     pub corner: Vec2,
     pub muzzle: Vec2,
-    /// Where the shell comes into the range, and where its nose first touches something (as far
-    /// as the aim marker's first contact knows; the entry if nothing).
-    pub entry: Vec2,
-    pub nose: Vec2,
-    /// A sprite pixel (as big as a backdrop pixel on the screen), mm.
+    /// A sprite pixel, mm.
     pub px: f32,
+    /// Screen pixels per picture pixel (backdrop and sprite): as usual, and on the tank.
+    pub k: f32,
+    pub k_hold: f32,
+    /// The zoom the camera rides with the round at.
+    pub close_ppc: f32,
+    pub path: Path,
+    /// When it ends, s.
+    pub end_s: f32,
+    pub range_m: f32,
+    /// The window, physical pixels; a cell, mm.
+    pub window: Vec2,
+    pub cell: f32,
+    /// The round's length, mm, and whether it sheds a sabot (APFSDS).
+    pub round_mm: f32,
+    pub sabot: bool,
 }
 
 /// What is shown at one moment of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moment {
-    /// The middle of the view, mm.
+    /// The middle of the view (mm), its zoom (pixels per cell) and the size of a picture pixel
+    /// (screen pixels: backdrop and sprite).
     pub camera: Vec2,
+    pub ppc: f32,
+    pub picture_px: f32,
     pub frame: Frame,
     /// The smoke's offset (sprite pixels, back and up) and opacity, while there is any.
     pub smoke: Option<(Vec2, f32)>,
-    /// The shell's nose, mm, while it is on its way to the range.
-    pub shell: Option<Vec2>,
+    /// The round: where its body-frame origin is drawn and which way it points.
+    pub round: Option<(Vec2, f32)>,
+    /// The real distance it has flown, m (for the readout).
+    pub flown_m: f32,
+    /// The ground streaks past (while the camera rides with the round).
+    pub streaking: bool,
     pub done: bool,
 }
 
@@ -202,64 +461,157 @@ fn smooth(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
+/// From `a` to `b` (pixels per cell) at `u`, in `steps` whole steps (on a log scale).
+fn zoom(a: f32, b: f32, u: f32, steps: f32) -> f32 {
+    let q = (u.clamp(0.0, 1.0) * steps).round() / steps.max(1.0);
+    a * (b / a).powf(q)
+}
+
+/// The inputs of a plan that come from the game: the view aimed from, the window, the cell size.
+#[derive(Clone, Copy, Debug)]
+pub struct Setting {
+    pub aim: Vec2,
+    pub aim_ppc: f32,
+    pub window: Vec2,
+    pub cell: f32,
+}
+
 impl Plan {
-    /// For a shot that enters the range at `entry` and first touches something at `nose`, aimed
-    /// from a view whose middle is `aim`; sprite pixels of `px` mm, a screen `screen_w` mm wide.
+    /// For a shot flying `flight` (the gun's own flight, m from its foot to the range's edge;
+    /// real flight time `flight_s`) at `elevation_deg`, recorded in the range as `poses`; the
+    /// round `round_mm` long; fired by `tank`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        aim: Vec2,
-        entry: Vec2,
-        nose: Option<Vec2>,
+        at: Setting,
         tank: &PlayerTank,
-        px: f32,
-        screen_w: f32,
+        flight: &[overmatch_core::V2],
+        flight_s: f32,
+        elevation_deg: f64,
+        poses: &[(Vec2, f32)],
+        round_mm: f32,
+        sabot: bool,
     ) -> Plan {
-        let snap = |v: f32| (v / px).round() * px;
-        // (The camera stays on the aiming view's pixel grid, so it moves in whole pixels and
-        // comes back to that view exactly.)
-        let from_aim = |v: Vec2| aim + ((v - aim) / px).round() * px;
-        let muzzle_x = snap(entry.x - GAP_SCREENS * screen_w);
+        let (pw, ph) = (at.window.x.max(1.0), at.window.y.max(1.0));
+        let px = SPRITE_MM;
+        let k = (pw / backdrop::W as f32)
+            .ceil()
+            .max((ph / backdrop::H as f32).ceil())
+            .max(1.0);
+        // All of the tank and room in front of it in frame, with whole screen pixels per sprite
+        // pixel.
+        let wide = tank.size.0 as f32 + ROOM_PX;
+        let k_hold = (pw * TANK_ACROSS / wide).floor().clamp(1.0, k);
+        let hold_ppc = k_hold * at.cell / px;
+        let screen = Vec2::new(pw, ph) * px / k_hold;
+        let gap = GAP_SCREENS * screen.x;
+        let lift = tank.lift(elevation_deg) as f32;
+        let muzzle = Vec2::new(
+            -gap,
+            (tank.ground as f32 - tank.muzzle.1 as f32 - 0.5 + lift) * px,
+        );
         let corner = Vec2::new(
-            muzzle_x - tank.muzzle.0 as f32 * px,
+            muzzle.x - tank.muzzle.0 as f32 * px,
             tank.ground as f32 * px,
         );
-        // (The top edge of the muzzle's row of pixels: the tracer is drawn down from there.)
-        let muzzle = Vec2::new(muzzle_x, (tank.ground as f32 - tank.muzzle.1 as f32) * px);
-        // (The whole backdrop on the screen: its horizon on the ground the tank stands on.)
-        let middle = (0.5 * backdrop::H as f32 - (backdrop::H - backdrop::HORIZON) as f32) * px;
-        let tank_view = from_aim(Vec2::new(
-            muzzle_x - (MUZZLE_ACROSS - 0.5) * screen_w,
-            middle,
-        ));
+        let tank_view = Vec2::new(corner.x + 0.5 * wide * px, (0.5 - GROUND_UP) * screen.y);
+        let path = Path::new(flight, muzzle, gap, poses);
+        let fly = (FLY_PER_S * flight_s + 0.6).clamp(FLY_MIN_S, FLY_MAX_S);
+        let cells = round_mm / at.cell;
+        let close = (pw * ROUND_ACROSS / cells.max(1.0))
+            .round()
+            .clamp(1.0, CLOSEST);
         Plan {
-            aim,
+            aim: at.aim,
+            aim_ppc: at.aim_ppc,
             tank_view,
+            hold_ppc,
             corner,
             muzzle,
-            entry,
-            nose: nose.unwrap_or(entry),
             px,
+            k,
+            k_hold,
+            close_ppc: close.max(at.aim_ppc),
+            range_m: flight.last().map_or(0.0, |p| p.x as f32),
+            path,
+            end_s: HOLD_END_S + fly,
+            window: Vec2::new(pw, ph),
+            cell: at.cell,
+            round_mm,
+            sabot,
         }
     }
 
-    /// What is shown `t` s into it.
-    pub fn at(&self, t: f32) -> Moment {
+    /// How far the round has flown `t` s in, m of its real flight, once it has left the muzzle:
+    /// slowly while the camera is on the tank, then speeding up, and slowing down again just
+    /// before the hand-over.
+    pub fn flown(&self, t: f32) -> Option<f32> {
+        if t < LAUNCH_S {
+            return None;
+        }
+        let v = HOLD_M / (HOLD_END_S - LAUNCH_S);
+        if t < HOLD_END_S {
+            return Some(v * (t - LAUNCH_S));
+        }
+        let (span, rest) = (
+            self.end_s - HOLD_END_S,
+            (self.path.len() - HOLD_M).max(1e-3),
+        );
+        let u = ((t - HOLD_END_S) / span).clamp(0.0, 1.0);
+        // (A cubic from the hold's speed to a stop: never backwards.)
+        let m0 = (v * span / rest).min(3.0);
+        let h = m0 * (u * u * u - 2.0 * u * u + u) + (3.0 * u * u - 2.0 * u * u * u);
+        Some(HOLD_M + rest * h)
+    }
+
+    /// Where the round is drawn `t` s in, if it is out of the muzzle.
+    pub fn round(&self, t: f32) -> Option<(Vec2, f32)> {
+        let s = self.flown(t)?;
+        (s >= 0.5e-3 * self.round_mm && t < self.end_s).then(|| self.path.at(s))
+    }
+
+    /// The middle of the view riding with the round at `t`, at zoom `ppc`.
+    fn riding(&self, t: f32, ppc: f32) -> Vec2 {
+        let s = self.flown(t).unwrap_or(0.0);
+        let at = self.path.at(s).0;
+        at - LEAD * self.window * self.cell / ppc
+    }
+
+    /// What is shown `t` s in; `natural` is the view the camera would have by itself (middle,
+    /// zoom), where it ends.
+    pub fn at(&self, t: f32, natural: (Vec2, f32)) -> Moment {
         let lerp = |a: Vec2, b: Vec2, s: f32| a + (b - a) * s;
-        let px = self.px;
-        let snap = |v: Vec2| self.aim + ((v - self.aim) / px).round() * px;
-        let done = t >= END_S;
-        let flown = smooth((t - LAUNCH_S) / FLY_S);
-        let camera = if done {
-            self.aim
+        let done = t >= self.end_s;
+        let (catch, out) = (HOLD_END_S + CATCH_S, self.end_s - OUT_DONE_S - OUT_S);
+        let steps = (self.k - self.k_hold).abs().max(4.0);
+        let (camera, ppc, picture_px) = if done || t >= self.end_s - OUT_DONE_S {
+            (natural.0, natural.1, self.k)
         } else if t < WHIP_S {
-            snap(lerp(self.aim, self.tank_view, smooth(t / WHIP_S)))
-        } else if t < LAUNCH_S {
-            self.tank_view
+            let u = smooth(t / WHIP_S);
+            let kp = (self.k + (self.k_hold - self.k) * u).round();
+            let q = match self.k != self.k_hold {
+                true => (self.k - kp) / (self.k - self.k_hold),
+                false => u,
+            };
+            let ppc = zoom(self.aim_ppc, self.hold_ppc, q, steps);
+            (lerp(self.aim, self.tank_view, u), ppc, kp)
+        } else if t < HOLD_END_S {
+            (self.tank_view, self.hold_ppc, self.k_hold)
+        } else if t < catch {
+            let u = smooth((t - HOLD_END_S) / CATCH_S);
+            let kp = (self.k_hold + (self.k - self.k_hold) * u).round();
+            let ppc = zoom(self.hold_ppc, self.close_ppc, u, steps);
+            (lerp(self.tank_view, self.riding(t, ppc), u), ppc, kp)
+        } else if t < out {
+            (self.riding(t, self.close_ppc), self.close_ppc, self.k)
         } else {
-            snap(lerp(self.tank_view, self.aim, flown))
+            let u = smooth((t - out) / OUT_S);
+            let ppc = zoom(self.close_ppc, natural.1, u, 6.0);
+            let ppc = crate::render::whole_scale(ppc);
+            (lerp(self.riding(t, ppc), natural.0, u), ppc, self.k)
         };
         let fired = t - FIRE_AT_S;
         let shake = match fired {
-            f if (0.0..SHAKE_S).contains(&f) => {
+            f if (0.0..SHAKE_S).contains(&f) && !done => {
                 let s = SHAKE.iter().rev().find(|s| s.0 <= f).unwrap_or(&SHAKE[0]);
                 Vec2::new(s.1, s.2) * self.px
             }
@@ -275,26 +627,45 @@ impl Plan {
             let step = ((fired - FLASH_S - RECOIL_S) / SMOKE_S * SMOKE_STEPS).floor();
             (Vec2::new(-step, step), 1.0 - step / SMOKE_STEPS)
         });
-        let shell = (t >= LAUNCH_S && !done).then(|| {
-            // (Along the shortened gap to the range, then the real path in it, at one speed.)
-            let (gap, inside) = (
-                self.entry.distance(self.muzzle),
-                self.nose.distance(self.entry),
-            );
-            let along = flown * (gap + inside);
-            let at = match along < gap {
-                true => lerp(self.muzzle, self.entry, along / gap.max(1e-3)),
-                false => lerp(self.entry, self.nose, (along - gap) / inside.max(1e-3)),
-            };
-            self.muzzle + ((at - self.muzzle) / px).round() * px
-        });
+        let flown = self.flown(t).unwrap_or(0.0);
         Moment {
             camera: camera + shake,
+            ppc,
+            picture_px,
             frame,
-            smoke: smoke.filter(|s| s.1 > 0.0),
-            shell,
+            smoke: smoke.filter(|s| s.1 > 0.0 && !done),
+            round: if done { None } else { self.round(t) },
+            flown_m: flown.min(self.range_m),
+            streaking: t >= HOLD_END_S + 0.5 * CATCH_S && t < out + 0.5 * OUT_S,
             done,
         }
+    }
+
+    /// The sabot petals `t` s in (APFSDS): where each one's middle is and how far it has turned
+    /// (quarter turns), once the round has left the muzzle.
+    pub fn petals(&self, t: f32) -> Vec<(Vec2, u32)> {
+        if !self.sabot || t < LAUNCH_S || t >= self.end_s {
+            return Vec::new();
+        }
+        // (Once the round is out of the muzzle.)
+        if self.round(t).is_none() {
+            return Vec::new();
+        }
+        let free = (t - LAUNCH_S - PEEL_S).max(0.0);
+        let peel = LAUNCH_S + PEEL_S;
+        let (at, angle) = self.path.at(self.flown(t.min(peel)).unwrap_or(0.0));
+        let ahead = Vec2::from_angle(angle);
+        // (They lag behind the round from where they came off, drift apart and fall.)
+        let speed = HOLD_M / (HOLD_END_S - LAUNCH_S) * 0.6;
+        [1.0f32, -1.0]
+            .into_iter()
+            .map(|side| {
+                let off = ahead.perp() * side * (self.round_mm / 12.0 + PETAL_MS * free * 1e3);
+                let fall = Vec2::NEG_Y * 0.5 * 9.81e3 * free * free;
+                let p = at + ahead * speed * free * 1e3 + off + fall;
+                (p, (free / TUMBLE_S) as u32)
+            })
+            .collect()
     }
 }
 
@@ -313,18 +684,36 @@ struct Run {
     t: f32,
     plan: Plan,
     tank: usize,
-    /// The zoom it is seen at (the player's, when they fired).
-    ppc: f32,
+    elevation_deg: f64,
+    /// The fired shell as it was laid out when the shot began: the round drawn along the path is
+    /// these cells, at each pose.
+    body: Body,
+    /// The poses recorded up to the hand-over are in the plan (until then it ends where the shell
+    /// came in, and is planned again once the sim has got that far).
+    known: bool,
+    again: Again,
+}
+
+/// What the plan is made from, kept to make it again once the recording has got further.
+struct Again {
+    setting: Setting,
+    flight: Vec<overmatch_core::V2>,
+    flight_s: f32,
+    start: (Vec2, f32),
 }
 
 /// What is on the screen for it, made the first time it is needed.
 struct Looks {
-    images: Vec<[Handle<Image>; LAYERS]>,
+    /// The firing tank's layers, with the barrel at the shot's elevation (for which tank and
+    /// elevation, in thousandths of a degree).
+    images: [Handle<Image>; LAYERS],
+    made_for: Option<(usize, i64)>,
     tank: Entity,
     smoke: Entity,
-    core: Entity,
-    tail: Entity,
+    /// The round, its tracer trail, a sabot's petals and the streaks on the ground.
+    mesh: Handle<Mesh>,
     bars: [Entity; 2],
+    readout: Entity,
 }
 
 #[derive(Resource)]
@@ -332,6 +721,8 @@ pub struct Cine {
     pub tanks: Vec<PlayerTank>,
     run: Option<Run>,
     looks: Option<Looks>,
+    /// The view the camera would have by itself (middle, pixels per cell): where it ends.
+    natural: (Vec2, f32),
 }
 
 impl Default for Cine {
@@ -340,8 +731,25 @@ impl Default for Cine {
             tanks: PlayerTank::embedded(),
             run: None,
             looks: None,
+            natural: (Vec2::ZERO, 1.0),
         }
     }
+}
+
+/// The fired shell's poses from the frame the shot begins on to the one playback hands over at
+/// (the first after it where the display slows down before the hit, as `Player::skip_flight`
+/// finds it), if the recording has got that far.
+fn handover_poses(take: &crate::player::Take) -> Option<Vec<(Vec2, f32)>> {
+    use overmatch_core::recording::{FLIGHT, Motion};
+    let frames = &take.rec.frames;
+    let slow =
+        |f: &&overmatch_core::recording::Frame| f.rate < FLIGHT || f.motion == Motion::Impact;
+    let h = frames.iter().skip(1).position(|f| slow(&f))? + 1;
+    let pose = |f: &overmatch_core::recording::Frame| {
+        f.primary_pose()
+            .map(|(p, a)| (Vec2::new(p.x as f32, p.y as f32), a as f32))
+    };
+    frames[..=h].iter().map(pose).collect()
 }
 
 impl Cine {
@@ -350,10 +758,39 @@ impl Cine {
         self.run.is_some()
     }
 
+    fn moment(&self) -> Option<Moment> {
+        let r = self.run.as_ref()?;
+        Some(r.plan.at(r.t, self.natural))
+    }
+
     /// Where the camera looks and at which zoom, while it plays.
     pub fn view(&self) -> Option<(Vec2, f32)> {
+        self.moment().map(|m| (m.camera, m.ppc))
+    }
+
+    /// Screen pixels per backdrop pixel while it plays (it zooms out with whole pixels).
+    pub fn picture_px(&self) -> Option<f32> {
+        self.moment().map(|m| m.picture_px)
+    }
+
+    /// The camera's own view, worked out each frame before it is overridden here: where this
+    /// ends.
+    pub fn set_natural(&mut self, at: Vec2, ppc: f32) {
+        self.natural = (at, ppc);
+    }
+
+    /// Where the fired shell's middle will be when it hands over (for the camera's own view to
+    /// follow it there, as it will after), while it plays.
+    pub fn shell_target(&self) -> Option<Vec2> {
         let r = self.run.as_ref()?;
-        Some((r.plan.at(r.t).camera, r.ppc))
+        let (at, angle) = r.plan.path.pts.last().map(|p| (p.1, p.2))?;
+        let mut b = r.body.clone();
+        (b.pos, b.angle) = (
+            overmatch_core::V2::new(at.x as f64, at.y as f64),
+            angle as f64,
+        );
+        let c = b.com_world();
+        Some(Vec2::new(c.x as f32, c.y as f32))
     }
 
     fn begin(
@@ -361,43 +798,82 @@ impl Cine {
         range: &Range,
         attacker: &Attacker,
         cam: &CamState,
-        aim: &AimMarker,
+        player: &Player,
     ) -> Option<Run> {
-        let (entry, _) = range.entry()?;
-        let nose = aim
-            .contact
-            .as_ref()
-            .map(|c| Vec2::new(c.nose.x as f32, c.nose.y as f32));
+        let body = player.scene.bodies.iter().find(|b| b.primary)?.clone();
+        let take = player.take.as_ref().filter(|t| t.is_shot())?;
+        let shell = range.shell();
         let gun_mm = match (attacker.screen, attacker.level()) {
             (Screen::Level, Some((_, level))) => level.caliber_mm(&range.data),
-            _ => {
-                let shell = range.shell();
-                shell.gun_mm.unwrap_or(shell.caliber_mm)
-            }
+            _ => shell.gun_mm.unwrap_or(shell.caliber_mm),
         };
         let tank = PlayerTank::for_gun(&self.tanks, gun_mm)?;
-        let ppc = cam.ppc.max(1e-6);
-        let mm_px = range.cell_mm() as f32 / ppc;
-        let (pw, ph) = (cam.window.x.max(1.0), cam.window.y.max(1.0));
-        let k = (pw / backdrop::W as f32)
-            .ceil()
-            .max((ph / backdrop::H as f32).ceil())
-            .max(1.0);
-        let entry = Vec2::new(entry.x as f32, entry.y as f32);
+        let flight = range.gun.path(shell);
+        let flight_s = range.gun.flight(shell).time_s as f32;
+        let start = (
+            Vec2::new(body.pos.x as f32, body.pos.y as f32),
+            body.angle as f32,
+        );
+        let again = Again {
+            setting: Setting {
+                aim: cam.at,
+                aim_ppc: cam.ppc.max(1e-6),
+                window: cam.window,
+                cell: range.cell_mm() as f32,
+            },
+            flight,
+            flight_s,
+            start,
+        };
+        let poses = handover_poses(take);
+        let known = poses.is_some();
+        let sabot = shell.gun_mm.is_some_and(|g| g > 1.5 * shell.caliber_mm)
+            && shell.length_mm > 8.0 * shell.caliber_mm;
+        let elevation_deg = range.gun.elevation_deg;
         let plan = Plan::new(
-            cam.at,
-            entry,
-            nose,
+            again.setting,
             &self.tanks[tank],
-            k * mm_px,
-            pw * mm_px,
+            &again.flight,
+            again.flight_s,
+            elevation_deg,
+            &poses.unwrap_or_else(|| vec![again.start]),
+            shell.length_mm as f32,
+            sabot,
         );
         Some(Run {
             t: 0.0,
             plan,
             tank,
-            ppc,
+            elevation_deg,
+            body,
+            known,
+            again,
         })
+    }
+
+    /// Once the recording has got as far as the hand-over, the path ends exactly where the sim's
+    /// shell is then.
+    fn learn(&mut self, player: &Player) {
+        let Some(r) = &mut self.run else { return };
+        if r.known {
+            return;
+        }
+        let Some(poses) = player.take.as_ref().and_then(handover_poses) else {
+            return;
+        };
+        let a = &r.again;
+        let (round_mm, sabot) = (r.plan.round_mm, r.plan.sabot);
+        r.plan = Plan::new(
+            a.setting,
+            &self.tanks[r.tank],
+            &a.flight,
+            a.flight_s,
+            r.elevation_deg,
+            &poses,
+            round_mm,
+            sabot,
+        );
+        r.known = true;
     }
 
     /// Once its pictures are over (or skipped), hand over to playback just before the hit: as soon
@@ -407,7 +883,7 @@ impl Cine {
         let Some(r) = &self.run else { return };
         let gone = player.replay.is_some() || !player.take.as_ref().is_some_and(|t| t.is_shot());
         if gone
-            || (r.t >= END_S
+            || (r.t >= r.plan.end_s
                 && (player.skip_flight() || player.take.as_ref().is_some_and(|t| t.complete)))
         {
             self.run = None;
@@ -428,7 +904,7 @@ pub fn skip(
     let pressed =
         keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     if pressed && let Some(r) = &mut cine.run {
-        r.t = r.t.max(END_S);
+        r.t = r.t.max(r.plan.end_s);
         cine.hand_over(&mut player);
     }
     keys.reset_all();
@@ -445,7 +921,6 @@ pub fn tick(
     editor: Res<crate::editor::Editor>,
     range: Res<Range>,
     cam: Res<CamState>,
-    aim: Res<AimMarker>,
     mut player: ResMut<Player>,
     mut cine: ResMut<Cine>,
     mut ui: ResMut<crate::ui::UiState>,
@@ -455,10 +930,11 @@ pub fn tick(
         (player.news.iter()).any(|e| matches!(e.kind, overmatch_core::EventKind::Fired { .. }));
     let start = fired && player.replay.is_none() && c.run.is_none();
     if start && wanted(settings.cinematic, attacker.screen, editor.is_open()) {
-        c.run = c.begin(&range, &attacker, &cam, &aim);
+        c.run = c.begin(&range, &attacker, &cam, &player);
     }
+    c.learn(&player);
     if let Some(r) = &mut c.run {
-        r.t = (r.t + time.delta_secs()).min(END_S);
+        r.t = (r.t + time.delta_secs()).min(r.plan.end_s);
         c.hand_over(&mut player);
     }
     let on = c.holds();
@@ -483,33 +959,63 @@ fn image(w: usize, h: usize, pixels: &[[u8; 4]]) -> Image {
     image
 }
 
-/// Show the firing tank, its smoke, the shell and the letterbox bars while it plays.
-#[allow(clippy::type_complexity)]
+/// A small mark on the world's pixel grid, of whole pixels `px` mm: `blocks` (offsets in pixels
+/// from `at`) in one colour.
+fn blocks(shapes: &mut crate::render::Shapes, at: Vec2, px: f32, blocks: &[IVec2], c: [f32; 4]) {
+    let at = (at / px).floor() * px;
+    for b in blocks {
+        let p = at + b.as_vec2() * px;
+        let corners = [p, p + Vec2::X * px, p + Vec2::splat(px), p + Vec2::Y * px];
+        shapes.quad(corners, [c; 4]);
+    }
+}
+
+/// The pixels of a sabot petal `long` x `thick` pixels, `turn` quarter turns round (the odd
+/// ones on the diagonal, as a staircase).
+fn petal(long: i32, thick: i32, turn: u32) -> Vec<IVec2> {
+    let mut out = Vec::new();
+    for a in -long / 2..(long + 1) / 2 {
+        for b in 0..thick {
+            out.push(match turn % 4 {
+                0 => IVec2::new(a, b),
+                1 => IVec2::new(a + b, a),
+                2 => IVec2::new(b, a),
+                _ => IVec2::new(a + b, -a),
+            });
+        }
+    }
+    out
+}
+
+/// Show the firing tank, its smoke, the round, the streaks, the letterbox bars and the range
+/// readout while it plays.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn draw(
     mut commands: Commands,
     mut cine: ResMut<Cine>,
     fonts: Option<Res<crate::ui::kit::Fonts>>,
-    mut images: ResMut<Assets<Image>>,
+    (mut images, mut meshes, mut materials): (
+        ResMut<Assets<Image>>,
+        ResMut<Assets<Mesh>>,
+        ResMut<Assets<ColorMaterial>>,
+    ),
+    (range, pal, canvas, backdrop): (
+        Res<Range>,
+        Res<crate::palette::Palettes>,
+        Option<Res<crate::canvas::Canvas>>,
+        Option<Res<backdrop::Backdrop>>,
+    ),
     mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), Without<Node>>,
     mut nodes: Query<&mut Visibility, With<Node>>,
+    mut texts: Query<&mut Text>,
 ) {
     if cine.looks.is_none() {
         if !cine.holds() {
             return;
         }
         let Some(fonts) = fonts else { return };
-        let mut made = Vec::new();
-        for t in &cine.tanks {
-            let (w, h) = t.size;
-            let layer = |n: usize| {
-                images.add(image(
-                    w,
-                    h,
-                    &t.pixels(n).unwrap_or_else(|_| vec![[0; 4]; w * h]),
-                ))
-            };
-            made.push(std::array::from_fn(layer));
-        }
+        let blank = |images: &mut Assets<Image>| images.add(image(1, 1, &[[0; 4]]));
+        let layers: [Handle<Image>; LAYERS] = std::array::from_fn(|_| blank(&mut images));
         let mut sprite = |color: Color| {
             let s = Sprite {
                 color,
@@ -527,11 +1033,17 @@ pub fn draw(
                 .id()
         };
         let (tank, smoke) = (sprite(Color::WHITE), sprite(Color::WHITE));
-        // (A tracer: bright enough to bloom, as hot things do.)
-        let (core, tail) = (
-            sprite(Color::srgb(1.6, 1.25, 0.7)),
-            sprite(Color::srgb(0.9, 0.55, 0.25)),
-        );
+        let mesh = meshes.add(crate::render::Shapes::default().mesh());
+        commands.spawn((
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(materials.add(ColorMaterial {
+                color: Color::WHITE,
+                alpha_mode: bevy::sprite_render::AlphaMode2d::Blend,
+                ..default()
+            })),
+            Transform::from_xyz(0.0, 0.0, SHELL_Z),
+            NoFrustumCulling,
+        ));
         let bar = |top: bool| Node {
             position_type: PositionType::Absolute,
             left: Val::Px(0.0),
@@ -539,12 +1051,19 @@ pub fn draw(
             height: Val::Percent(100.0 * BAR),
             top: if top { Val::Px(0.0) } else { Val::Auto },
             bottom: if top { Val::Auto } else { Val::Px(0.0) },
-            justify_content: JustifyContent::FlexEnd,
+            justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(Val::Px(18.0)),
             ..default()
         };
+        let font = |f: &Handle<Font>, size: f32| TextFont {
+            font: f.clone().into(),
+            font_size: bevy::text::FontSize::Px(size),
+            ..default()
+        };
+        let dim = TextColor(Color::srgb_u8(0xA0, 0xA4, 0xAA));
         let mut bars = [Entity::PLACEHOLDER; 2];
+        let mut readout = Entity::PLACEHOLDER;
         for (n, top) in [true, false].into_iter().enumerate() {
             let mut e = commands.spawn((
                 bar(top),
@@ -554,40 +1073,63 @@ pub fn draw(
             ));
             if !top {
                 e.with_children(|p| {
+                    readout = p
+                        .spawn((
+                            Text::new(""),
+                            font(&fonts.mono, 15.0),
+                            TextColor(Color::srgb_u8(0xEC, 0xED, 0xEE)),
+                        ))
+                        .id();
                     p.spawn((
                         Text::new("Any key skips to the hit"),
-                        TextFont {
-                            font: fonts.text.clone().into(),
-                            font_size: bevy::text::FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgb_u8(0xA0, 0xA4, 0xAA)),
+                        font(&fonts.text, 13.0),
+                        dim,
                     ));
                 });
             }
             bars[n] = e.id();
         }
         cine.looks = Some(Looks {
-            images: made,
+            images: layers,
+            made_for: None,
             tank,
             smoke,
-            core,
-            tail,
+            mesh,
             bars,
+            readout,
         });
         // (Placed from the next frame on, once they are there.)
         return;
     }
+    // The firing tank's pictures, with the barrel at this shot's elevation.
+    let want = cine
+        .run
+        .as_ref()
+        .map(|r| (r.tank, (r.elevation_deg * 1e3).round() as i64));
+    let c = &mut *cine;
+    if let (Some(looks), Some((t, key))) = (c.looks.as_mut(), want)
+        && looks.made_for != Some((t, key))
+    {
+        let tank = &c.tanks[t];
+        let (w, h) = tank.size;
+        for (layer, handle) in looks.images.iter_mut().enumerate() {
+            let px = tank
+                .tilted(layer, key as f64 * 1e-3)
+                .unwrap_or_else(|_| vec![[0; 4]; w * h]);
+            *handle = images.add(image(w, h, &px));
+        }
+        looks.made_for = Some((t, key));
+    }
     let c = &*cine;
     let Some(looks) = &c.looks else { return };
-    let moment = c.run.as_ref().map(|r| (r.plan, r.plan.at(r.t), r.tank));
+    let moment = c.run.as_ref().map(|r| (r, r.plan.at(r.t, c.natural)));
     let mut show = |e: Entity, place: Option<(Handle<Image>, Vec2, Vec2, f32)>| {
         let Ok((mut s, mut tf, mut vis)) = sprites.get_mut(e) else {
             return;
         };
         match place {
             Some((image, at, size, alpha)) => {
-                if image != Handle::default() && s.image != image {
+                if s.image != image {
                     s.image = image;
                 }
                 s.custom_size = Some(size);
@@ -600,59 +1142,129 @@ pub fn draw(
             }
         }
     };
-    let none = Handle::default;
+    let mut shapes = crate::render::Shapes::default();
+    let mut said = None;
     match moment {
-        Some((plan, m, t)) => {
-            let tank = &c.tanks[t];
+        Some((r, m)) => {
+            let plan = &r.plan;
+            let tank = &c.tanks[r.tank];
             let size = Vec2::new(tank.size.0 as f32, tank.size.1 as f32) * plan.px;
             let layer = m.frame as usize;
             show(
                 looks.tank,
-                Some((looks.images[t][layer].clone(), plan.corner, size, 1.0)),
+                Some((looks.images[layer].clone(), plan.corner, size, 1.0)),
             );
             let smoke = m.smoke.map(|(off, a)| {
                 (
-                    looks.images[t][4].clone(),
+                    looks.images[4].clone(),
                     plan.corner + off * plan.px,
                     size,
                     a,
                 )
             });
             show(looks.smoke, smoke);
-            let px = plan.px;
-            show(
-                looks.core,
-                m.shell.map(|p| {
-                    (
-                        none(),
-                        p + Vec2::new(-CORE_PX * px, 0.0),
-                        Vec2::new(CORE_PX, 1.0) * px,
-                        1.0,
-                    )
-                }),
-            );
-            let tail = Vec2::new(-(CORE_PX + TAIL_PX) * px, 0.0);
-            show(
-                looks.tail,
-                m.shell
-                    .map(|p| (none(), p + tail, Vec2::new(TAIL_PX, 1.0) * px, 0.8)),
-            );
+            // The round: the sim's own shell, as the sim's shells are drawn.
+            let look = crate::render::Look::new(&pal, &range.data);
+            let n = canvas.as_ref().map_or(1, |c| c.block.max(1)) as i32;
+            let world_px = plan.cell * n as f32;
+            if let Some((at, angle)) = m.round {
+                let mut b = r.body.clone();
+                (b.pos, b.angle) = (
+                    overmatch_core::V2::new(at.x as f64, at.y as f64),
+                    angle as f64,
+                );
+                let light = |p: Vec2| {
+                    canvas
+                        .as_ref()
+                        .map_or([crate::canvas::AMBIENT; 3], |c| c.light_on(p))
+                };
+                crate::render::body_quads(
+                    &mut shapes,
+                    &b,
+                    (&look, View::Normal, None),
+                    (plan.cell, n),
+                    &light,
+                );
+                // Its tracer trail, fading behind it.
+                let axis = Vec2::from_angle(angle);
+                let tail = at + axis * b.extent.tail_a as f32;
+                for k in 2..8 {
+                    let a = 0.8 * (1.0 - k as f32 / 8.0);
+                    let c = crate::render::TRACER_TAIL;
+                    let p = tail - axis * world_px * k as f32;
+                    blocks(
+                        &mut shapes,
+                        p,
+                        world_px,
+                        &[IVec2::ZERO],
+                        [c[0], c[1], c[2], a],
+                    );
+                }
+            }
+            // A sabot's petals, peeling off and tumbling away.
+            let long = (plan.round_mm / 3.0 / world_px).round().max(2.0) as i32;
+            let thick = (plan.round_mm / 24.0 / world_px).round().max(1.0) as i32;
+            for (p, turn) in plan.petals(r.t) {
+                let c = SABOT;
+                blocks(
+                    &mut shapes,
+                    p,
+                    world_px,
+                    &petal(long, thick, turn),
+                    [c[0], c[1], c[2], 1.0],
+                );
+            }
+            // The near ground streaks past while the camera rides with the round.
+            if m.streaking
+                && let Some(earth) = backdrop.as_ref().and_then(|b| b.earth())
+            {
+                let lin = Color::srgb(earth[0], earth[1], earth[2]).to_linear();
+                let e = [lin.red, lin.green, lin.blue];
+                let pic = m.picture_px * plan.cell / m.ppc;
+                let half = plan.window * 0.5 * plan.cell / m.ppc;
+                let below = ((m.camera.y - half.y).min(0.0) / -pic).floor().max(0.0) as i32;
+                let across = (plan.window.x / m.picture_px).ceil() + 24.0;
+                for i in 0..STREAKS {
+                    let hash = |k: usize| crate::render::hash(i, k) * 0.5 + 0.5;
+                    let row = 1 + (hash(1) * below.max(1) as f32) as i32;
+                    if row > below {
+                        continue;
+                    }
+                    let near = row as f32 / below.max(1) as f32;
+                    let speed = STREAK_PX_PER_M * (0.4 + 1.2 * near);
+                    let x = (hash(2) * across - m.flown_m * speed).rem_euclid(across) - 12.0;
+                    let stone = i % 4 == 0;
+                    let len = if stone {
+                        1
+                    } else {
+                        3 + (hash(3) * 10.0) as i32
+                    };
+                    let k = if stone { 0.5 } else { 1.45 };
+                    let colour = [e[0] * k, e[1] * k, e[2] * k, if stone { 1.0 } else { 0.7 }];
+                    let left = m.camera.x - half.x;
+                    let at = Vec2::new(left + x.floor() * pic, -(row as f32) * pic);
+                    let run: Vec<IVec2> = (0..len).map(|d| IVec2::new(d, 0)).collect();
+                    blocks(&mut shapes, at, pic, &run, colour);
+                }
+            }
+            said = Some(format!("{:.0} m", m.flown_m.max(0.0).floor()));
         }
         None => {
-            for e in [looks.tank, looks.smoke, looks.core, looks.tail] {
+            for e in [looks.tank, looks.smoke] {
                 show(e, None);
             }
         }
     }
-    for (e, z) in [
-        (looks.tank, TANK_Z),
-        (looks.smoke, TANK_Z + 0.01),
-        (looks.core, SHELL_Z + 0.01),
-        (looks.tail, SHELL_Z),
-    ] {
+    shapes.show(&mut meshes, &looks.mesh);
+    for (e, z) in [(looks.tank, TANK_Z), (looks.smoke, TANK_Z + 0.01)] {
         if let Ok((_, mut tf, _)) = sprites.get_mut(e) {
             tf.translation.z = z;
         }
+    }
+    if let (Ok(mut text), Some(s)) = (texts.get_mut(looks.readout), said)
+        && text.0 != s
+    {
+        text.0 = s;
     }
     let shown = if c.holds() {
         Visibility::Inherited
@@ -725,74 +1337,207 @@ mod tests {
 
     fn plan() -> Plan {
         let all = PlayerTank::embedded();
-        let nose = Some(Vec2::new(1503.0, 1131.0));
-        Plan::new(
-            Vec2::new(3405.0, 903.0),
-            Vec2::new(0.0, 1210.0),
-            nose,
-            &all[0],
-            12.0,
-            2880.0,
-        )
+        let at = Setting {
+            aim: Vec2::new(3405.0, 903.0),
+            aim_ppc: 2.0,
+            window: Vec2::new(2880.0, 1800.0),
+            cell: 4.0,
+        };
+        let flight = overmatch_core::flight::fly_path(500.0, 2.0, 0.12, 792.0, 7.0, 76.2, 0.3);
+        let end = flight.last().unwrap().y as f32 * 1000.0;
+        // (Into the range a little off the gun's own line, as with dispersion.)
+        let poses: Vec<(Vec2, f32)> = (0..12)
+            .map(|n| {
+                (
+                    Vec2::new(150.0 + n as f32 * 90.0, end + 30.0 - n as f32 * 0.4),
+                    -0.004,
+                )
+            })
+            .collect();
+        Plan::new(at, &all[0], &flight, 0.66, 0.12, &poses, 330.0, false)
     }
 
-    /// The whole of it fits in about 3 s; it begins and ends on the view the player aimed from;
-    /// the camera is on the tank after the whip pan, and the shell flies from its muzzle through
-    /// where it comes into the range to where it first touches something. Everything moves in
-    /// whole pixels.
+    /// The whole of it fits in about 3 s and begins on the view the player aimed from. The camera
+    /// whips to the firing tank, zooming out in whole steps until all of the tank is in frame with
+    /// a sprite pixel the size of a backdrop pixel, settles there before it fires and stays for
+    /// the recoil and smoke; then it rides with the round at a whole zoom, the round held still
+    /// on the screen, the range readout counting up to the range, and ends on the camera's own
+    /// view with the round where the sim's shell is when it hands over.
     #[test]
-    fn it_ends_on_the_aiming_view_within_three_seconds() {
+    fn the_shot_in_pictures() {
         let p = plan();
-        const { assert!(END_S <= 3.0) };
-        assert!((p.at(0.0).camera - p.aim).abs().max_element() <= p.px);
+        let natural = (Vec2::new(3500.0, 950.0), 3.0);
+        assert!(p.end_s <= 3.0 + 1e-3);
+        let first = p.at(0.0, natural);
         assert_eq!(
-            p.at(END_S),
-            Moment {
-                camera: p.aim,
-                frame: Frame::Smoke,
-                smoke: None,
-                shell: None,
-                done: true
-            }
+            (first.camera, first.ppc, first.picture_px),
+            (p.aim, p.aim_ppc, p.k)
         );
-        assert_eq!(p.at(WHIP_S + 0.01).camera, p.tank_view);
-        assert_eq!(p.at(LAUNCH_S).shell, Some(p.muzzle));
-        let last = p.at(END_S - 1e-4).shell.unwrap();
+        let end = p.at(p.end_s, natural);
+        assert!(end.done && end.round.is_none());
+        assert_eq!(
+            (end.camera, end.ppc, end.picture_px),
+            (natural.0, natural.1, p.k)
+        );
+        // On the tank: all of it in frame, a sprite pixel as big as a picture pixel.
+        let on = p.at(WHIP_S + 0.01, natural);
+        assert_eq!(
+            (on.camera, on.ppc, on.picture_px),
+            (p.tank_view, p.hold_ppc, p.k_hold)
+        );
+        assert!((p.px * p.hold_ppc / p.cell - p.k_hold).abs() < 1e-4);
+        let half = p.window * 0.5 * p.cell / p.hold_ppc;
+        let tank = PlayerTank::embedded().remove(0);
+        let (lo, hi) = (
+            Vec2::new(p.corner.x, p.corner.y - tank.size.1 as f32 * p.px),
+            Vec2::new(p.corner.x + tank.size.0 as f32 * p.px, p.corner.y),
+        );
         assert!(
-            (last - p.nose).abs().max_element() <= p.px,
-            "{last} {}",
-            p.nose
+            lo.x >= p.tank_view.x - half.x && hi.x <= p.tank_view.x + half.x,
+            "{lo} {hi}"
         );
-        let gap = p.entry.distance(p.muzzle);
-        let half = (0..1000)
-            .map(|n| p.at(LAUNCH_S + n as f32 * 0.002))
-            .find_map(|m| m.shell.filter(|s| s.x >= p.entry.x));
         assert!(
-            half.is_some_and(|s| (s - p.entry).length() <= 2.0 * p.px + gap * 0.01),
-            "{half:?}"
+            lo.y >= p.tank_view.y - half.y && hi.y <= p.tank_view.y + half.y,
+            "{lo} {hi}"
         );
-        // The muzzle is on the screen while the camera is on the tank; the gap is shortened.
-        assert!((p.muzzle.x - p.tank_view.x).abs() < 0.5 * 2880.0);
-        assert!(p.entry.x - p.muzzle.x < 2.0 * 2880.0);
-        let whole = |v: Vec2| {
-            let v = v / p.px;
-            (v - v.round()).abs().max_element() < 1e-2
-        };
+        assert!(p.muzzle.x + 1000.0 < p.tank_view.x + half.x);
+        // The whip zooms out by whole picture pixels.
+        let mut was = p.k;
+        for n in 0..=30 {
+            let m = p.at(n as f32 * WHIP_S / 30.0, natural);
+            assert_eq!(m.picture_px, m.picture_px.round());
+            assert!(m.picture_px <= was);
+            was = m.picture_px;
+        }
+        // It settles before it fires, and stays for the recoil and smoke.
         let mut frames = Vec::new();
+        let mut fired = None;
         for n in 0..300 {
-            let m = p.at(n as f32 * 0.01);
-            assert!(whole(m.camera - p.aim), "{m:?}");
-            if let Some(s) = m.shell {
-                assert!(whole(s - p.corner), "{s}");
-            }
+            let t = n as f32 * 0.01;
+            let m = p.at(t, natural);
             if frames.last() != Some(&m.frame) {
                 frames.push(m.frame);
+                if m.frame == Frame::Flash {
+                    fired = Some(t);
+                }
             }
         }
         assert_eq!(
             frames,
             [Frame::Idle, Frame::Flash, Frame::Recoil, Frame::Smoke]
         );
+        assert!(fired.unwrap() >= WHIP_S + 0.6, "{fired:?}");
+        assert_eq!(p.at(FIRE_AT_S + 0.49, natural).camera, p.tank_view);
+        // The ride: a whole zoom, the round still on the screen.
+        let ride: Vec<Moment> = (0..100)
+            .map(|n| HOLD_END_S + CATCH_S + n as f32 * 0.002)
+            .filter(|&t| t < p.end_s - OUT_DONE_S - OUT_S)
+            .map(|t| p.at(t, natural))
+            .collect();
+        assert!(!ride.is_empty());
+        for m in &ride {
+            assert_eq!(m.ppc, p.close_ppc);
+            assert_eq!(m.ppc, m.ppc.round());
+            let on_screen = (m.round.unwrap().0 - m.camera) * m.ppc / p.cell;
+            assert!((on_screen - LEAD * p.window).length() < 1.0, "{on_screen}");
+            assert!(m.streaking);
+        }
+        // The readout counts up to the range.
+        let mut flown = 0.0;
+        for n in 0..=300 {
+            let m = p.at(n as f32 * p.end_s / 300.0, natural);
+            assert!(m.flown_m >= flown);
+            flown = m.flown_m;
+        }
+        assert!((flown - p.range_m).abs() < 1.0, "{flown} of {}", p.range_m);
+        // It ends where the sim's shell is at the hand-over, pointing as it does.
+        let last = p.path.pts.last().unwrap();
+        let near = p.round(p.end_s - 1e-4).unwrap();
+        assert!(near.0.distance(last.1) < 1.0 && (near.1 - last.2).abs() < 1e-3);
+    }
+
+    /// The path is one smooth curve from the muzzle to the shell: no corner anywhere (the old
+    /// one climbed, then bent to meet the aim line), starting at the muzzle along the barrel, with
+    /// the heights true and only the distance squeezed.
+    #[test]
+    fn the_path_is_one_smooth_curve() {
+        let p = plan();
+        let pts = &p.path.pts;
+        assert_eq!(pts[0].1, p.muzzle);
+        assert!(pts[0].2.abs() < 0.12f32.to_radians() + 0.02);
+        let mut turn = 0.0f32;
+        for w in pts.windows(3) {
+            let (a, b) = (w[1].1 - w[0].1, w[2].1 - w[1].1);
+            if a.length() < 1e-3 || b.length() < 1e-3 {
+                continue;
+            }
+            turn = turn.max(a.angle_to(b).abs());
+        }
+        assert!(
+            turn < 2f32.to_radians(),
+            "a corner of {} degrees",
+            turn.to_degrees()
+        );
+        // Heights: the gun's flight, plus at most the difference taken up along the gap.
+        let flight = overmatch_core::flight::fly_path(500.0, 2.0, 0.12, 792.0, 7.0, 76.2, 0.3);
+        let mid = flight.len() / 2;
+        let drawn = pts[mid].1.y;
+        let real = flight[mid].y as f32 * 1000.0;
+        assert!((drawn - real).abs() < 800.0, "{drawn} {real}");
+        // Squeezed: the gap is much shorter than the range, and true near both ends.
+        assert!(pts[mid].1.x - p.muzzle.x < 0.75 * -p.muzzle.x);
+        let first = pts[1].1.x - pts[0].1.x;
+        let real_first = (flight[1].x - flight[0].x) as f32 * 1000.0;
+        assert!(
+            (first / real_first - 1.0).abs() < 0.15,
+            "{first} {real_first}"
+        );
+    }
+
+    /// The barrel is drawn at the shot's elevation in whole pixels: level, it is as drawn; raised,
+    /// the muzzle rises by whole pixels and the hull and turret stay where they are.
+    #[test]
+    fn the_barrel_rises_with_the_elevation() {
+        for t in PlayerTank::embedded() {
+            let root = t.barrel_root();
+            assert!(
+                root + 20 < t.muzzle.0,
+                "{}: a barrel of {} pixels",
+                t.id,
+                t.muzzle.0 - root
+            );
+            for layer in 0..LAYERS {
+                assert_eq!(t.tilted(layer, 0.0).unwrap(), t.pixels(layer).unwrap());
+            }
+            let up = t.tilted(0, 4.0).unwrap();
+            let lift = t.lift(4.0);
+            assert!(lift >= 3, "{}: {lift}", t.id);
+            let (w, x) = (t.size.0, t.muzzle.0 - 1);
+            let y = t.muzzle.1 as i32 - lift;
+            assert_eq!(up[y as usize * w + x][3], 255, "{}", t.id);
+            let idle = t.pixels(0).unwrap();
+            for y in 0..t.size.1 {
+                for x in 0..root {
+                    assert_eq!(up[y * w + x], idle[y * w + x]);
+                }
+            }
+        }
+    }
+
+    /// APFSDS sheds its sabot just after the muzzle: two petals come off, fall away and tumble.
+    #[test]
+    fn a_sabot_peels_off() {
+        let mut p = plan();
+        assert!(p.petals(LAUNCH_S + 0.2).is_empty());
+        p.sabot = true;
+        let at = |t: f32| p.petals(t);
+        assert!(at(LAUNCH_S + 0.01).is_empty(), "still in the barrel");
+        assert_eq!(at(LAUNCH_S + 0.08).len(), 2);
+        let (early, late) = (at(LAUNCH_S + 0.1), at(LAUNCH_S + 0.2));
+        let apart = |v: &[(Vec2, u32)]| v[0].0.distance(v[1].0);
+        assert!(apart(&late) > apart(&early));
+        assert_ne!(early[0].1 % 4, late[0].1 % 4);
+        assert!(at(p.end_s).is_empty());
     }
 
     /// Where it plays: levels by default, the test range too if asked, never on the drawing board.
@@ -812,6 +1557,10 @@ mod tests {
             .advance_by(std::time::Duration::from_secs_f32(dt));
         w.run_system_once(crate::stepping::advance).unwrap();
         w.run_system_once(tick).unwrap();
+        if !w.contains_resource::<Feel>() {
+            w.init_resource::<Feel>();
+        }
+        w.run_system_once(crate::stepping::handle_events).unwrap();
         // (The sim runs on a thread of its own.)
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -839,6 +1588,8 @@ mod tests {
         // the next.)
         w.init_resource::<Assets<Image>>();
         w.init_resource::<Assets<Font>>();
+        w.init_resource::<Assets<Mesh>>();
+        w.init_resource::<Assets<ColorMaterial>>();
         w.run_system_once(crate::ui::kit::load_fonts).unwrap();
         w.run_system_once(draw).unwrap();
         w.run_system_once(draw).unwrap();
@@ -848,6 +1599,7 @@ mod tests {
             let (tank, bars) = (looks.tank, looks.bars);
             let t = &c.tanks[run.tank];
             let size = Vec2::new(t.size.0 as f32, t.size.1 as f32) * run.plan.px;
+            assert_eq!(run.plan.px, SPRITE_MM);
             let sprite = w.get::<Sprite>(tank).unwrap();
             assert_eq!(sprite.custom_size, Some(size));
             assert_eq!(w.get::<Visibility>(tank), Some(&Visibility::Inherited));
@@ -856,6 +1608,7 @@ mod tests {
             }
         }
         let mut played = 0.0;
+        let mut last = None;
         while w.resource::<Cine>().holds() {
             // (Until the sim has got as far as the hit: the hand-over looks for it.)
             while w
@@ -863,7 +1616,10 @@ mod tests {
                 .take
                 .as_ref()
                 .is_some_and(|t| !t.complete)
-                && played > END_S - 0.1
+                && w.resource::<Cine>()
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| played > r.plan.end_s - 0.1)
             {
                 w.resource_mut::<Player>().advance(Tick {
                     dt: 0.0,
@@ -878,10 +1634,34 @@ mod tests {
                 "playback moved while it played"
             );
             assert!(w.resource::<crate::ui::UiState>().cinematic);
+            // No flash at the range's edge, and no aim marker, while it plays.
+            assert_eq!(w.resource::<Feel>().flash, 0.0);
+            assert!(w.resource::<Player>().playing_shot());
+            last = w
+                .resource::<Cine>()
+                .run
+                .as_ref()
+                .map(|r| (r.plan.path.pts.last().copied(), r.plan.end_s));
             frame(&mut w, 1.0 / 60.0);
             played += 1.0 / 60.0;
         }
-        assert!(played <= END_S + 0.05, "{played} s");
+        let (end, end_s) = last.unwrap();
+        // Not early (lane 3 saw an early hand-over in the test range), not late.
+        assert!(
+            played >= end_s - 0.02 && played <= end_s + 0.05,
+            "{played} s of {end_s}"
+        );
+        // No jump: the sim's shell is where the round was drawn last, pointing the same way.
+        {
+            let p = w.resource::<Player>();
+            let b = p.scene.bodies.iter().find(|b| b.primary).unwrap();
+            let (at, angle) = (Vec2::new(b.pos.x as f32, b.pos.y as f32), b.angle as f32);
+            let end = end.unwrap();
+            assert!(
+                at.distance(end.1) < 0.01 && (angle - end.2).abs() < 1e-4,
+                "{at} {end:?}"
+            );
+        }
         assert!(!w.resource::<crate::ui::UiState>().cinematic);
         let p = w.resource::<Player>();
         let take = p.take.as_ref().unwrap();
@@ -980,10 +1760,8 @@ mod tests {
         );
         for _ in 0..10 {
             assert!(w.resource::<Cine>().holds());
-            assert_eq!(
-                w.resource::<Cine>().view().map(|v| v.0),
-                Some(w.resource::<CamState>().at)
-            );
+            let c = w.resource::<Cine>();
+            assert_eq!(c.view(), Some(c.natural));
             frame(&mut w, 1.0 / 60.0);
             // (Not forward; the cut recording can pull it back to its last frame.)
             assert!(

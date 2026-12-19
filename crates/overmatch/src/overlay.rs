@@ -138,7 +138,11 @@ pub fn draw(
     editor: Res<crate::editor::Editor>,
     attacker: Res<crate::attacker::Attacker>,
     line_mesh: Res<LineMesh>,
-    (prediction, aim_marker): (Res<crate::predict::Prediction>, Res<crate::aim::AimMarker>),
+    (prediction, aim_marker, cine): (
+        Res<crate::predict::Prediction>,
+        Res<crate::aim::AimMarker>,
+        Option<Res<crate::cinematic::Cine>>,
+    ),
     damage: Res<crate::damage::Damage>,
     mut outlines: ResMut<crate::damage::Outlines>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -166,8 +170,8 @@ pub fn draw(
         _ if editor.is_open() => {
             crate::editor::draw::draw(&mut lines, &editor, &range, &hover, &pal, px, width);
         }
-        // (Nobody aims from the menus.)
-        _ if attacker.in_menus() => {}
+        // (Nobody aims from the menus; the cinematic shot shows the gun itself.)
+        _ if attacker.in_menus() || cine.as_ref().is_some_and(|c| c.holds()) => {}
         Some((entry, vel)) => {
             let at = v2(entry);
             let way = v2(vel).normalize_or(Vec2::X);

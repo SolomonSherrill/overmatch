@@ -340,6 +340,9 @@ pub struct Picture {
     front: Vec<Item>,
     near: Vec<Item>,
     base_px: Vec<Px>,
+    /// Each row of the sky alone: the sides of the picture when it is too small for the window
+    /// (zoomed out in the cinematic shot), so nothing that stands still is seen twice.
+    sky_rows: Vec<Px>,
     table: Vec<f32>,
 }
 
@@ -1265,12 +1268,35 @@ impl Picture {
             front,
             near,
             base_px: Vec::new(),
+            sky_rows: Vec::new(),
             table: lin_table(),
         };
         let mut px = vec![Px::solid(scene.sky0); W * H];
         for item in &scene.base {
             draw(&mut px, W, item, 0, 0, item.alpha);
         }
+        // (Each row's commonest colour: the sky, without a sun or a moon.)
+        scene.sky_rows = px
+            .chunks(W)
+            .map(|row| {
+                let key = |p: &Px| (p.c.map(f32::to_bits), p.e.to_bits(), p.a.to_bits());
+                let mut keys: Vec<_> = row.iter().map(|p| (key(p), *p)).collect();
+                keys.sort_by_key(|k| k.0);
+                let mut best = (0, row[0]);
+                let mut n = 0;
+                for i in 0..keys.len() {
+                    n = if i > 0 && keys[i].0 == keys[i - 1].0 {
+                        n + 1
+                    } else {
+                        1
+                    };
+                    if n > best.0 {
+                        best = (n, keys[i].1);
+                    }
+                }
+                best.1
+            })
+            .collect();
         scene.base_px = px;
         scene
     }
@@ -1314,7 +1340,7 @@ impl Picture {
 
     /// The three layers with everything where `placed` has it and what pans shifted by
     /// `shifts`: straight into the textures' bytes (half floats, rows top down).
-    pub fn texture(&self, placed: &[(i32, i32, f32)], shifts: &[i32], out: &mut Drawn) {
+    pub fn texture(&self, placed: &[(i32, i32, f32)], shifts: &[i32], out: &mut Drawn, tile: bool) {
         let (back, rest) = placed.split_at(self.back.len());
         let (front, near) = rest.split_at(self.front.len());
         out.px.clear();
@@ -1328,6 +1354,20 @@ impl Picture {
         // further than the level's fit, the band covers less than this layer does.)
         out.px[HORIZON * W..].fill(Px::CLEAR);
         to_bytes(&out.px, W, &self.table, &mut out.back);
+        if tile {
+            // The same, with the sky alone behind what pans (it wraps round, so it tiles).
+            out.px.clear();
+            for &row in &self.sky_rows {
+                out.px.extend(std::iter::repeat_n(row, W));
+            }
+            for ((item, &(dx, dy, a)), &by) in self.back.iter().zip(back).zip(shifts) {
+                if a > 0.0 && item.depth > 0.0 {
+                    draw_panned(&mut out.px, item, dx, dy, a, by);
+                }
+            }
+            out.px[HORIZON * W..].fill(Px::CLEAR);
+            to_bytes(&out.px, W, &self.table, &mut out.tile);
+        }
         out.px.clear();
         out.px.resize(W * H, Px::CLEAR);
         for (item, &(dx, dy, a)) in self.front.iter().zip(front) {
@@ -1357,7 +1397,7 @@ impl Picture {
         let mut shifts = Vec::new();
         self.shifts(pan, &mut shifts);
         let mut d = Drawn::default();
-        self.texture(&placed, &shifts, &mut d);
+        self.texture(&placed, &shifts, &mut d, false);
         let px = |bytes: &[u8], n: usize| {
             let v = |k: usize| {
                 f16::from_le_bytes([bytes[n * 8 + 2 * k], bytes[n * 8 + 2 * k + 1]]).to_f32()
@@ -1432,6 +1472,8 @@ pub struct Drawn {
     pub back: Vec<u8>,
     pub front: Vec<u8>,
     pub near: Vec<u8>,
+    /// The back layer without what stands still, to tile its sides with (when asked for).
+    pub tile: Vec<u8>,
 }
 
 /// Pixels as half floats, linear colour with glow, straight alpha.
@@ -1598,6 +1640,11 @@ pub struct Backdrop {
     front_sprite: Option<Entity>,
     band_image: Handle<Image>,
     band_sprite: Option<Entity>,
+    /// When the picture is narrower than the window (the cinematic shot zoomed out): the back
+    /// layer's sides (`Drawn::tile`) left and right of it, then the front layer's.
+    tile_image: Handle<Image>,
+    tiles: [Option<Entity>; 4],
+    tiling: bool,
     /// Where everything that moves was drawn last, how far what pans was shifted, and the
     /// layers' bytes.
     placed: Vec<(i32, i32, f32)>,
@@ -1625,6 +1672,9 @@ impl Backdrop {
             image: images.add(layer_image(W, H)),
             front_image: images.add(layer_image(W, H)),
             band_image: images.add(layer_image(1, BAND_H)),
+            tile_image: images.add(layer_image(W, H)),
+            tiles: [None; 4],
+            tiling: false,
             front_sprite: None,
             band_sprite: None,
             shifts: Vec::new(),
@@ -1639,6 +1689,11 @@ impl Backdrop {
             version: 0,
             ms: 0.0,
         }
+    }
+
+    /// The colour of the shown scene's ground (linear), if one is shown.
+    pub fn earth(&self) -> Option<[f32; 3]> {
+        self.picture.as_ref().map(|p| p.ground)
     }
 
     /// Is a scene shown (so that the world's air is clear)?
@@ -1666,12 +1721,13 @@ impl Backdrop {
     /// Draw the picture `t` seconds in, seen with the camera `pan` of the picture's pixels to the
     /// right of where it was made to be seen from, if anything in it moved or panned. True if it
     /// changed.
-    pub fn draw(&mut self, t: f32, pan: f32) -> bool {
+    pub fn draw(&mut self, t: f32, pan: f32, tile: bool) -> bool {
         let Some(p) = &self.picture else {
             return false;
         };
         // (Fresh pictures have nothing placed: moved.)
-        let fresh = self.placed.is_empty();
+        let fresh = self.placed.is_empty() || tile != self.tiling;
+        self.tiling = tile;
         let moved = p.moved(t, &mut self.placed);
         let mut shifts = Vec::with_capacity(self.shifts.len());
         p.shifts(pan, &mut shifts);
@@ -1681,7 +1737,7 @@ impl Backdrop {
             return false;
         }
         let near = std::mem::take(&mut self.drawn.near);
-        p.texture(&self.placed, &self.shifts, &mut self.drawn);
+        p.texture(&self.placed, &self.shifts, &mut self.drawn, tile);
         // (The band is sent again only when it changed.)
         self.band_fresh |= self.drawn.near != near;
         true
@@ -2234,6 +2290,13 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     b.sprite = spawn(&b.image, BACKDROP_Z);
     b.front_sprite = spawn(&b.front_image, FRONT_Z);
     b.band_sprite = spawn(&b.band_image, BAND_Z);
+    let (tile, front) = (b.tile_image.clone(), b.front_image.clone());
+    b.tiles = [
+        spawn(&tile, BACKDROP_Z),
+        spawn(&tile, BACKDROP_Z),
+        spawn(&front, FRONT_Z),
+        spawn(&front, FRONT_Z),
+    ];
     commands.insert_resource(b);
 }
 
@@ -2275,6 +2338,7 @@ pub fn show(
         (Without<Ground>, Without<Camera2d>),
     >,
     mut ground: Query<(&mut Sprite, &mut Transform), (With<Ground>, Without<Camera2d>)>,
+    cine: Option<Res<crate::cinematic::Cine>>,
 ) {
     let start = Instant::now();
     let b = &mut *backdrop;
@@ -2284,6 +2348,11 @@ pub fn show(
     // floor. A picture pixel is `px_mm` of the world across on the screen now.
     let (pw, ph) = (cam.window.x.max(1.0), cam.window.y.max(1.0));
     let k = (pw / W as f32).ceil().max((ph / H as f32).ceil()).max(1.0);
+    // (The cinematic shot zooms out with whole pixels: then the picture may not fill the window,
+    // and its sides are tiled.)
+    let k = cine.as_ref().and_then(|c| c.picture_px()).unwrap_or(k);
+    let tile = (W as f32) * k < pw;
+    let band_k = (pw / W as f32).ceil().max((ph / H as f32).ceil()).max(1.0);
     let mm_px = (range.cell_mm() as f32) / cam.ppc.max(1e-6);
     let px_mm = k * mm_px;
     let cam_x = camera.as_ref().map_or(0.0, |c| c.1.translation.x);
@@ -2302,12 +2371,20 @@ pub fn show(
     if range.is_changed() || b.sheltered.is_none() {
         b.shelter(&range);
     }
-    if b.on() && b.draw(time.elapsed_secs(), pan) {
+    if b.on() && b.draw(time.elapsed_secs(), pan, tile) {
         // (Swapped, not copied: all of it is drawn anew next time.)
+        let tiled = if tile {
+            Some((&b.tile_image, &mut b.drawn.tile))
+        } else {
+            None
+        };
         for (image, bytes) in [
             (&b.image, &mut b.drawn.back),
             (&b.front_image, &mut b.drawn.front),
-        ] {
+        ]
+        .into_iter()
+        .chain(tiled)
+        {
             if let Some(mut img) = images.get_mut(image) {
                 match img.data.as_mut() {
                     Some(d) if d.len() == bytes.len() => std::mem::swap(d, bytes),
@@ -2319,6 +2396,7 @@ pub fn show(
     let Some(picture) = &b.picture else {
         for e in [b.sprite, b.front_sprite, b.band_sprite]
             .into_iter()
+            .chain(b.tiles)
             .flatten()
         {
             if let Ok((_, _, mut shown)) = sprites.get_mut(e) {
@@ -2357,10 +2435,29 @@ pub fn show(
         }
         shown.set_if_neq(Visibility::Inherited);
     }
+    for (n, e) in b.tiles.into_iter().enumerate() {
+        let Some(Ok((mut sprite, mut tf, mut shown))) = e.map(|e| sprites.get_mut(e)) else {
+            continue;
+        };
+        if !tile {
+            shown.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let side = if n % 2 == 0 { -1.0 } else { 1.0 };
+        let z = if n < 2 { BACKDROP_Z } else { FRONT_Z };
+        let to = (at + Vec2::X * side * size.x).extend(z);
+        if tf.translation != to {
+            tf.translation = to;
+        }
+        if sprite.custom_size != Some(size) {
+            sprite.custom_size = Some(size);
+        }
+        shown.set_if_neq(Visibility::Inherited);
+    }
     // The ground band, in the world: its pixels are a whole number of the world's millimetres
     // along, the size a picture pixel has at the zoom that fits the level, laid from the range's
     // left edge on; they move with the world exactly, in pan and in zoom.
-    let band_mm = k * range.cell_mm() as f32 / cam.fit_ppc.max(1e-6);
+    let band_mm = band_k * range.cell_mm() as f32 / cam.fit_ppc.max(1e-6);
     let first = ((cam_x - 0.5 * pw * mm_px) / band_mm).floor() as i64 - 1;
     let count = ((pw * mm_px / band_mm).ceil() as usize + 3).clamp(1, 1 << 14);
     let now = (first, count, band_mm);
@@ -2800,7 +2897,7 @@ mod tests {
                 let was = shifts.clone();
                 p.shifts(n as f32 / 60.0, &mut shifts);
                 if moved || shifts != was {
-                    p.texture(&placed, &shifts, &mut drawn);
+                    p.texture(&placed, &shifts, &mut drawn, false);
                     std::hint::black_box(&drawn.back);
                     drawn_n += 1;
                 }

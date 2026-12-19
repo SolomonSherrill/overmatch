@@ -110,13 +110,21 @@ pub fn start_replay(player: &mut Player, feel: &mut Feel) {
 }
 
 /// Game feel from the events just shown.
-pub fn handle_events(player: Res<Player>, mut feel: ResMut<Feel>, settings: Res<Settings>) {
+pub fn handle_events(
+    player: Res<Player>,
+    mut feel: ResMut<Feel>,
+    settings: Res<Settings>,
+    cine: Option<Res<crate::cinematic::Cine>>,
+) {
     let in_replay = player.replay.is_some();
+    // (The cinematic shot shows the gun firing itself: no flash at the range's edge then, before
+    // the tank has fired, as lane 3 saw.)
+    let cinematic = cine.is_some_and(|c| c.holds());
     for e in &player.news {
         match &e.kind {
             EventKind::Fired { .. } => {
                 feel.trail.clear();
-                feel.flash = 1.0;
+                feel.flash = if cinematic { 0.0 } else { 1.0 };
                 let shell = player.scene.bodies.iter().find(|b| b.primary);
                 let way = shell.map_or(Vec2::X, |b| v2(b.vel).normalize_or(Vec2::X));
                 feel.muzzle = Some((v2(e.pos), way));

@@ -438,7 +438,7 @@ impl Shapes {
         mesh.insert_indices(Indices::U32(self.idx));
     }
 
-    fn mesh(self) -> Mesh {
+    pub fn mesh(self) -> Mesh {
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -667,7 +667,7 @@ pub fn effective(range: &Range) -> Owners<f32> {
 /// Stress in a body's cells, MPa. The sim keeps no stress field in bodies; this is what
 /// follows from the force a plate pushes it with: highest where it touches, falling to
 /// nothing at the far end as there is less and less mass left to slow down.
-struct BodyLoad {
+pub struct BodyLoad {
     /// Unit vector (body frame) toward the loaded end.
     dir: Vec2,
     far: f32,
@@ -732,6 +732,71 @@ fn spall_color(look: &Look, m: overmatch_core::MatId, kelvin: f32, light: C3) ->
     [c[0] + glow[0], c[1] + glow[1], c[2] + glow[2]]
 }
 
+/// The tracer burning at a fired shell's base (visual only), and the dimmer glow behind it.
+pub const TRACER: C3 = [1.6, 1.25, 0.7];
+pub const TRACER_TAIL: C3 = [0.9, 0.55, 0.25];
+/// Above this speed a fired shell shows its tracer, m/s.
+const TRACER_MS: f64 = 30.0;
+
+/// One body as `bodies` draws it (unless snapped to the grid): its live cells' seamless quad mesh
+/// (bent, worn and hot as they are now), `n` x `n` cells of `cell` mm per quad, each the mean of
+/// its cells in the light `light` gives there (in the Normal view), with a subtle, stable shade
+/// per block so a moving body reads as pixels rather than a smooth slab; on a fired shell under
+/// way, the tracer at its base. (The cinematic shot draws its round with this, so that it is the
+/// same pixels as the sim's shell it hands over to.)
+pub fn body_quads(
+    shapes: &mut Shapes,
+    b: &Body,
+    (look, view, load): (&Look, View, Option<&BodyLoad>),
+    (cell, n): (f32, i32),
+    light: &dyn Fn(Vec2) -> C3,
+) {
+    let full = (n * n) as f32;
+    let add = |a: &mut C3, b: C3, k: f32| *a = [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+    let shade = |a: i32, b: i32| match view {
+        View::Normal | View::Armor => {
+            1.0 + 0.07 * hash(a as usize & 0xFFFF, (b as usize & 0xFFFF) ^ 0x5A5A)
+        }
+        _ => 1.0,
+    };
+    b.each_block(cell as f64, n, |key, members, corners| {
+        let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
+        for &ci in members {
+            let (a, e) = body_cell_colors(look, view, load, &b.cells[ci]);
+            add(&mut surface, a, 1.0);
+            add(&mut glow, e, 1.0);
+        }
+        let cnt = members.len() as f32;
+        let corners = corners.map(v2);
+        let mid = (corners[0] + corners[2]) * 0.5;
+        let k = shade(key.0, key.1) / cnt;
+        let c = scale(surface, k);
+        let c = match view {
+            View::Normal => lit(c, light(mid)),
+            _ => c,
+        };
+        let c = [c[0] + glow[0] * k, c[1] + glow[1] * k, c[2] + glow[2] * k];
+        let alpha = (cnt / full).min(1.0);
+        shapes.quad(corners, [[c[0], c[1], c[2], alpha]; 4]);
+    });
+    if view == View::Normal && b.primary && b.alive && b.vel.len() > TRACER_MS {
+        // At the base, on the world's pixel grid: one pixel burning, a dimmer one behind it.
+        let px = cell * n as f32;
+        let axis = Vec2::from_angle(b.angle as f32);
+        let tail = v2(b.pos) + axis * b.extent.tail_a as f32;
+        for (k, c) in [TRACER, TRACER_TAIL].into_iter().enumerate() {
+            let at = ((tail - axis * px * k as f32) / px).floor() * px;
+            let corners = [
+                at,
+                at + Vec2::X * px,
+                at + Vec2::splat(px),
+                at + Vec2::Y * px,
+            ];
+            shapes.quad(corners, [[c[0], c[1], c[2], 1.0]; 4]);
+        }
+    }
+}
+
 /// Rebuild the body/debris mesh. Everything shares the canvas's pixel grid: one world
 /// pixel is one cell times the display pixel size. Bodies are drawn as rotated
 /// squares of that size (or rasterized onto the grid when the snap toggle is on), and
@@ -747,16 +812,19 @@ pub fn bodies(
     mesh: Res<BodyMesh>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut times: ResMut<DrawTimes>,
+    cine: Option<Res<crate::cinematic::Cine>>,
 ) {
     let start = Instant::now();
     let s = &player.scene;
+    // (While the cinematic shot plays, it draws the fired shell itself, where it is in its flight.)
+    let held = cine.is_some_and(|c| c.holds());
     let view = settings.view;
     let look = Look::new(&pal, &range.data);
     let cell = s.cell_mm;
     let n = canvas.block.max(1) as i32;
     let px = cell * n as f32;
     let mut shapes = Shapes::default();
-    let mut poly = |corners: [Vec2; 4], color: C3, alpha: f32| {
+    let poly = |shapes: &mut Shapes, corners: [Vec2; 4], color: C3, alpha: f32| {
         shapes.quad(corners, [[color[0], color[1], color[2], alpha]; 4]);
     };
     let square = |c: Vec2| {
@@ -773,20 +841,15 @@ pub fn bodies(
         [c[0] + glow[0] * k, c[1] + glow[1] * k, c[2] + glow[2] * k]
     };
     let full = (n * n) as f32;
-    // Subtle, stable shade per drawn block (visual only) so a moving body reads as
-    // pixels rather than a smooth slab.
-    let shade = |a: i32, b: i32| match view {
-        View::Normal | View::Armor => {
-            1.0 + 0.07 * hash(a as usize & 0xFFFF, (b as usize & 0xFFFF) ^ 0x5A5A)
-        }
-        _ => 1.0,
-    };
     let add = |a: &mut C3, b: C3, k: f32| *a = [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
     let on_screen = |b: &&Body| {
         let long = (b.extent.nose_a - b.extent.tail_a).abs();
         canvas.sees(b.pos, long + 200.0)
     };
     for b in s.bodies.iter().filter(on_screen) {
+        if held && b.primary {
+            continue;
+        }
         let load = match view {
             View::Stress => BodyLoad::of(b),
             _ => None,
@@ -808,24 +871,17 @@ pub fn bodies(
             for ((bi, bj), (surface, glow, cover)) in blocks {
                 let p = Vec2::new((bi as f32 + 0.5) * px, (bj as f32 + 0.5) * px);
                 let c = shown(surface, glow, 1.0 / cover, p);
-                poly(square(p), c, (cover / full).min(1.0));
+                poly(&mut shapes, square(p), c, (cover / full).min(1.0));
             }
         } else {
-            // The live cells' seamless quad mesh (bent, worn and hot as they are now),
-            // n x n cells per quad.
-            b.each_block(cell as f64, n, |key, members, corners| {
-                let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
-                for &ci in members {
-                    let (a, e) = cell_colors(ci);
-                    add(&mut surface, a, 1.0);
-                    add(&mut glow, e, 1.0);
-                }
-                let cnt = members.len() as f32;
-                let corners = corners.map(v2);
-                let mid = (corners[0] + corners[2]) * 0.5;
-                let c = shown(surface, glow, shade(key.0, key.1) / cnt, mid);
-                poly(corners, c, (cnt / full).min(1.0));
-            });
+            let light = |at: Vec2| canvas.light_on(at);
+            body_quads(
+                &mut shapes,
+                b,
+                (&look, view, load.as_ref()),
+                (cell, n),
+                &light,
+            );
         }
     }
     // Debris: one world pixel each, on the grid.
@@ -841,7 +897,7 @@ pub fn bodies(
             View::Normal => spall_color(&look, d.mat, d.temp(), canvas.light_on(p)),
             View::Armor | View::Damage => look.mat(d.mat).light,
         };
-        poly(square(p), c, 1.0);
+        poly(&mut shapes, square(p), c, 1.0);
     }
     shapes.show(&mut meshes, &mesh.0);
     times.mesh_ms = start.elapsed().as_secs_f64() * 1e3;
@@ -859,7 +915,7 @@ pub fn camera(
     feel: Res<Feel>,
     buttons: Res<ButtonInput<MouseButton>>,
     attacker: Res<crate::attacker::Attacker>,
-    cine: Res<crate::cinematic::Cine>,
+    mut cine: ResMut<crate::cinematic::Cine>,
     mut cam: ResMut<CamState>,
     q: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
@@ -898,7 +954,11 @@ pub fn camera(
     let focus = player.focus();
     let mut shell = player.scene.bodies.iter().filter(|b| b.primary);
     let shell = shell.next().map(|b| v2(b.com_world()));
+    // (While the cinematic shot plays, the shell the camera would follow is where it will be at
+    // the hand-over: the shot ends on the view the camera has then, so nothing jumps after.)
+    let shell = cine.shell_target().or(shell);
     cam.look(cell, focus, shell.filter(|_| settings.follow));
+    cine.set_natural(cam.at, cam.ppc);
     // (The cinematic shot moves the camera while it plays; the player's own view is untouched.)
     if let Some((at, ppc)) = cine.view() {
         (cam.at, cam.ppc) = (at, ppc);
