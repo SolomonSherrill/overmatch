@@ -42,8 +42,9 @@ pub struct Rules {
     pub budget_step: u32,
     /// Shots with which a win earns the one-shot bonus star.
     pub best_shots: u32,
-    /// A shot only counts towards par if it wins in at least so many of the prediction's runs
-    /// (with the level's dispersion), so par never rests on a lucky shot.
+    /// A way to win only counts towards par if it wins in at least so many of the prediction's
+    /// runs, with every one of its shots varied (`predict::solution_run`), so par never rests on
+    /// a lucky shot.
     pub par_wins: u32,
     /// The seed of every level: the same shot does the same each time.
     pub seed: u64,

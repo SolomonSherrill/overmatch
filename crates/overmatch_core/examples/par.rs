@@ -10,14 +10,15 @@
 //! for each shell, the cheapest first. Then, where that could be cheaper or nothing has won yet, a
 //! second shot after the three best first ones, and a third after the three best pairs. Points are
 //! judged by how near the tank is to being knocked out (`Progress::close`). A win only counts if
-//! its last shot also wins in at least `Rules::par_wins` of the prediction's runs, spread as the
-//! level's dispersion spreads shots, so par never rests on a lucky shot. A tank that cannot be
-//! won from the front is tried from the side. (Built without the `native` feature, as by default,
+//! it also wins in at least `Rules::par_wins` of the prediction's runs with every one of its
+//! shots varied as the prediction varies a shot (`predict::solution_run`), so par never rests on
+//! a lucky shot, first or last. (Shots in levels land exactly where they are aimed: no
+//! dispersion.) A tank that cannot be won from the front is tried from the side. (Built without the `native` feature, as by default,
 //! each run takes one thread, and as many run side by side as the machine has cores, less three,
 //! or as PAR_THREADS says.)
 
 use overmatch_core::attack::{Aimed, Level, Levels, Objective, Progress, Rules, price, shoot};
-use overmatch_core::predict::{Attempt, Goal};
+use overmatch_core::predict::{Goal, solution_run};
 use overmatch_core::session::Session;
 use overmatch_core::tank::Facing;
 use overmatch_core::{GameData, Resolution, SimParams, V2};
@@ -102,22 +103,25 @@ impl Search<'_> {
         t.progress.won(self.level.objective, self.rules)
     }
 
-    /// Of the runs of the prediction (spread as the level's shots spread), how many the last shot
-    /// wins, from the world before it.
+    /// Of the runs of the prediction, with every shot varied, how many these shots win, from the
+    /// start of the level.
     fn sure(&mut self, shots: &[Aimed]) -> u32 {
         let (data, level) = (self.data, &self.level);
         let params = SimParams::test_range();
-        let last = shots.last().unwrap();
-        let Some(cmd) = level.fire_command(data, &params, Resolution::DEFAULT, last) else {
+        let cmds: Option<Vec<_>> = shots
+            .iter()
+            .map(|a| level.fire_command(data, &params, Resolution::DEFAULT, a))
+            .collect();
+        let Some(cmds) = cmds else {
             return 0;
         };
-        let world = self.after(&shots[..shots.len() - 1]);
         let goal = Goal {
             objective: level.objective,
             rules: self.rules.clone(),
         };
-        let (spread, runs) = (Some(level.spread_mm(data)), data.prediction.runs);
+        let runs = data.prediction.runs;
         let (next, won) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let base = &self.base;
         std::thread::scope(|scope| {
             for _ in 0..self.threads.min(runs as usize) {
                 scope.spawn(|| {
@@ -126,14 +130,8 @@ impl Search<'_> {
                         if n >= runs {
                             break;
                         }
-                        let run = Attempt::spread(&world.sim, &cmd, self.rules.seed, n, spread);
-                        let mut run = run.going_for(Some(goal.clone()));
-                        let fate = loop {
-                            if let Some(f) = run.advance(1024) {
-                                break f;
-                            }
-                        };
-                        won.fetch_add(fate.won as usize, Ordering::Relaxed);
+                        let win = solution_run(base, &cmds, &goal, self.rules.seed, n);
+                        won.fetch_add(win as usize, Ordering::Relaxed);
                     }
                 });
             }

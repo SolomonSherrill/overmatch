@@ -11,6 +11,7 @@ use crate::gun::{dispersed, spread_draw};
 use crate::hash::Fnv;
 use crate::outcome::Outcome;
 use crate::rng::SimRng;
+use crate::session::Session;
 use crate::sim::{FireCommand, Sim, SimPhase};
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +140,11 @@ impl Attempt {
             yaw_deg: shot.yaw_deg + yaw,
             ..shot
         });
+        Attempt::fired(sim)
+    }
+
+    /// A run of a sim in which the shot has just been fired.
+    fn fired(sim: Sim) -> Self {
         Attempt {
             sim,
             steps: 0,
@@ -206,6 +212,63 @@ impl Attempt {
             }
         }
         None
+    }
+}
+
+/// Run `n` of the par check of a way to win made of several `shots`, fired one after the other
+/// at `world`: every shot is varied the way the prediction varies one (its own point along the
+/// face it is aimed at, and its own yaw), and the strength of what is hit once for the whole run.
+/// Each shot but the last runs until it is over (`attack::shoot`); the last runs as a prediction
+/// run going for the goal. Whether the goal was reached. With one shot this is run `n` of the
+/// prediction of that shot, draw for draw.
+pub fn solution_run(
+    world: &Session,
+    shots: &[FireCommand],
+    goal: &Goal,
+    seed: u64,
+    n: u32,
+) -> bool {
+    let Some((last, before)) = shots.split_last() else {
+        return false;
+    };
+    let mut h = Fnv::default();
+    h.u64(seed);
+    h.u64(n as u64);
+    let mut rng = SimRng::new(h.finish());
+    let spread = world.sim.data.prediction.clone();
+    let within = |rng: &mut SimRng, most: f64| (2.0 * rng.f64() - 1.0) * most;
+    let mut s = world.clone();
+    let varied = |s: &mut Session, rng: &mut SimRng, k: usize, shot: &FireCommand| {
+        let along = within(rng, spread.aim_mm);
+        let yaw = within(rng, spread.yaw_deg);
+        // (Drawn after the first shot's own, as a prediction run draws them.)
+        if k == 0 {
+            let strength = 1.0 + within(rng, spread.strength);
+            s.sim.rng = SimRng::new(rng.u64());
+            s.sim.scale_strength(strength as f32);
+        }
+        FireCommand {
+            pos_mm: shot.pos_mm + s.sim.along_the_face(shot) * along,
+            yaw_deg: shot.yaw_deg + yaw,
+            ..shot.clone()
+        }
+    };
+    for (k, shot) in before.iter().enumerate() {
+        let shot = varied(&mut s, &mut rng, k, shot);
+        if crate::attack::shoot(&mut s, &shot, goal.objective, &goal.rules)
+            .won(goal.objective, &goal.rules)
+        {
+            return true;
+        }
+    }
+    let shot = varied(&mut s, &mut rng, before.len(), last);
+    let mut sim = s.sim;
+    sim.fire(&shot);
+    let mut run = Attempt::fired(sim).going_for(Some(goal.clone()));
+    loop {
+        if let Some(f) = run.advance(1024) {
+            return f.won;
+        }
     }
 }
 
@@ -318,6 +381,35 @@ mod tests {
         spec.setup.plates.push(front);
         let world = Sim::new(&data, SimParams::default(), &spec.setup, 1);
         assert!((world.along_the_face(&shot).len() - 1.0).abs() < 1e-6);
+    }
+
+    /// With one shot the par check's run is the prediction's run of that shot, draw for draw.
+    #[test]
+    fn one_shot_of_a_solution_runs_as_the_prediction_does() {
+        use crate::attack::Levels;
+        let data = GameData::embedded();
+        let Levels { rules, levels } = Levels::embedded(&data);
+        let level = levels.iter().find(|l| l.closed.is_none()).unwrap();
+        let (params, res) = (SimParams::test_range(), Resolution { cell_mm: 4.0 });
+        let world = level.start(&data, res, rules.seed).unwrap();
+        let cmd = level
+            .fire_command(&data, &params, res, &level.solution[0])
+            .unwrap();
+        let goal = Goal {
+            objective: level.objective,
+            rules: rules.clone(),
+        };
+        for n in 0..2 {
+            let mut run =
+                Attempt::new(&world.sim, &cmd, rules.seed, n).going_for(Some(goal.clone()));
+            let fate = loop {
+                if let Some(f) = run.advance(1024) {
+                    break f;
+                }
+            };
+            let won = solution_run(&world, std::slice::from_ref(&cmd), &goal, rules.seed, n);
+            assert_eq!(won, fate.won, "run {n}");
+        }
     }
 
     /// A weaker world is weaker in all that resists.

@@ -344,7 +344,7 @@ fn a_berm_lies_in_front_of_its_tank() {
 /// the level's shots spread: the last shot of every stored solution does.
 #[test]
 fn every_stored_solution_is_sure_enough() {
-    use overmatch_core::predict::predict_spread;
+    use overmatch_core::predict::solution_run;
     let data = GameData::embedded();
     let params = SimParams::test_range();
     let Levels { rules, levels } = Levels::embedded(&data);
@@ -352,25 +352,31 @@ fn every_stored_solution_is_sure_enough() {
         objective: l.objective,
         rules: rules.clone(),
     };
-    // (The levels side by side.)
-    let open = levels.iter().filter(|l| l.closed.is_none()).collect();
-    let odds = overmatch_core::testing::par_map(open, |l| {
-        let mut s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
-        let (last, before) = l.solution.split_last().unwrap();
-        for shot in before {
-            let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, shot);
-            shoot(&mut s, &cmd.unwrap(), l.objective, &rules);
-        }
-        let cmd = l
-            .fire_command(&data, &params, Resolution::DEFAULT, last)
-            .unwrap();
-        let (runs, spread) = (data.prediction.runs, Some(l.spread_mm(&data)));
-        let odds = predict_spread(&s.sim, &cmd, Some(&goal(l)), rules.seed, runs, spread);
-        (l, odds.won)
-    });
     let runs = data.prediction.runs;
+    // (Every shot of a solution is varied, not only the last. The levels and runs side by side.)
+    let open: Vec<&Level> = levels.iter().filter(|l| l.closed.is_none()).collect();
+    let jobs: Vec<(&Level, u32)> = open
+        .iter()
+        .flat_map(|&l| (0..runs).map(move |n| (l, n)))
+        .collect();
+    let wins = overmatch_core::testing::par_map(jobs, |(l, n)| {
+        let s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
+        let cmds: Vec<_> = l
+            .solution
+            .iter()
+            .map(|shot| {
+                l.fire_command(&data, &params, Resolution::DEFAULT, shot)
+                    .unwrap()
+            })
+            .collect();
+        (
+            l.id.clone(),
+            solution_run(&s, &cmds, &goal(l), rules.seed, n),
+        )
+    });
     let mut unsure = Vec::new();
-    for (l, won) in odds {
+    for l in open {
+        let won = wins.iter().filter(|w| w.0 == l.id && w.1).count() as u32;
         println!("{}: wins {won} of {runs}", l.id);
         if won < rules.par_wins {
             unsure.push(format!("{}: {won} of {runs}", l.id));
