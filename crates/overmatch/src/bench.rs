@@ -209,12 +209,16 @@ pub struct Bench {
     aim_up: bool,
     explosions: usize,
     stalls_before: u32,
+    /// Aiming: how long the level's first prediction took, from the moment it could start, s.
+    predict_s: Option<f64>,
 }
 
 /// Longest a moment is timed for, s (real time).
 const MOST_S: f64 = 30.0;
 /// Time the warm-up takes once the world is ready, s.
 const WARM_S: f64 = 1.5;
+/// The longest the aiming moment waits for its first prediction, s.
+const PREDICT_MOST_S: f64 = 180.0;
 /// Timed while aiming, while panning, and at rest before a shot, s.
 const AIMING_S: f64 = 10.0;
 const PAN_S: f64 = 8.0;
@@ -272,6 +276,7 @@ pub fn from_args() -> Option<Bench> {
         aim_up: true,
         explosions: 0,
         stalls_before: 0,
+        predict_s: None,
     })
 }
 
@@ -457,6 +462,7 @@ pub fn tick(
     real: Res<Time<Real>>,
     cine: Res<Cine>,
     draw: Res<DrawTimes>,
+    prediction: Res<crate::predict::Prediction>,
 ) {
     let Some(mut b) = bench else { return };
     let b = &mut *b;
@@ -473,6 +479,13 @@ pub fn tick(
         }
         Stage::Warm { since } => match since {
             None if ctx.player.ready() => b.stage = Stage::Warm { since: Some(t) },
+            // (Aiming: the first prediction is timed too, the aim held still until it is done.)
+            Some(s) if b.moment == Moment::Aiming && b.predict_s.is_none() => {
+                if prediction.done || t - s >= PREDICT_MOST_S {
+                    b.predict_s = Some(t - s);
+                    b.stage = Stage::Warm { since: Some(t) };
+                }
+            }
             Some(s) if t - s >= WARM_S => {
                 b.stage = Stage::Timed { t };
                 b.next_aim = t;
@@ -671,6 +684,9 @@ fn script(b: &mut Bench, ctx: &mut Ctx, t: f64, t0: f64, cine: &Cine) {
 fn report(b: &Bench, ctx: &Ctx) {
     let stalls = ctx.player.total_stalls + ctx.player.lead.stalls - b.stalls_before;
     let mut note = format!("stalls {stalls}");
+    if let Some(s) = b.predict_s {
+        note += &format!(", prediction {s:.1} s");
+    }
     if b.moment == Moment::Aphe || b.moment == Moment::CookOff {
         note += &format!(", blasts and cook-offs {}", b.explosions);
     }
