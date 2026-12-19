@@ -273,7 +273,9 @@ impl Level {
         let fits =
             |s: &&ShellDef| (s.gun_mm.unwrap_or(s.caliber_mm) - self.caliber_mm).abs() < 0.05;
         let mut all: Vec<&ShellDef> = data.shells.iter().filter(fits).collect();
-        all.sort_by_key(|s| price(data, s));
+        // (A price builds the shell's cells: once each, not at every comparison. The same order, as
+        // this sort is stable too.)
+        all.sort_by_cached_key(|s| price(data, s));
         all
     }
 
@@ -579,8 +581,11 @@ impl Attempt {
 
     /// No rounds left, and no money for even the cheapest.
     pub fn out_of_rounds(&self, data: &GameData, level: &Level) -> bool {
-        let cheapest = level.shells(data).first().map(|s| price(data, s));
-        self.rounds_in_all() == 0 && cheapest.is_none_or(|c| c > self.left())
+        // (Asked every frame: the prices only once nothing is left.)
+        self.rounds_in_all() == 0 && {
+            let cheapest = level.shells(data).first().map(|s| price(data, s));
+            cheapest.is_none_or(|c| c > self.left())
+        }
     }
 }
 
