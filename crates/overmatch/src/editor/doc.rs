@@ -579,6 +579,11 @@ fn stuff(kind: ModuleKind) -> &'static str {
         | ModuleKind::RoadWheel
         | ModuleKind::Suspension => "mild_steel",
         ModuleKind::Track => "manganese_steel",
+        ModuleKind::Driveshaft | ModuleKind::Battery => "mild_steel",
+        ModuleKind::Radiator => "water",
+        ModuleKind::Radio | ModuleKind::Sight => "aluminium",
+        ModuleKind::Generator => "petrol",
+        ModuleKind::Traverse => "hydraulic_oil",
     }
 }
 
@@ -701,6 +706,7 @@ pub fn blank(id: String, name: String) -> TankDef {
         running_gear: None,
         front: hull(5000.0),
         side: hull(2600.0),
+        outlines: None,
     }
 }
 

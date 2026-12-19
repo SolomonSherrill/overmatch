@@ -246,6 +246,8 @@
         wave_speed: 1500.0, heat_capacity: 1300.0, conductivity: 0.06, damping: 0.05,
         melt_k: 600.0, fusion_kj_kg: 300.0, woven: true,
     ),
+    // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
+    // heavy as what they were, which hold together no better than sand. Placeholder values.
     (
         id: "ceramic_rubble", name: "Crushed ceramic", short: "CER-R", category: Rubble,
         description: "Crushed ceramic that has room to run: hard, loose grains.",
@@ -343,6 +345,34 @@
         melt_k: 1358.0, fusion_kj_kg: 205.0,
         jet: Some((breakup_us_per_mm: 1.5, drift_m_s: 30.0, scatter: 0.02)),
     ),
-    // What crushed brittle material pours out as once it has room ("crumbles_to"): loose grains as
-    // heavy as what they were, which hold together no better than sand. Placeholder values.
+    // Added with the tank detail pass (placeholders). Hydraulic oil: the mineral oil of powered
+    // traverses and recoil systems; it lights less easily than diesel (a higher flash point) but,
+    // sprayed from a burst line, burns as well.
+    (
+        id: "hydraulic_oil", name: "Hydraulic oil", short: "OIL", category: Internal,
+        description: "Oil of the turret drive and the gun's recoil. Hard to light, then burns long.",
+        density: 870.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 1.0, elongation: 0.5,
+        wave_speed: 1400.0, heat_capacity: 1900.0, conductivity: 0.13, damping: 0.05,
+        melt_k: 600.0, fusion_kj_kg: 250.0,
+        burns: Some((
+            ignition_k: 560.0, pilot_j: 40.0, energy_mj_kg: 42.0,
+            burn_s: 4.0, varies: 0.3, spreads_m_s: 0.4, flame_k: 1400.0, push_share: 0.0,
+        )),
+    ),
+    // Periscope prisms and vision blocks: hard and brittle, nothing like armor.
+    (
+        id: "glass", name: "Optical glass", short: "GLS", category: Internal,
+        description: "Prisms of periscopes and sights. Hard, and shatters at a touch.",
+        density: 2500.0, hardness_bhn: 500.0, yield_mpa: 800.0, uts_mpa: 50.0, elongation: 0.001,
+        wave_speed: 5600.0, heat_capacity: 840.0, conductivity: 1.0, damping: 0.01,
+        melt_k: 1100.0, fusion_kj_kg: 300.0,
+    ),
+    // Lead-acid batteries as one material: lead plates, acid and the case.
+    (
+        id: "lead_acid", name: "Battery", short: "BAT", category: Internal,
+        description: "Lead plates in acid. Heavy and soft.",
+        density: 2800.0, hardness_bhn: 5.0, yield_mpa: 10.0, uts_mpa: 12.0, elongation: 0.3,
+        wave_speed: 1200.0, heat_capacity: 600.0, conductivity: 5.0, damping: 0.1,
+        melt_k: 600.0, fusion_kj_kg: 23.0,
+    ),
 ]

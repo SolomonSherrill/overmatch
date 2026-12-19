@@ -72,6 +72,7 @@ fn bench_tank() -> TankDef {
         running_gear: None,
         side: front.clone(),
         front,
+        outlines: None,
     }
 }
 

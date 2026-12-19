@@ -2,7 +2,8 @@
 //! cargo run -p overmatch_core --example section -- zorin front [mm per letter]
 //!
 //! Letters: # armor, a turret's @, a mantlet's M; E engine, T transmission, B breech, = barrel, R turret ring,
-//! A ammo, F fuel; crew by the first letter of their role, small.
+//! A ammo, F fuel, S driveshaft, W radiator, Q radio, V batteries, O sight, G generator, H traverse;
+//! crew by the first letter of their role, small.
 
 use overmatch_core::tank::{Group, ModuleKind, Origin, Section};
 use overmatch_core::{Facing, GameData, V2};
@@ -60,6 +61,13 @@ fn main() {
                     ModuleKind::Track => 'k',
                     ModuleKind::RoadWheel => 'o',
                     ModuleKind::Suspension => 's',
+                    ModuleKind::Driveshaft => 'S',
+                    ModuleKind::Radiator => 'W',
+                    ModuleKind::Radio => 'Q',
+                    ModuleKind::Battery => 'V',
+                    ModuleKind::Sight => 'O',
+                    ModuleKind::Generator => 'G',
+                    ModuleKind::Traverse => 'H',
                 },
             });
             let who = who.and_then(|d| d.role.chars().next());

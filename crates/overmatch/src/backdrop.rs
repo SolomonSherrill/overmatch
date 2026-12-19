@@ -9,7 +9,7 @@
 //! and the horizon on the range's floor. Fire, flares and tracers glow; nothing else reaches the
 //! bloom threshold.
 
-use overmatch_core::tank::RunningGear;
+use overmatch_core::tank::{Behind, RunningGear};
 use serde::Deserialize;
 
 /// The picture's size, backdrop pixels.
@@ -1772,7 +1772,8 @@ impl Backdrop {
                 let gear = def
                     .and_then(|d| d.running_gear.clone())
                     .filter(|_| lengthwise);
-                Some((spec.at, parts(section, &range.data), paint, gear))
+                let behind = section.behind.clone();
+                Some((spec.at, parts(section, &range.data), paint, gear, behind))
             })
             .collect();
         let now = ShelterKey { mm, tanks };
@@ -1780,7 +1781,9 @@ impl Backdrop {
             return;
         }
         self.shelters = (now.tanks.iter())
-            .map(|(at, solids, paint, gear)| Enclosed::new(solids, *at, mm, *paint, gear.as_ref()))
+            .map(|(at, solids, paint, gear, behind)| {
+                Enclosed::new(solids, *at, mm, *paint, gear.as_ref()).with_behind(behind, *at, mm)
+            })
             .collect();
         self.sheltered = Some(now);
         self.version += 1;
@@ -1797,6 +1800,7 @@ pub struct ShelterKey {
         Vec<(overmatch_core::Shape, Part)>,
         Option<[f32; 3]>,
         Option<RunningGear>,
+        Vec<Behind>,
     )>,
 }
 
@@ -1851,6 +1855,11 @@ pub struct Enclosed {
     /// The running gear's colours by look, linear and dimmed. (Worked out once: the canvas asks
     /// for them cell by cell, every time it paints.)
     gear_colors: [[f32; 3]; GEAR_LOOKS.len()],
+    /// For each cell: 0, or where something off the cut is drawn over the back wall (a seat, an
+    /// extinguisher), 1 + its colour in `behind_colors`.
+    behind: Vec<u8>,
+    /// Those colours, linear and dimmed: each thing's own, then darker for its edge.
+    behind_colors: Vec<[f32; 3]>,
 }
 
 /// The running gear drawn beside a lengthwise cut, sRGB: track links, the pins between them, a
@@ -1897,6 +1906,9 @@ fn wall_colors(paint: [f32; 3]) -> [[f32; 3]; WALL_LOOKS] {
         base.map(|v| v * k)
     })
 }
+
+/// How much darker the edge of something drawn behind the cut is than the rest of it.
+const BEHIND_EDGE: f32 = 0.7;
 
 /// The running gear's colours, linear and dimmed, by look.
 fn gear_colors() -> [[f32; 3]; GEAR_LOOKS.len()] {
@@ -1947,6 +1959,8 @@ impl Enclosed {
                 colors,
                 gear,
                 gear_colors: gear_colors(),
+                behind: Vec::new(),
+                behind_colors: Vec::new(),
             };
         }
         // A margin of a block or two of air all round, blocks aligned to the box.
@@ -2131,7 +2145,58 @@ impl Enclosed {
             colors,
             gear: drawn,
             gear_colors: gear_colors(),
+            behind: Vec::new(),
+            behind_colors: Vec::new(),
         }
+    }
+
+    /// With what lies off the cut drawn over the back wall, dimmed (`Section::behind`, in the
+    /// tank's frame, the tank at `at`, cells of `mm`): only where the back wall shows. Drawn in
+    /// order, each over the one before, with a darker edge a cell wide so that each reads.
+    pub fn with_behind(mut self, behind: &[Behind], at: V2, mm: f64) -> Self {
+        if behind.is_empty() || self.w == 0 || behind.len() > 120 {
+            return self;
+        }
+        let table = lin_table();
+        let (w, h) = (self.w, self.h);
+        let mut drawn = vec![0u8; w * h];
+        let mut colors = Vec::with_capacity(2 * behind.len());
+        let centre = |x: usize, y: usize| {
+            V2::new(
+                ((self.i0 + x) as f64 + 0.5) * mm - at.x,
+                ((self.j0 + y) as f64 + 0.5) * mm - at.y,
+            )
+        };
+        let cell = |v: f64, o: usize, n: usize| {
+            ((v / mm).floor() as isize - o as isize).clamp(0, n as isize - 1) as usize
+        };
+        for (n, b) in behind.iter().enumerate() {
+            let base = lin(hex(&b.paint), &table).map(|v| v * GEAR_DIM);
+            colors.push(base);
+            colors.push(base.map(|v| v * BEHIND_EDGE));
+            let (lo, hi) = b.shape.bbox();
+            let (x0, x1) = (cell(lo.x + at.x, self.i0, w), cell(hi.x + at.x, self.i0, w));
+            let (y0, y1) = (cell(lo.y + at.y, self.j0, h), cell(hi.y + at.y, self.j0, h));
+            let within = |x: isize, y: isize| {
+                x >= 0 && y >= 0 && b.shape.contains(centre(x as usize, y as usize))
+            };
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let k = y * w + x;
+                    if matches!(self.wall[k], 0 | BORE) || !within(x as isize, y as isize) {
+                        continue;
+                    }
+                    let (xi, yi) = (x as isize, y as isize);
+                    let edge = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .iter()
+                        .any(|(dx, dy)| !within(xi + dx, yi + dy));
+                    drawn[k] = (1 + 2 * n + usize::from(edge)) as u8;
+                }
+            }
+        }
+        self.behind = drawn;
+        self.behind_colors = colors;
+        self
     }
 
     /// The colour of the running gear drawn at cell (i, j), linear, if it is drawn there.
@@ -2160,6 +2225,9 @@ impl Enclosed {
         }
         match self.wall[y * self.w + x] {
             0 | BORE => None,
+            _ if self.behind.get(y * self.w + x).is_some_and(|&b| b != 0) => {
+                Some(self.behind_colors[self.behind[y * self.w + x] as usize - 1])
+            }
             n => Some(self.colors[n as usize - 1]),
         }
     }

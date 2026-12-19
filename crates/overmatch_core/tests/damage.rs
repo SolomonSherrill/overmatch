@@ -43,6 +43,7 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
             running_gear: None,
             side: front.clone(),
             front,
+            outlines: None,
         });
         let gunner = DummySpec {
             role: "gunner".into(),

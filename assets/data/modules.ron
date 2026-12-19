@@ -65,6 +65,22 @@
             destroyed: "Shot away: the tank cannot move.", disabled: "The wheel is off: the tank cannot move."),
         (kind: Suspension, intact: "Holds the road wheel.", damaged: "Bent. It still holds the wheel.",
             destroyed: "Shot away: the tank cannot move.", disabled: "The wheel hangs loose: the tank cannot move."),
+        // Added with the tank detail pass. What they do to a fight comes later (the duel); for now
+        // the card says so honestly.
+        (kind: Driveshaft, intact: "Carries the engine's power forward.", damaged: "Hit. It still turns.",
+            destroyed: "Cut: no power reaches the tracks.", disabled: "Cut: no power reaches the tracks."),
+        (kind: Radiator, intact: "Keeps the engine cool.", damaged: "Leaking coolant.",
+            destroyed: "The engine will overheat.", disabled: "The engine will overheat."),
+        (kind: Radio, intact: "Works.", damaged: "Hit. It may still work.",
+            destroyed: "Silent.", disabled: "Silent."),
+        (kind: Battery, intact: "Powers the radio and the turret drive.", damaged: "Hit. Some power left.",
+            destroyed: "No electric power.", disabled: "No electric power."),
+        (kind: Sight, intact: "The gunner can see.", damaged: "Cracked. The gunner still sees.",
+            destroyed: "The gunner is blind.", disabled: "The gunner is blind."),
+        (kind: Generator, intact: "Charges the batteries. Its fuel burns.", damaged: "Leaking fuel.",
+            destroyed: "Wrecked. What fuel is left can burn.", disabled: "Wrecked."),
+        (kind: Traverse, intact: "Turns the turret. Its oil burns.", damaged: "Leaking oil.",
+            destroyed: "The turret turns only by hand.", disabled: "The turret turns only by hand."),
     ],
     barrel_cut: "Cut through. The gun cannot fire.",
 )

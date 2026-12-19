@@ -295,17 +295,37 @@ pub enum ModuleKind {
     Track,
     RoadWheel,
     Suspension,
+    /// The shaft from the engine to the gearbox, where it runs through the slice.
+    Driveshaft,
+    /// The engine's radiator and fan.
+    Radiator,
+    Radio,
+    /// The batteries of the electrical system.
+    Battery,
+    /// The gunner's sight or periscope.
+    Sight,
+    /// An auxiliary engine or generator, with its own fuel.
+    Generator,
+    /// The powered traverse: pump, motor and the oil they run on.
+    Traverse,
 }
 
 impl ModuleKind {
     /// What a module can be.
-    pub const ALL: [ModuleKind; 6] = [
+    pub const ALL: [ModuleKind; 13] = [
         ModuleKind::Engine,
         ModuleKind::Transmission,
         ModuleKind::Breech,
         ModuleKind::TurretRing,
         ModuleKind::AmmoRack,
         ModuleKind::FuelTank,
+        ModuleKind::Driveshaft,
+        ModuleKind::Radiator,
+        ModuleKind::Radio,
+        ModuleKind::Battery,
+        ModuleKind::Sight,
+        ModuleKind::Generator,
+        ModuleKind::Traverse,
     ];
 
     /// What it runs on: made from a tank's `running_gear`, never written in its data.
@@ -331,6 +351,13 @@ impl ModuleKind {
             ModuleKind::Track => "Track",
             ModuleKind::RoadWheel => "Road wheel",
             ModuleKind::Suspension => "Suspension",
+            ModuleKind::Driveshaft => "Driveshaft",
+            ModuleKind::Radiator => "Radiator",
+            ModuleKind::Radio => "Radio",
+            ModuleKind::Battery => "Batteries",
+            ModuleKind::Sight => "Gun sight",
+            ModuleKind::Generator => "Generator",
+            ModuleKind::Traverse => "Turret traverse",
         }
     }
 }
@@ -522,6 +549,13 @@ pub fn default_critical(kind: ModuleKind, shape: &Shape, barrel: Option<&Barrel>
         ModuleKind::Track => vec![all("links")],
         ModuleKind::RoadWheel => vec![part("hub", (0.0, 0.3), (1.0, 0.7))],
         ModuleKind::Suspension => vec![all("arm")],
+        ModuleKind::Driveshaft => vec![all("shaft")],
+        ModuleKind::Radiator => vec![all("core")],
+        ModuleKind::Radio => vec![all("set")],
+        ModuleKind::Battery => vec![all("cells")],
+        ModuleKind::Sight => vec![all("optics")],
+        ModuleKind::Generator => vec![part("engine", (0.0, 0.0), (0.6, 1.0))],
+        ModuleKind::Traverse => vec![part("pump", (0.0, 0.0), (0.6, 1.0))],
         ModuleKind::FuelTank | ModuleKind::Barrel => Vec::new(),
     }
 }
@@ -624,6 +658,50 @@ pub struct Section {
     #[serde(serialize_with = "authored")]
     pub modules: Vec<Module>,
     pub crew: Vec<Seat>,
+    /// What lies off the cut, behind it: drawn dimmed over the back wall (Normal view only), never
+    /// simulated. Drawn in this order, each over the one before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<Behind>,
+    /// Where the parts of the tank join (the turret on its ring, the gun in its mount), by name,
+    /// for a tank builder later; nothing reads them yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<Mount>,
+}
+
+/// Something off the cut, drawn behind it and never simulated: a seat, an extinguisher, wiring.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Behind {
+    pub name: String,
+    pub shape: Shape,
+    /// Its colour, sRGB hex ("#RRGGBB"); drawn dimmed.
+    pub paint: String,
+}
+
+/// A named point where two parts of a tank join, in the section's frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mount {
+    pub name: String,
+    pub at: V2,
+}
+
+/// A tank seen from in front or behind, as flat shapes: what a gun sight shows of it at a
+/// distance (the duel, later). Millimetres, x across from its middle (positive to its left as seen),
+/// y up from the ground. Drawn in this order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outlines {
+    pub front: Vec<OutlinePart>,
+    pub rear: Vec<OutlinePart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlinePart {
+    /// What it is: "hull", "turret", "gun", "track", or a detail.
+    pub name: String,
+    pub points: Vec<V2>,
 }
 
 /// The modules of a section that are in its data.
@@ -651,6 +729,9 @@ pub struct TankDef {
     pub front: Section,
     /// Cut across: what a shot at its side meets.
     pub side: Section,
+    /// Seen from in front and behind (not simulated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outlines: Option<Outlines>,
 }
 
 /// A tank as it is written: the modules of its running gear are not (they are made from it).
@@ -667,6 +748,8 @@ struct TankFile {
     running_gear: Option<RunningGear>,
     front: Section,
     side: Section,
+    #[serde(default)]
+    outlines: Option<Outlines>,
 }
 
 impl From<TankFile> for TankDef {
@@ -680,6 +763,7 @@ impl From<TankFile> for TankDef {
             running_gear: f.running_gear,
             front: f.front,
             side: f.side,
+            outlines: f.outlines,
         };
         t.fit_running_gear();
         t
@@ -1092,6 +1176,13 @@ impl TankDef {
             s.validate(data)
                 .map_err(|e| format!("tank {} ({name}): {e}", self.id))?;
         }
+        if let Some(o) = &self.outlines {
+            for (view, parts) in [("front", &o.front), ("rear", &o.rear)] {
+                if parts.is_empty() || parts.iter().any(|p| p.points.len() < 3) {
+                    return Err(format!("tank {}: its outline from the {view}", self.id));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1123,6 +1214,15 @@ impl Section {
             };
             if !fits {
                 return Err(at("there is nothing to it"));
+            }
+        }
+        for b in &self.behind {
+            let polygon = matches!(&b.shape, Shape::Polygon { points } if points.len() >= 3);
+            let paint = b.paint.len() == 7
+                && b.paint.starts_with('#')
+                && b.paint[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !(polygon || !matches!(b.shape, Shape::Polygon { .. })) || !paint {
+                return Err(format!("behind the cut: {}", b.name));
             }
         }
         for m in &self.modules {
