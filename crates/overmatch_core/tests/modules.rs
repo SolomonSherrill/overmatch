@@ -4,7 +4,7 @@ use overmatch_core::data::GameData;
 use overmatch_core::geom::{Shape, V2};
 use overmatch_core::modules::{ModuleCondition, TankState};
 use overmatch_core::tank::{
-    Barrel, Facing, Module, ModuleKind, RoundKind, Section, Stowage, TankDef, TankSpec,
+    Barrel, Facing, Lie, Load, Module, ModuleKind, RoundKind, Section, Stowage, TankDef, TankSpec,
 };
 use overmatch_core::{AIR, RangeSetup, Resolution, Sim, SimParams};
 
@@ -32,6 +32,8 @@ fn module(kind: ModuleKind, material: &str, shape: Shape) -> Module {
         barrel: None,
         rack: None,
         loaded: None,
+        parts: Vec::new(),
+        casing: None,
         critical: Vec::new(),
     }
 }
@@ -335,11 +337,16 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                                 "{at}: not a round"
                             );
                             let powder = count("propellant") as f64 / mine.len() as f64;
-                            assert!(powder > 0.2, "{at}: {powder} propellant");
-                            let filled = rack.holds.iter().any(|k| *k != RoundKind::Ap);
+                            // (Shot stowed apart from its charges has no powder and no case; a
+                            // round cut across through its case shows no filler, nor a charge.)
+                            let shot = rack.load == Load::Shot;
+                            assert!(shot || powder > 0.2, "{at}: {powder} propellant");
+                            let filled = rack.holds.iter().any(|k| *k != RoundKind::Ap)
+                                && rack.lie != Lie::Across
+                                && rack.load != Load::Charge;
                             assert_eq!(count("explosive") > 0, filled, "{at}: filler");
-                            assert_eq!(count("brass") > 0, rack.cased, "{at}: cases");
-                            if rack.cased {
+                            assert_eq!(count("brass") > 0, rack.cased && !shot, "{at}: cases");
+                            if rack.cased && !shot {
                                 shut_in(m.owner, &|_| false, &at);
                             }
                             let (lo, hi) = def.shape.bbox();
@@ -392,7 +399,11 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                             shut_in(stowed, &gun, &at);
                         }
                         ModuleKind::FuelTank => {
-                            assert_eq!(count("fuel") + count("petrol"), mine.len(), "{at}")
+                            // (Fuel, and the wall round it if it has one.)
+                            let wall = def.casing.as_ref().map_or(0, |c| count(&c.material));
+                            let fuel = count("fuel") + count("petrol");
+                            assert!(fuel > 0, "{at}: no fuel");
+                            assert_eq!(fuel + wall, mine.len(), "{at}")
                         }
                         _ => {}
                     }

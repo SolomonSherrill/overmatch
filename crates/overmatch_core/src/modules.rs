@@ -9,7 +9,8 @@ use crate::data::{AIR, GameData, MatId};
 use crate::geom::{Shape, V2};
 use crate::grid::Grid;
 use crate::tank::{
-    Barrel, Module, ModuleKind, RoundKind, Section, Stowage, TankSpec, Vital, owner, shifted,
+    Barrel, Lie, Load, Module, ModuleKind, RoundKind, Section, Stowage, TankSpec, Vital, owner,
+    shifted,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +44,9 @@ pub struct Rounds {
     pub propellant: String,
     pub filler: String,
     pub water: String,
+    /// Round rounds stowed in a fuel tank (`Stowage::Fuel`).
+    #[serde(default = "diesel")]
+    pub fuel: String,
     /// The case: long and wide, calibres; its wall and its base, mm.
     pub case_long: f64,
     pub case_wide: f64,
@@ -56,6 +60,10 @@ pub struct Rounds {
     /// Calibre of the rounds of a tank whose gun is not in its data, mm.
     pub calibre_mm: f64,
     pub kinds: Vec<RoundDef>,
+}
+
+fn diesel() -> String {
+    "fuel".into()
 }
 
 /// One kind of round.
@@ -139,7 +147,7 @@ impl ModuleRules {
         }
         let r = &self.rounds;
         let bodies = r.kinds.iter().map(|k| &k.body);
-        for m in [&r.case, &r.filler, &r.water, &r.propellant]
+        for m in [&r.case, &r.filler, &r.water, &r.fuel, &r.propellant]
             .into_iter()
             .chain(bodies)
         {
@@ -211,6 +219,7 @@ pub(crate) fn fill_racks(
         }
         seen.push(m);
         let module = &section.modules[m];
+        paint_parts(grid, data, module, owner(n), at);
         let stowed = owner(crate::tank::owner::STOWED);
         let fill = Fill {
             grid: &mut *grid,
@@ -228,6 +237,53 @@ pub(crate) fn fill_racks(
     }
 }
 
+/// Give the cells of a module that its casing and its parts cover their own material: they stay
+/// the module's (number `own` on the grid), the module at `at`. The casing is as many whole cells
+/// thick as its wall needs (at least one), so it weighs about the same at every cell size.
+fn paint_parts(grid: &mut Grid, data: &GameData, module: &Module, own: u16, at: V2) {
+    if module.parts.is_empty() && module.casing.is_none() {
+        return;
+    }
+    let cell = grid.cell_mm as f64;
+    let casing = module.casing.as_ref().and_then(|c| {
+        let band = cell * (c.mm / cell).ceil().max(1.0) + 1e-6;
+        Some((data.material_id(&c.material)?, band))
+    });
+    let parts: Vec<(MatId, &Shape)> = (module.parts.iter())
+        .filter_map(|p| Some((data.material_id(&p.material)?, &p.shape)))
+        .collect();
+    let (lo, hi) = module.shape.bbox();
+    let first = |v: f64| (v / cell).floor().max(0.0) as usize;
+    let (i0, j0) = (first(lo.x + at.x), first(lo.y + at.y));
+    let (i1, j1) = (
+        (first(hi.x + at.x) + 1).min(grid.w),
+        (first(hi.y + at.y) + 1).min(grid.h),
+    );
+    for j in j0..j1 {
+        for i in i0..i1 {
+            let k = grid.idx(i, j);
+            if grid.owner[k] != own || grid.mat[k] == AIR {
+                continue;
+            }
+            let p = grid.center_mm(i, j) - at;
+            let mut mat = None;
+            if let Some((m, band)) = casing
+                && module.shape.clearance(p) < band
+            {
+                mat = Some(m);
+            }
+            for (m, s) in &parts {
+                if s.contains(p) {
+                    mat = Some(*m);
+                }
+            }
+            if let Some(m) = mat {
+                grid.set_mat(k, m);
+            }
+        }
+    }
+}
+
 /// The materials rounds are made of.
 struct Mats {
     /// (The propellant of a gun's chamber; a rack's is its own material.)
@@ -235,6 +291,7 @@ struct Mats {
     case: MatId,
     filler: MatId,
     water: MatId,
+    fuel: MatId,
     /// The shot of each kind, as in `Rounds::kinds`.
     bodies: Vec<(RoundKind, MatId)>,
 }
@@ -252,6 +309,7 @@ impl Mats {
             case: id(&r.case)?,
             filler: id(&r.filler)?,
             water: id(&r.water)?,
+            fuel: id(&r.fuel)?,
             bodies,
         })
     }
@@ -286,6 +344,26 @@ enum Part {
 }
 
 impl Round {
+    /// The same, as separate loading makes it: the shot alone (no case), or the charge alone (its
+    /// case from the nose on, no shot).
+    fn load(self, load: Load) -> Round {
+        match load {
+            Load::Fixed => self,
+            Load::Shot => Round {
+                case_from: self.shot,
+                case_to: self.shot,
+                ..self
+            },
+            Load::Charge => Round {
+                shot: 0.0,
+                case_from: 0.0,
+                case_to: self.case_to - self.case_from,
+                filler: None,
+                ..self
+            },
+        }
+    }
+
     /// The corners of the box round it.
     fn corners(&self) -> [V2; 4] {
         let side = self.dir.perp() * self.case_r;
@@ -368,67 +446,111 @@ impl Fill<'_> {
         }
     }
 
-    /// Lay the rounds out in the rack: rows of them along its longer side, the same places at
-    /// every cell size.
+    /// Lay the rounds out in the rack, the same places at every cell size: lying along the cut, rows
+    /// of them along its longer side; standing, nose up, side by side; or lying across it, cut
+    /// through their cases, in rows of rings. At most `Rack::count`, never more than fit.
     fn rack(self, module: &Module, powder: MatId, at: V2) {
         let rack = module.rack.clone().unwrap_or_default();
         let (r, c) = (self.rounds, self.calibre);
         let (lo, hi) = module.shape.bbox();
         let (lo, hi) = (lo + at, hi + at);
         let size = hi - lo;
-        let along_x = size.x >= size.y;
-        let (long, wide) = if along_x {
-            (size.x, size.y)
-        } else {
-            (size.y, size.x)
-        };
-        let full = (r.shot_long - r.shot_in + r.case_long) * c;
-        let room = (long - 2.0 * r.gap_mm).max(0.25 * full);
-        let scale = (room / full).min(1.0);
-        let thick = (r.case_wide * c).min((wide - 2.0 * r.gap_mm).max(0.5 * c));
+        let most = rack.count.map_or(usize::MAX, |n| n as usize);
+        let fits = |corners: &[V2]| corners.iter().all(|&p| module.shape.contains(p - at));
         let count =
             |space: f64, each: f64| ((space - r.gap_mm) / (each + r.gap_mm)).floor().max(1.0);
-        let (n_long, n_wide) = (count(long, full * scale), count(wide, thick));
-        let pitch = |space: f64, n: f64| space / n;
-        let (p_long, p_wide) = (pitch(long, n_long), pitch(wide, n_wide));
-        // (Noses toward small x or small y.)
-        let (dir, across) = if along_x {
-            (V2::new(1.0, 0.0), V2::new(0.0, 1.0))
-        } else {
-            (V2::new(0.0, 1.0), V2::new(1.0, 0.0))
-        };
         let mut all = Vec::new();
-        for b in 0..n_wide as usize {
-            for a in 0..n_long as usize {
-                let kind = rack.holds[all.len() % rack.holds.len()];
-                let start = 0.5 * (p_long - full * scale) + a as f64 * p_long;
-                let mid = (b as f64 + 0.5) * p_wide;
-                let nose = lo + dir * start + across * mid;
-                let round = self.round(kind, nose, dir, scale, thick);
-                // (Only rounds that lie wholly in the rack: one cut by its edge would leave its
-                // powder open.)
-                if round
-                    .corners()
-                    .iter()
-                    .all(|&p| module.shape.contains(p - at))
-                {
-                    all.push(round);
+        let mut rings = Vec::new();
+        if rack.lie == Lie::Across {
+            // (Each ring as wide as a case; rows from the bottom up, each from the small-x end.)
+            let rad = 0.5 * r.case_wide * c;
+            let (nx, ny) = (count(size.x, 2.0 * rad), count(size.y, 2.0 * rad));
+            let (px, py) = (size.x / nx, size.y / ny);
+            for b in 0..ny as usize {
+                for a in 0..nx as usize {
+                    let o = lo + V2::new((a as f64 + 0.5) * px, (b as f64 + 0.5) * py);
+                    let box_ = [
+                        V2::new(-rad, -rad),
+                        V2::new(rad, -rad),
+                        V2::new(rad, rad),
+                        V2::new(-rad, rad),
+                    ];
+                    if rings.len() < most && fits(&box_.map(|d| o + d)) {
+                        rings.push((o, rad));
+                    }
+                }
+            }
+        } else {
+            let along_x = rack.lie == Lie::Along && size.x >= size.y;
+            let (long, wide) = if along_x {
+                (size.x, size.y)
+            } else {
+                (size.y, size.x)
+            };
+            let full = match rack.load {
+                Load::Fixed => r.shot_long - r.shot_in + r.case_long,
+                Load::Shot => r.shot_long,
+                Load::Charge => r.case_long,
+            } * c;
+            let room = (long - 2.0 * r.gap_mm).max(0.25 * full);
+            let scale = (room / full).min(1.0);
+            let thick = (r.case_wide * c).min((wide - 2.0 * r.gap_mm).max(0.5 * c));
+            let (n_long, n_wide) = (count(long, full * scale), count(wide, thick));
+            let pitch = |space: f64, n: f64| space / n;
+            let (p_long, p_wide) = (pitch(long, n_long), pitch(wide, n_wide));
+            // (Lying, noses toward small x or small y; standing, noses up.)
+            let up = rack.lie == Lie::Standing;
+            let (dir, across, from) = if along_x {
+                (V2::new(1.0, 0.0), V2::new(0.0, 1.0), lo)
+            } else if up {
+                (V2::new(0.0, -1.0), V2::new(1.0, 0.0), V2::new(lo.x, hi.y))
+            } else {
+                (V2::new(0.0, 1.0), V2::new(1.0, 0.0), lo)
+            };
+            for b in 0..n_wide as usize {
+                for a in 0..n_long as usize {
+                    let kind = rack.holds[all.len() % rack.holds.len()];
+                    let start = 0.5 * (p_long - full * scale) + a as f64 * p_long;
+                    let mid = (b as f64 + 0.5) * p_wide;
+                    let nose = from + dir * start + across * mid;
+                    let round = self.round(kind, nose, dir, scale, thick).load(rack.load);
+                    // (Only rounds that lie wholly in the rack: one cut by its edge would leave
+                    // its powder open.)
+                    if all.len() < most && fits(&round.corners()) {
+                        all.push(round);
+                    }
                 }
             }
         }
-        let (wet, owner) = (rack.stowage == Stowage::Wet, self.owner);
+        let owner = self.owner;
+        let between = match rack.stowage {
+            Stowage::Dry => None,
+            Stowage::Wet => Some(self.mats.water),
+            Stowage::Fuel => Some(self.mats.fuel),
+        };
+        let case_body = self.mats.case;
         self.paint(
             lo,
             hi,
             |g, k| g.owner[k] == owner && g.mat[k] == powder,
             |p, cell| {
+                let ring = rings.iter().find(|(o, rad)| (p - *o).len() < *rad);
+                if let Some(&(o, rad)) = ring {
+                    // (The cells of its edge are its wall: the powder is shut in by whole cells.)
+                    // (A cell and a half: diagonally too, no powder cell touches the air.)
+                    let edge = rad - (p - o).len() <= 1.5 * cell + 1e-6;
+                    let part = match (rack.cased, edge) {
+                        (true, true) => Part::Case((r.wall_mm / cell).min(1.0) as f32),
+                        _ => Part::Powder,
+                    };
+                    return Fit::Round(part, case_body);
+                }
                 let mut parts = all
                     .iter()
                     .map(|round| (round, round.at(p, cell, r, rack.cased)));
                 match parts.find(|(_, part)| *part != Part::Outside) {
                     Some((round, part)) => Fit::Round(part, round.body),
-                    None if wet => Fit::Water,
-                    None => Fit::Air,
+                    None => between.map_or(Fit::Air, Fit::Between),
                 }
             },
             powder,
@@ -498,7 +620,7 @@ impl Fill<'_> {
                         g.clear_cell(i, j);
                         continue;
                     }
-                    Fit::Water => (self.mats.water, 1.0, self.stowed),
+                    Fit::Between(m) => (m, 1.0, self.stowed),
                     Fit::Round(part, body) => match part {
                         Part::Outside => continue,
                         Part::Body => (body, 1.0, self.owner),
@@ -524,7 +646,7 @@ impl Fill<'_> {
 enum Fit {
     Keep,
     Air,
-    Water,
+    Between(MatId),
     Round(Part, MatId),
 }
 

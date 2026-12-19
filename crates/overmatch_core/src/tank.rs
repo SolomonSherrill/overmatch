@@ -378,11 +378,36 @@ pub struct Module {
     /// Only for a breech with a barrel: the round in its chamber.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loaded: Option<RoundKind>,
+    /// Parts of it of another material (an engine's cylinder heads, a gearbox's gears, the oil in a
+    /// pump), each over the one before: only its own cells change, and they stay the module's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<SubPart>,
+    /// A wall round it of another material, mm thick (at least a cell): the steel of a fuel tank
+    /// round its fuel. Laid before `parts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casing: Option<Casing>,
     /// Its vital parts (an engine's cylinder block and crankcase, a breech's breech block): with
     /// enough of one gone it no longer works, however much of the rest is left. Only its own cells
     /// inside them count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub critical: Vec<Vital>,
+}
+
+/// A part of a module of a material of its own (in the same frame as the module).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubPart {
+    pub name: String,
+    pub material: String,
+    pub shape: Shape,
+}
+
+/// The wall round a module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Casing {
+    pub material: String,
+    pub mm: f64,
 }
 
 /// A vital part of a module, by name, and where it is (in the same frame as the module).
@@ -416,6 +441,32 @@ pub enum Stowage {
     Dry,
     /// In bins with water jackets: water round every round.
     Wet,
+    /// In holes through a fuel tank: fuel round every round (the T-55's front tanks).
+    Fuel,
+}
+
+/// What each piece of ammunition in a rack is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Load {
+    /// A whole round: the shot in the mouth of its case.
+    #[default]
+    Fixed,
+    /// Separate loading: the shot alone.
+    Shot,
+    /// Separate loading: the charge alone, in its case.
+    Charge,
+}
+
+/// How the rounds of a rack lie.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lie {
+    /// In the plane of the cut, along the rack's longer side: each seen whole, cut along its axis.
+    #[default]
+    Along,
+    /// Across the cut, so each is cut through its case: a ring of brass round its powder.
+    Across,
+    /// Upright in the plane of the cut, nose up, side by side.
+    Standing,
 }
 
 /// What an ammo rack holds, and how.
@@ -432,6 +483,22 @@ pub struct Rack {
     /// Brass cases (false: combustible ones, with nothing round the propellant).
     #[serde(default = "cased")]
     pub cased: bool,
+    #[serde(default, skip_serializing_if = "is_along")]
+    pub lie: Lie,
+    #[serde(default, skip_serializing_if = "is_fixed")]
+    pub load: Load,
+    /// How many rounds lie in it, as the real rack held them where a source says so (None: as
+    /// many as fit). Never more than fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+fn is_along(l: &Lie) -> bool {
+    *l == Lie::Along
+}
+
+fn is_fixed(l: &Load) -> bool {
+    *l == Load::Fixed
 }
 
 fn cased() -> bool {
@@ -445,6 +512,9 @@ impl Default for Rack {
             stowage: Stowage::Dry,
             ready: false,
             cased: true,
+            lie: Lie::Along,
+            load: Load::Fixed,
+            count: None,
         }
     }
 }
@@ -463,6 +533,7 @@ impl Module {
         }
         let rack = self.rack.clone().unwrap_or_default();
         match (rack.ready, rack.stowage) {
+            (_, Stowage::Fuel) => "Ammo rack, in a fuel tank",
             (false, Stowage::Dry) => "Ammo rack",
             (false, Stowage::Wet) => "Ammo rack, wet",
             (true, Stowage::Dry) => "Ready rack",
@@ -478,6 +549,9 @@ impl Module {
         }
         for v in &mut self.critical {
             v.shape = shifted(&v.shape, by);
+        }
+        for p in &mut self.parts {
+            p.shape = shifted(&p.shape, by);
         }
     }
 
@@ -498,6 +572,12 @@ impl Module {
                 .map(|v| Vital {
                     shape: mirrored(&v.shape, x),
                     ..v.clone()
+                })
+                .collect(),
+            parts: (self.parts.iter())
+                .map(|p| SubPart {
+                    shape: mirrored(&p.shape, x),
+                    ..p.clone()
                 })
                 .collect(),
             ..self.clone()
@@ -946,6 +1026,8 @@ impl RunningGear {
             barrel: None,
             rack: None,
             loaded: None,
+            parts: Vec::new(),
+            casing: None,
             critical,
         };
         let (half, link) = (0.5 * self.track_mm, self.link_mm);
@@ -1254,6 +1336,19 @@ impl Section {
             if m.loaded.is_some() && m.barrel.is_none() {
                 return Err(format!("{:?}: a round is loaded only into a gun", m.kind));
             }
+            let own = (m.parts.iter().map(|p| (&p.material, p.name.as_str())))
+                .chain(m.casing.iter().map(|c| (&c.material, "casing")));
+            for (mat, name) in own {
+                if data.material_id(mat).is_none() {
+                    return Err(format!("{:?} {name}: unknown material {mat}", m.kind));
+                }
+            }
+            if m.casing
+                .as_ref()
+                .is_some_and(|c| c.mm.is_nan() || c.mm <= 0.0)
+            {
+                return Err(format!("{:?}: a casing with no wall", m.kind));
+            }
             // (A vital part outside its module has none of its cells: it could never be hit.)
             let (lo, hi) = m.shape.bbox();
             for v in &m.critical {
@@ -1383,13 +1478,15 @@ impl Section {
         })
     }
 
-    /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where
-    /// pieces overlap there is material only once, as on the range.) `calibre`: the tank's gun's,
-    /// which makes its rounds (see `TankDef::calibre`).
-    pub fn mass_kg(&self, data: &GameData, cell_mm: f32, calibre: Option<f64>) -> f64 {
-        let Some((lo, hi)) = self.bounds() else {
-            return 0.0;
-        };
+    /// It alone on a grid of cells of `cell_mm`, racks filled, and where its origin is on that
+    /// grid, mm. Solid number i owns its cells as i + 1. (`calibre` as in `mass_kg`.)
+    pub fn on_grid(
+        &self,
+        data: &GameData,
+        cell_mm: f32,
+        calibre: Option<f64>,
+    ) -> Option<(Grid, V2)> {
+        let (lo, hi) = self.bounds()?;
         let margin = 4.0 * cell_mm as f64;
         let by = V2::new(margin, margin) - lo;
         let size = hi - lo;
@@ -1398,6 +1495,16 @@ impl Section {
         g.rasterize(&raster(&self.solids(data), by, |i| i as u16 + 1));
         let calibre = calibre.unwrap_or(data.modules.rounds.calibre_mm);
         crate::modules::fill_racks(&mut g, data, self, by, |i| i as u16 + 1, calibre);
+        Some((g, by))
+    }
+
+    /// Mass for every metre across the picture, kg, measured with cells of `cell_mm`. (Where
+    /// pieces overlap there is material only once, as on the range.) `calibre`: the tank's gun's,
+    /// which makes its rounds (see `TankDef::calibre`).
+    pub fn mass_kg(&self, data: &GameData, cell_mm: f32, calibre: Option<f64>) -> f64 {
+        let Some((g, _)) = self.on_grid(data, cell_mm, calibre) else {
+            return 0.0;
+        };
         let cell_m3 = (cell_mm as f64 * 1e-3).powi(2);
         g.solid_cells()
             .map(|k| data.mat(g.mat[k]).density as f64 * g.cover[k] as f64 * cell_m3)

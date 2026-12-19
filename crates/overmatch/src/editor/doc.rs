@@ -276,6 +276,8 @@ impl Doc {
             barrel: None,
             rack: None,
             loaded: None,
+            parts: Vec::new(),
+            casing: None,
         });
         self.picked = vec![Part::Module(self.section().modules.len() - 1)];
     }

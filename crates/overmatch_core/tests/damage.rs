@@ -28,6 +28,8 @@ fn a_shot_through_gunner_and_engine_is_put_into_words() {
             barrel: None,
             rack: None,
             loaded: None,
+            parts: Vec::new(),
+            casing: None,
             critical: Vec::new(),
         };
         let front = Section {

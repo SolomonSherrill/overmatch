@@ -19,8 +19,6 @@ fn main() {
                 data.crew.bounds(&spec, &places)
             );
             for (i, p) in body.parts() {
-                let (lo, hi) = (data.crew.silhouette(&spec), ());
-                let _ = (lo, hi);
                 let o: Vec<V2> = p
                     .outline()
                     .into_iter()
