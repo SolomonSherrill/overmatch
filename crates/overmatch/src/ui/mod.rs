@@ -239,9 +239,10 @@ pub enum Root {
     /// The editor's tools, and what it says about the tank.
     Tools,
     Readout,
-    /// The main menu, and the cell size in its corner.
+    /// The main menu, the cell size in its corner, and what the reel behind it shows.
     Home,
     Version,
+    Caption,
     Detail,
     /// Dims a level that is over; and how it ended.
     Veil,
@@ -254,7 +255,7 @@ pub enum Root {
     Ghost,
 }
 
-const ROOTS: [Root; 26] = [
+const ROOTS: [Root; 27] = [
     Root::Shade,
     // (The campaign map lies under the panels at the top.)
     Root::Levels,
@@ -273,6 +274,7 @@ const ROOTS: [Root; 26] = [
     Root::Readout,
     Root::Home,
     Root::Version,
+    Root::Caption,
     Root::Detail,
     Root::Veil,
     Root::Result,
@@ -653,13 +655,23 @@ pub fn refresh(
                 None
             }
             Root::Tools | Root::Readout => None,
-            Root::Shade => a.in_menus().then(|| show(whole, String::new()))?,
+            Root::Shade => a
+                .in_menus()
+                .then(|| show(whole, format!("{:?}", a.screen)))?,
+            Root::Caption => {
+                let clip = a.reel.clip().filter(|_| a.screen == Screen::Home)?;
+                let (w, h) = (380.0, 52.0);
+                let corner = window - Vec2::new(48.0 + w, 40.0 + h);
+                let key = format!("{:?}", (&clip.caption, clip.yours));
+                show(Rect::from_corners(corner, corner + Vec2::new(w, h)), key)
+            }
             Root::Home => {
                 let place = Rect::new(48.0, 56.0, 48.0 + 330.0, 56.0);
                 (a.screen == Screen::Home).then(|| show(place, format!("{stars:?}")))?
             }
             Root::Version => {
-                let cell = s.range.setup.resolution.cell_mm;
+                // (The player's own: the reel behind the menu always plays at Standard.)
+                let cell = a.cells.cell_mm;
                 let text = format!("v{}   {cell} mm cells", env!("CARGO_PKG_VERSION"));
                 let at = Vec2::new(48.0, window.y - 34.0);
                 (a.screen == Screen::Home).then(|| show(free(at), text))?
@@ -995,6 +1007,20 @@ pub fn refresh(
                 editpanels::fill(root, k, p, &s.editor, &s.range, &s.hover, ui);
             }
             Root::Tools | Root::Readout => {}
+            // On the main menu, the reel stays bright: a soft fade behind the menu only.
+            Root::Shade if a.screen == Screen::Home => {
+                let fade = Node {
+                    width: percent(62.0),
+                    height: percent(100.0),
+                    ..default()
+                };
+                p.spawn((ImageNode::new(art.fade.clone()), fade));
+            }
+            Root::Caption => {
+                if let Some(clip) = a.reel.clip() {
+                    levels::caption(k, p, &clip.caption, clip.yours);
+                }
+            }
             Root::Shade | Root::Veil => {
                 let alpha = if root == Root::Veil { 0.6 } else { 0.5 };
                 let all = Node {
@@ -1008,9 +1034,9 @@ pub fn refresh(
             Root::Home => {
                 let all = Node {
                     width: percent(100.0),
-                    ..kit::column(8.0)
+                    ..kit::pad(kit::column(8.0), 20.0)
                 };
-                p.spawn(all)
+                p.spawn(k.panel(all))
                     .with_children(|p| levels::home(k, p, a, &s.range.data));
             }
             Root::Version => {

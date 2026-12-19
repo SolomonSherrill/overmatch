@@ -23,6 +23,7 @@ mod palette;
 mod player;
 mod predict;
 mod prefs;
+mod reel;
 mod render;
 mod shadow;
 mod state;

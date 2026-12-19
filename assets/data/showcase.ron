@@ -1,0 +1,41 @@
+// The home screen's highlight reel (Solomon): shots at the levels' tanks, replayed live by the sim
+// at Standard behind the main menu. `shows` is what each clip is there for; tests/showcase.rs
+// checks it still happens, so a physics change that spoils a clip fails a test. Aims are in the
+// tank's own drawing, mm, found with examples/showcase.rs. Captions are shown under the clip.
+[
+    (
+        id: "rod_through_tiger",
+        caption: "APFSDS: a 120 mm rod through a Tiger's front",
+        level: "tiger_front",
+        shot: (shell: "apfsds_120", at: (x: 2091.0, y: 1370.0), gun_height_m: 2.0),
+        shows: Penetration,
+    ),
+    (
+        id: "is2_cooks_off",
+        caption: "APFSDS: an IS-2's ammunition cooks off",
+        level: "is2_front",
+        shot: (shell: "apfsds_120", at: (x: 1855.0, y: 2160.0), gun_height_m: 2.0),
+        shows: CookOff,
+    ),
+    (
+        id: "panther_side_rack",
+        caption: "APCBC into a Panther's side: the rack goes up",
+        level: "panther_side",
+        shot: (shell: "apcbc", at: (x: 1635.0, y: 1380.0), gun_height_m: 2.0),
+        shows: CookOff,
+    ),
+    (
+        id: "warden_glance",
+        caption: "APCBC glances off the Warden A1",
+        level: "warden_front",
+        shot: (shell: "apcbc", at: (x: 2800.0, y: 1820.0), gun_height_m: 2.0),
+        shows: Ricochet,
+    ),
+    (
+        id: "sherman_aphe",
+        caption: "APHE bursts inside a Sherman",
+        level: "sherman_front",
+        shot: (shell: "aphe", at: (x: 2885.0, y: 1450.0), gun_height_m: 2.0),
+        shows: Penetration,
+    ),
+]

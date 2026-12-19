@@ -600,6 +600,8 @@ pub struct Art {
     pub road: Handle<Image>,
     pub fog: Handle<Image>,
     pub road_for: Option<String>,
+    /// The soft dark fade behind the main menu, in whole steps from left to right.
+    pub fade: Handle<Image>,
 }
 
 /// A player's tank, from player_tanks.ron.
@@ -843,6 +845,16 @@ fn patch((w, h): (usize, usize), condition: Condition, cols: &UiCols) -> Image {
     image(w, h, px.collect())
 }
 
+/// Dark on the left, clear by the right, in sixteen steps.
+fn fade() -> Image {
+    const STEPS: usize = 16;
+    let px = (0..STEPS).flat_map(|i| {
+        let left = 1.0 - i as f32 / (STEPS - 1) as f32;
+        [10, 11, 12, (0.82 * left * left * 255.0).round() as u8]
+    });
+    image(STEPS, 1, px.collect())
+}
+
 /// The player's tanks, standing still, and their grey copies.
 fn players(images: &mut Assets<Image>) -> Vec<PlayerArt> {
     let all = crate::cinematic::PlayerTank::embedded();
@@ -889,6 +901,7 @@ pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         road: images.add(image(1, 1, vec![0; 4])),
         fog: images.add(image(1, 1, vec![0; 4])),
         road_for: None,
+        fade: images.add(fade()),
     });
 }
 

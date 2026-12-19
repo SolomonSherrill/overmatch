@@ -12,6 +12,7 @@ use crate::stepping::start_replay;
 use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use overmatch_core::attack::Aimed;
 use overmatch_core::setup::Fire;
 use overmatch_core::tank::{Group, ModuleKind};
 use overmatch_core::{Cut, Facing, Input, Resolution, SavedSetup, ShellDef, V2};
@@ -245,6 +246,8 @@ pub enum Act {
     PickLevel(usize),
     /// Scroll the campaign map left (-1) or right (1).
     Road(i8),
+    /// The next clip of the reel behind the main menu.
+    NextClip,
     /// Begin it.
     Play(usize),
     /// Begin the level that is being played again.
@@ -511,6 +514,17 @@ impl Ctx<'_> {
     /// Fire a round in a level, if there is one.
     /// Fire a round of those bought, `aside` mm across the path from the aim.
     fn fire_round(&mut self, aside: f64) {
+        // (Where it is aimed in the tank's own drawing, kept for the reel.)
+        let aimed = self.attacker.play.as_ref().and_then(|p| {
+            let level = self.attacker.levels.levels.get(p.level)?;
+            let place = level.place(&self.range.data)?;
+            let g = &self.range.gun;
+            Some(Aimed {
+                shell: self.range.shell().id.clone(),
+                at: V2::new(g.aim_x_mm, g.aim_mm) - place,
+                gun_height_m: g.height_m,
+            })
+        });
         let (range, player) = (&mut *self.range, &mut *self.player);
         let Some(play) = &mut self.attacker.play else {
             return;
@@ -526,6 +540,7 @@ impl Ctx<'_> {
             self.feel.say(e);
         } else {
             play.fire(&id, hardcore);
+            play.aims.extend(aimed);
             self.load_what_there_is();
         }
     }
@@ -828,6 +843,10 @@ impl Ctx<'_> {
             Act::Go(to) => self.turn_to(|a, range, player| a.go(to, range, player)),
             Act::PickLevel(n) => self.attacker.chosen = n,
             Act::Road(dir) => self.ui.road.nudge(dir),
+            Act::NextClip => {
+                let ctx = &mut *self;
+                ctx.attacker.next_clip(&mut ctx.range, &mut ctx.player);
+            }
             Act::Play(n) => self.turn_to(|a, range, player| a.begin(n, range, player)),
             Act::Retry => self.turn_to(|a, range, player| a.retry(range, player)),
             Act::Buy(id) => self.trade(&id, true),
@@ -873,7 +892,10 @@ impl Ctx<'_> {
             Act::Resolution(i) => {
                 let res = Resolution::preset(i);
                 self.settings.cell_mm = res.cell_mm;
-                if res != self.range.setup.resolution {
+                // (In the menus the reel plays at Standard: the player's size waits for them.)
+                if self.attacker.in_menus() {
+                    self.attacker.cells = res;
+                } else if res != self.range.setup.resolution {
                     self.range.setup.resolution = res;
                     self.range.rebuild(&mut self.player);
                     self.range.solve_aim();

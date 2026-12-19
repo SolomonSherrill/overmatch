@@ -9,8 +9,8 @@ pub enum Scope {
     Both,
     Range,
     Level,
-    /// The campaign map.
-    Map,
+    /// The main menu and the campaign map.
+    Menus,
 }
 
 /// The groups of the Controls page.
@@ -75,7 +75,7 @@ use Group::*;
 use KeyCode as K;
 use Scope::*;
 
-pub const KEYS: [Key; 58] = [
+pub const KEYS: [Key; 59] = [
     key("F", "fire", Some(Fire), Both, &[K::KeyF]),
     key("Tab", "next shell", Some(Fire), Both, &[K::Tab]),
     key("Shift+Tab", "previous shell", Some(Fire), Both, &[K::Tab]),
@@ -250,10 +250,17 @@ pub const KEYS: [Key; 58] = [
         "Left/Right",
         "scroll the road",
         Some(Other),
-        Map,
+        Menus,
         &[K::ArrowLeft, K::ArrowRight],
     ),
-    key("drag or wheel", "scroll the road", None, Map, &[]),
+    key("drag or wheel", "scroll the road", None, Menus, &[]),
+    key(
+        "N",
+        "next clip behind the main menu",
+        Some(Other),
+        Menus,
+        &[K::KeyN],
+    ),
 ];
 
 /// Shift does the same the other way, or in finer steps.
@@ -264,7 +271,7 @@ fn shown(k: &Key, level: bool) -> bool {
         Scope::Both => true,
         Scope::Range => !level,
         Scope::Level => level,
-        Scope::Map => false,
+        Scope::Menus => false,
     }
 }
 
@@ -281,7 +288,7 @@ fn elsewhere(k: &Key, level: bool) -> Option<&'static str> {
         _ if shown(k, level) => None,
         Scope::Range => Some("test range"),
         Scope::Level => Some("levels"),
-        Scope::Map => Some("campaign map"),
+        Scope::Menus => Some("the menus"),
         Scope::Both => None,
     }
 }
@@ -380,7 +387,7 @@ mod tests {
                 .filter(|l| l.elsewhere.is_some());
             let other = if level { "test range" } else { "levels" };
             assert!(tagged.clone().count() > 0);
-            let right = |e: Option<&str>| e == Some(other) || e == Some("campaign map");
+            let right = |e: Option<&str>| e == Some(other) || e == Some("the menus");
             assert!(tagged.clone().all(|l| right(l.elsewhere)));
         }
         let level = overlay(true);

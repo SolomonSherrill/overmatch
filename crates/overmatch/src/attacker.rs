@@ -4,6 +4,7 @@
 
 use crate::autorun::AutoRun;
 use crate::player::Player;
+use crate::reel::{self, Clip, Kind, MOMENTS, Moment, Reel};
 use crate::state::*;
 use crate::storage::Store;
 use crate::ui::Popup;
@@ -93,12 +94,15 @@ pub struct Play {
     pub blind: bool,
     /// How many guns were open when it began (a win that opens another shows it).
     pub guns_before: usize,
+    /// Where each round fired was aimed, in the tank's own drawing (for the reel).
+    pub aims: Vec<Aimed>,
 }
 
 impl Play {
     fn new(level: usize, attempt: Attempt) -> Self {
         Play {
             guns_before: 0,
+            aims: Vec::new(),
             level,
             attempt,
             progress: Progress::default(),
@@ -170,8 +174,13 @@ pub struct Attacker {
     store: Store,
     /// The test range, while something else is on screen.
     away: Option<Box<(Range, Player)>>,
-    /// Seconds until the next shot behind the main menu.
+    /// Seconds until the next shot behind the main menu, where there is no reel.
     show_s: f64,
+    /// The highlight reel behind the main menu, and the player's own moments in it.
+    pub reel: Reel,
+    pub moments: Vec<Moment>,
+    /// The player's cell size, kept while the reel plays at Standard behind the menus.
+    pub cells: Resolution,
 }
 
 impl Default for Attacker {
@@ -186,6 +195,9 @@ impl Default for Attacker {
             store: Store::default(),
             away: None,
             show_s: 0.0,
+            reel: Reel::default(),
+            moments: Vec::new(),
+            cells: Resolution::default(),
         }
     }
 }
@@ -203,6 +215,8 @@ impl Attacker {
             }
         }
         self.last = store.load(LAST).ok().flatten();
+        // (Moments that cannot be read are only missing from the reel.)
+        self.moments = store.load_list(MOMENTS).unwrap_or_default();
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
         self.store = store;
@@ -298,6 +312,7 @@ impl Attacker {
             A::Go(_)
                 | A::PickLevel(_)
                 | A::Road(_)
+                | A::NextClip
                 | A::Play(_)
                 | A::Close
                 | A::Open(Popup::Settings)
@@ -357,7 +372,11 @@ impl Attacker {
         let Some(away) = self.away.take() else {
             return;
         };
-        let resolution = range.setup.resolution;
+        // (From the menus, the player's own cell size: the reel's is always Standard.)
+        let resolution = match self.in_menus() {
+            true => self.cells,
+            false => range.setup.resolution,
+        };
         (*range, *player) = *away;
         if range.setup.resolution != resolution {
             range.setup.resolution = resolution;
@@ -373,9 +392,8 @@ impl Attacker {
             Screen::Level => return,
             Screen::Range => self.put_back(range, player),
             Screen::Home | Screen::Levels if !self.in_menus() => {
-                let new = self.behind_the_menu(range);
-                self.put(new, range, player);
-                self.show_s = 1.5;
+                self.cells = range.setup.resolution;
+                self.show_clip(range, player, false);
             }
             Screen::Home | Screen::Levels => {}
         }
@@ -389,7 +407,12 @@ impl Attacker {
             return;
         }
         let level = &self.levels.levels[n];
-        let new = range_of(level, &self.levels, range);
+        // (From the menus, at the player's own cell size, not the reel's.)
+        let cells = match self.in_menus() {
+            true => self.cells,
+            false => range.setup.resolution,
+        };
+        let new = range_of(level, &self.levels, range, cells);
         let guns_before = self.guns_open(&range.data);
         self.play = Some(Play {
             guns_before,
@@ -428,6 +451,41 @@ impl Attacker {
         self.again(range, player);
     }
 
+    /// Put the reel's clip behind the menus (the next one, if `next`); where there is no clip, a
+    /// level's tank that gets hit now and then.
+    fn show_clip(&mut self, range: &mut Range, player: &mut Player, next: bool) {
+        self.reel.gather(&self.levels, &range.data, &self.moments);
+        let clip = match next || self.reel.clip().is_none() {
+            true => self.reel.next().cloned(),
+            false => self.reel.clip().cloned(),
+        };
+        let new = clip.and_then(|c| self.clip_range(&c, range));
+        let new = new.unwrap_or_else(|| {
+            self.show_s = 1.5;
+            self.behind_the_menu(range)
+        });
+        self.put(new, range, player);
+    }
+
+    /// The range a clip of the reel plays in: its level's tank, at Standard, the gun laid on its
+    /// aim.
+    fn clip_range(&self, c: &Clip, now: &Range) -> Option<Range> {
+        let level = self.levels.levels.iter().find(|l| l.id == c.level)?;
+        let mut r = range_of(level, &self.levels, now, Resolution::DEFAULT);
+        let data = &now.data;
+        r.shell_idx = data.shells.iter().position(|s| s.id == c.shot.shell)?;
+        r.gun = level.gun(data, &c.shot)?;
+        r.persist_damage = false;
+        Some(r)
+    }
+
+    /// Skip to the next clip of the reel.
+    pub fn next_clip(&mut self, range: &mut Range, player: &mut Player) {
+        if self.screen == Screen::Home {
+            self.show_clip(range, player, true);
+        }
+    }
+
     /// What is to be seen behind the menus: a tank that gets hit now and then.
     fn behind_the_menu(&self, now: &Range) -> Range {
         let all = &self.levels.levels;
@@ -436,7 +494,7 @@ impl Attacker {
         match shown.filter(hit).or(all.iter().find(hit)) {
             Some(l) => {
                 // (At its middle: how to win it is for the player to find out.)
-                let mut r = range_of(l, &self.levels, now);
+                let mut r = range_of(l, &self.levels, now, now.setup.resolution);
                 r.persist_damage = false;
                 r
             }
@@ -508,11 +566,10 @@ impl Attacker {
 }
 
 /// The range as a level has it. The gun is laid on the middle of the tank, unless a shot is given.
-fn range_of(level: &Level, all: &Levels, now: &Range) -> Range {
+fn range_of(level: &Level, all: &Levels, now: &Range, resolution: Resolution) -> Range {
     let data = &now.data;
     let mut r = Range::new(data.clone());
     r.stock_tanks = now.stock_tanks;
-    let resolution = now.setup.resolution;
     r.setup = level.setup(data, resolution).unwrap_or(RangeSetup {
         terrain: Vec::new(),
         resolution,
@@ -572,6 +629,17 @@ pub fn tick(
     let dt = time.delta_secs_f64();
     let a = &mut *attacker;
     if a.screen == Screen::Home {
+        if a.reel.clip().is_some() {
+            let settled = player.ready() && player.dust_settled();
+            let (fire, over) = a.reel.step(dt, settled);
+            if fire {
+                let _ = range.fire(&mut player, 0.0);
+            }
+            if over {
+                a.show_clip(&mut range, &mut player, true);
+            }
+            return;
+        }
         a.show_s -= dt;
         if a.show_s <= 0.0 && !range.setup.tanks.is_empty() {
             a.show_s = SHOW_S;
@@ -648,6 +716,22 @@ impl Attacker {
                 spent: play.attempt.spent,
                 shots: fired,
             };
+            // Won with one round, at Standard: a moment for the reel.
+            let one = fired == 1 && range.setup.resolution == Resolution::DEFAULT;
+            let moment = play.aims.first().filter(|_| one).map(|shot| Moment {
+                level: level.id.clone(),
+                shot: shot.clone(),
+                kind: match play.progress.cook_off {
+                    true => Kind::CookOff,
+                    false => Kind::OneRound,
+                },
+            });
+            if let Some(m) = moment
+                && reel::keep(&mut self.moments, m)
+                && let Err(e) = self.store.save_list(MOMENTS, &self.moments)
+            {
+                warn!("moments: {e}");
+            }
             return self.remember(best).map(|()| false);
         }
         // Lost: nothing left to fire or to buy, and the last shot has done what it does.

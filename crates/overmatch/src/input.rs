@@ -574,14 +574,20 @@ pub fn keyboard(
             }
         }
     }
-    if keys.just_pressed(K::KeyN)
+    if keys.just_pressed(K::KeyN) && ctx.attacker.screen == Screen::Home {
+        ctx.run(Act::NextClip);
+    } else if keys.just_pressed(K::KeyN)
         && let Some(at) = hover.world
     {
         ctx.run(Act::NewPlate(at));
     }
     if keys.just_pressed(K::KeyV) {
         let n = Resolution::PRESETS.len();
-        let now = ctx.range.setup.resolution.cell_mm;
+        // (In the menus, the player's own size: the reel behind them is always Standard.)
+        let now = match ctx.attacker.in_menus() {
+            true => ctx.attacker.cells.cell_mm,
+            false => ctx.range.setup.resolution.cell_mm,
+        };
         let i = Resolution::PRESETS.iter().position(|p| p.1 == now);
         let next = (i.unwrap_or(1) + if shift { n - 1 } else { 1 }) % n;
         ctx.run(Act::Resolution(next));

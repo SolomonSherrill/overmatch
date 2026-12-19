@@ -112,7 +112,7 @@ pub fn home(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData) {
         ..default()
     };
     k.button(p, Act::Go(Screen::Levels), Tone::Brass, wide(), |p, c| {
-        p.spawn(k.text("Attacker", Face::Strong, 17.0, c));
+        p.spawn(k.text("Campaign", Face::Strong, 17.0, c));
         p.spawn(filler());
         p.spawn(row(5.0)).with_children(|p| {
             p.spawn(k.text(format!("{stars} / {all}"), Face::Mono, 14.0, c));
@@ -150,6 +150,38 @@ pub fn home(k: Kit, p: &mut Spawner, a: &Attacker, data: &GameData) {
             let about = format!("{} · budget {}", side(level.facing), level.budget);
             p.spawn(k.text(about, Face::Text, 12.0, k.cols.text_dim));
             k.text_button(p, Act::Play(n), Tone::Brass, "Play", Node::default());
+        });
+    });
+}
+
+/// What the reel behind the main menu shows, and the way to the next clip.
+pub fn caption(k: Kit, p: &mut Spawner, what: &str, yours: bool) {
+    let node = Node {
+        width: percent(100.0),
+        height: percent(100.0),
+        align_items: AlignItems::Center,
+        ..pad(row(10.0), 8.0)
+    };
+    p.spawn(k.panel(node)).with_children(|p| {
+        p.spawn(Node {
+            flex_grow: 1.0,
+            min_width: px(0.0),
+            ..column(2.0)
+        })
+        .with_children(|p| {
+            if yours {
+                p.spawn(k.text("FROM YOUR GAMES", Face::Strong, 10.0, k.cols.brass));
+            }
+            p.spawn(k.text(what, Face::Text, 12.0, k.cols.text));
+        });
+        let node = Node {
+            height: px(30.0),
+            padding: UiRect::horizontal(px(10.0)),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        k.button(p, Act::NextClip, Tone::Normal, node, |p, c| {
+            p.spawn(k.text("Next  N", Face::Strong, 12.0, c));
         });
     });
 }
