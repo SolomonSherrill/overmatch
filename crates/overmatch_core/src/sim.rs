@@ -858,10 +858,27 @@ impl Sim {
         let max = 400.0;
         let mut best = max;
         let perp = d.perp();
-        for k in -2..=2 {
-            let o = com + perp * (k as f64 * half_len * 0.5);
+        // Five rays across the whole length of the piece (which, on a slope, find the face first),
+        // and one along every cell's width across what the piece covers, so that no corner or
+        // thin edge slips between them.
+        let (lo, hi) = s
+            .cells
+            .iter()
+            .filter(|c| c.alive)
+            .map(|c| (s.cell_world(c) - com).dot(perp))
+            .fold((0.0f64, 0.0f64), |(lo, hi), x| (lo.min(x), hi.max(x)));
+        let (lo, hi) = (lo - 0.5 * cell, hi + 0.5 * cell);
+        let across = ((hi - lo) / cell).ceil().max(0.0) as i64;
+        let offsets = (-2..=2)
+            .map(|k| k as f64 * half_len * 0.5)
+            .chain((0..=across).map(|k| (lo + k as f64 * cell).min(hi)));
+        // (Each ray is walked from the back of the piece, so it searches as far along as the
+        // nearest hit so far: `best` plus the piece's half length, not `best`, or a nearer
+        // corner on a later ray goes unseen.)
+        for off in offsets {
+            let o = com + perp * off;
             let mut t = -half_len;
-            while t < best {
+            while t < best + half_len {
                 let p = o + d * t;
                 if let Some((i, j)) = self.grid.cell_at(p.x, p.y)
                     && self.grid.mat[self.grid.idx(i, j)] != AIR

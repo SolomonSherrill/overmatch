@@ -169,13 +169,10 @@ fn a_tank_is_met_where_the_shell_meets_it() {
     }
 }
 
-/// Aimed low at the Sherman, the shell grazes a corner of its lower front: at 2 mm the marker has
-/// the nose touch it at x = 4005, but the sim's free-flight step carries the shell from x = 3995
-/// to 4026 in one go (its look-ahead rays are wider apart than the shell) and it first touches
-/// well inside the corner (nose 40 mm on at 2 mm, 26 mm at 4 mm). Fixing that step changes a stored level solution
-/// (hartmann_front no longer wins), so it waits for the physics work.
+/// Aimed low at the Sherman, the shell grazes a corner of its lower front: it first touches where
+/// the marker says, not 20-40 mm on (as when the free-flight look-ahead's rays were wider apart
+/// than the shell, and a corner could slip between them).
 #[test]
-#[ignore = "the sim's free-flight step tunnels 20-40 mm into a corner it grazes (Sherman)"]
 fn a_shell_grazing_a_corner_is_met_where_it_touches() {
     let data = GameData::embedded();
     for cell in sizes() {
