@@ -1,5 +1,6 @@
-//! Golden runs: saved setups are run at every preset and what came of them has to be exactly
-//! what it was before, down to the last bit of the state.
+//! Golden runs: saved setups are run at Standard (the official game: CLAUDE.md, Resolution
+//! settings) and what came of them has to be exactly what it was before, down to the last bit of
+//! the state.
 //!
 //! A change that is meant to alter results updates the stored fingerprints with
 //! `GOLDEN=update cargo test --release -p overmatch_core --test golden`
@@ -183,14 +184,14 @@ fn fingerprint(data: &GameData, run: &Run, cell_mm: f32) -> Fingerprint {
     }
 }
 
-/// Every run at every preset, in order, a few at a time.
+/// Every run at Standard, in order, a few at a time.
 fn run_all() -> Vec<Fingerprint> {
     let data = GameData::embedded();
     let jobs: Vec<(&Run, f32)> = RUNS
         .iter()
         .chain(SHELLS)
         .chain(TERRAIN)
-        .flat_map(|r| Resolution::PRESETS.map(|(_, c)| (r, c)))
+        .map(|r| (r, Resolution::DEFAULT.cell_mm))
         .collect();
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get());

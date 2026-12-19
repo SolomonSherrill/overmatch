@@ -7,7 +7,7 @@ use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::sim::RUBBLE_INTEG;
 use overmatch_core::{GameData, Resolution, ShotReport, Sim, SimParams, V2};
 
-/// Every preset (Standard alone in the quick tier).
+/// Standard.
 fn presets() -> Vec<Resolution> {
     overmatch_core::testing::presets()
 }

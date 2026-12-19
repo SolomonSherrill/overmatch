@@ -9,9 +9,14 @@ use overmatch_core::overlap::overlaps;
 use overmatch_core::scenario::{ScenarioSpec, run_with};
 use overmatch_core::{GameData, Resolution, Sim, SimParams};
 
-/// Every preset (Standard alone in the quick tier).
+/// Standard.
 fn presets() -> Vec<Resolution> {
     overmatch_core::testing::presets()
+}
+
+/// Every preset (Standard alone in the quick tier): for the calibration and the key trends.
+fn cross_check() -> Vec<Resolution> {
+    overmatch_core::testing::cross_check()
 }
 
 fn shot(
@@ -73,7 +78,7 @@ fn calibration_matches_demarre_at_normal_incidence() {
     let data = GameData::embedded();
     let params = SimParams::default();
     let mut failures = Vec::new();
-    for res in presets() {
+    for res in cross_check() {
         for shell in ["ap"] {
             let (d, m) = penetrator_of(&data, shell);
             let mv = data.shell(shell).unwrap().muzzle_velocity;
@@ -112,7 +117,7 @@ fn calibration_matches_demarre_at_normal_incidence() {
 #[test]
 fn more_thickness_less_residual_velocity() {
     let data = GameData::embedded();
-    for res in presets() {
+    for res in cross_check() {
         let v: Vec<f64> = [20.0, 40.0, 60.0]
             .iter()
             .map(|&t| {
@@ -202,7 +207,7 @@ fn thick_armor_breaks_fast_uncapped_ap_at_every_cell_size() {
     const SHOTS: u64 = 12;
     let data = GameData::embedded();
     let broken = |mat: &str, mm: f64, v: f64| {
-        let n = presets().into_iter().map(|res| {
+        let n = cross_check().into_iter().map(|res| {
             let runs = series(&data, res, "ap", (mat, mm, 0.0), v, SHOTS);
             count(&runs, |r| r.0.penetrator_mass_frac < 0.85) as i32
         });
@@ -286,7 +291,7 @@ fn a_hard_face_resists_uncapped_ap_better() {
 #[test]
 fn steeper_angle_longer_path() {
     let data = GameData::embedded();
-    for res in presets() {
+    for res in cross_check() {
         let p: Vec<f64> = [0.0, 30.0, 50.0]
             .iter()
             .map(|&a| shot(&data, res, "ap", "rha", 30.0, a, 760.0).path_mm)
@@ -355,7 +360,7 @@ fn steeper_angle_more_ricochets() {
         20.0, 45.0, 48.0, 50.0, 52.0, 54.0, 56.0, 58.0, 60.0, 62.0, 66.0, 70.0, 80.0,
     ];
     let data = GameData::embedded();
-    for res in presets() {
+    for res in cross_check() {
         let seen = ANGLES.map(|deg| {
             let runs = series(&data, res, "ap", ("rha", 40.0, deg), 760.0, SHOTS);
             (count(&runs, glanced_off), count(&runs, went_through))
@@ -451,7 +456,7 @@ fn overmatch_reduces_angle_effects() {
     small.length_mm *= k;
     small.mass_kg *= k * k * k;
     data.shells.push(small);
-    for res in presets() {
+    for res in cross_check() {
         let keep = |shell: &str| -> f64 {
             let r0 = shot(&data, res, shell, "rha", 15.0, 0.0, 760.0);
             let r60 = shot(&data, res, shell, "rha", 15.0, 60.0, 760.0);
@@ -482,7 +487,7 @@ fn overmatch_reduces_angle_effects() {
 #[test]
 fn a_shell_wider_than_the_plate_minds_slopes_less() {
     let data = GameData::embedded();
-    for res in presets() {
+    for res in cross_check() {
         let left = |mm: f64, deg: f64| {
             let runs = series(&data, res, "ap", ("rha", mm, deg), 760.0, 6);
             let v = |r: &(overmatch_core::ShotReport, bool)| r.0.residual_velocity.max(0.0);
@@ -514,7 +519,7 @@ fn spall_liner_narrows_the_cone() {
     };
     let cases = [None, liner(20.0, 0.0), liner(40.0, 0.0), liner(20.0, 50.0)];
     let mut failures = Vec::new();
-    for res in presets() {
+    for res in cross_check() {
         let cone = |behind: Option<Layer>| {
             let mut all = Vec::new();
             for k in 0..48 {
@@ -653,12 +658,12 @@ fn apcr_on_slopes_agrees_at_every_resolution() {
     const DEGS: [f64; 3] = [30.0, 45.0, 60.0];
     let cases = DEGS
         .iter()
-        .flat_map(|&d| presets().into_iter().map(move |r| (d, r)));
+        .flat_map(|&d| cross_check().into_iter().map(move |r| (d, r)));
     let all = overmatch_core::testing::par_map(cases.collect(), |(deg, res)| {
         let sweep = LimitSweep::for_angle(deg, 6);
         angled_limit(&data, &params, res, "apcr", deg, &sweep).mm
     });
-    for (deg, mm) in DEGS.into_iter().zip(all.chunks(presets().len())) {
+    for (deg, mm) in DEGS.into_iter().zip(all.chunks(cross_check().len())) {
         let mean = mm.iter().sum::<f64>() / mm.len() as f64;
         println!("apcr at {deg} deg: {mm:.1?} mm at 2/4 mm cells, mean {mean:.1}");
         if mm.iter().any(|x| (x / mean - 1.0).abs() > TOL) {
@@ -671,7 +676,7 @@ fn apcr_on_slopes_agrees_at_every_resolution() {
 #[test]
 fn harder_shells_shatter_less() {
     let base = GameData::embedded();
-    for res in presets() {
+    for res in cross_check() {
         let frac: Vec<f64> = [(350.0, 1100.0), (550.0, 1700.0), (700.0, 2300.0)]
             .iter()
             .map(|&(bhn, y)| {

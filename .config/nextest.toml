@@ -4,8 +4,9 @@
 # - quick: `cargo quick` while working: unit tests and the sims at the Standard cell size,
 #   without the golden runs, the published figures, the calibration sweeps, the par searches
 #   the prediction and the speed tests.
-# - full: `cargo full` and `cargo full-alone` before every push to main: every test at every
-#   preset, the golden runs with threads and without.
+# - full: `cargo full` and `cargo full-alone` before every push to main: every test, at Standard
+#   (the official game), and the cross-check of Fine (testing::cross_check: the head-on calibration
+#   and the key trend tests at every preset); the golden runs with threads and without.
 
 [profile.default]
 # (Some sims take minutes at Fine; a test that hangs still shows up as slow.)

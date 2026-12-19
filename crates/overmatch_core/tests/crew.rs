@@ -11,9 +11,14 @@ use overmatch_core::{
     Sim, SimParams, SimPhase, V2,
 };
 
-/// Every preset (Standard alone in the quick tier).
+/// Standard.
 fn presets() -> impl Iterator<Item = Resolution> {
     overmatch_core::testing::presets().into_iter()
+}
+
+/// Every preset (Standard alone in the quick tier): for the key trends.
+fn cross_check() -> impl Iterator<Item = Resolution> {
+    overmatch_core::testing::cross_check().into_iter()
 }
 
 fn dummy(role: &str, pose: &str, x: f64, y: f64) -> DummySpec {
@@ -1060,7 +1065,7 @@ fn a_liner_protects_the_crew() {
         (1500.0, LINE - 400.0 - 1450.0),
         (1500.0, LINE + 400.0),
     ];
-    for res in presets() {
+    for res in cross_check() {
         let harm = |behind: Option<Layer>| {
             let (mut joules, mut out) = (0.0, 0);
             for seed in 0..SHOTS {

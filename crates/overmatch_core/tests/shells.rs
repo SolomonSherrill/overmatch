@@ -9,7 +9,7 @@ use overmatch_core::{
     SimParams, V2,
 };
 
-/// Every preset (Standard alone in the quick tier).
+/// Standard.
 fn presets() -> Vec<Resolution> {
     overmatch_core::testing::presets()
 }
@@ -20,7 +20,7 @@ fn calibrated(shells: &[&str], tolerance: f64) {
     let data = GameData::embedded();
     let params = SimParams::default();
     let mut off = Vec::new();
-    for res in presets() {
+    for res in overmatch_core::testing::cross_check() {
         for &shell in shells {
             for f in [0.75, 1.0] {
                 let v = f * data.shell(shell).expect("shell").muzzle_velocity;

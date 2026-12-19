@@ -25,8 +25,7 @@ const SOURCE_CONFLICTS: &[(&str, f64, &str)] = &[
 ];
 
 fn presets() -> Vec<Resolution> {
-    let all = Resolution::PRESETS.iter();
-    all.map(|&(_, cell_mm)| Resolution { cell_mm }).collect()
+    overmatch_core::testing::cross_check()
 }
 
 /// Is its limit at about `range_m` within the band of what was published? None where nothing was.

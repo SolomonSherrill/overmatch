@@ -1,8 +1,13 @@
 //! What the tests share: the cell sizes they run at, and running independent cases side by side.
 //!
+//! Standard is the official game (CLAUDE.md, Resolution settings): every test runs its sims at
+//! Standard. Fine is kept honest by a slim cross-check: the head-on calibration against the
+//! published figures and the key trend tests (thickness, angle, overmatch, hardness, liners,
+//! spacing) run at every preset, through `cross_check`.
+//!
 //! The tests come in two tiers. The quick tier (nextest's `quick` profile, `cargo quick`) is for
-//! working: its sims run at the Standard cell size only. The full tier (`cargo full`, and plain
-//! `cargo test`) runs every test at every preset, as before every push to main.
+//! working: Standard only, without the slowest tests. The full tier (`cargo full`, and plain
+//! `cargo test`) runs every test, the cross-check at every preset, as before every push to main.
 
 use crate::Resolution;
 
@@ -11,8 +16,13 @@ pub fn quick() -> bool {
     std::env::var("NEXTEST_PROFILE").is_ok_and(|p| p == "quick")
 }
 
-/// The presets a test runs at: all of them, or in the quick tier Standard alone.
+/// The presets a test runs at: Standard.
 pub fn presets() -> Vec<Resolution> {
+    vec![Resolution::DEFAULT]
+}
+
+/// The presets the cross-check runs at: all of them, or in the quick tier Standard alone.
+pub fn cross_check() -> Vec<Resolution> {
     let standard = |c: &f32| !quick() || *c == Resolution::DEFAULT.cell_mm;
     let all = Resolution::PRESETS.iter().map(|p| p.1).filter(standard);
     all.map(|cell_mm| Resolution { cell_mm }).collect()
