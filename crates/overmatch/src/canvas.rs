@@ -629,6 +629,7 @@ impl Painter<'_> {
             bright,
             top,
             inner: self.inner.get(c.owner).copied().unwrap_or_default(),
+            open: sides.iter().any(|&n| key_mat(n) == 0),
         })
     }
 

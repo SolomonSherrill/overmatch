@@ -558,6 +558,8 @@ pub struct Place {
     pub top: bool,
     /// What the part paints on itself (see `Inner`).
     pub inner: Inner,
+    /// On its outline next to air.
+    pub open: bool,
 }
 
 /// Inner structure painted on a part of one material (rule 5 of the cutaway), bound to its cells in
@@ -572,6 +574,8 @@ pub enum Inner {
     Dials,
     /// A breech's block and recoil cylinders: seams along it, with a rivet now and then.
     Seams,
+    /// An ammo rack: its shots' outlines carry their round's paint (`Tile::stowed`).
+    Rack,
 }
 
 impl Inner {
@@ -581,6 +585,7 @@ impl Inner {
             ModuleKind::Radiator => Inner::Fins,
             ModuleKind::Radio => Inner::Dials,
             ModuleKind::Breech => Inner::Seams,
+            ModuleKind::AmmoRack => Inner::Rack,
             _ => Inner::None,
         }
     }
@@ -613,7 +618,10 @@ pub fn tiled(look: &Look, t: &crate::palette::TileCols, p: Place) -> C3 {
     if p.bright {
         look.cut_edge
     } else if p.outline {
-        t.outline
+        match (p.inner, t.stowed) {
+            (Inner::Rack, Some(paint)) if p.open => paint,
+            _ => t.outline,
+        }
     } else {
         let plain = t.color(p.x, p.y, p.band, p.top);
         let (x, y) = (p.x.rem_euclid(12), p.y.rem_euclid(12));
@@ -838,8 +846,48 @@ impl BodyLoad {
     }
 }
 
-/// The paint on a round's outline, by lattice cell (linear colour).
-pub type Paint = std::collections::BTreeMap<(i32, i32), C3>;
+/// A round's look beyond the materials of its cells (visual only): the paint on its outline, by
+/// lattice place (linear colour), and the places of the tracer's cavity in its base, which has no
+/// cells in the sim but glows in flight (the Rounds board).
+#[derive(Debug, Default)]
+pub struct Paint {
+    skin: std::collections::BTreeMap<(i32, i32), C3>,
+    tracer: Vec<(i32, i32)>,
+}
+
+impl Paint {
+    /// The paint at a lattice place, if it is on the painted outline.
+    pub fn get(&self, at: &(i32, i32)) -> Option<&C3> {
+        self.skin.get(at)
+    }
+}
+
+/// How deep a round's paint shows where it is cut, mm: one cell at Standard, so pictures of a round
+/// look like the round on the range.
+pub const PAINT_MM: f64 = 4.0;
+
+/// The tracer's compound before it burns (Rounds board, #5A2A22), linear.
+pub fn tracer_compound() -> C3 {
+    crate::palette::Rgb(0.353, 0.165, 0.133).lin()
+}
+
+/// The round's paint at `a` mm from its base (the last band listed wins), linear; none where it is
+/// bare.
+pub fn paint_at(def: &overmatch_core::ShellDef, a: f64) -> Option<C3> {
+    let band = def
+        .paint
+        .iter()
+        .rev()
+        .find(|p| a >= p.from_mm && a <= p.to_mm)?;
+    let (r, g, b) = band.colour;
+    Some(crate::palette::Rgb(r, g, b).lin())
+}
+
+/// Is the point `a` mm from the base and `r` mm off the axis in the tracer's cavity?
+pub fn in_tracer(def: &overmatch_core::ShellDef, a: f64, r: f64) -> bool {
+    let tracer = def.profile.as_ref().and_then(|p| p.tracer);
+    tracer.is_some_and(|t| a >= 0.0 && a < t.len_mm && r.abs() < 0.5 * t.dia_mm)
+}
 
 thread_local! {
     /// Each round's paint at each cell size, worked out once.
@@ -853,19 +901,49 @@ pub fn paint_of(data: &GameData, b: &Body, cell: f32) -> Option<std::rc::Rc<Pain
         return None;
     }
     let def = data.shell(&b.shell_id)?;
-    if def.paint.is_empty() {
+    let traced = def.profile.as_ref().is_some_and(|p| p.tracer.is_some());
+    if def.paint.is_empty() && !traced {
         return None;
     }
     PAINTS.with(|p| {
         p.borrow_mut()
             .entry((b.shell_id.clone(), cell.to_bits()))
             .or_insert_with(|| {
-                let skin = overmatch_core::shell::painted_skin(def, data, cell as f64);
-                std::rc::Rc::new(
-                    skin.into_iter()
+                let mm = cell as f64;
+                let skin = overmatch_core::shell::painted_skin(def, data, mm);
+                let skin = skin.into_iter();
+                // (Where the fresh round has no cell, as `build_cells` lays them out.)
+                let there: std::collections::BTreeSet<(i32, i32)> =
+                    overmatch_core::shell::build_cells(def, data, mm)
+                        .iter()
+                        .map(|c| (c.ka, c.kb))
+                        .collect();
+                let n = |len: f64| (len / mm).ceil().max(1.0) as i32;
+                let (na, nb) = (n(def.length_mm), n(def.caliber_mm));
+                let mut tracer = Vec::new();
+                for ka in 0..na {
+                    let a = def.length_mm * 0.5 + (ka as f64 - (na - 1) as f64 * 0.5) * mm;
+                    for kb in 0..nb {
+                        let r = (kb as f64 - (nb - 1) as f64 * 0.5) * mm;
+                        if in_tracer(def, a, r) && !there.contains(&(ka, kb)) {
+                            tracer.push((ka, kb));
+                        }
+                    }
+                }
+                // (The cavity is the round's, not the air outside: its walls are not painted.)
+                let wall = |&(ka, kb): &(i32, i32)| {
+                    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                        .iter()
+                        .any(|(da, db)| tracer.contains(&(ka + da, kb + db)))
+                        && ka > 0
+                };
+                let skin = skin.filter(|(k, _)| !wall(k));
+                std::rc::Rc::new(Paint {
+                    skin: skin
                         .map(|(k, (r, g, b))| (k, crate::palette::Rgb(r, g, b).lin()))
                         .collect(),
-                )
+                    tracer,
+                })
             })
             .clone()
             .into()
@@ -919,6 +997,58 @@ const PUTTY: C3 = [0.72, 0.62, 0.34];
 /// The tracer burning at a fired shell's base (visual only), and the dimmer glow behind it.
 pub const TRACER: C3 = [1.6, 1.25, 0.7];
 pub const TRACER_TAIL: C3 = [0.9, 0.55, 0.25];
+/// The faint end of the trail.
+pub const TRACER_TRAIL: C3 = [0.55, 0.2, 0.07];
+
+/// The places of a round's tracer cavity that still have the round around them, as display blocks
+/// of `n` x `n` lattice places: the summed surface and glow of their places, and how many.
+/// Burning, the base glows white-hot and the rest orange; unlit, the compound shows. (None outside
+/// the Normal and Armor views.)
+fn tracer_cavity(
+    b: &Body,
+    view: View,
+    paint: Option<&Paint>,
+    burning: bool,
+    n: i32,
+) -> std::collections::BTreeMap<(i32, i32), (C3, C3, f32)> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(p) = paint.filter(|_| matches!(view, View::Normal | View::Armor)) else {
+        return out;
+    };
+    let Some(&(base, _)) = p.tracer.first() else {
+        return out;
+    };
+    let (lo, hi) = p
+        .tracer
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(lo, hi), &(_, kb)| {
+            (lo.min(kb), hi.max(kb))
+        });
+    let alive = |ka: i32, kb: i32| b.lattice.get(ka, kb).is_some_and(|c| b.cells[c].alive);
+    for &(ka, kb) in &p.tracer {
+        // (Shown while the wall beside it holds.)
+        if !alive(ka, lo - 1) && !alive(ka, hi + 1) {
+            continue;
+        }
+        let (s, g) = match burning {
+            true if ka == base => ([0.0; 3], TRACER),
+            true => ([0.0; 3], TRACER_ORANGE),
+            false => (tracer_compound(), [0.0; 3]),
+        };
+        let e = out
+            .entry((ka.div_euclid(n), kb.div_euclid(n)))
+            .or_insert(([0.0; 3], [0.0; 3], 0.0));
+        for i in 0..3 {
+            e.0[i] += s[i];
+            e.1[i] += g[i];
+        }
+        e.2 += 1.0;
+    }
+    out
+}
+
+/// The tracer burning inside its cavity, away from the base (Rounds board #FF9A3C, emissive).
+pub const TRACER_ORANGE: C3 = [1.5, 0.45, 0.06];
 /// Above this speed a fired shell shows its tracer, m/s.
 const TRACER_MS: f64 = 30.0;
 
@@ -944,6 +1074,9 @@ pub fn body_quads(
         }
         _ => 1.0,
     };
+    let burning = view == View::Normal && b.primary && b.alive && b.vel.len() > TRACER_MS;
+    // The tracer's cavity, by display block: surface, glow and how many places of it show.
+    let mut cavity = tracer_cavity(b, view, paint, burning, n);
     b.each_block(cell as f64, n, |key, members, corners| {
         let (mut surface, mut glow) = ([0.0f32; 3], [0.0f32; 3]);
         for &ci in members {
@@ -951,7 +1084,12 @@ pub fn body_quads(
             add(&mut surface, a, 1.0);
             add(&mut glow, e, 1.0);
         }
-        let cnt = members.len() as f32;
+        let mut cnt = members.len() as f32;
+        if let Some((s, g, k)) = cavity.remove(&key) {
+            add(&mut surface, s, 1.0);
+            add(&mut glow, g, 1.0);
+            cnt += k;
+        }
         let corners = corners.map(v2);
         let mid = (corners[0] + corners[2]) * 0.5;
         let k = shade(key.0, key.1) / cnt;
@@ -964,12 +1102,47 @@ pub fn body_quads(
         let alpha = (cnt / full).min(1.0);
         shapes.quad(corners, [[c[0], c[1], c[2], alpha]; 4]);
     });
-    if view == View::Normal && b.primary && b.alive && b.vel.len() > TRACER_MS {
-        // At the base, on the world's pixel grid: one pixel burning, a dimmer one behind it.
+    // Blocks of the cavity with no cell in them, placed by the rearmost live cell's lattice.
+    let rear = b
+        .cells
+        .iter()
+        .filter(|c| c.alive)
+        .min_by_key(|c| (c.ka, c.kb));
+    if let Some(r) = rear {
+        for ((ga, gb), (s, g, k)) in cavity {
+            let at = |ka: f32, kb: f32| {
+                let p = overmatch_core::V2::new(
+                    r.a + (ka as f64 - r.ka as f64) * cell as f64,
+                    r.b + (kb as f64 - r.kb as f64) * cell as f64,
+                );
+                v2(b.pos + b.body_to_world_vec(p))
+            };
+            let (a0, b0) = ((ga * n) as f32 - 0.5, (gb * n) as f32 - 0.5);
+            let (a1, b1) = (a0 + n as f32, b0 + n as f32);
+            let corners = [at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
+            let mid = (corners[0] + corners[2]) * 0.5;
+            let c = scale(s, 1.0 / k);
+            let c = match view {
+                View::Normal => lit(c, light(mid)),
+                _ => c,
+            };
+            let c = [c[0] + g[0] / k, c[1] + g[1] / k, c[2] + g[2] / k];
+            shapes.quad(corners, [[c[0], c[1], c[2], (k / full).min(1.0)]; 4]);
+        }
+    }
+    if burning {
+        // Behind the base, on the world's pixel grid: the trail, brightest nearest the round. (A
+        // round without a cavity burns in its last pixel instead.)
         let px = cell * n as f32;
         let axis = Vec2::from_angle(b.angle as f32);
         let tail = v2(b.pos) + axis * b.extent.tail_a as f32;
-        for (k, c) in [TRACER, TRACER_TAIL].into_iter().enumerate() {
+        let lit_cavity = paint.is_some_and(|p| !p.tracer.is_empty());
+        let trail = match lit_cavity {
+            true => [TRACER_TAIL, TRACER_TRAIL],
+            false => [TRACER, TRACER_TAIL],
+        };
+        let skip = lit_cavity as usize;
+        for (k, c) in trail.into_iter().enumerate().map(|(k, c)| (k + skip, c)) {
             let at = ((tail - axis * px * k as f32) / px).floor() * px;
             let corners = [
                 at,
@@ -1196,6 +1369,7 @@ mod tests {
                 bright: false,
                 top: false,
                 inner,
+                open: true,
             };
             tiled(&look, &t, p)
         };
@@ -1207,6 +1381,27 @@ mod tests {
         assert!(sum(at(0, Inner::Fins)) < sum(at(1, Inner::Fins)));
         assert!(sum(at(2, Inner::Fins)) < sum(at(3, Inner::Fins)));
         assert_eq!(Inner::of(ModuleKind::Radiator), Inner::Fins);
+        // A stowed shot's outline is its round's paint; anywhere else, its steel's darker shade.
+        let shot = look
+            .mat(data.material_id("ap_steel").unwrap())
+            .tile
+            .unwrap();
+        let edge = |inner: Inner| {
+            let p = Place {
+                x: 0,
+                y: 0,
+                band: Band::Plain,
+                outline: true,
+                bright: false,
+                top: false,
+                inner,
+                open: true,
+            };
+            tiled(&look, &shot, p)
+        };
+        assert_eq!(edge(Inner::Rack), shot.stowed.unwrap());
+        assert_eq!(edge(Inner::None), shot.outline);
+        assert_eq!(Inner::of(ModuleKind::AmmoRack), Inner::Rack);
         assert_eq!(Inner::of(ModuleKind::Engine), Inner::None);
     }
 
@@ -1400,6 +1595,49 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A round's look follows the Rounds board in flight and when broken: paint on its outline
+    /// only, the tracer's cavity glowing while it flies (white-hot at the base) and dull when it
+    /// does not, and gone with the cells around it.
+    #[test]
+    fn a_round_glows_in_its_tracer_while_it_flies() {
+        let data = GameData::embedded();
+        let vel = overmatch_core::V2::new(700.0, 0.0);
+        let at = overmatch_core::V2::new(100.0, 100.0);
+        for cell in overmatch_core::testing::cells() {
+            let mut b = Body::new(data.shell("ap").unwrap(), &data, cell as f64, at, vel, 0.3);
+            b.primary = true;
+            let paint = paint_of(&data, &b, cell).unwrap();
+            assert!(!paint.tracer.is_empty(), "{cell} mm");
+            // (Every cavity place is air in the sim.)
+            for &(ka, kb) in &paint.tracer {
+                assert!(b.lattice.get(ka, kb).is_none(), "{cell} mm: {ka}, {kb}");
+                assert!(paint.get(&(ka, kb)).is_none());
+            }
+            let sum = |c: C3| c[0] + c[1] + c[2];
+            let flying = tracer_cavity(&b, View::Normal, Some(&paint), true, 1);
+            assert_eq!(flying.len(), paint.tracer.len());
+            let glow: f32 = flying.values().map(|v| sum(v.1)).sum();
+            assert!(glow > 1.0 * paint.tracer.len() as f32, "{cell} mm: {glow}");
+            let base = paint.tracer[0].0;
+            let at_base = flying.get(&(base, paint.tracer[0].1)).unwrap();
+            assert_eq!(at_base.1, TRACER);
+            let still = tracer_cavity(&b, View::Normal, Some(&paint), false, 1);
+            assert!(
+                still
+                    .values()
+                    .all(|v| v.1 == [0.0; 3] && v.0 == tracer_compound())
+            );
+            // (Other views show only the cells.)
+            assert!(tracer_cavity(&b, View::Stress, Some(&paint), true, 1).is_empty());
+            // Its walls gone, so is the glow.
+            for c in b.cells.iter_mut() {
+                let near = paint.tracer.iter().any(|&(ka, _)| ka == c.ka);
+                c.alive &= !near;
+            }
+            assert!(tracer_cavity(&b, View::Normal, Some(&paint), true, 1).is_empty());
         }
     }
 

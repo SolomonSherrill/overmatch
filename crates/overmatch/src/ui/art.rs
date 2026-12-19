@@ -692,19 +692,111 @@ fn swatch(c: &MatCols) -> Image {
     image(SWATCH, SWATCH, px)
 }
 
-/// The shell cut open along its axis: its cell layout, in the colours it has on the range.
-/// Hollow parts stay empty.
-fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
-    let rows = s.layout.len();
-    let cols = s.layout[0].chars().count();
-    let mut px = Vec::new();
-    for (j, row) in s.layout.iter().enumerate() {
-        for (i, ch) in row.chars().enumerate() {
-            let mat = s.legend_for(ch).and_then(|e| data.material_id(&e.material));
-            px.extend(mat.map_or([0; 4], |m| srgb8(texture(&mats[m as usize], i, j))));
+/// What each place of a shell's picture shows (see `shell`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RoundPx {
+    Air,
+    /// A cell of this material, inside.
+    Inside(MatId),
+    /// On the painted outside: this paint (linear).
+    Paint([f32; 3]),
+    /// The tracer's compound in its cavity.
+    Tracer,
+}
+
+/// A shell's layout cut along its axis, as the Rounds board draws it everywhere: the materials
+/// inside, the paint on the outside to the depth of one cell at Standard (the driving band bare),
+/// the tracer's compound in its cavity.
+fn round_px(s: &ShellDef, data: &GameData) -> (usize, usize, Vec<RoundPx>) {
+    let grid: Vec<Vec<char>> = s.layout.iter().map(|r| r.chars().collect()).collect();
+    let (rows, cols) = (grid.len(), grid[0].len());
+    let mat = |i: usize, j: usize| {
+        s.legend_for(grid[j][i])
+            .and_then(|e| data.material_id(&e.material))
+    };
+    let step = s.length_mm / cols as f64;
+    let (a_of, r_of) = (
+        |i: usize| (i as f64 + 0.5) * step,
+        |j: usize| ((j as f64 + 0.5) / rows as f64 - 0.5) * s.caliber_mm,
+    );
+    // (The tracer's cavity opens at the base, but is the round's, not the air outside.)
+    let cavity =
+        |i: usize, j: usize| mat(i, j).is_none() && crate::render::in_tracer(s, a_of(i), r_of(j));
+    let mat = |i: usize, j: usize| match cavity(i, j) {
+        true => Some(MatId::MAX),
+        false => mat(i, j),
+    };
+    // The air outside (from the edges in) and each solid place's distance from it, in steps.
+    let mut dist = vec![usize::MAX; cols * rows];
+    let mut todo = std::collections::VecDeque::new();
+    for j in 0..rows {
+        for i in 0..cols {
+            let edge = i == 0 || j == 0 || i == cols - 1 || j == rows - 1;
+            if edge && mat(i, j).is_none() {
+                dist[j * cols + i] = 0;
+                todo.push_back((i, j));
+            }
         }
     }
-    image(cols, rows, px)
+    while let Some((i, j)) = todo.pop_front() {
+        let d = dist[j * cols + i];
+        let near =
+            [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(di, dj)| (i as isize + di, j as isize + dj));
+        for (x, y) in near {
+            if x < 0 || y < 0 || x as usize >= cols || y as usize >= rows {
+                continue;
+            }
+            let (x, y) = (x as usize, y as usize);
+            let k = y * cols + x;
+            // (Air spreads only through air; solid places count their steps in from it.)
+            let solid = mat(x, y).is_some();
+            let next = if solid {
+                d + 1
+            } else if mat(i, j).is_none() {
+                0
+            } else {
+                continue;
+            };
+            if next < dist[k] {
+                dist[k] = next;
+                todo.push_back((x, y));
+            }
+        }
+    }
+    let depth = ((crate::render::PAINT_MM / step).round() as usize).max(1);
+    let bare = s.profile.as_ref().and_then(|p| p.band).map(|b| b.ch);
+    let mut px = Vec::with_capacity(cols * rows);
+    for (j, row) in grid.iter().enumerate() {
+        for (i, &ch) in row.iter().enumerate() {
+            let k = j * cols + i;
+            px.push(match mat(i, j) {
+                _ if cavity(i, j) => RoundPx::Tracer,
+                Some(m) => {
+                    let a = a_of(i);
+                    let skin = dist[k] <= depth && Some(ch) != bare;
+                    match skin.then(|| crate::render::paint_at(s, a)).flatten() {
+                        Some(p) => RoundPx::Paint(p),
+                        None => RoundPx::Inside(m),
+                    }
+                }
+                None => RoundPx::Air,
+            });
+        }
+    }
+    (cols, rows, px)
+}
+
+/// The shell's picture (shop, picker, gun cards): its layout as `round_px` reads it, in the
+/// colours it has on the range.
+fn shell(s: &ShellDef, data: &GameData, mats: &[MatCols]) -> Image {
+    let (cols, rows, all) = round_px(s, data);
+    let px = all.iter().enumerate().flat_map(|(k, p)| match *p {
+        RoundPx::Air => [0; 4],
+        RoundPx::Inside(m) => srgb8(texture(&mats[m as usize], k % cols, k / cols)),
+        RoundPx::Paint(c) => srgb8(c),
+        RoundPx::Tracer => srgb8(crate::render::tracer_compound()),
+    });
+    image(cols, rows, px.collect())
 }
 
 /// Is it the same data, but for the tank on the editor's board? (That one has no picture, and
@@ -952,21 +1044,63 @@ mod tests {
         for s in &data.shells {
             let img = shell(s, &data, &mats);
             let px = img.data.as_ref().unwrap();
-            let cols = s.layout[0].len();
+            let (cols, _, places) = round_px(s, &data);
             assert_eq!(px.len(), cols * s.layout.len() * 4);
+            let mut painted = 0;
             for (j, row) in s.layout.iter().enumerate() {
                 for (i, ch) in row.chars().enumerate() {
                     let at = (j * cols + i) * 4;
                     let Some(e) = s.legend_for(ch) else {
-                        assert_eq!(px[at + 3], 0, "{} is solid at {i}, {j}", s.id);
+                        if places[j * cols + i] == RoundPx::Tracer {
+                            assert_eq!(px[at + 3], 255, "{}'s tracer at {i}, {j}", s.id);
+                        } else {
+                            assert_eq!(px[at + 3], 0, "{} is solid at {i}, {j}", s.id);
+                        }
                         continue;
                     };
                     let m = data.material_id(&e.material).unwrap();
-                    let want = srgb8(texture(&mats[m as usize], i, j));
+                    let want = match places[j * cols + i] {
+                        RoundPx::Paint(c) => {
+                            painted += 1;
+                            srgb8(c)
+                        }
+                        RoundPx::Inside(n) => {
+                            assert_eq!(n, m);
+                            srgb8(texture(&mats[m as usize], i, j))
+                        }
+                        other => panic!("{} at {i}, {j}: {other:?}", s.id),
+                    };
                     assert_eq!(px[at..at + 4], want, "{} at {i}, {j}", s.id);
                 }
             }
+            // (Painted rounds show their paint, and only on the outside: the middle row is inside.)
+            assert_eq!(painted > 0, !s.paint.is_empty(), "{}", s.id);
+            let mid = s.layout.len() / 2 * cols;
+            let middle = &places[mid + cols / 3..mid + 2 * cols / 3];
+            assert!(
+                middle.iter().all(|p| !matches!(p, RoundPx::Paint(_))),
+                "{}",
+                s.id
+            );
         }
+    }
+
+    /// A round with a tracer shows its compound in the cavity in its base, and nowhere else.
+    #[test]
+    fn the_tracer_shows_in_the_base() {
+        let data = GameData::embedded();
+        let s = data.shell("ap").unwrap();
+        let (cols, rows, places) = round_px(s, &data);
+        let tracer: Vec<usize> = (0..places.len())
+            .filter(|&k| places[k] == RoundPx::Tracer)
+            .collect();
+        assert!(!tracer.is_empty());
+        assert!(tracer.iter().all(|&k| k % cols < cols / 6), "near the base");
+        let mid = |k: usize| (k / cols) as f32 - rows as f32 * 0.5;
+        assert!(
+            tracer.iter().all(|&k| mid(k).abs() < rows as f32 * 0.2),
+            "on the axis"
+        );
     }
 
     /// The conditions are told apart by brightness and pattern alone: nothing is coloured.

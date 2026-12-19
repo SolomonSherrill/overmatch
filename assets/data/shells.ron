@@ -32,8 +32,12 @@
             band: Some((ch: 'B', from_mm: 35.0, width_mm: 14.0, depth_mm: 2.5)),
             tracer: Some((len_mm: 35.0, dia_mm: 16.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 290.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 290.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 147.9, to_mm: 168.2, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -64,8 +68,12 @@
             core: Some((ch: 'W', from_mm: 95.0, len_mm: 125.0, dia_mm: 38.0, ogive_mm: 33.0)),
             tracer: Some((len_mm: 30.0, dia_mm: 15.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 250.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 250.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 127.5, to_mm: 145.0, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -95,8 +103,12 @@
             cap: Some((ch: 'C', from_mm: 230.0, tip_mm: 317.2, ogive_mm: 55.0, meplat_mm: 26.0)),
             tracer: Some((len_mm: 35.0, dia_mm: 16.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 317.2, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 317.2, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 161.8, to_mm: 184.0, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -128,8 +140,12 @@
             windshield: Some((ch: 'A', from_mm: 266.0, wall_mm: 6.0)),
             tracer: Some((len_mm: 35.0, dia_mm: 16.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 381.2, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 381.2, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 194.4, to_mm: 221.1, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -158,9 +174,10 @@
             band: Some((ch: 'B', from_mm: 30.0, width_mm: 14.0, depth_mm: 2.5)),
             filler: Some((ch: 'F', from_mm: 28.0, len_mm: 53.0, dia_mm: 25.4)),
         )),
+        // Paint (visual only), approximate: olive drab, as US practice painted rounds with an
+        // explosive filler and as on the Rounds board (Solomon). No marking band.
         paint: [
-            (from_mm: 0.0, to_mm: 300.0, colour: (0.11, 0.11, 0.12)),
-            (from_mm: 240.0, to_mm: 300.0, colour: (0.55, 0.12, 0.10)),
+            (from_mm: 0.0, to_mm: 300.0, colour: (0.243, 0.267, 0.204)),
         ],
     ),
     (
@@ -233,8 +250,12 @@
             band: Some((ch: 'B', from_mm: 15.0, width_mm: 7.0, depth_mm: 1.5)),
             tracer: Some((len_mm: 22.0, dia_mm: 9.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 123.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 123.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 62.7, to_mm: 71.3, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -265,8 +286,12 @@
             windshield: Some((ch: 'A', from_mm: 113.0, wall_mm: 5.0)),
             tracer: Some((len_mm: 22.0, dia_mm: 9.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 162.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 162.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 82.6, to_mm: 94.0, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -292,8 +317,12 @@
             band: Some((ch: 'B', from_mm: 35.0, width_mm: 13.0, depth_mm: 2.5)),
             tracer: Some((len_mm: 35.0, dia_mm: 16.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 275.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 275.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 140.3, to_mm: 159.5, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -325,8 +354,12 @@
             windshield: Some((ch: 'A', from_mm: 230.0, wall_mm: 6.0)),
             tracer: Some((len_mm: 35.0, dia_mm: 16.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 330.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 330.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 168.3, to_mm: 191.4, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -352,8 +385,12 @@
             band: Some((ch: 'B', from_mm: 40.0, width_mm: 16.0, depth_mm: 3.0)),
             tracer: Some((len_mm: 40.0, dia_mm: 18.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 330.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 330.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 168.3, to_mm: 191.4, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -384,8 +421,12 @@
             windshield: Some((ch: 'A', from_mm: 291.0, wall_mm: 6.0)),
             tracer: Some((len_mm: 40.0, dia_mm: 18.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 417.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 417.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 212.7, to_mm: 241.9, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -416,8 +457,12 @@
             core: Some((ch: 'W', from_mm: 128.0, len_mm: 167.0, dia_mm: 45.0, ogive_mm: 55.0)),
             tracer: Some((len_mm: 35.0, dia_mm: 18.0)),
         )),
+        // Paint (visual only), approximate: the US colour code of the war years (TM 9-1904,
+        // Ammunition Inspection Guide, 1944): armor-piercing shot black, its white stencilled
+        // lettering drawn as a white band round the body. Colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 335.0, colour: (0.11, 0.11, 0.12)),
+            (from_mm: 0.0, to_mm: 335.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 170.9, to_mm: 194.3, colour: (0.910, 0.894, 0.847)),
         ],
     ),
     (
@@ -438,9 +483,12 @@
             (ch: 'W', material: "cap_steel", penetrator: true),
             (ch: 'F', material: "explosive", penetrator: true, kg: Some(2.99)),
         ],
+        // Paint (visual only), approximate: the US post-war colour code (MIL-STD-709): high
+        // explosive plastic olive drab with yellow markings, drawn as a yellow band; colours
+        // from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 480.0, colour: (0.27, 0.29, 0.20)),
-            (from_mm: 330.0, to_mm: 350.0, colour: (0.78, 0.66, 0.20)),
+            (from_mm: 0.0, to_mm: 480.0, colour: (0.243, 0.267, 0.204)),
+            (from_mm: 300.0, to_mm: 330.0, colour: (0.878, 0.753, 0.251)),
         ],
         layout: [
             "..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.........................",
@@ -492,9 +540,11 @@
             (ch: 'F', material: "explosive", penetrator: true, kg: Some(1.0)),
             (ch: 'C', material: "copper", penetrator: true, kg: Some(0.5)),
         ],
+        // Paint (visual only), approximate: the US post-war colour code (MIL-STD-709): HEAT black
+        // with yellow markings, drawn as a yellow band; colours from the Rounds board.
         paint: [
-            (from_mm: 0.0, to_mm: 560.0, colour: (0.11, 0.11, 0.12)),
-            (from_mm: 300.0, to_mm: 320.0, colour: (0.78, 0.66, 0.20)),
+            (from_mm: 0.0, to_mm: 560.0, colour: (0.118, 0.122, 0.133)),
+            (from_mm: 300.0, to_mm: 320.0, colour: (0.878, 0.753, 0.251)),
         ],
         layout: [
             "...........................WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW...........................................",

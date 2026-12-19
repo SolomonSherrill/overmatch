@@ -77,6 +77,9 @@ pub struct Tile {
     pub marks: Vec<TileMark>,
     #[serde(default)]
     pub cut: bool,
+    /// The paint on the outside of a stowed round's projectile made of it (Rounds board), if any.
+    #[serde(default)]
+    pub stowed: Option<String>,
 }
 
 /// sRGB "#RRGGBB" as components 0..1.
@@ -262,6 +265,8 @@ pub struct TileCols {
     pub n: u8,
     pub outline: [f32; 3],
     pub cut: bool,
+    /// See `Tile::stowed`.
+    pub stowed: Option<[f32; 3]>,
 }
 
 impl TileCols {
@@ -300,6 +305,7 @@ impl TileCols {
             n: t.marks.len() as u8,
             outline: Rgb(base.0 * k, base.1 * k, base.2 * k).lin(),
             cut: t.cut,
+            stowed: t.stowed.as_deref().map(hex).transpose()?.map(|c| c.lin()),
         })
     }
 

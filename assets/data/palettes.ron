@@ -37,7 +37,8 @@
         // (No board tile.) RHA-like hatch, bluer, a second glint line for the hard face.
         (material: "face_hardened", base: "#A2AAB4", marks: [(a: 1, b: 1, every: 3, colour: "#7A828E"), (a: 1, b: -1, every: 6, colour: "#C4CAD2")], cut: true),
         // Firewalls, floors, brackets: plain, faint lines.
-        (material: "mild_steel", base: "#8A9095", marks: [(a: 0, b: 1, every: 4, colour: "#797F83")]),
+        // (stowed: a stowed HE shell's body is mild steel, painted olive drab.)
+        (material: "mild_steel", base: "#8A9095", marks: [(a: 0, b: 1, every: 4, colour: "#797F83")], stowed: Some("#3E4434")),
         // (No board tile.) Track links: dark speckled cast steel.
         (material: "manganese_steel", base: "#6E6A64", marks: [(a: 3, b: 5, every: 7, colour: "#5A5650")]),
         // Off-white tiles with a grid. (A shade darker than the board's #D8D4CA / #B8B2A6, so that
@@ -73,7 +74,8 @@
         (material: "lead_acid", base: "#2F3438", marks: [(a: 1, b: 0, every: 8, colour: "#B8443A", at: 2, top: true), (a: 1, b: 0, every: 8, colour: "#1A1C1E", at: 6, top: true), (a: 1, b: 0, every: 8, at: 4, colour: "#3D4348")]),
         // Rounds (the Rounds board).
         // Hatched steel, a little warmer than plate so a shell reads inside armor.
-        (material: "ap_steel", base: "#ADA38C", marks: [(a: 1, b: 1, every: 3, colour: "#8A8270")]),
+        // (stowed: the paint of a stowed round's shot on its outline, the US code: AP black.)
+        (material: "ap_steel", base: "#ADA38C", marks: [(a: 1, b: 1, every: 3, colour: "#8A8270")], stowed: Some("#1E1F22")),
         // Cap: darker steel.
         (material: "cap_steel", base: "#6E767C", marks: [(a: 1, b: 1, every: 3, colour: "#585F64")]),
         // Light body round a tungsten core; fins, sabot petals. (A fine hatch, so flying spall still
