@@ -153,7 +153,7 @@ impl Search<'_> {
                 return None;
             }
             let wins = self.sure(&t.shots);
-            if wins >= self.level.par_wins(&self.rules) {
+            if wins >= self.level.par_wins(self.rules) {
                 return Some(t.shots.clone());
             }
             self.unsure += 1;
