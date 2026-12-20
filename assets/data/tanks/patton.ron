@@ -32,7 +32,7 @@
         cut_at: 2895.0, near_mm: 248.0, middle_mm: 1816.0,
         arm_to: (x: 880.0, y: 380.0), arm_mm: 80.0,
         // Rubber tyres on the road wheels (approximate thickness).
-        tyre_mm: Some(40.0),
+        tyre: Some((mm: 40.0, material: "rubber")),
     )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (

@@ -81,6 +81,10 @@ pub struct RoundDef {
     /// cone, the dart in an APFSDS round's sabot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core: Option<Core>,
+    /// How far behind the nose the shot is hollow inside a wall one cell thick (a HEAT round's
+    /// stand-off nose), calibres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hollow: Option<f64>,
 }
 
 /// A part of a round's shot of a material of its own: long and wide in calibres, and how far
@@ -204,6 +208,11 @@ impl ModuleRules {
             }) {
                 return Err(format!(
                     "modules.ron: the core of {k:?} is bigger than its shot"
+                ));
+            }
+            if d.hollow.is_some_and(|h| !(0.0..r.shot_long).contains(&h)) {
+                return Err(format!(
+                    "modules.ron: the hollow nose of {k:?} is longer than its shot"
                 ));
             }
         }
@@ -414,6 +423,8 @@ struct Round {
     filler: Option<(f64, f64, f64)>,
     /// The core: from, to (along), half width, and its material.
     core: Option<(f64, f64, f64, MatId)>,
+    /// Hollow from the nose this far back, inside a wall of one cell.
+    hollow: f64,
     body: MatId,
     kind: RoundKind,
 }
@@ -425,6 +436,8 @@ enum Part {
     Body,
     Filler,
     Core(MatId),
+    /// Inside a hollow nose: air.
+    Hollow,
     /// The case wall, and how much of the cell it fills.
     Case(f32),
     Powder,
@@ -447,6 +460,7 @@ impl Round {
                 case_to: self.case_to - self.case_from,
                 filler: None,
                 core: None,
+                hollow: 0.0,
                 ..self
             },
         }
@@ -472,6 +486,9 @@ impl Round {
         let d = p - self.nose;
         let (u, v) = (d.dot(self.dir), d.dot(self.dir.perp()).abs());
         if (0.0..self.shot).contains(&u) && v < self.shot_r {
+            if u < self.hollow && u > cell && v < self.shot_r - cell {
+                return Part::Hollow;
+            }
             if let Some((a, b, w, m)) = self.core
                 && (a..b).contains(&u)
                 && v < w
@@ -541,6 +558,7 @@ impl Lay<'_> {
                 m.1,
             )
         });
+        let hollow = def.and_then(|d| d.hollow).map_or(0.0, |h| h * c * scale);
         Round {
             nose,
             dir,
@@ -551,6 +569,7 @@ impl Lay<'_> {
             shot_r,
             filler,
             core,
+            hollow,
             body,
             kind,
         }
@@ -777,6 +796,10 @@ impl Fill<'_> {
                         Part::Body => (body, 1.0, self.owner),
                         Part::Filler => (self.mats.filler, 1.0, self.owner),
                         Part::Core(m) => (m, 1.0, self.owner),
+                        Part::Hollow => {
+                            g.clear_cell(i, j);
+                            continue;
+                        }
                         Part::Case(f) => (self.mats.case, f, self.owner),
                         Part::Powder => (powder, 1.0, self.owner),
                     },

@@ -35,10 +35,10 @@
             // (Long, wide, and how far behind the nose, in calibres.)
             (kind: APHE, body: "ap_steel", filler: Some((0.7, 0.35, 2.2))),
             (kind: HE, body: "mild_steel", filler: Some((2.4, 0.72, 0.6))),
-            // (A shaped charge: filler behind the hollow nose, its copper cone a disc at the front of
+            // (A shaped charge: a hollow nose, then the filler, its copper cone a disc at the front of
             // the filler. A dart of tungsten alloy in an aluminium sabot. Approximate proportions.)
             (kind: HEAT, body: "mild_steel", filler: Some((2.3, 0.8, 0.9)),
-                core: Some((material: "copper", long: 0.25, wide: 0.8, from: 0.9))),
+                core: Some((material: "copper", long: 0.25, wide: 0.8, from: 0.9)), hollow: Some(0.9)),
             (kind: APFSDS, body: "aluminium",
                 core: Some((material: "tungsten_alloy", long: 3.4, wide: 0.25, from: 0.1))),
         ],

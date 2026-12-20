@@ -538,6 +538,14 @@ fn stowed_rounds_say_what_they_are() {
                         "{name}: {:?} at {mid:?}",
                         s.kind
                     );
+                    // (A HEAT round's nose is hollow.)
+                    if s.kind == RoundKind::Heat {
+                        let nose = (s.shot[0] + s.shot[3]) * 0.5;
+                        let end = (s.shot[1] + s.shot[2]) * 0.5;
+                        let p = nose + (end - nose) * 0.125;
+                        let (i, j) = g.cell_at(p.x, p.y).unwrap();
+                        assert_eq!(g.mat[g.idx(i, j)], AIR, "{name}: HEAT nose at {p:?}");
+                    }
                     seen.push(s.kind);
                 }
                 for (n, o, _) in &rings {
@@ -565,7 +573,7 @@ fn tyred_road_wheels_show_their_rubber() {
         let (g, at) = t.side.on_grid(&data, 4.0, t.calibre()).unwrap();
         for m in (t.side.modules.iter()).filter(|m| m.kind == ModuleKind::RoadWheel) {
             let tyres: Vec<_> = m.parts.iter().filter(|p| p.material == "rubber").collect();
-            assert_eq!(!tyres.is_empty(), gear.tyre_mm.is_some(), "{}", t.id);
+            assert_eq!(!tyres.is_empty(), gear.tyre.is_some(), "{}", t.id);
             for p in tyres {
                 let (lo, hi) = p.shape.bbox();
                 // (On the first disc: between the discs is air.)

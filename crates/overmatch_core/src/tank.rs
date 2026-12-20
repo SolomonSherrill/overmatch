@@ -910,9 +910,17 @@ pub struct RunningGear {
     /// Across: where the arm of the near road wheel meets the hull, and how thick it is, mm.
     pub arm_to: V2,
     pub arm_mm: f64,
-    /// Rubber round the rim of each road wheel, mm thick (none: steel rims).
+    /// The tyre round the rim of each road wheel (none: steel rims).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tyre_mm: Option<f64>,
+    pub tyre: Option<Tyre>,
+}
+
+/// A road wheel's tyre: how thick, mm, and of what.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tyre {
+    pub mm: f64,
+    pub material: String,
 }
 
 /// A road wheel: where its middle is along the tank, and its radius, mm.
@@ -1091,13 +1099,13 @@ impl RunningGear {
                 module(ModuleKind::RoadWheel, &self.wheel_material, shape, critical);
             // (The tyre: where the cut is within its thickness of the rim, round the wheel's
             // middle, `d` along the tank from the cut.)
-            if let Some(tyre) = self.tyre_mm.filter(|&t| t > 0.0) {
+            if let Some(tyre) = self.tyre.as_ref().filter(|t| t.mm > 0.0) {
                 let d = (w.x - self.cut_at).abs();
-                let inner = ((w.r - tyre).max(0.0).powi(2) - d * d).max(0.0).sqrt();
+                let inner = ((w.r - tyre.mm).max(0.0).powi(2) - d * d).max(0.0).sqrt();
                 for (y0, y1) in [(mid + inner, mid + chord), (mid - chord, mid - inner)] {
                     wheel_module.parts.push(SubPart {
                         name: "tyre".into(),
-                        material: "rubber".into(),
+                        material: tyre.material.clone(),
                         shape: rect(c - wide, y0, c + wide, y1),
                     });
                 }

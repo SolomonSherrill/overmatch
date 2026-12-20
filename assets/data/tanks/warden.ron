@@ -3,8 +3,9 @@
 // Barrel: calibre as published; as long as it takes to put the muzzle where the published length
 // with the gun forward has it, the rest of the tube being the breech. The outer diameter is a guess.
 // https://en.wikipedia.org/wiki/M1_Abrams https://en.wikipedia.org/wiki/Rheinmetall_120_mm_gun
-// Racked rounds, as a Western 120 mm tank carries them: APFSDS and HEAT (multi-purpose) in turn,
-// in combustible cases; an APFSDS round in the chamber.
+// Racked rounds (invented, like the tank): APFSDS and HEAT in turn, the two kinds the 120 mm
+// smoothbore fires (https://en.wikipedia.org/wiki/Rheinmetall_120_mm_gun), in combustible cases;
+// an APFSDS round in the chamber.
 // Inside, laid out as a Western tank of its time (invented, so no single cutaway): the main rounds in
 // the turret bustle behind an armored bulkhead, under blow-out panels meant to give way first and
 // vent a cook-off upward; a firewall in front of the fuel and the engine, grilles over it and an
@@ -28,7 +29,7 @@
         cut_at: 3350.0, near_mm: 330.0, middle_mm: 1825.0,
         arm_to: (x: 600.0, y: 480.0), arm_mm: 90.0,
         // Rubber tyres on the road wheels (approximate thickness).
-        tyre_mm: Some(40.0),
+        tyre: Some((mm: 40.0, material: "rubber")),
     )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (
