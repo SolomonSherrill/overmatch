@@ -396,3 +396,77 @@ fn yaw_costs_a_long_rod_depth() {
         );
     }
 }
+
+/// Every round is drawn the right way round, as the cells come out at every preset: the nose
+/// (towards +a) narrower than the base, caps and windshields ahead of the penetrator's middle, a
+/// shaped charge's cone with its apex back towards the charge and its mouth to the front, and a
+/// tracer's cavity in the base.
+#[test]
+fn every_round_points_the_right_way() {
+    use overmatch_core::Resolution;
+    use overmatch_core::shell::build_cells;
+    let data = GameData::embedded();
+    let explosive = data.material_id("explosive").unwrap();
+    for (_, cell) in Resolution::PRESETS {
+        let cell = cell as f64;
+        for def in &data.shells {
+            let at = format!("{} at {cell} mm", def.id);
+            let cells = build_cells(def, &data, cell);
+            let (ka0, ka1) = (
+                cells.iter().map(|c| c.ka).min().unwrap(),
+                cells.iter().map(|c| c.ka).max().unwrap(),
+            );
+            let wide = |ka: i32| {
+                let col = cells.iter().filter(|c| c.ka == ka);
+                col.map(|c| c.b.abs() + 0.5 * cell).fold(0.0, f64::max)
+            };
+            assert!(
+                wide(ka1) < wide(ka0),
+                "{at}: its nose is wider than its base"
+            );
+            let pen: Vec<_> = cells.iter().filter(|c| c.penetrator).collect();
+            let middle = pen.iter().map(|c| c.a).sum::<f64>() / pen.len() as f64;
+            for e in def.legend.iter().filter(|e| e.cap || e.ballistic_cap) {
+                let m = data.material_id(&e.material).unwrap();
+                let caps = cells.iter().filter(|c| c.mat == m && !c.penetrator);
+                assert!(caps.clone().count() > 0, "{at}: no cells of its cap");
+                assert!(
+                    caps.clone().all(|c| c.a > middle),
+                    "{at}: a cap behind the middle"
+                );
+            }
+            // A liner: metal that makes a jet, lying against the charge.
+            let touches = |c: &&overmatch_core::shell::ShellCell| {
+                cells.iter().any(|f| {
+                    f.mat == explosive && (f.ka - c.ka).abs() <= 1 && (f.kb - c.kb).abs() <= 1
+                })
+            };
+            let jets = |c: &&overmatch_core::shell::ShellCell| data.mat(c.mat).jet.is_some();
+            let liner: Vec<_> = cells.iter().filter(jets).filter(touches).collect();
+            if liner.len() > 3 {
+                let r_max = liner.iter().map(|c| c.b.abs()).fold(0.0, f64::max);
+                let mean_a = |inner: bool| {
+                    let near = liner.iter().filter(|c| (c.b.abs() < 0.3 * r_max) == inner);
+                    let (s, n) = near.fold((0.0, 0), |(s, n), c| (s + c.a, n + 1));
+                    s / n.max(1) as f64
+                };
+                println!(
+                    "{at}: cone of {} cells, apex {:.0} mm, rim {:.0} mm from the base",
+                    liner.len(),
+                    mean_a(true),
+                    mean_a(false)
+                );
+                assert!(
+                    mean_a(true) < mean_a(false),
+                    "{at}: its cone points forward (apex {:.0} mm, rim {:.0} mm)",
+                    mean_a(true),
+                    mean_a(false)
+                );
+            }
+            if def.profile.as_ref().is_some_and(|p| p.tracer.is_some()) {
+                let base_on_axis = cells.iter().any(|c| c.ka == ka0 && c.b.abs() < 0.5 * cell);
+                assert!(!base_on_axis, "{at}: no tracer cavity in its base");
+            }
+        }
+    }
+}
