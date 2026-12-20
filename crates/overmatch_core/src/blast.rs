@@ -56,6 +56,9 @@ const PULSE_MM: f64 = 24.0;
 /// the next rings in the wave field, and the ringing pulls the plate apart everywhere instead of at
 /// the back face.)
 const RISE: f64 = 0.25;
+/// How deep a column of material the gas pushes as one, at most, mm. (Deeper than any armor: past
+/// that, it does not matter.)
+const COLUMN_MM: f64 = 300.0;
 /// Share of the gas's heat that stays on what it meets.
 const WARMS: f64 = 0.5;
 
@@ -391,6 +394,9 @@ impl Sim {
         let mut broken: Vec<usize> = Vec::new();
         let mut pulses: Vec<Pulse> = Vec::new();
         let mut blocked_j = 0.0;
+        // Where the gas stopped against the grid: the cell, which way, and the momentum it had
+        // toward the surface, N s.
+        let mut pushes: Vec<(usize, V2, f64)> = Vec::new();
         let mut lit: Vec<(usize, f64, f64)> = Vec::new();
         let mut hot_bodies: Vec<(usize, usize, f64, f64)> = Vec::new();
         let mut crew = CrewBlast::default();
@@ -451,6 +457,7 @@ impl Sim {
                             let v_wave = press / (p.rho as f64 * p.c as f64);
                             let mpa = p.rho as f64 * p.c as f64 * v_wave.min(v) * 1e-6;
                             pulses.push(Pulse { k, mpa, dir });
+                            pushes.push((k, dir, kg * v * square));
                             blocked_j += energy;
                             v = 0.0;
                             break;
@@ -567,7 +574,10 @@ impl Sim {
 
         // Waves in what stood firm. (The same cell may have been hit by many rays.)
         if gas.waves {
-            out.cells_j += self.send_pulses(pulses, 0.5 * blocked_j, None);
+            let pushed_j = self.push_columns(pushes);
+            out.cells_j += pushed_j;
+            out.cells_j +=
+                self.send_pulses(pulses, (0.5 * blocked_j).min(blocked_j - pushed_j), None);
         }
         // What is hot enough, or was hit hard enough, catches fire or goes off; before the broken
         // cells go, so that their neighbours can take it up.
@@ -664,6 +674,76 @@ impl Sim {
             .fold(0.0, f64::max);
         let long_mm = 2.0 * thick_mm.max(self.cell_mm) * c / det;
         self.send_pulses(pulses, most, Some(long_mm))
+    }
+
+    /// The gas stopped against the grid gives what it was moving along to the material it stopped
+    /// on: the whole depth of it behind each place it met, down to the first open space, as one
+    /// column (an inelastic push: the gas stays with it). Its push lasts far longer than sound
+    /// takes to cross a plate, so a plate takes it as a body, not as a wave: a thin plate is thrown
+    /// hard and tears where the pushed part shears past the rest, and thick armor is hardly moved.
+    /// What it gave the cells, J.
+    fn push_columns(&mut self, mut pushes: Vec<(usize, V2, f64)>) -> f64 {
+        pushes.sort_by_key(|a| a.0);
+        let cell = self.cell_mm;
+        // (Sum each cell's pushes: many rays meet the same cell close to the charge.)
+        let mut each: Vec<(usize, V2, f64)> = Vec::new();
+        for (k, dir, ns) in pushes {
+            match each.last_mut() {
+                Some(last) if last.0 == k => {
+                    last.1 = last.1 + dir * ns;
+                    last.2 += ns;
+                }
+                _ => each.push((k, dir * ns, ns)),
+            }
+        }
+        let mut given = 0.0;
+        let up = self.grid.stride();
+        for (k, sum, ns) in each {
+            let dir = sum.norm();
+            let from = self.grid.center_of(k);
+            // The column behind it.
+            let mut column = Vec::new();
+            let mut last = usize::MAX;
+            for n in 0..(COLUMN_MM / cell).ceil() as usize {
+                let at = from + dir * (n as f64 * cell);
+                let Some((i, j)) = self.grid.cell_at(at.x, at.y) else {
+                    break;
+                };
+                let q = self.grid.idx(i, j);
+                if self.grid.mat[q] == AIR || i < 1 || j < 1 {
+                    break;
+                }
+                if q != last {
+                    column.push(q);
+                }
+                last = q;
+            }
+            let kg: f64 = column.iter().map(|&q| self.cell_kg(q)).sum();
+            if kg <= 0.0 {
+                continue;
+            }
+            let v = ns / kg;
+            given += 0.5 * kg * v * v;
+            let v = dir * v;
+            // (Each face once: a face between two cells of the column is both one's far face and
+            // the other's near face, and a cell moves at the mean of its two.)
+            for (plane, v, next) in [
+                (&mut self.grid.vx, v.x as f32, 1),
+                (&mut self.grid.vy, v.y as f32, up),
+            ] {
+                let mut faces: Vec<usize> = column.iter().flat_map(|&q| [q, q + next]).collect();
+                faces.sort_unstable();
+                faces.dedup();
+                for f in faces {
+                    plane[f] += v;
+                }
+            }
+            for &q in &column {
+                let (i, j) = self.grid.ij(q);
+                self.grid.activate(i, j);
+            }
+        }
+        given
     }
 
     /// Pressure pulses into the stress field, that take no more than `most` joules: as deep as

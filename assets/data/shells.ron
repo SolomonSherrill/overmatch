@@ -531,4 +531,128 @@
             "...........................WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW...........................................",
         ],
     ),
+    (
+        // Close to the American M63 HE shell of the 37 mm gun M6 (0.73 kg, 0.039 kg TNT, 792 m/s; shape approximate).
+        id: "he_37",
+        name: "High explosive, 37 mm",
+        short: "HE37",
+        // Entered service: the HE M63 as a round of the 37 mm gun M6, dated by the M3 Stuart that carried it, 1941 (no date for the shell itself found): https://en.wikipedia.org/wiki/M3_Stuart
+        year: 1941,
+        nation: "USA",
+        description: "The 37 mm gun's small HE shell. Bursts on the face: shakes thin plate, hardly dents armor.",
+        caliber_mm: 37,
+        length_mm: 145,
+        mass_kg: 0.73,
+        muzzle_velocity: 792,
+        drag_cd: 0.3,
+        // A point-detonating fuze in the nose, set to go off at once (super-quick).
+        fuze: Some((delay_ms: 0.0, fragment_mm: 10.0)),
+        legend: [
+            (ch: 'S', material: "cap_steel", penetrator: true),
+            (ch: 'F', material: "explosive", penetrator: true, kg: Some(0.039)),
+            (ch: 'B', material: "copper", penetrator: false),
+        ],
+        // Drawn from the real round, approximately: a thin body of soft forged steel full of TNT,
+        // its fuze in the nose.
+        profile: Some((
+            body: 'S',
+            ogive_mm: 50,
+            meplat_mm: 8,
+            band: Some((ch: 'B', from_mm: 18, width_mm: 7, depth_mm: 1.2)),
+            filler: Some((ch: 'F', from_mm: 22, len_mm: 75, dia_mm: 20)),
+        )),
+    ),
+    (
+        // Close to the American M48 HE shell of the 75 mm gun M3, fired with its supercharge (6.62 kg, 0.67 kg TNT, 448 m/s; shape approximate).
+        id: "he_75",
+        name: "High explosive, 75 mm",
+        short: "HE75",
+        // Entered service: the HE M48 as a round of the 75 mm gun M3, dated by the M4 Sherman that carried it, 1942 (no date for the shell itself found): https://en.wikipedia.org/wiki/M4_Sherman
+        year: 1942,
+        nation: "USA",
+        description: "The 75 mm gun's HE shell. A big burst on the face: rips thin plate and roofs, not armor.",
+        caliber_mm: 75,
+        length_mm: 335,
+        mass_kg: 6.62,
+        muzzle_velocity: 448,
+        drag_cd: 0.3,
+        // A point-detonating fuze in the nose, set to go off at once (super-quick).
+        fuze: Some((delay_ms: 0.0, fragment_mm: 10.0)),
+        legend: [
+            (ch: 'S', material: "cap_steel", penetrator: true),
+            (ch: 'F', material: "explosive", penetrator: true, kg: Some(0.67)),
+            (ch: 'B', material: "copper", penetrator: false),
+        ],
+        // Drawn from the real round, approximately: a thin body of soft forged steel full of TNT,
+        // its fuze in the nose.
+        profile: Some((
+            body: 'S',
+            ogive_mm: 110,
+            meplat_mm: 14,
+            band: Some((ch: 'B', from_mm: 35, width_mm: 13, depth_mm: 2.5)),
+            filler: Some((ch: 'F', from_mm: 40, len_mm: 230, dia_mm: 48)),
+        )),
+    ),
+    (
+        // Close to the American M42A1 HE shell of the 76 mm gun M1 (5.84 kg, 0.39 kg TNT, 823 m/s; shape approximate).
+        id: "he_76",
+        name: "High explosive, 76 mm",
+        short: "HE76",
+        // Entered service: the HE M42A1 as a round of the 76 mm gun M1, which first fired in combat in May 1944: https://en.wikipedia.org/wiki/76_mm_gun_M1
+        year: 1944,
+        nation: "USA",
+        description: "The 76 mm gun's HE shell. Fast, with a smaller burst than the 75 mm's.",
+        caliber_mm: 76.2,
+        length_mm: 350,
+        mass_kg: 5.84,
+        muzzle_velocity: 823,
+        drag_cd: 0.3,
+        // A point-detonating fuze in the nose, set to go off at once (super-quick).
+        fuze: Some((delay_ms: 0.0, fragment_mm: 10.0)),
+        legend: [
+            (ch: 'S', material: "cap_steel", penetrator: true),
+            (ch: 'F', material: "explosive", penetrator: true, kg: Some(0.39)),
+            (ch: 'B', material: "copper", penetrator: false),
+        ],
+        // Drawn from the real round, approximately: a thin body of soft forged steel full of TNT,
+        // its fuze in the nose.
+        profile: Some((
+            body: 'S',
+            ogive_mm: 115,
+            meplat_mm: 14,
+            band: Some((ch: 'B', from_mm: 35, width_mm: 13, depth_mm: 2.5)),
+            filler: Some((ch: 'F', from_mm: 45, len_mm: 195, dia_mm: 40)),
+        )),
+    ),
+    (
+        // Close to the American M71 HE shell of the 90 mm gun M3 (10.6 kg, 0.95 kg TNT, 823 m/s; shape approximate).
+        id: "he_90",
+        name: "High explosive, 90 mm",
+        short: "HE90",
+        // Entered service: the HE M71 as a round of the 90 mm gun M3 on the M26 Pershing (guns.ron), 1945: https://en.wikipedia.org/wiki/M26_Pershing
+        year: 1945,
+        nation: "USA",
+        description: "The 90 mm gun's HE shell: the biggest burst of the guns' HE rounds.",
+        caliber_mm: 90,
+        length_mm: 430,
+        mass_kg: 10.6,
+        muzzle_velocity: 823,
+        drag_cd: 0.3,
+        // A point-detonating fuze in the nose, set to go off at once (super-quick).
+        fuze: Some((delay_ms: 0.0, fragment_mm: 10.0)),
+        legend: [
+            (ch: 'S', material: "cap_steel", penetrator: true),
+            (ch: 'F', material: "explosive", penetrator: true, kg: Some(0.95)),
+            (ch: 'B', material: "copper", penetrator: false),
+        ],
+        // Drawn from the real round, approximately: a thin body of soft forged steel full of TNT,
+        // its fuze in the nose.
+        profile: Some((
+            body: 'S',
+            ogive_mm: 140,
+            meplat_mm: 16,
+            band: Some((ch: 'B', from_mm: 45, width_mm: 15, depth_mm: 3)),
+            filler: Some((ch: 'F', from_mm: 50, len_mm: 250, dia_mm: 55)),
+        )),
+    ),
 ]

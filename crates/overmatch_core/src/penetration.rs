@@ -18,7 +18,9 @@ pub struct Measured {
     /// Mm of plain armor ("rha") it goes through head-on at its muzzle velocity: for a shell
     /// that goes through itself, the middle of its band (every plate counted for the share of six
     /// shots that went through it); for a shaped charge, how deep its jet digs into a thick block,
-    /// on average over three seeds. (A squash head, which scabs and never pierces, has none.)
+    /// on average over three seeds; for plain high explosive (a fuze with no delay, no jet), the
+    /// thickest plate its burst on the face blows a hole through. (A squash head, which scabs and
+    /// never pierces, has none.)
     pub mm: f64,
 }
 
@@ -61,6 +63,35 @@ fn jet_depth(data: &GameData, shell: &str, seed: u64) -> Option<f64> {
     Some((deepest.1.x - FACE_MM).max(0.0))
 }
 
+/// The thickest plate of armor, mm (in steps of 2), that the burst of `shell` on its face blows a
+/// hole through head-on: at least two rows of cells open all the way through it, 2 ms after.
+fn breach(data: &GameData, shell: &str) -> f64 {
+    let v = data.shell(shell).expect("a shell").muzzle_velocity;
+    let cell = Resolution::DEFAULT.cell_mm as f64;
+    let holed = |mm: f64| {
+        let spec = ScenarioSpec::single_plate(Resolution::DEFAULT, ARMOR, mm, 0.0, shell, v);
+        let mut sim = Sim::new(data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        while sim.time < 2e-3 {
+            sim.step();
+        }
+        let plate = &spec.setup.plates[0];
+        let (c, g) = (plate.center, &sim.grid);
+        let rows = (0.5 * plate.height_mm / cell) as i64 - 1;
+        let n = (mm / cell).ceil() as i64;
+        let open = (-rows..=rows).filter(|&r| {
+            let y = c.y + r as f64 * cell;
+            (0..n).all(|k| {
+                let x = c.x - 0.5 * mm + (k as f64 + 0.5) * cell;
+                g.cell_at(x, y).is_none_or(|(i, j)| g.mat[g.idx(i, j)] == 0)
+            })
+        });
+        open.count() >= 2
+    };
+    let all = (1..=30).map(|n| 2.0 * n as f64);
+    all.take_while(|&mm| holed(mm)).last().unwrap_or(0.0)
+}
+
 /// Measure `shell` head-on at its muzzle velocity, at Standard (see [`Measured::mm`]); a
 /// round that pierces by itself is fired at plates from about two thirds of `guess` mm on.
 pub fn measure(data: &GameData, shell: &str, guess: f64) -> Option<f64> {
@@ -71,6 +102,9 @@ pub fn measure(data: &GameData, shell: &str, guess: f64) -> Option<f64> {
     if jet_depth(data, shell, 1).is_some() {
         let all: Vec<f64> = (1..=3).filter_map(|s| jet_depth(data, shell, s)).collect();
         return Some(all.iter().sum::<f64>() / all.len() as f64);
+    }
+    if def.fuze.is_some_and(|f| f.delay_ms <= 0.0) {
+        return Some(breach(data, shell));
     }
     let step = step_for(guess);
     let params = SimParams::test_range();

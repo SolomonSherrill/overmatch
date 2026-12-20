@@ -9,8 +9,9 @@ fn main() {
     let cell_mm: f32 = a.get(1).map_or(4.0, |s| s.parse().unwrap());
     let every: f64 = std::env::var("EVERY").map_or(20.0, |s| s.parse().unwrap());
     let data = GameData::embedded();
-    let v = data.shell("hesh_105").unwrap().muzzle_velocity;
-    let spec = ScenarioSpec::single_plate(Resolution { cell_mm }, "rha", mm, 0.0, "hesh_105", v);
+    let shell = std::env::var("SHELL").unwrap_or("hesh_105".into());
+    let v = data.shell(&shell).unwrap().muzzle_velocity;
+    let spec = ScenarioSpec::single_plate(Resolution { cell_mm }, "rha", mm, 0.0, &shell, v);
     let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
     sim.fire(&spec.fire_command());
     let c = spec.setup.plates[0].center;
@@ -69,6 +70,26 @@ fn main() {
         }
         next += every * 1e-6;
         let g = &sim.grid;
+        if std::env::var("BODIES").is_ok() {
+            for b in sim.bodies.iter().filter(|b| b.alive && !b.primary) {
+                let p = b.com_world() - c;
+                println!(
+                    "  body {:.2} kg at ({:.0}, {:.0}) mm from the plate's middle, moving ({:.0}, {:.0}) m/s",
+                    b.mass, p.x, p.y, b.vel.x, b.vel.y
+                );
+            }
+            let fwd = sim
+                .debris
+                .iter()
+                .filter(|d| d.alive && (d.x as f64) > c.x + 0.5 * mm)
+                .count();
+            let back = sim
+                .debris
+                .iter()
+                .filter(|d| d.alive && (d.x as f64) < c.x - 0.5 * mm)
+                .count();
+            println!("  debris: {back} in front of the plate, {fwd} behind it");
+        }
         println!(
             "t {:.1} us after the bang; bodies {}, debris {}",
             (sim.time - t0) * 1e6,

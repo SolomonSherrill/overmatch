@@ -16,7 +16,7 @@
         tank_name: "M3 Stuart",
         // M3 Stuart: fire height 76 in (afvdatabase.com/usa/m3stuart.html, late M3 and M3A1).
         muzzle_height_m: 1.93,
-        rounds: ["ap_37", "apcbc_37"],
+        rounds: ["ap_37", "apcbc_37", "he_37"],
     ),
     (
         id: "m3_75",
@@ -27,7 +27,7 @@
         tank_name: "M4 Sherman",
         // M4 Sherman (75): fire height 88 in (afvdatabase.com/usa/m4sherman.html, as for the M4A1 and M4A2).
         muzzle_height_m: 2.24,
-        rounds: ["ap_75", "apcbc_75"],
+        rounds: ["ap_75", "apcbc_75", "he_75"],
     ),
     (
         id: "m1_76",
@@ -38,7 +38,7 @@
         tank_name: "M4 Sherman",
         // M4A3(76)W: fire height 90 in (afvdatabase.com/usa/m4sherman.html).
         muzzle_height_m: 2.29,
-        rounds: ["ap", "apc", "apcbc", "apcr", "aphe"],
+        rounds: ["ap", "apc", "apcbc", "apcr", "aphe", "he_76"],
     ),
     (
         id: "m3_90",
@@ -49,7 +49,7 @@
         tank_name: "M26 Pershing",
         // M26 Pershing: fire height 78 in (afvdatabase.com/usa/m26pershing.html).
         muzzle_height_m: 1.98,
-        rounds: ["ap_90", "apcbc_90", "apcr_90"],
+        rounds: ["ap_90", "apcbc_90", "apcr_90", "he_90"],
     ),
     (
         id: "m68_105",
