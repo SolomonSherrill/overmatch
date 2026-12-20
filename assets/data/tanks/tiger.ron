@@ -49,7 +49,12 @@
             (name: "Engine hatch", group: Hull, outline: Plate(from: (x: 4615.0, y: 1770.0), to: (x: 5600.0, y: 1770.0), mm: 25.0), fill: Solid("rha")),
             (name: "Engine deck, rear", group: Hull, outline: Plate(from: (x: 5615.0, y: 1770.0), to: (x: 6316.0, y: 1770.0), mm: 25.0), fill: Solid("rha")),
             (name: "Firewall", group: Hull, outline: Plate(from: (x: 4000.0, y: 1745.0), to: (x: 4000.0, y: 550.0), mm: 8.0), fill: Solid("mild_steel")),
-            (name: "Recoil cylinders", group: Turret, outline: Polygon([(x: 2270.0, y: 2320.0), (x: 2760.0, y: 2320.0), (x: 2760.0, y: 2410.0), (x: 2270.0, y: 2410.0)]), fill: Solid("mild_steel")),
+            // Recoil cylinders: a steel wall round the oil of the recoil buffer (and recuperator), the oil a fire source.
+            (name: "Recoil cylinders, top", group: Turret, outline: Polygon([(x: 2270.0, y: 2397.5), (x: 2760.0, y: 2397.5), (x: 2760.0, y: 2410.0), (x: 2270.0, y: 2410.0)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinders, bottom", group: Turret, outline: Polygon([(x: 2270.0, y: 2320.0), (x: 2760.0, y: 2320.0), (x: 2760.0, y: 2332.5), (x: 2270.0, y: 2332.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinders, back", group: Turret, outline: Polygon([(x: 2270.0, y: 2332.5), (x: 2282.5, y: 2332.5), (x: 2282.5, y: 2397.5), (x: 2270.0, y: 2397.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinders, front", group: Turret, outline: Polygon([(x: 2747.5, y: 2332.5), (x: 2760.0, y: 2332.5), (x: 2760.0, y: 2397.5), (x: 2747.5, y: 2397.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinders, oil", group: Turret, outline: Polygon([(x: 2282.5, y: 2332.5), (x: 2747.5, y: 2332.5), (x: 2747.5, y: 2397.5), (x: 2282.5, y: 2397.5)]), fill: Solid("hydraulic_oil")),
             (name: "Rear", group: Hull, outline: Plate(from: (x: 6316.0, y: 1770.0), to: (x: 6120.0, y: 470.0), mm: 80.0), fill: Solid("rha")),
             (name: "Floor", group: Hull, outline: Plate(from: (x: 6120.0, y: 470.0), to: (x: 620.0, y: 470.0), mm: 25.0), fill: Solid("rha")),
             (name: "Turret front", group: Turret, outline: Plate(from: (x: 2130.0, y: 1815.0), to: (x: 2130.0, y: 2590.0), mm: 100.0), fill: Solid("rha")),

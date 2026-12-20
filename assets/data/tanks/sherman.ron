@@ -90,8 +90,18 @@
             (name: "Turret rear", group: Turret, outline: Plate(from: (x: 4110.0, y: 2680.0), to: (x: 4060.0, y: 1910.0), mm: 63.5), fill: Solid("cast_steel")),
             (name: "Bustle floor", group: Turret, outline: Plate(from: (x: 4060.0, y: 1910.0), to: (x: 3700.0, y: 1870.0), mm: 25.0), fill: Solid("cast_steel")),
             (name: "Gun shield", group: Mantlet, outline: Arc(center: (x: 2300.0, y: 2235.0), radius: 340.0, mm: 89.0, start_deg: 130.0, end_deg: 230.0), fill: Solid("cast_steel")),
-            (name: "Recoil cylinder, upper", group: Turret, outline: Polygon([(x: 2360.0, y: 2345.0), (x: 2740.0, y: 2345.0), (x: 2740.0, y: 2410.0), (x: 2360.0, y: 2410.0)]), fill: Solid("mild_steel")),
-            (name: "Recoil cylinder, lower", group: Turret, outline: Polygon([(x: 2360.0, y: 2070.0), (x: 2640.0, y: 2070.0), (x: 2640.0, y: 2125.0), (x: 2360.0, y: 2125.0)]), fill: Solid("mild_steel")),
+            // Recoil cylinder, upper: a steel wall round the oil of the recoil buffer (and recuperator), the oil a fire source.
+            (name: "Recoil cylinder, upper, top", group: Turret, outline: Polygon([(x: 2360.0, y: 2397.5), (x: 2740.0, y: 2397.5), (x: 2740.0, y: 2410.0), (x: 2360.0, y: 2410.0)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, upper, bottom", group: Turret, outline: Polygon([(x: 2360.0, y: 2345.0), (x: 2740.0, y: 2345.0), (x: 2740.0, y: 2357.5), (x: 2360.0, y: 2357.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, upper, back", group: Turret, outline: Polygon([(x: 2360.0, y: 2357.5), (x: 2372.5, y: 2357.5), (x: 2372.5, y: 2397.5), (x: 2360.0, y: 2397.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, upper, front", group: Turret, outline: Polygon([(x: 2727.5, y: 2357.5), (x: 2740.0, y: 2357.5), (x: 2740.0, y: 2397.5), (x: 2727.5, y: 2397.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, upper, oil", group: Turret, outline: Polygon([(x: 2372.5, y: 2357.5), (x: 2727.5, y: 2357.5), (x: 2727.5, y: 2397.5), (x: 2372.5, y: 2397.5)]), fill: Solid("hydraulic_oil")),
+            // Recoil cylinder, lower: a steel wall round the oil of the recoil buffer (and recuperator), the oil a fire source.
+            (name: "Recoil cylinder, lower, top", group: Turret, outline: Polygon([(x: 2360.0, y: 2112.5), (x: 2640.0, y: 2112.5), (x: 2640.0, y: 2125.0), (x: 2360.0, y: 2125.0)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, lower, bottom", group: Turret, outline: Polygon([(x: 2360.0, y: 2070.0), (x: 2640.0, y: 2070.0), (x: 2640.0, y: 2082.5), (x: 2360.0, y: 2082.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, lower, back", group: Turret, outline: Polygon([(x: 2360.0, y: 2082.5), (x: 2372.5, y: 2082.5), (x: 2372.5, y: 2112.5), (x: 2360.0, y: 2112.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, lower, front", group: Turret, outline: Polygon([(x: 2627.5, y: 2082.5), (x: 2640.0, y: 2082.5), (x: 2640.0, y: 2112.5), (x: 2627.5, y: 2112.5)]), fill: Solid("mild_steel")),
+            (name: "Recoil cylinder, lower, oil", group: Turret, outline: Polygon([(x: 2372.5, y: 2082.5), (x: 2627.5, y: 2082.5), (x: 2627.5, y: 2112.5), (x: 2372.5, y: 2112.5)]), fill: Solid("hydraulic_oil")),
             // The partial basket of the T23: a floor that the gunner's feet and the loader stand on,
             // hung from the turret ring behind the driver; the commander's platform on a post at the back.
             (name: "Basket floor", group: Turret, outline: Polygon([(x: 2120.0, y: 690.0), (x: 3560.0, y: 690.0), (x: 3560.0, y: 704.0), (x: 2120.0, y: 704.0)]), fill: Solid("mild_steel")),
