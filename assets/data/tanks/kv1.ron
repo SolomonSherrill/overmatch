@@ -29,6 +29,8 @@
         rollers: [(at: (x: 1400.0, y: 900.0), r: 110.0), (at: (x: 3200.0, y: 900.0), r: 110.0), (at: (x: 5000.0, y: 900.0), r: 110.0)],
         cut_at: 2750.0, near_mm: 335.0, middle_mm: 1660.0,
         arm_to: (x: 700.0, y: 480.0), arm_mm: 90.0,
+        // Rubber tyres on the road wheels (approximate thickness).
+        tyre_mm: Some(40.0),
     )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (

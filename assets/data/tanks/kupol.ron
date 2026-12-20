@@ -28,6 +28,8 @@
         idler: (at: (x: 350.0, y: 560.0), r: 300.0),
         cut_at: 2405.0, near_mm: 315.0, middle_mm: 1635.0,
         arm_to: (x: 620.0, y: 470.0), arm_mm: 90.0,
+        // Rubber tyres on the road wheels (approximate thickness).
+        tyre_mm: Some(40.0),
     )),
     // Cut lengthwise; the gun fires from the left, at the front.
     front: (

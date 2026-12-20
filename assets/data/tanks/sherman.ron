@@ -37,6 +37,8 @@
         rollers: [(at: (x: 1200.0, y: 820.0), r: 110.0), (at: (x: 2650.0, y: 820.0), r: 110.0), (at: (x: 4100.0, y: 820.0), r: 110.0)],
         cut_at: 2785.0, near_mm: 210.0, middle_mm: 1310.0,
         arm_to: (x: 440.0, y: 470.0), arm_mm: 120.0,
+        // Rubber tyres on the road wheels (approximate thickness).
+        tyre_mm: Some(40.0),
     )),
     // Cut lengthwise; the gun fires from the left, at the front. (On the centreline, as an M4A3(76)W:
     // the large-hatch hull and the T23 turret.)

@@ -551,3 +551,30 @@ fn stowed_rounds_say_what_they_are() {
         assert!(seen.contains(&k), "no {k:?} stowed in any tank");
     }
 }
+
+/// Road wheels with rubber tyres show the rubber where the cut across meets them, and only those.
+#[test]
+fn tyred_road_wheels_show_their_rubber() {
+    let data = GameData::embedded();
+    let rubber = data.material_id("rubber").unwrap();
+    let mut seen = 0;
+    for t in &data.tanks {
+        let Some(gear) = &t.running_gear else {
+            continue;
+        };
+        let (g, at) = t.side.on_grid(&data, 4.0, t.calibre()).unwrap();
+        for m in (t.side.modules.iter()).filter(|m| m.kind == ModuleKind::RoadWheel) {
+            let tyres: Vec<_> = m.parts.iter().filter(|p| p.material == "rubber").collect();
+            assert_eq!(!tyres.is_empty(), gear.tyre_mm.is_some(), "{}", t.id);
+            for p in tyres {
+                let (lo, hi) = p.shape.bbox();
+                // (On the first disc: between the discs is air.)
+                let mid = V2::new(lo.x + 0.5 * gear.disc_mm, 0.5 * (lo.y + hi.y)) + at;
+                let (i, j) = g.cell_at(mid.x, mid.y).unwrap();
+                assert_eq!(g.mat[g.idx(i, j)], rubber, "{} at {mid:?}", t.id);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0);
+}
