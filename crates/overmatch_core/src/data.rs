@@ -240,8 +240,9 @@ pub struct JetDef {
     /// The jet breaks into particles this long after it forms, per mm of the charge's width,
     /// microseconds. (Bigger charges make thicker jets, that last longer.)
     pub breakup_us_per_mm: f32,
-    /// Each piece of the jet comes out this much off the axis, to one side or the other, m/s (the
-    /// liner and the charge are never quite even).
+    /// Each piece of the jet goes this much off the axis, to one side or the other, m/s (the liner
+    /// and the charge are never quite even), once the jet has broken up: while it is whole, its
+    /// pieces cannot wander apart.
     pub drift_m_s: f32,
     /// Once it has broken up, each particle wanders off sideways by about this share of its own
     /// speed (seeded): far from the plate they land beside the hole, each making a shallow one of
