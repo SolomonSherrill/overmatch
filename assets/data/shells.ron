@@ -389,8 +389,8 @@
         id: "ap_90",
         name: "Armor-piercing shot, 90 mm",
         short: "AP90",
-        // Entered service: the AP M77 as a round of the 90 mm gun M3, dated by the M36 that first carried it, 1944 (no date for the shot itself found): https://en.wikipedia.org/wiki/M36_tank_destroyer
-        year: 1944,
+        // Entered service: the AP M77 as a round of the 90 mm gun M3 on the M26 Pershing, the player's tank here (guns.ron), 1945 (no date for the shot itself found): https://en.wikipedia.org/wiki/M26_Pershing
+        year: 1945,
         description: "The 90 mm gun's heavy solid shot. Hits hard up close, fades with distance.",
         caliber_mm: 90.0,
         length_mm: 330.0,
@@ -422,8 +422,8 @@
         id: "apcbc_90",
         name: "Armor-piercing capped, ballistic cap, 90 mm",
         short: "APCBC90",
-        // Entered service: the APC M82 as a round of the 90 mm gun M3, dated by the M36, 1944: https://en.wikipedia.org/wiki/M36_tank_destroyer
-        year: 1944,
+        // Entered service: the APC M82 as a round of the 90 mm gun M3 on the M26 Pershing (guns.ron), 1945: https://en.wikipedia.org/wiki/M26_Pershing
+        year: 1945,
         description: "The 90 mm gun's capped shot. Keeps its speed far out and survives hard faces.",
         caliber_mm: 90.0,
         length_mm: 417.0,

@@ -93,8 +93,9 @@ mod tests {
         assert!(of("apcbc") > of("apc") + 10.0);
     }
 
-    /// The explosive in a shell is paid for once, by its energy: the core premium leaves it out
-    /// (it once counted the HESH's whole 3 kg of filler as hard core as well).
+    /// The explosive in a shell is not paid for as hard core: the core premium leaves it out (it once
+    /// counted the HESH's whole 3 kg of filler as hard core), so it is paid for by its energy, and by
+    /// its material value like every material in the shell.
     #[test]
     fn the_filler_is_paid_for_once() {
         let data = GameData::embedded();

@@ -67,8 +67,9 @@
             backdrop: Some("night"),
             tank: "kv1e",
             facing: Front,
-            // (Solomon, decision 15) The screens hold against one round of either 75 mm shell
-            // everywhere at 500-1000 m (examples/sure.rs); the win is the driver's visor slit.
+            // (Solomon, decision 15) At this range the screens hold against one round of either
+            // 75 mm shell (examples/sure.rs, 16 varied runs a point up the whole front: none wins
+            // more than 3, the unscreened mantlet); the win is the driver's visor slit.
             range_m: 800.0,
             gun_height_m: 2.24,
             gun: "m3_75",

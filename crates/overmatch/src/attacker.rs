@@ -10,7 +10,7 @@ use crate::storage::Store;
 use crate::ui::Popup;
 use crate::ui::act::Act;
 use bevy::prelude::*;
-use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Progress, Stars, Watch};
+use overmatch_core::attack::{Aimed, Attempt, Level, Levels, Progress, Stars, Watch, price};
 use overmatch_core::gun;
 use overmatch_core::recording::Motion;
 use overmatch_core::{GameData, RangeSetup, Resolution};
@@ -165,9 +165,13 @@ const LAST: &str = "last-level";
 const GUNS: &str = "guns";
 
 /// The KV-1 level: the plain KV-1 with the 76 mm until Dec 19, now the screened KV-1, the 75 mm's
-/// last level (Solomon, decision 15). A save keeps what it had won there under the new level.
+/// last level (Solomon, decision 15). What was won on the plain KV-1 does not count for it
+/// (decision 27); the guns it opened stay open (decision 26).
 const KV1_BEFORE: &str = "kv1_front";
 const KV1_NOW: &str = "kv1e_front";
+/// Set once a save has been cleared of the plain KV-1's results that the builds of Dec 19-20 kept
+/// under the screened KV-1's id.
+const KV1_CLEARED: &str = "kv1e-cleared";
 
 #[derive(Resource)]
 pub struct Attacker {
@@ -229,8 +233,21 @@ impl Attacker {
         // (The KV-1 level became the screened KV-1, a different tank, gun and range: the old level's
         // best result and its stars do not carry over, and the KV-1E shows as unbeaten (Solomon,
         // decision 27). The guns it opened stay open, below.)
-        let dropped = self.best.iter().any(|b| b.level == KV1_BEFORE);
-        self.best.retain(|b| b.level != KV1_BEFORE);
+        // The builds of Dec 19-20 moved a won plain KV-1 to the screened KV-1's id and saved it:
+        // once (`KV1_CLEARED`, so that later price changes cannot touch a real win), a result kept
+        // under that id whose spending the screened KV-1's level cannot make (not a sum of its
+        // rounds' prices within its budget) is that moved one, and goes too.
+        let cleared = matches!(store.load(KV1_CLEARED), Ok(Some(_)));
+        let moved =
+            |b: &Best| !cleared && b.level == KV1_NOW && !self.could_spend(data, KV1_NOW, b.spent);
+        let dropped = self.best.iter().any(|b| b.level == KV1_BEFORE || moved(b));
+        let keep: Vec<bool> = self
+            .best
+            .iter()
+            .map(|b| b.level != KV1_BEFORE && !moved(b))
+            .collect();
+        let mut keep = keep.into_iter();
+        self.best.retain(|_| keep.next().unwrap_or(true));
         if self.last.as_deref() == Some(KV1_BEFORE) {
             self.last = Some(KV1_NOW.into());
         }
@@ -259,12 +276,38 @@ impl Attacker {
         }
         // (Not written while the stars cannot be read: they may come back.)
         if read.is_ok() {
+            if !cleared && let Err(e) = self.store.save(KV1_CLEARED, "true") {
+                warn!("stars: {e}");
+            }
             if before && let Err(e) = self.store.save_list(GUNS, &self.guns) {
                 warn!("guns: {e}");
             }
             self.keep_guns(data);
         }
         read
+    }
+
+    /// Whether `spent` is what a win of the level `id` can cost: a sum of the prices of its gun's
+    /// rounds, within its budget. (Nothing spent counts too.)
+    fn could_spend(&self, data: &GameData, id: &str, spent: u32) -> bool {
+        let Some(level) = self.levels.levels.iter().find(|l| l.id == id) else {
+            return true;
+        };
+        let prices: Vec<usize> = level
+            .shells(data)
+            .iter()
+            .map(|s| price(data, s) as usize)
+            .collect();
+        let top = level.budget as usize;
+        if spent as usize > top {
+            return false;
+        }
+        let mut can = vec![false; top + 1];
+        can[0] = true;
+        for n in 1..=top {
+            can[n] = prices.iter().any(|&p| p > 0 && p <= n && can[n - p]);
+        }
+        can[spent as usize]
     }
 
     /// Keep the guns open now with those open before.
@@ -1315,7 +1358,7 @@ mod tests {
     /// screened KV-1.
     #[cfg(feature = "native")]
     #[test]
-    fn an_old_save_keeps_its_guns_and_its_kv1() {
+    fn an_old_save_keeps_its_guns_not_its_kv1() {
         let data = GameData::embedded();
         let gun = |id: &str| data.guns.iter().position(|g| g.id == id).unwrap();
         let won = |id: &str| Best {
@@ -1380,13 +1423,41 @@ mod tests {
             .save_list(STARS, &[&both[..], &m1[..]].concat())
             .unwrap();
         assert!(reload(&no_kv1).guns_open(&data) > gun("m3_90"));
+        // (Loaded by the builds of Dec 19-20, which kept a won plain KV-1 as the screened KV-1's,
+        // spent with the 76 mm's prices: that goes, once, and the guns stay. A real win of the
+        // screened KV-1, spent on its 75 mm rounds, stays, and so does anything once cleared.)
+        let at = |id: &str, spent| Best { spent, ..won(id) };
+        let ap_75 = price(&data, data.shell("ap_75").unwrap());
+        let moved = dir(4);
+        let store = Store::in_folder(&moved);
+        store
+            .save_list(STARS, &[&both[..], &[at(KV1_NOW, 1055)]].concat())
+            .unwrap();
+        store.save_list(GUNS, &["m6_37", "m3_75", "m1_76"]).unwrap();
+        for _ in 0..2 {
+            let a = reload(&moved);
+            assert!(!a.won(KV1_NOW));
+            assert_eq!(a.best.len(), both.len());
+            assert!(a.guns_open(&data) > gun("m1_76"));
+        }
+        let real = dir(5);
+        let store = Store::in_folder(&real);
+        store
+            .save_list(STARS, &[&both[..], &[at(KV1_NOW, 2 * ap_75)]].concat())
+            .unwrap();
+        assert!(reload(&real).won(KV1_NOW));
+        let store = Store::in_folder(&moved);
+        store
+            .save_list(STARS, &[&both[..], &[at(KV1_NOW, 1055)]].concat())
+            .unwrap();
+        assert!(reload(&moved).won(KV1_NOW));
         // (Made since: the guns it has are kept with it.)
         let since = dir(2);
         let store = Store::in_folder(&since);
         store.save_list(STARS, &both).unwrap();
         store.save_list(GUNS, &["m6_37", "m3_75"]).unwrap();
         assert_eq!(reload(&since).guns_open(&data), gun("m3_75") + 1);
-        for d in [only, kv1, since, no_kv1] {
+        for d in [only, kv1, since, no_kv1, moved, real] {
             std::fs::remove_dir_all(d).unwrap();
         }
     }

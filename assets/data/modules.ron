@@ -58,7 +58,8 @@
         //
         // `year` is when the round entered service, for the drawing to pick its nation's colour code
         // of that era. Where no source dates the round itself, it is the year its gun (the one the
-        // tank here fires it from) entered service:
+        // tank here fires it from) entered service, unless a source shows the round in service with
+        // an older gun (the HE M71):
         //   - Mle 1916 rounds: as rounds of the Puteaux SA 18 (modèle 1918) in the FT, 1918:
         //     https://en.wikipedia.org/wiki/Puteaux_SA_18
         //   - 7.5 cm KwK 40 rounds: the gun went into the Panzer IV from April 1942:
@@ -77,8 +78,8 @@
         //     projectiles served earlier in the 3-inch gun): https://en.wikipedia.org/wiki/76_mm_gun_M1
         //   - 90 mm M41 rounds (AP-T M318, HEAT-T M348): the M48 was standardized in 1953:
         //     https://en.wikipedia.org/wiki/M48_Patton
-        //   - HE M71: a WW2 round of the 90 mm gun M1/M2/M3 (in that article's table), dated by the
-        //     M36 that first carried the tank version, 1944:
+        //   - HE M71: older than the M48's gun, a WW2 round of the 90 mm gun M1/M2/M3 (in that
+        //     article's table), dated by the M36 that first carried the tank version, 1944:
         //     https://en.wikipedia.org/wiki/90_mm_gun_M1/M2/M3, https://en.wikipedia.org/wiki/M36_tank_destroyer
         //   - The Warden's: invented, dated like the real rounds they resemble: the APFSDS as the DM33
         //     (1987, https://en.wikipedia.org/wiki/120%C3%97570mm_NATO), the HEAT as the first 120 mm
