@@ -584,8 +584,9 @@ impl Painter<'_> {
 
     /// Where cell (i, j), which looks like `c`, lies in its part, for its tile (Normal view); none
     /// for air or a material without a tile. `key` gives the part of any cell within `reach`.
-    /// Cut armor (whole or not) gets the bright edge where it meets the air outside and an outline
-    /// only where it meets another material (its inner face sits on the back wall's shade, and
+    /// Cut armor gets the bright edge where it meets the air outside while the cell is sound (a
+    /// damaged one keeps its damage colours, as before the tiles), and an outline only where it
+    /// meets another material (its inner face sits on the back wall's shade, and
     /// plates of one material run on without a seam); every other part an outline wherever it meets
     /// something else, the block under its top edge lit and the one over its bottom edge shaded.
     fn place(
@@ -605,7 +606,7 @@ impl Painter<'_> {
         let (x, y) = (i as isize, j as isize);
         let sides = [key(x - u, y), key(x + u, y), key(x, y - u), key(x, y + u)];
         let (bright, outline, band, top) = if cut {
-            let bright = sides.contains(&OUTSIDE);
+            let bright = sides.contains(&OUTSIDE) && c.sound() >= 1.0;
             let other = sides
                 .iter()
                 .any(|&n| n > INSIDE && key_mat(n) != key_mat(k));
@@ -1527,6 +1528,95 @@ mod tests {
             end.sim.state_hash()
         };
         assert_eq!(run(false), run(true));
+    }
+
+    /// A cut face's bright outer edge is only on sound cells: damaged armor next to the air outside
+    /// keeps its damage colours (the review found the tiles had lost this).
+    #[test]
+    fn damaged_cut_armor_has_no_bright_edge() {
+        use crate::player::Tick;
+        use bevy::ecs::system::RunSystemOnce;
+        use overmatch_core::tank::ModuleKind;
+        use overmatch_core::{Facing, V2};
+        let mut w = crate::ui::world_for_tests();
+        w.init_resource::<Assets<Image>>();
+        w.init_resource::<CanvasPatches>();
+        w.init_resource::<DrawTimes>();
+        let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+        w.insert_resource(backdrop);
+        w.run_system_once(setup).unwrap();
+        settle(&mut w);
+        let fire = |mut range: ResMut<Range>, mut player: ResMut<Player>| {
+            let at = V2::new(6000.0, 1300.0);
+            range
+                .add_tank("ft", Facing::Front, at, &mut player)
+                .unwrap();
+            let section = range.section(0).unwrap();
+            let mut all = section.modules.iter();
+            let engine = all.find(|m| m.kind == ModuleKind::Engine).unwrap();
+            let (lo, hi) = engine.shape.bbox();
+            let at = (lo + hi) * 0.5 + range.setup.tanks[0].at;
+            (range.gun.aim_x_mm, range.gun.aim_mm) = (at.x, at.y);
+            range.solve_aim();
+            range.fire(&mut player, 0.0).unwrap();
+        };
+        w.run_system_once(fire).unwrap();
+        let walls = |range: Res<Range>, mut b: ResMut<crate::backdrop::Backdrop>| b.shelter(&range);
+        w.run_system_once(walls).unwrap();
+        let start = std::time::Instant::now();
+        while w.resource::<Player>().at_rest().is_none() {
+            assert!(start.elapsed().as_secs() < 900, "it never comes to rest");
+            w.resource_mut::<Player>().advance(Tick {
+                dt: 0.05,
+                speed: 1.0,
+                step: false,
+            });
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
+        let look = Look::new(w.resource::<Palettes>(), &range.data);
+        let armor = crate::render::shells(range);
+        let inner = crate::render::patterns(range);
+        let painter = Painter {
+            s,
+            look: &look,
+            view: View::Normal,
+            armor: &armor,
+            inner: &inner,
+            stood: None,
+            walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
+            unit: 1,
+        };
+        let (mut bright, mut damaged_edge) = (0, 0);
+        for j in 0..s.h {
+            for i in 0..s.w {
+                let c = j / CHUNK * s.chunks_w + i / CHUNK;
+                let Some(l) = s.chunk(c) else { continue };
+                let cell = l.at(j % CHUNK * CHUNK + i % CHUNK).0;
+                let key = |x: isize, y: isize| painter.key_at(x, y);
+                let Some(p) = painter.place(cell, i, j, key) else {
+                    continue;
+                };
+                let outside = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .iter()
+                    .any(|&(dx, dy)| key(i as isize + dx, j as isize + dy) == OUTSIDE);
+                let cut = armor.get(cell.owner).is_some();
+                if p.bright {
+                    bright += 1;
+                    assert!(
+                        cell.sound() >= 1.0,
+                        "a damaged cell at {i},{j} has the bright edge"
+                    );
+                } else if cut && outside && cell.sound() < 1.0 {
+                    damaged_edge += 1;
+                }
+            }
+        }
+        assert!(bright > 0, "no bright edge at all");
+        assert!(
+            damaged_edge > 0,
+            "the shot left no damaged armor on the outside"
+        );
     }
 
     /// A cut face's bright outer edge follows the air next to it, also across a chunk border:
