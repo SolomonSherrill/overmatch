@@ -57,11 +57,10 @@ const LAST: f32 = 0.12;
 /// about 3 s); the ease in and the move back play over the impact, which plays anyway.
 pub const MOST_S: f32 = BEAT_END_S + FLY_MAX_S;
 const _: () = assert!(MOST_S <= 3.0 + 1e-3);
-/// At the contact the camera eases in to where a cell of this many mm is one screen pixel (a
-/// point: 2 x 2 physical pixels on a Retina screen), so that the impact is drawn on a clean grid
-/// (Solomon: about 1.7x the flight's zoom at Standard), over `IN_S`; then it moves to the aiming
-/// view over `BACK_S`.
-const CONTACT_MM: f32 = 4.0;
+// At the contact the camera eases in to where one sim cell is one screen pixel (a point: 2 x 2
+// physical pixels on a Retina screen), so that the impact is drawn on a clean grid (Solomon:
+// about 1.7x the flight's zoom at Standard), over `IN_S`; then it moves to the aiming view over
+// `BACK_S`. (See `Plan::contact_ppc`.)
 const IN_S: f32 = 0.3;
 const BACK_S: f32 = 0.5;
 /// The shake when it fires: from so long after, so many sprite pixels across and up (from the
@@ -420,7 +419,7 @@ pub struct Plan {
     /// shot, from the whip to the contact.
     pub tank_view: Vec2,
     pub hold_ppc: f32,
-    /// The zoom at the contact: whole screen pixels per cell (`CONTACT_MM`).
+    /// The zoom at the contact: one cell per screen point, in physical pixels per cell.
     pub contact_ppc: f32,
     /// The top left corner of the firing tank's picture, and the middle of its muzzle: at the
     /// true distance from the range.
@@ -561,7 +560,10 @@ impl Plan {
             tank_view,
             hold_ppc,
             // (Never further out than the flight's zoom, on a window large enough for that.)
-            contact_ppc: (at.scale.max(1.0).round() * at.cell / CONTACT_MM)
+            contact_ppc: at
+                .scale
+                .max(1.0)
+                .round()
                 .max(crate::render::whole_scale(hold_ppc)),
             corner,
             muzzle,
@@ -1692,11 +1694,11 @@ mod tests {
         }
     }
 
-    /// At Fine the contact zoom is the same picture: a 4 mm stretch is one screen point, two cells
-    /// to it, still a clean grid.
+    /// At Fine too, one cell is one screen point at the contact (CLAUDE.md): further in than at
+    /// Standard, since the flight's zoom frames the same tank with cells half the size.
     #[test]
     fn the_contact_zoom_is_the_same_at_fine() {
-        let mut p = plan();
+        let p = plan();
         let fine = {
             let all = PlayerTank::embedded();
             let tank = all.iter().find(|t| t.id == "sherman76").unwrap();
@@ -1716,9 +1718,10 @@ mod tests {
                 false,
             )
         };
-        assert_eq!(fine.contact_ppc, 1.0);
-        p.contact_ppc /= 2.0;
+        assert_eq!(fine.contact_ppc, 2.0);
         assert_eq!(fine.contact_ppc, p.contact_ppc);
+        let ratio = fine.contact_ppc / fine.hold_ppc;
+        assert!((3.0..4.0).contains(&ratio), "{ratio}x at Fine");
     }
 
     /// How far the layers above the horizon move at the top of the flight (Solomon: the ground
