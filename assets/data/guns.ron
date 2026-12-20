@@ -49,7 +49,7 @@
         tank_name: "M26 Pershing",
         // M26 Pershing: fire height 78 in (afvdatabase.com/usa/m26pershing.html).
         muzzle_height_m: 1.98,
-        rounds: [],
+        rounds: ["ap_90", "apcbc_90", "apcr_90"],
     ),
     (
         id: "m68_105",
@@ -60,7 +60,7 @@
         tank_name: "M60",
         // M60: fire height about 83 in (afvdatabase.com/usa/m60.html).
         muzzle_height_m: 2.11,
-        rounds: [],
+        rounds: ["hesh_105", "heat_105"],
     ),
     (
         id: "m256_120",
