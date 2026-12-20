@@ -65,7 +65,9 @@ pub fn shell_price(data: &GameData, s: &ShellDef) -> f64 {
         && let Some(id) = data.material_id(&e.material)
     {
         let m = data.mat(id);
-        let core_kg = crate::calibration::core_kg(data, &s.id);
+        // (Without the explosive in it: the filler is paid for by its energy, below.)
+        let core_kg = crate::calibration::core_kg(data, &s.id)
+            - crate::calibration::filler_in_core_kg(data, &s.id);
         core =
             20.0 * core_kg * (m.density as f64 / 7850.0).powi(3) * (m.hardness_bhn as f64 / 500.0);
     }
@@ -89,5 +91,28 @@ mod tests {
         let data = GameData::embedded();
         let of = |id: &str| shell_price(&data, data.shell(id).unwrap());
         assert!(of("apcbc") > of("apc") + 10.0);
+    }
+
+    /// The explosive in a shell is paid for once, by its energy: the core premium leaves it out
+    /// (it once counted the HESH's whole 3 kg of filler as hard core as well).
+    #[test]
+    fn the_filler_is_paid_for_once() {
+        let data = GameData::embedded();
+        let filler = |id: &str| crate::calibration::filler_in_core_kg(&data, id);
+        assert!(
+            (filler("hesh_105") - 2.99).abs() < 0.05,
+            "{}",
+            filler("hesh_105")
+        );
+        assert!(
+            (filler("heat_105") - 1.0).abs() < 0.05,
+            "{}",
+            filler("heat_105")
+        );
+        assert!(filler("aphe") > 0.0 && filler("ap") == 0.0);
+        for s in &data.shells {
+            let core = crate::calibration::core_kg(&data, &s.id);
+            assert!(filler(&s.id) <= core, "{}", s.id);
+        }
     }
 }

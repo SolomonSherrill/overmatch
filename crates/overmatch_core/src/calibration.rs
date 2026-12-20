@@ -48,6 +48,28 @@ pub fn core_kg(data: &GameData, shell: &str) -> f64 {
     cells.iter().filter(|c| c.penetrator).map(|c| c.mass).sum()
 }
 
+/// What of its penetrator (as `core_kg` counts it) is explosive filler, kg.
+pub fn filler_in_core_kg(data: &GameData, shell: &str) -> f64 {
+    let def = data.shell(shell).expect("shell");
+    let fills = |id: &str| {
+        data.material_id(id)
+            .is_some_and(|m| data.mat(m).detonates.is_some())
+    };
+    if def.legend.iter().all(|e| !fills(&e.material)) {
+        return 0.0;
+    }
+    let cells = build_cells(def, data, 0.5);
+    let core = |c: &&crate::shell::ShellCell| {
+        c.penetrator || !def.legend.iter().any(|e| !e.penetrator && !e.cap)
+    };
+    cells
+        .iter()
+        .filter(core)
+        .filter(|c| fills(&data.mat(c.mat).id))
+        .map(|c| c.mass)
+        .sum()
+}
+
 /// The energy of the explosive in it, MJ.
 pub fn filler_mj(data: &GameData, shell: &str) -> f64 {
     let def = data.shell(shell).expect("shell");
