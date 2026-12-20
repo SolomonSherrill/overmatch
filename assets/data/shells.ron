@@ -428,7 +428,10 @@
     (
         // Close to the American M393 (the British L35): a thin mild-steel case full of plastic
         // explosive (about 3 kg) behind a soft round nose, and a base fuze with a short delay so the
-        // filler has squashed onto the armor before it goes off. Shape approximate.
+        // filler has squashed onto the armor before it goes off. Shape approximate. (The delay is a
+        // placeholder in the range of base fuzes, 0.1 to 0.3 ms: the putty flows out along the face
+        // at about the speed it arrives, some 580 m/s each way, so in 0.2 ms the pad is about two
+        // calibres across.)
         id: "hesh_105",
         name: "High explosive squash head, 105 mm",
         short: "HESH",
@@ -441,10 +444,10 @@
         mass_kg: 11.26,
         muzzle_velocity: 732.0,
         drag_cd: 0.36,
-        fuze: Some((delay_ms: 0.3, fragment_mm: 16.0, squash: true)),
+        fuze: Some((delay_ms: 0.2, fragment_mm: 16.0, squash: true)),
         legend: [
             (ch: 'W', material: "cap_steel", penetrator: true),
-            (ch: 'F', material: "explosive", penetrator: true, kg: Some(2.99)),
+            (ch: 'F', material: "plastic_explosive", penetrator: true, kg: Some(2.99)),
         ],
         layout: [
             "..WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.........................",

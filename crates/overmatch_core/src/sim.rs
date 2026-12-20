@@ -1036,6 +1036,7 @@ impl Sim {
         dt.min(self.body_pair_dt())
             .min(self.body_crew_dt())
             .min(self.fuze_dt())
+            .min(self.pad_dt())
             .max(fine)
     }
 
@@ -1096,6 +1097,7 @@ impl Sim {
             self.find_fires();
         }
         self.step_fire(dt);
+        self.step_pads(dt);
         self.step_fuzes();
         self.step_loose();
         self.step_grains(dt);

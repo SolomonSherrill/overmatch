@@ -1134,21 +1134,20 @@ impl Recorder {
             // The pads squashed onto armor, a speck per cell they cover (numbered after any
             // particle, so that the key still finds them).
             let cell = sim.cell_mm as f32;
-            let mut pad: Vec<(i32, i32)> = sim
+            let mut pad: Vec<(i32, i32, MatId)> = sim
                 .fuzes
                 .pad_bits()
-                .map(|p| {
+                .map(|(p, mat)| {
                     (
                         (p.x as f32 / cell).floor() as i32,
                         (p.y as f32 / cell).floor() as i32,
+                        mat,
                     )
                 })
                 .collect();
             pad.sort_unstable();
-            pad.dedup();
-            let filler = || sim.data.material_id("explosive").unwrap_or(AIR);
-            let filler = if pad.is_empty() { AIR } else { filler() };
-            for (n, (i, j)) in pad.into_iter().enumerate() {
+            pad.dedup_by_key(|p| (p.0, p.1));
+            for (n, (i, j, filler)) in pad.into_iter().enumerate() {
                 specks.push(Speck {
                     x: (i as f32 + 0.5) * cell,
                     y: (j as f32 + 0.5) * cell,

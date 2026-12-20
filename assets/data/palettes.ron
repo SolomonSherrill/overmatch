@@ -61,6 +61,9 @@
         (material: "propellant", base: "#8A7A4A", marks: [(a: 3, b: 1, every: 4, colour: "#6B5E36")]),
         // Putty yellow, as in the HEAT and HESH look.
         (material: "explosive", base: "#CDBB6E", marks: [(a: 1, b: 2, every: 5, colour: "#A8994F")]),
+        // The putty of a squash head's pad: paler than cast filler (plastic explosive is an off-white
+        // putty), smoother.
+        (material: "plastic_explosive", base: "#EEE6BE", marks: [(a: 2, b: 3, every: 7, colour: "#D6CC9E")]),
         // Amber, with a lighter line at the surface. (The board's #A9782E / #C98F3A, one step darker:
         // the lightest at which a hot cell still stands out on it in every palette.)
         (material: "petrol", base: "#A6762D", marks: [(a: 0, b: 1, every: 5, colour: "#C68D39")]),

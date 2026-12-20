@@ -405,10 +405,13 @@ impl Sim {
             let sp_props = self.props[cmat as usize];
             let hard_ratio = (tp.hardness / sp_props.hardness).sqrt() as f64;
             // (Nothing holds a cap from the side: it gives way at its plain strength, not at what a
-            // nose bears that is as wide as what pushes it. Nor a flowing rod, but for its own
-            // inertia: Tate (1986) puts that at 1.7 times its strength.)
+            // nose bears that is as wide as what pushes it. Nor the thin case of a squash head, with
+            // only putty inside it. Nor a flowing rod, but for its own inertia: Tate (1986) puts
+            // that at 1.7 times its strength.)
             let rod = self.is_flowing_rod(si) && Some(cmat) == self.bodies[si].extent.pen_mat;
-            let bears = if self.bodies[si].is_cap(&self.bodies[si].cells[ci]) {
+            let unheld =
+                self.bodies[si].is_cap(&self.bodies[si].cells[ci]) || self.bodies[si].tips.squash;
+            let bears = if unheld {
                 sp_props.yield_pa
             } else if rod {
                 1.7 * sp_props.yield_pa
@@ -740,8 +743,9 @@ impl Sim {
         // that is thick enough to hold firm and the shell so fast that its inertia adds the rest. One
         // that stops early, or is through the hard part first, keeps its nose; else the
         // nose goes to pieces, for the length of a calibre, and the stump carries on.
-        // (Not into a ductile rod: that flows, and wears away.)
-        let cracks = !self.is_flowing_rod(si);
+        // (Not into a ductile rod: that flows, and wears away. Nor into a squash head: its soft
+        // case and putty squash flat against the plate, cell by cell, as they are made to.)
+        let cracks = !self.is_flowing_rod(si) && !self.bodies[si].tips.squash;
         if cracks && too_hard > 0.0 && self.bodies[si].kind == crate::shell::BodyKind::Shell {
             let b = &self.bodies[si];
             let r = b.penetrator_radius();

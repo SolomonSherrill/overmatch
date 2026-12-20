@@ -18,6 +18,32 @@ const PIECE_REACH_MM: f64 = 300.0;
 /// Part of a pad: where it is, kg, and the cells of the face it lies on.
 type Lump = (V2, f64, Vec<usize>);
 
+/// A charge going off: where, kg, what, its case, the cells it lies on (none: in the open) and,
+/// on them, how thick it is, mm.
+#[derive(Clone)]
+struct Charge {
+    at: V2,
+    kg: f64,
+    mat: MatId,
+    case: Vec<Casing>,
+    on: Vec<usize>,
+    thick_mm: f64,
+}
+
+/// A bit of a squash head's filler squashed onto the armor: where it is, kg, the point of the
+/// face under it, the face's outward normal there, and how fast it flows along the face, m/s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PadBit {
+    pub at: V2,
+    pub kg: f64,
+    pub on: V2,
+    pub n: V2,
+    pub vel: V2,
+    /// The way it flows out from where it landed: sideways, and away from the face it met.
+    pub out: V2,
+    pub mat: MatId,
+}
+
 /// The fuzes that have armed.
 #[derive(Clone, Default, PartialEq)]
 pub struct Fuzes {
@@ -25,9 +51,8 @@ pub struct Fuzes {
     /// does not have the base with the fuze.)
     armed: BTreeMap<u32, f64>,
     burst: BTreeSet<u32>,
-    /// Filler squashed against what a squash head has hit, by the number of the shell: where, kg, and
-    /// a point of what it lies on.
-    pads: BTreeMap<u32, Vec<(V2, f64, V2)>>,
+    /// Filler squashed against what a squash head has hit, by the number of the shell.
+    pads: BTreeMap<u32, Vec<PadBit>>,
 }
 
 // (Written out by hand so that the pads show only where there are some: the state hash of a run
@@ -63,14 +88,60 @@ impl Fuzes {
         }
     }
 
-    /// Where the pads squashed onto armor lie (one point per bit, in no set order of shells).
-    pub(crate) fn pad_bits(&self) -> impl Iterator<Item = V2> + '_ {
-        self.pads.values().flatten().map(|b| b.0)
+    /// Where the pads squashed onto armor lie, and what they are (one point per bit, in no set
+    /// order of shells).
+    pub fn pad_bits(&self) -> impl Iterator<Item = (V2, MatId)> + '_ {
+        self.pads.values().flatten().map(|b| (b.at, b.mat))
     }
 
     /// Did this body go off (and not just break up)?
     pub(crate) fn has_burst(&self, body: u32) -> bool {
         self.burst.contains(&body)
+    }
+}
+
+/// How wide a pad is across the face, mm, and its kg: the width the middle 90 % of its filler
+/// covers (a few stray bits at its rim do not make it wider), and a cell.
+pub(crate) fn pad_extent(pad: &[PadBit], cell_mm: f64) -> (f64, f64) {
+    let total: f64 = pad.iter().map(|p| p.kg).sum();
+    if pad.is_empty() || total <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let mid = pad.iter().fold(V2::ZERO, |s, p| s + p.at * p.kg) * (1.0 / total);
+    let n = pad.iter().fold(V2::ZERO, |s, p| s + p.n * p.kg);
+    let along = if n.len2() > 1e-12 {
+        n.norm().perp()
+    } else {
+        V2::new(1.0, 0.0)
+    };
+    let mut s: Vec<(f64, f64)> = pad
+        .iter()
+        .map(|p| ((p.at - mid).dot(along), p.kg))
+        .collect();
+    s.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at = |share: f64| {
+        let mut sum = 0.0;
+        for &(x, kg) in &s {
+            sum += kg;
+            if sum >= share * total {
+                return x;
+            }
+        }
+        s.last().map_or(0.0, |l| l.0)
+    };
+    (at(0.95) - at(0.05) + cell_mm, total)
+}
+
+impl Fuzes {
+    /// Each pad on the armor now: the number of its shell, how wide it is across the face (the
+    /// middle 90 % of its filler), mm, and its kg.
+    pub fn pads_now(&self, cell_mm: f64) -> Vec<(u32, f64, f64)> {
+        let each = self.pads.iter();
+        each.map(|(&id, p)| {
+            let (w, kg) = pad_extent(p, cell_mm);
+            (id, w, kg)
+        })
+        .collect()
     }
 }
 
@@ -149,56 +220,145 @@ impl Sim {
         }
         // (It goes on the way it was going until it meets the armor, and spreads there.)
         let mut at = b.cell_world(c);
-        let dir = b.point_vel(at).norm();
+        let v = b.point_vel(at);
+        let dir = v.norm();
         let cell = self.cell_mm;
         let reach = self.data.shell(&b.shell_id).map_or(0.0, |s| s.length_mm);
         let mut on = at;
+        let mut face = None;
         for n in 0..(reach / cell).ceil() as usize {
             let q = at + dir * (n as f64 * cell);
             let solid = self
                 .grid
                 .cell_at(q.x, q.y)
                 .map(|(i, j)| self.grid.idx(i, j));
-            if solid.is_some_and(|k| self.grid.mat[k] != crate::data::AIR) {
+            if let Some(k) = solid.filter(|&k| self.grid.mat[k] != crate::data::AIR) {
                 at = q - dir * cell;
                 on = q;
+                face = Some(k);
                 break;
             }
         }
-        self.fuzes
-            .pads
-            .entry(b.id)
-            .or_default()
-            .push((at, c.mass, on));
+        // It meets the face and turns along it, to its own side of the shell's axis, as a soft
+        // solid squeezed against a wall does: at the speed it came in, less what its own strength
+        // takes (Bernoulli with the strength, v^2 - 2 Y / rho), keeping what it had along the face.
+        let n = face
+            .map(|k| V2::new(self.grid.nx[k] as f64, self.grid.ny[k] as f64))
+            .filter(|n| n.len2() > 0.25)
+            .map_or(-dir, |n| n.norm());
+        let along = n.perp();
+        let lateral = c.b - b.com.y;
+        let side = if lateral.abs() > 1e-9 {
+            b.body_to_world_vec(V2::new(0.0, lateral))
+                .dot(along)
+                .signum()
+        } else if ci.is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
+        let mp = &self.props[c.mat as usize];
+        let into = -v.dot(n);
+        let out = (into * into - 2.0 * mp.yield_pa as f64 / mp.rho as f64)
+            .max(0.0)
+            .sqrt();
+        let vel = match face {
+            Some(_) => along * (v.dot(along) + side * out),
+            None => V2::ZERO,
+        };
+        let bit = PadBit {
+            at,
+            kg: c.mass,
+            on,
+            n,
+            vel,
+            out: along * side + n,
+            mat: c.mat,
+        };
+        self.fuzes.pads.entry(b.id).or_default().push(bit);
         true
+    }
+
+    /// How long until a pad's fastest bit has flowed 40 % of a cell, s.
+    pub(crate) fn pad_dt(&self) -> f64 {
+        let fastest = self.fuzes.pads.values().flatten();
+        let v = fastest.map(|b| b.vel.len()).fold(0.0, f64::max);
+        if v > 0.0 {
+            0.4 * self.cell_mm * 1e-3 / v
+        } else {
+            f64::MAX
+        }
+    }
+
+    /// The pads flow out along the faces they lie on, `dt` s, each bit staying on the surface: down
+    /// over a step, up and out of a dent (the crater the case makes), along the way out it was
+    /// given (`PadBit::out`). One that comes to the edge of what it lies on, or to something it
+    /// cannot climb, stops there.
+    pub(crate) fn step_pads(&mut self, dt: f64) {
+        if self.fuzes.pads.is_empty() {
+            return;
+        }
+        let cell = self.cell_mm;
+        let g = &self.grid;
+        let solid = |p: V2| {
+            g.cell_at(p.x, p.y)
+                .map(|(i, j)| g.idx(i, j))
+                .filter(|&k| g.mat[k] != crate::data::AIR)
+        };
+        // (How far up a wall or down a step it follows the surface in one go, cells.)
+        const CLIMB: i32 = 6;
+        for bit in self.fuzes.pads.values_mut().flatten() {
+            if bit.vel.len2() == 0.0 {
+                continue;
+            }
+            let next = bit.at + bit.vel * (dt * 1e3);
+            // The surface under it: the first solid cell below the first open place, looking from
+            // a few cells down (inside a wall it ran into) to a few cells up.
+            let seat = (-CLIMB..=CLIMB).find_map(|m| {
+                let p = next + bit.n * (cell * m as f64);
+                let below = p - bit.n * cell;
+                (solid(p).is_none())
+                    .then(|| solid(below).map(|k| (below, k)))
+                    .flatten()
+            });
+            let Some((on, k)) = seat else {
+                bit.vel = V2::ZERO;
+                continue;
+            };
+            let n = V2::new(g.nx[k] as f64, g.ny[k] as f64);
+            let n = if n.len2() > 0.25 { n.norm() } else { bit.n };
+            let speed = bit.vel.len();
+            let along = n.perp();
+            let along = if along.dot(bit.out) >= 0.0 {
+                along
+            } else {
+                -along
+            };
+            bit.on = on;
+            bit.at = on + n * cell;
+            bit.n = n;
+            bit.vel = along * speed;
+        }
     }
 
     /// Where the pad that shell `id` squashed onto the armor lies when it goes off, in lumps (where
     /// each is, its kg and the cells of the face under it), and how thick it is, mm.
     ///
-    /// The filler does not stay where it first met the face: it flows out sideways into a flat disc
-    /// about a third of the shell's calibre thick (so 2 to 2.5 calibres across, as squash heads
-    /// are described doing). In the slice that is a strip along the face, centred where the pad
-    /// lay, with the same charge on every part of it, so the shock goes into the plate as one wide
-    /// front, not from a point. What squashed onto one thing spreads on that thing only: a head that
-    /// left part of its filler on a thin plate in front and the rest on the armor behind has two
-    /// smaller pads.
-    fn spread_pad(&self, id: u32, pad: &[(V2, f64, V2)], filler: MatId) -> (Vec<Lump>, f64) {
-        let calibre = self
-            .bodies
-            .iter()
-            .find(|b| b.id == id)
-            .and_then(|b| self.data.shell(&b.shell_id))
-            .map_or(105.0, |s| s.caliber_mm);
-        let thick_mm = calibre / 3.0;
+    /// The pad lies where its bits have flowed to (`step_pads`): the filler spread out sideways
+    /// from where it met the face, so its width and how its charge lies across it are the flow's,
+    /// not a set size. Taken as a disc on the face, as wide as the strip it covers in the slice, it
+    /// is as thick as its volume over that disc's area. What squashed onto one thing goes off on
+    /// that thing only: a head that left part of its filler on a thin plate in front and the rest
+    /// on the armor behind has two smaller pads.
+    fn spread_pad(&self, pad: &[PadBit], filler: MatId) -> (Vec<Lump>, f64) {
         let label = self.pieces_under(pad);
-        let mut parts: BTreeMap<usize, Vec<(V2, f64)>> = BTreeMap::new();
-        for (&(at, kg, _), &l) in pad.iter().zip(&label) {
-            parts.entry(l).or_default().push((at, kg));
+        let mut parts: BTreeMap<usize, Vec<PadBit>> = BTreeMap::new();
+        for (bit, &l) in pad.iter().zip(&label) {
+            parts.entry(l).or_default().push(*bit);
         }
         // (What lies on nothing solid any more goes with the biggest part.)
         if let Some(loose) = parts.remove(&usize::MAX) {
-            let kg = |p: &Vec<(V2, f64)>| p.iter().map(|q| q.1).sum::<f64>();
+            let kg = |p: &Vec<PadBit>| p.iter().map(|q| q.kg).sum::<f64>();
             match parts.values_mut().max_by(|a, b| kg(a).total_cmp(&kg(b))) {
                 Some(big) => big.extend(loose),
                 None => {
@@ -206,9 +366,13 @@ impl Sim {
                 }
             }
         }
+        let (width_mm, total) = pad_extent(pad, self.cell_mm);
+        let rho = self.prop(filler).rho as f64;
+        let r_m = 0.5 * width_mm * 1e-3;
+        let thick_mm = (1e3 * total / rho / (std::f64::consts::PI * r_m * r_m)).max(self.cell_mm);
         let lumps = parts
             .into_values()
-            .flat_map(|part| self.spread_on(&part, thick_mm, filler))
+            .flat_map(|part| self.spread_on(&part))
             .collect();
         (lumps, thick_mm)
     }
@@ -216,13 +380,13 @@ impl Sim {
     /// For each bit of a pad, which solid piece it lies on: the same number for bits on cells that
     /// touch one another (a plate and the rubble on it), different ones across a gap; `usize::MAX`
     /// where there is nothing solid under it.
-    fn pieces_under(&self, pad: &[(V2, f64, V2)]) -> Vec<usize> {
+    fn pieces_under(&self, pad: &[PadBit]) -> Vec<usize> {
         let g = &self.grid;
         let cell = self.cell_mm;
         let solid = |k: usize| g.mat[k] != crate::data::AIR;
         let under: Vec<Option<usize>> = pad
             .iter()
-            .map(|&(_, _, on)| {
+            .map(|&PadBit { on, .. }| {
                 let near = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
                 near.iter().find_map(|&(di, dj)| {
                     let p = on + V2::new(di as f64, dj as f64) * cell;
@@ -281,13 +445,20 @@ impl Sim {
             .collect()
     }
 
-    /// `spread_pad` for the part of a pad that lies on one piece.
-    fn spread_on(&self, pad: &[(V2, f64)], thick_mm: f64, filler: MatId) -> Vec<Lump> {
-        let total: f64 = pad.iter().map(|p| p.1).sum();
+    /// `spread_pad` for the part of a pad that lies on one piece: lumps about `LUMP_MM` wide
+    /// along the face, each with the filler that lies there and the face cells under it.
+    fn spread_on(&self, pad: &[PadBit]) -> Vec<Lump> {
+        let total: f64 = pad.iter().map(|p| p.kg).sum();
         if total <= 0.0 {
             return Vec::new();
         }
-        let mid = pad.iter().fold(V2::ZERO, |s, p| s + p.0 * p.1) * (1.0 / total);
+        let mid = pad.iter().fold(V2::ZERO, |s, p| s + p.at * p.kg) * (1.0 / total);
+        let n = pad.iter().fold(V2::ZERO, |s, p| s + p.n * p.kg);
+        if n.len2() < 1e-12 {
+            return Vec::new();
+        }
+        let n = n.norm();
+        let along = n.perp();
         let g = &self.grid;
         let cell = self.cell_mm;
         let solid = |p: V2| {
@@ -295,99 +466,68 @@ impl Sim {
                 .map(|(i, j)| g.idx(i, j))
                 .filter(|&k| g.mat[k] != crate::data::AIR)
         };
-        // The face it lies on: the outward normal of the solid cells nearest the pad.
-        let reach = (3.0 * LUMP_MM / cell).ceil() as i32;
-        let mut normal = V2::ZERO;
-        let mut toward = V2::ZERO;
-        for dj in -reach..=reach {
-            for di in -reach..=reach {
-                let p = mid + V2::new(di as f64, dj as f64) * cell;
-                if let Some(k) = solid(p) {
-                    let w = 1.0 / (1.0 + (p - mid).len2());
-                    let n = V2::new(g.nx[k] as f64, g.ny[k] as f64);
-                    if n.len2() > 0.25 {
-                        normal = normal + n * w;
-                    }
-                    toward = toward + (p - mid) * w;
-                }
-            }
+        let s_of = |p: &PadBit| (p.at - mid).dot(along);
+        let lo = pad.iter().map(s_of).fold(f64::MAX, f64::min);
+        // (kg, sum of where, nearest and furthest along the face)
+        let mut lumps: BTreeMap<i64, (f64, V2, f64, f64)> = BTreeMap::new();
+        for p in pad {
+            let s = s_of(p);
+            let l = lumps.entry(((s - lo) / LUMP_MM).floor() as i64).or_insert((
+                0.0,
+                V2::ZERO,
+                f64::MAX,
+                f64::MIN,
+            ));
+            *l = (l.0 + p.kg, l.1 + p.at * p.kg, l.2.min(s), l.3.max(s));
         }
-        let n = if normal.len2() > 1e-12 {
-            normal.norm()
-        } else if toward.len2() > 1e-12 {
-            -toward.norm()
-        } else {
-            return Vec::new();
-        };
-        let rho = self.prop(filler).rho as f64;
-        let radius_mm = 1e3 * (total / rho / (std::f64::consts::PI * thick_mm * 1e-3)).sqrt();
-        // Along the face, every half cell: the face cell under it and where the charge lies.
-        let along = n.perp();
-        let samples = (2.0 * radius_mm / (0.5 * cell)).ceil().max(1.0) as usize;
-        let depth = (thick_mm + 3.0 * LUMP_MM) / cell;
-        let mut found: Vec<(usize, V2, usize)> = Vec::new();
-        for s in 0..=samples {
-            let off = -radius_mm + s as f64 * 0.5 * cell;
-            let start = mid + along * off + n * (2.0 * cell);
-            for m in 0..(depth.ceil() as usize + 2) {
-                let p = start - n * (m as f64 * cell);
-                if let Some(k) = solid(p) {
-                    let lump = ((off + radius_mm) / LUMP_MM).floor() as usize;
-                    found.push((lump, p + n * cell, k));
-                    break;
-                }
-            }
-        }
-        if found.is_empty() {
-            return Vec::new();
-        }
-        let each = total / found.len() as f64;
-        let mut lumps: BTreeMap<usize, (f64, V2, BTreeSet<usize>)> = BTreeMap::new();
-        for (lump, at, k) in found {
-            let l = lumps.entry(lump).or_default();
-            l.0 += each;
-            l.1 = l.1 + at * each;
-            l.2.insert(k);
-        }
+        let depth = (3.0 * LUMP_MM / cell).ceil() as usize + 2;
         lumps
             .into_values()
-            .map(|(kg, sum, on)| (sum * (1.0 / kg), kg, on.into_iter().collect()))
+            .map(|(kg, sum, s0, s1)| {
+                // The face under it, every half cell across it.
+                let mut on = BTreeSet::new();
+                let steps = ((s1 - s0 + cell) / (0.5 * cell)).ceil().max(1.0) as usize;
+                for q in 0..=steps {
+                    let s = s0 - 0.5 * cell + q as f64 * 0.5 * cell;
+                    let start = mid + along * s + n * (2.0 * cell);
+                    if let Some(k) = (0..depth).find_map(|m| solid(start - n * (m as f64 * cell))) {
+                        on.insert(k);
+                    }
+                }
+                (sum * (1.0 / kg), kg, on.into_iter().collect())
+            })
             .collect()
     }
 
     /// The pad that shell `id` left on the armor goes off, in lumps where it lies; `with` is the
     /// charge still in the shell and its case. False: there was nothing, or too little, to go off.
-    fn pad_goes_off(&mut self, id: u32, with: &[(V2, f64, MatId, Vec<Casing>)]) -> bool {
+    fn pad_goes_off(&mut self, id: u32, with: &[Charge]) -> bool {
         let pad = self.fuzes.pads.remove(&id).unwrap_or_default();
-        let filler = with.first().map(|w| w.2).or_else(|| {
-            let ex = self
-                .data
-                .materials
-                .iter()
-                .position(|m| m.detonates.is_some());
-            ex.map(|n| (n + 1) as MatId)
-        });
+        let filler = with
+            .first()
+            .map(|w| w.mat)
+            .or_else(|| pad.first().map(|b| b.mat));
         let Some(filler) = filler else {
             return false;
         };
-        let (lumps, thick_mm) = self.spread_pad(id, &pad, filler);
-        let mut charges: Vec<(V2, f64, Vec<Casing>, Vec<usize>)> = with
-            .iter()
-            .map(|w| (w.0, w.1, w.3.clone(), Vec::new()))
-            .collect();
-        charges.extend(
-            lumps
-                .into_iter()
-                .map(|(at, kg, on)| (at, kg, Vec::new(), on)),
-        );
-        let kg: f64 = charges.iter().map(|c| c.1).sum();
+        let (lumps, thick_mm) = self.spread_pad(&pad, filler);
+        let mut charges: Vec<Charge> = with.to_vec();
+        charges.extend(lumps.into_iter().map(|(at, kg, on)| Charge {
+            at,
+            kg,
+            mat: filler,
+            case: Vec::new(),
+            on,
+            thick_mm,
+        }));
+        let kg: f64 = charges.iter().map(|c| c.kg).sum();
         let least = self.data.mat(filler).detonates.as_ref();
         if least.is_none_or(|d| kg < d.least_kg as f64) {
             return false;
         }
         self.fuzes.burst.insert(id);
-        for (at, kg, case, on) in charges {
-            self.explode_on(at, kg, filler, &case, &on, thick_mm);
+        for c in charges {
+            self.explode_on(c.at, c.kg, filler, &c.case, &c.on, c.thick_mm);
         }
         true
     }
@@ -414,7 +554,7 @@ impl Sim {
             .fuzes
             .pads
             .get(&id)
-            .map_or(0.0, |p| p.iter().map(|b| b.1).sum());
+            .map_or(0.0, |p| p.iter().map(|b| b.kg).sum());
         if least.is_none_or(|d| kg + pad_kg < d.least_kg as f64) {
             return false;
         }
@@ -504,10 +644,20 @@ impl Sim {
                 crate::debris::DebrisKind::ShellFragment,
             );
         }
-        self.bodies[si].alive = false;
         if self.fuzes.pads.contains_key(&id) {
-            return self.pad_goes_off(id, &[(at, kg, filler, case)]);
+            self.bodies[si].alive = false;
+            // (What is still in the shell goes off in its case, on the pad.)
+            let charge = Charge {
+                at,
+                kg,
+                mat: filler,
+                case,
+                on: Vec::new(),
+                thick_mm: 0.0,
+            };
+            return self.pad_goes_off(id, &[charge]);
         }
+        self.bodies[si].alive = false;
         self.fuzes.burst.insert(id);
         self.explode(at, kg, filler, &case);
         true

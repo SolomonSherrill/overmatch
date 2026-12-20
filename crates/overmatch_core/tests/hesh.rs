@@ -5,7 +5,7 @@
 use overmatch_core::range::PlateSpec;
 use overmatch_core::scenario::{ScenarioSpec, finish};
 use overmatch_core::testing::{cross_check, par_map};
-use overmatch_core::{GameData, Resolution, Sim, SimParams, V2};
+use overmatch_core::{EventKind, GameData, Resolution, Sim, SimParams, V2};
 
 const SHELL: &str = "hesh_105";
 /// The armor plate, mm of RHA: thicker than the round's calibre.
@@ -97,6 +97,63 @@ fn a_gap_stops_hesh_scabbing() {
         assert!(
             spaced < 0.25 * solid,
             "{} mm cells: {spaced:.2} kg with the gap, {solid:.2} kg without",
+            res.cell_mm
+        );
+    }
+}
+
+/// The soft nose and its putty squash onto the face as a pad that spreads out sideways, and only
+/// then does the base fuze set it off: the pad is there for a good part of a millisecond's tenths,
+/// grows the whole time, and is about twice the calibre across when it goes off.
+#[test]
+fn a_hesh_pad_spreads_before_it_goes_off() {
+    for res in cross_check() {
+        let data = GameData::embedded();
+        let def = data.shell(SHELL).expect("hesh_105");
+        let spec =
+            ScenarioSpec::single_plate(res, "rha", PLATE_MM, 0.0, SHELL, def.muzzle_velocity);
+        let mut sim = Sim::new(&data, SimParams::default(), &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        let cell = res.cell_mm as f64;
+        // (When the pad was first there, and how wide it was at each step until it went off.)
+        let mut widths: Vec<(f64, f64)> = Vec::new();
+        while sim.time < 2e-3 {
+            sim.step();
+            if sim
+                .events
+                .iter()
+                .any(|e| matches!(e.kind, EventKind::Explosion { .. }))
+            {
+                break;
+            }
+            let pads = sim.fuzes.pads_now(cell);
+            if let Some(w) = pads.iter().map(|p| p.1).reduce(f64::max) {
+                widths.push((sim.time, w));
+            }
+        }
+        let (Some(&(t0, w0)), Some(&(t1, w1))) = (widths.first(), widths.last()) else {
+            panic!("{} mm cells: no pad", res.cell_mm);
+        };
+        let mid = widths[widths.len() / 2].1;
+        let us = (t1 - t0) * 1e6;
+        let cal = w1 / def.caliber_mm;
+        eprintln!(
+            "{} mm cells: pad for {us:.0} us, {w0:.0} -> {mid:.0} -> {w1:.0} mm ({cal:.2} calibres)",
+            res.cell_mm
+        );
+        assert!(
+            us > 100.0,
+            "{} mm cells: the pad lasted {us:.0} us",
+            res.cell_mm
+        );
+        assert!(
+            w0 < mid && mid < w1,
+            "{} mm cells: it did not spread ({w0:.0}, {mid:.0}, {w1:.0} mm)",
+            res.cell_mm
+        );
+        assert!(
+            (1.5..3.0).contains(&cal),
+            "{} mm cells: {cal:.2} calibres across when it went off",
             res.cell_mm
         );
     }

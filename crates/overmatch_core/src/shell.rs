@@ -130,6 +130,8 @@ pub struct Tips {
     pub(crate) cap: Option<MatId>,
     /// It is a long rod that wears away as it digs (`calibration::is_long_rod`).
     pub(crate) long_rod: bool,
+    /// It is a squash head: a soft case round putty, made to squash flat on the armor.
+    pub(crate) squash: bool,
 }
 
 /// (As derived, but a cap is only mentioned where there is one: golden runs hash this text.)
@@ -139,6 +141,7 @@ impl std::fmt::Debug for Tips {
             front,
             cap,
             long_rod,
+            squash,
         } = self;
         let mut s = f.debug_struct("Tips");
         s.field("front", front);
@@ -147,6 +150,9 @@ impl std::fmt::Debug for Tips {
         }
         if *long_rod {
             s.field("long_rod", long_rod);
+        }
+        if *squash {
+            s.field("squash", squash);
         }
         s.finish()
     }
@@ -190,6 +196,7 @@ impl Tips {
             front: [all(false), all(true)],
             cap: cap_of(def, data),
             long_rod: crate::calibration::is_long_rod(data, def),
+            squash: def.fuze.is_some_and(|f| f.squash),
         }
     }
 
