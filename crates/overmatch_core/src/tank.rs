@@ -431,6 +431,22 @@ pub enum RoundKind {
     /// A thin-walled shell full of filler.
     #[serde(rename = "HE")]
     He,
+    /// A shaped charge: a thin steel body full of filler round a copper cone.
+    #[serde(rename = "HEAT")]
+    Heat,
+    /// A long dart of tungsten in a light-alloy sabot, with no filler.
+    #[serde(rename = "APFSDS")]
+    Apfsds,
+}
+
+impl RoundKind {
+    pub const ALL: [RoundKind; 5] = [
+        RoundKind::Ap,
+        RoundKind::Aphe,
+        RoundKind::He,
+        RoundKind::Heat,
+        RoundKind::Apfsds,
+    ];
 }
 
 /// How a rack keeps its rounds.

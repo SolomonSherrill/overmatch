@@ -77,6 +77,21 @@ pub struct RoundDef {
     /// starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filler: Option<(f64, f64, f64)>,
+    /// A part of the shot of another material, over its body and filler: a HEAT round's copper
+    /// cone, the dart in an APFSDS round's sabot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core: Option<Core>,
+}
+
+/// A part of a round's shot of a material of its own: long and wide in calibres, and how far
+/// behind the nose it starts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Core {
+    pub material: String,
+    pub long: f64,
+    pub wide: f64,
+    pub from: f64,
 }
 
 /// What the condition of a module means for the tank.
@@ -147,9 +162,14 @@ impl ModuleRules {
         }
         let r = &self.rounds;
         let bodies = r.kinds.iter().map(|k| &k.body);
+        let cores = r
+            .kinds
+            .iter()
+            .filter_map(|k| k.core.as_ref().map(|c| &c.material));
         for m in [&r.case, &r.filler, &r.water, &r.fuel, &r.propellant]
             .into_iter()
             .chain(bodies)
+            .chain(cores)
         {
             if data.material_id(m).is_none() {
                 return Err(format!("modules.ron: unknown material {m}"));
@@ -166,7 +186,7 @@ impl ModuleRules {
         if !(sizes.iter().all(|&v| v > 0.0) && r.shot_in < r.shot_long && r.gap_mm >= 0.0) {
             return Err("modules.ron: rounds need a size".into());
         }
-        for k in [RoundKind::Ap, RoundKind::Aphe, RoundKind::He] {
+        for k in RoundKind::ALL {
             let Some(d) = r.kinds.iter().find(|d| d.kind == k) else {
                 return Err(format!(
                     "modules.ron: nothing says what a round of {k:?} is"
@@ -177,6 +197,13 @@ impl ModuleRules {
             {
                 return Err(format!(
                     "modules.ron: the filler of {k:?} is bigger than its shot"
+                ));
+            }
+            if d.core.as_ref().is_some_and(|c| {
+                c.from + c.long > r.shot_long || c.wide > 1.0 || c.long <= 0.0 || c.wide <= 0.0
+            }) {
+                return Err(format!(
+                    "modules.ron: the core of {k:?} is bigger than its shot"
                 ));
             }
         }
@@ -190,6 +217,56 @@ impl ModuleRules {
             None => Ok(()),
         }
     }
+}
+
+/// A round in a rack or in a gun's chamber, as `fill_racks` lays it: which of the section's
+/// modules holds it, what it is, and the corners of the box its shot fills, in the frame of the
+/// grid (round it). For the drawing, which paints each shot by what it is (Rounds board). Charges
+/// stowed alone have no shot and are not here; rounds lying across the cut are only rings of
+/// case (`rings`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stowed {
+    pub module: usize,
+    pub kind: RoundKind,
+    pub shot: [V2; 4],
+}
+
+/// The rounds `fill_racks` puts into `section` at `at`, for a gun of `calibre` mm (the same at
+/// every cell size), and the rings of those lying across the cut, by module: middle and radius.
+pub fn stowed(
+    data: &GameData,
+    section: &Section,
+    at: V2,
+    calibre: f64,
+) -> (Vec<Stowed>, Vec<(usize, V2, f64)>) {
+    let rounds = &data.modules.rounds;
+    let Some(mats) = Mats::of(data, rounds) else {
+        return Default::default();
+    };
+    let lay = Lay {
+        mats: &mats,
+        rounds,
+        calibre,
+    };
+    let (mut shots, mut rings) = (Vec::new(), Vec::new());
+    for (n, m) in section.modules.iter().enumerate() {
+        let (laid, ring) = match m.kind {
+            ModuleKind::AmmoRack => {
+                let (laid, ring, _) = lay.rack(m, at);
+                (laid, ring)
+            }
+            ModuleKind::Breech => (lay.chamber(m, at).into_iter().collect(), Vec::new()),
+            _ => continue,
+        };
+        let has_shot = laid.into_iter().filter(|r| r.shot > 0.0);
+        shots.extend(has_shot.map(|r| Stowed {
+            module: n,
+            kind: r.kind,
+            shot: r.shot_box(),
+        }));
+        rings.extend(ring.into_iter().map(|(o, rad)| (n, o, rad)));
+    }
+    (shots, rings)
 }
 
 /// Put rounds into every ammo rack of a section that is on the grid, and one into the chamber of
@@ -292,8 +369,9 @@ struct Mats {
     filler: MatId,
     water: MatId,
     fuel: MatId,
-    /// The shot of each kind, as in `Rounds::kinds`.
+    /// The shot of each kind, as in `Rounds::kinds`, and its core if it has one.
     bodies: Vec<(RoundKind, MatId)>,
+    cores: Vec<(RoundKind, MatId)>,
 }
 
 impl Mats {
@@ -304,7 +382,12 @@ impl Mats {
             .iter()
             .map(|k| Some((k.kind, id(&k.body)?)))
             .collect::<Option<_>>()?;
+        let cores = (r.kinds.iter())
+            .filter_map(|k| Some((k.kind, k.core.as_ref()?)))
+            .map(|(k, c)| Some((k, id(&c.material)?)))
+            .collect::<Option<_>>()?;
         Some(Mats {
+            cores,
             propellant: id(&r.propellant)?,
             case: id(&r.case)?,
             filler: id(&r.filler)?,
@@ -329,7 +412,10 @@ struct Round {
     shot_r: f64,
     /// The filler: from, to (along), half width.
     filler: Option<(f64, f64, f64)>,
+    /// The core: from, to (along), half width, and its material.
+    core: Option<(f64, f64, f64, MatId)>,
     body: MatId,
+    kind: RoundKind,
 }
 
 /// What a round has at a place.
@@ -338,6 +424,7 @@ enum Part {
     Outside,
     Body,
     Filler,
+    Core(MatId),
     /// The case wall, and how much of the cell it fills.
     Case(f32),
     Powder,
@@ -359,9 +446,17 @@ impl Round {
                 case_from: 0.0,
                 case_to: self.case_to - self.case_from,
                 filler: None,
+                core: None,
                 ..self
             },
         }
+    }
+
+    /// The corners of the box its shot fills, round it.
+    fn shot_box(&self) -> [V2; 4] {
+        let side = self.dir.perp() * self.shot_r;
+        let end = self.nose + self.dir * self.shot;
+        [self.nose + side, end + side, end - side, self.nose - side]
     }
 
     /// The corners of the box round it.
@@ -377,6 +472,12 @@ impl Round {
         let d = p - self.nose;
         let (u, v) = (d.dot(self.dir), d.dot(self.dir.perp()).abs());
         if (0.0..self.shot).contains(&u) && v < self.shot_r {
+            if let Some((a, b, w, m)) = self.core
+                && (a..b).contains(&u)
+                && v < w
+            {
+                return Part::Core(m);
+            }
             let filled = self
                 .filler
                 .is_some_and(|(a, b, w)| (a..b).contains(&u) && v < w);
@@ -402,18 +503,15 @@ impl Round {
     }
 }
 
-/// Putting rounds into one module.
-struct Fill<'a> {
-    grid: &'a mut Grid,
-    owner: u16,
-    /// For the water of a wet rack and the round in a chamber.
-    stowed: u16,
+/// Laying rounds out, before any cell is painted.
+#[derive(Clone, Copy)]
+struct Lay<'a> {
     mats: &'a Mats,
     rounds: &'a Rounds,
     calibre: f64,
 }
 
-impl Fill<'_> {
+impl Lay<'_> {
     /// A round of `kind` with its nose at `nose`, pointing back along `dir`, `scale` times as
     /// long as it should be, at most `wide` across.
     fn round(&self, kind: RoundKind, nose: V2, dir: V2, scale: f64, wide: f64) -> Round {
@@ -433,6 +531,16 @@ impl Fill<'_> {
             let a = from * c * scale;
             (a, a + long * c * scale, (0.5 * w * c).min(shot_r))
         });
+        let cored = self.mats.cores.iter().find(|m| m.0 == kind);
+        let core = def.and_then(|d| d.core.as_ref()).zip(cored).map(|(k, m)| {
+            let a = k.from * c * scale;
+            (
+                a,
+                a + k.long * c * scale,
+                (0.5 * k.wide * c).min(shot_r),
+                m.1,
+            )
+        });
         Round {
             nose,
             dir,
@@ -442,14 +550,17 @@ impl Fill<'_> {
             case_r,
             shot_r,
             filler,
+            core,
             body,
+            kind,
         }
     }
 
     /// Lay the rounds out in the rack, the same places at every cell size: lying along the cut, rows
     /// of them along its longer side; standing, nose up, side by side; or lying across it, cut
-    /// through their cases, in rows of rings. At most `Rack::count`, never more than fit.
-    fn rack(self, module: &Module, powder: MatId, at: V2) {
+    /// through their cases, in rows of rings (middle and radius). At most `Rack::count`, never more
+    /// than fit.
+    fn rack(&self, module: &Module, at: V2) -> (Vec<Round>, Vec<(V2, f64)>, crate::tank::Rack) {
         let rack = module.rack.clone().unwrap_or_default();
         let (r, c) = (self.rounds, self.calibre);
         let (lo, hi) = module.shape.bbox();
@@ -522,6 +633,54 @@ impl Fill<'_> {
                 }
             }
         }
+        (all, rings, rack)
+    }
+
+    /// The round in the chamber of a loaded gun: in the bore, from the breech on, at most half the
+    /// barrel long, its base at the breech and its nose toward the muzzle.
+    fn chamber(&self, module: &Module, at: V2) -> Option<Round> {
+        let (Some(kind), Some(b)) = (module.loaded, module.barrel.as_ref()) else {
+            return None;
+        };
+        let r = self.rounds;
+        let c = self.calibre.min(b.bore);
+        let full = (r.shot_long - r.shot_in + r.case_long) * c;
+        let scale = (0.5 * b.length / full).min(1.0);
+        let dir = b.dir() * -1.0;
+        let nose = b.at + at - dir * (full * scale);
+        let lay = Lay {
+            calibre: c,
+            ..*self
+        };
+        Some(lay.round(kind, nose, dir, scale, b.bore))
+    }
+}
+
+/// Putting rounds into one module.
+struct Fill<'a> {
+    grid: &'a mut Grid,
+    owner: u16,
+    /// For the water of a wet rack and the round in a chamber.
+    stowed: u16,
+    mats: &'a Mats,
+    rounds: &'a Rounds,
+    calibre: f64,
+}
+
+impl Fill<'_> {
+    fn lay(&self) -> Lay<'_> {
+        Lay {
+            mats: self.mats,
+            rounds: self.rounds,
+            calibre: self.calibre,
+        }
+    }
+
+    fn rack(self, module: &Module, powder: MatId, at: V2) {
+        let (all, rings, rack) = self.lay().rack(module, at);
+        let r = self.rounds;
+        let (lo, hi) = module.shape.bbox();
+        let (lo, hi) = (lo + at, hi + at);
         let owner = self.owner;
         let between = match rack.stowage {
             Stowage::Dry => None,
@@ -557,26 +716,18 @@ impl Fill<'_> {
         );
     }
 
-    /// A round in the chamber of a loaded gun: in the bore, from the breech on, at most half the
-    /// barrel long.
+    /// A round in the chamber of a loaded gun (`Lay::chamber`).
     fn chamber(self, module: &Module, at: V2) {
-        let (Some(kind), Some(b)) = (module.loaded, module.barrel.as_ref()) else {
+        let (Some(round), Some(b)) = (self.lay().chamber(module, at), module.barrel.as_ref())
+        else {
             return;
         };
         let r = self.rounds;
-        let c = self.calibre.min(b.bore);
-        let full = (r.shot_long - r.shot_in + r.case_long) * c;
-        let scale = (0.5 * b.length / full).min(1.0);
-        // (The base of the case at the breech, the nose toward the muzzle.)
-        let dir = b.dir() * -1.0;
-        let nose = b.at + at - dir * (full * scale);
         let fill = Fill {
-            calibre: c,
             owner: self.stowed,
             ..self
         };
-        let round = fill.round(kind, nose, dir, scale, b.bore);
-        let ends = [nose, nose + dir * (full * scale)];
+        let ends = [round.nose, round.nose + round.dir * round.case_to];
         let out = V2::new(0.5 * b.bore, 0.5 * b.bore);
         let lo = V2::new(ends[0].x.min(ends[1].x), ends[0].y.min(ends[1].y)) - out;
         let hi = V2::new(ends[0].x.max(ends[1].x), ends[0].y.max(ends[1].y)) + out;
@@ -625,6 +776,7 @@ impl Fill<'_> {
                         Part::Outside => continue,
                         Part::Body => (body, 1.0, self.owner),
                         Part::Filler => (self.mats.filler, 1.0, self.owner),
+                        Part::Core(m) => (m, 1.0, self.owner),
                         Part::Case(f) => (self.mats.case, f, self.owner),
                         Part::Powder => (powder, 1.0, self.owner),
                     },

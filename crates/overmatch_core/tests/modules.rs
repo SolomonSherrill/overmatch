@@ -269,7 +269,19 @@ fn the_barrel_of_every_tank_can_be_cut() {
 fn every_ammo_rack_holds_rounds_in_their_cases() {
     let data = GameData::embedded();
     let id = |m: &str| data.material_id(m).unwrap();
-    let round = ["brass", "propellant", "explosive", "ap_steel", "mild_steel"].map(id);
+    let round = [
+        "brass",
+        "propellant",
+        "explosive",
+        "ap_steel",
+        "mild_steel",
+        "copper",
+        "aluminium",
+        "tungsten_alloy",
+    ]
+    .map(id);
+    let kinds = &data.modules.rounds.kinds;
+    let has_filler = |k: &RoundKind| kinds.iter().any(|d| d.kind == *k && d.filler.is_some());
     for cell in cells() {
         for tank in &data.tanks {
             for facing in [Facing::Front, Facing::Side] {
@@ -341,7 +353,7 @@ fn every_ammo_rack_holds_rounds_in_their_cases() {
                             // round cut across through its case shows no filler, nor a charge.)
                             let shot = rack.load == Load::Shot;
                             assert!(shot || powder > 0.2, "{at}: {powder} propellant");
-                            let filled = rack.holds.iter().any(|k| *k != RoundKind::Ap)
+                            let filled = rack.holds.iter().any(has_filler)
                                 && rack.lie != Lie::Across
                                 && rack.load != Load::Charge;
                             assert_eq!(count("explosive") > 0, filled, "{at}: filler");
@@ -489,5 +501,53 @@ fn show_a_rack() {
             })
             .collect();
         println!("{row}");
+    }
+}
+
+/// Every stowed round the drawing is told of is where its shot's cells are and is what its rack
+/// holds: at the middle of its shot, an AP or APHE round is its body, an HE or HEAT round its
+/// filler, an APFSDS round its dart; rounds lying across the cut are rings of case.
+#[test]
+fn stowed_rounds_say_what_they_are() {
+    let data = GameData::embedded();
+    let id = |m: &str| data.material_id(m).unwrap();
+    let mut seen = Vec::new();
+    for cell_mm in cells() {
+        for t in &data.tanks {
+            for facing in [Facing::Front, Facing::Side] {
+                let section = t.section(facing);
+                let (g, at) = section.on_grid(&data, cell_mm, t.calibre()).unwrap();
+                let calibre = t.calibre().unwrap_or(data.modules.rounds.calibre_mm);
+                let (shots, rings) = overmatch_core::modules::stowed(&data, section, at, calibre);
+                let name = format!("{} {facing:?} {cell_mm} mm", t.id);
+                for s in &shots {
+                    let m = &section.modules[s.module];
+                    let rack = m.rack.clone().unwrap_or_default();
+                    let held = rack.holds.contains(&s.kind) || m.loaded == Some(s.kind);
+                    assert!(held, "{name}: {:?} in module {}", s.kind, s.module);
+                    let mid = (s.shot[0] + s.shot[2]) * 0.5;
+                    let (i, j) = g.cell_at(mid.x, mid.y).unwrap();
+                    let want = match s.kind {
+                        RoundKind::Ap | RoundKind::Aphe => "ap_steel",
+                        RoundKind::He | RoundKind::Heat => "explosive",
+                        RoundKind::Apfsds => "tungsten_alloy",
+                    };
+                    assert_eq!(
+                        g.mat[g.idx(i, j)],
+                        id(want),
+                        "{name}: {:?} at {mid:?}",
+                        s.kind
+                    );
+                    seen.push(s.kind);
+                }
+                for (n, o, _) in &rings {
+                    let lie = section.modules[*n].rack.as_ref().map(|r| r.lie);
+                    assert_eq!(lie, Some(Lie::Across), "{name}: rings at {o:?}");
+                }
+            }
+        }
+    }
+    for k in RoundKind::ALL {
+        assert!(seen.contains(&k), "no {k:?} stowed in any tank");
     }
 }
