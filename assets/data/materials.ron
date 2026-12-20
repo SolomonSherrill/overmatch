@@ -147,20 +147,6 @@
         )),
     ),
     (
-        // Plastic explosive (PE4, C4, Composition A3 and the like: RDX in a putty binder), which is
-        // what squash heads carry: soft and ductile, so it squashes flat instead of cracking. About a
-        // fifth more energetic than cast TNT-based filler. Stats approximate.
-        id: "plastic_explosive", name: "Plastic explosive", short: "PE", category: Internal,
-        description: "Putty-soft explosive of squash heads. Flattens against armor instead of cracking.",
-        density: 1600.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 0.5, elongation: 0.5,
-        wave_speed: 2000.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.05,
-        melt_k: 470.0, fusion_kj_kg: 120.0,
-        detonates: Some((
-            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 2.0, varies: 0.25, // (Placeholder: seconds beside fire.)
-            energy_mj_kg: 5.0, push_share: 0.7, case_heat_k: 500.0,
-        )),
-    ),
-    (
         // Castings with the hollows between them evened out, hence the low density.
         id: "engine_metal", name: "Engine metal", short: "ENG", category: Internal,
         description: "Engine and gearbox castings, hollows included. A thick block of it stops fragments.",
@@ -397,5 +383,19 @@
         density: 2800.0, hardness_bhn: 5.0, yield_mpa: 10.0, uts_mpa: 12.0, elongation: 0.3,
         wave_speed: 1200.0, heat_capacity: 600.0, conductivity: 5.0, damping: 0.1,
         melt_k: 600.0, fusion_kj_kg: 23.0,
+    ),
+    (
+        // Plastic explosive (PE4, C4, Composition A3 and the like: RDX in a putty binder), which is
+        // what squash heads carry: soft and ductile, so it squashes flat instead of cracking. About a
+        // fifth more energetic than cast TNT-based filler. Stats approximate.
+        id: "plastic_explosive", name: "Plastic explosive", short: "PE", category: Internal,
+        description: "Putty-soft explosive of squash heads. Flattens against armor instead of cracking.",
+        density: 1600.0, hardness_bhn: 1.0, yield_mpa: 1.0, uts_mpa: 0.5, elongation: 0.5,
+        wave_speed: 2000.0, heat_capacity: 1100.0, conductivity: 0.25, damping: 0.05,
+        melt_k: 470.0, fusion_kj_kg: 120.0,
+        detonates: Some((
+            ignition_k: 475.0, ignition_j: 2000.0, least_kg: 0.02, beside_fire_s: 2.0, varies: 0.25, // (Placeholder: seconds beside fire.)
+            energy_mj_kg: 5.0, push_share: 0.7, case_heat_k: 500.0,
+        )),
     ),
 ]

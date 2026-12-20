@@ -231,7 +231,7 @@ fn heat_digs_deepest_at_a_few_charge_diameters() {
             .unwrap();
         let (near, far, top) = (mean[0], mean[mean.len() - 1], mean[best]);
         assert!(
-            (3.5..=6.5).contains(&standoffs[best]),
+            (4.0..=6.0).contains(&standoffs[best]),
             "{} mm cells: deepest at {} charge diameters",
             res.cell_mm,
             standoffs[best]

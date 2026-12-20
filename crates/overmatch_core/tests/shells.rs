@@ -406,7 +406,8 @@ fn every_round_points_the_right_way() {
     use overmatch_core::Resolution;
     use overmatch_core::shell::build_cells;
     let data = GameData::embedded();
-    let explosive = data.material_id("explosive").unwrap();
+    // (Any filler that goes off: a liner lies against the charge whatever it is.)
+    let charge = |m| data.mat(m).detonates.is_some();
     for (_, cell) in Resolution::PRESETS {
         let cell = cell as f64;
         for def in &data.shells {
@@ -437,9 +438,9 @@ fn every_round_points_the_right_way() {
             }
             // A liner: metal that makes a jet, lying against the charge.
             let touches = |c: &&overmatch_core::shell::ShellCell| {
-                cells.iter().any(|f| {
-                    f.mat == explosive && (f.ka - c.ka).abs() <= 1 && (f.kb - c.kb).abs() <= 1
-                })
+                cells
+                    .iter()
+                    .any(|f| charge(f.mat) && (f.ka - c.ka).abs() <= 1 && (f.kb - c.kb).abs() <= 1)
             };
             let jets = |c: &&overmatch_core::shell::ShellCell| data.mat(c.mat).jet.is_some();
             let liner: Vec<_> = cells.iter().filter(jets).filter(touches).collect();

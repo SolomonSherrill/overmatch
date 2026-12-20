@@ -312,9 +312,11 @@ impl Sim {
                 continue;
             }
             let next = bit.at + bit.vel * (dt * 1e3);
-            // The surface under it: the first solid cell below the first open place, looking from
-            // a few cells down (inside a wall it ran into) to a few cells up.
-            let seat = (-CLIMB..=CLIMB).find_map(|m| {
+            // The surface under it: a solid cell below an open place, the nearest to where it is
+            // first (up out of a dent or a wall it ran into, down over a step), so that a bit on a
+            // thin sheet never finds the face of a plate behind it.
+            let near = (0..=CLIMB).flat_map(|m| [m, -m]).skip(1);
+            let seat = near.into_iter().find_map(|m| {
                 let p = next + bit.n * (cell * m as f64);
                 let below = p - bit.n * cell;
                 (solid(p).is_none())
