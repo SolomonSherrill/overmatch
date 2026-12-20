@@ -1306,11 +1306,12 @@ impl Picture {
         self.back.iter().chain(&self.front).chain(&self.near)
     }
 
-    /// How far each item behind the band is shifted, whole pixels, with the camera `pan` pixels of
-    /// the picture to the right of where the picture was made to be seen from.
-    pub fn shifts(&self, pan: f32, out: &mut Vec<i32>) {
+    /// How far each item behind the band is shifted (across, down), whole pixels, with the camera
+    /// `pan` pixels of the picture to the right of where the picture was made to be seen from, and
+    /// `rise` pixels above it. (The picture stays on the screen; each layer moves by its depth.)
+    pub fn shifts(&self, pan: f32, rise: i32, out: &mut Vec<(i32, i32)>) {
         out.clear();
-        out.extend(self.back.iter().map(|i| shift(i.depth, pan)));
+        out.extend((self.back.iter()).map(|i| (shift(i.depth, pan), -shift(i.depth, rise as f32))));
     }
 
     /// What moves, and how, `t` seconds in: changes exactly when the picture does.
@@ -1339,20 +1340,31 @@ impl Picture {
     }
 
     /// The three layers with everything where `placed` has it and what pans shifted by
-    /// `shifts`: straight into the textures' bytes (half floats, rows top down).
-    pub fn texture(&self, placed: &[(i32, i32, f32)], shifts: &[i32], out: &mut Drawn, tile: bool) {
+    /// `shifts` (with the picture `rise` pixels above where it was made to be seen from):
+    /// straight into the textures' bytes (half floats, rows top down).
+    pub fn texture(
+        &self,
+        placed: &[(i32, i32, f32)],
+        shifts: &[(i32, i32)],
+        rise: i32,
+        out: &mut Drawn,
+        tile: bool,
+    ) {
         let (back, rest) = placed.split_at(self.back.len());
         let (front, near) = rest.split_at(self.front.len());
+        // Where the world's horizon is in the picture: below it is the ground band's, and under
+        // that the plain earth (zoomed out further than the level's fit, the band covers less
+        // than this layer does). What stands on the picture's own horizon reaches down to it, so
+        // that no sky shows under a hill that has moved less than the ground.
+        let ground = (HORIZON as i32 + rise).clamp(0, H as i32);
         out.px.clear();
         out.px.extend_from_slice(&self.base_px);
-        for ((item, &(dx, dy, a)), &by) in self.back.iter().zip(back).zip(shifts) {
+        for ((item, &(dx, dy, a)), &(by, down)) in self.back.iter().zip(back).zip(shifts) {
             if a > 0.0 {
-                draw_panned(&mut out.px, item, dx, dy, a, by);
+                draw_panned(&mut out.px, item, dx, dy + down, a, by, ground);
             }
         }
-        // (Below the horizon is the ground band's, and under it the plain earth: zoomed out
-        // further than the level's fit, the band covers less than this layer does.)
-        out.px[HORIZON * W..].fill(Px::CLEAR);
+        out.px[ground as usize * W..].fill(Px::CLEAR);
         to_bytes(&out.px, W, &self.table, &mut out.back);
         if tile {
             // The same, with the sky alone behind what pans (it wraps round, so it tiles).
@@ -1360,12 +1372,12 @@ impl Picture {
             for &row in &self.sky_rows {
                 out.px.extend(std::iter::repeat_n(row, W));
             }
-            for ((item, &(dx, dy, a)), &by) in self.back.iter().zip(back).zip(shifts) {
+            for ((item, &(dx, dy, a)), &(by, down)) in self.back.iter().zip(back).zip(shifts) {
                 if a > 0.0 && item.depth > 0.0 {
-                    draw_panned(&mut out.px, item, dx, dy, a, by);
+                    draw_panned(&mut out.px, item, dx, dy + down, a, by, ground);
                 }
             }
-            out.px[HORIZON * W..].fill(Px::CLEAR);
+            out.px[ground as usize * W..].fill(Px::CLEAR);
             to_bytes(&out.px, W, &self.table, &mut out.tile);
         }
         out.px.clear();
@@ -1381,7 +1393,7 @@ impl Picture {
         for (item, &(dx, dy, a)) in self.near.iter().zip(near) {
             if a > 0.0 {
                 // (The band repeats along the world: what runs off one end comes in at the other.)
-                draw_panned(&mut out.px, item, dx, dy - BAND_TOP as i32, a, 0);
+                draw_panned(&mut out.px, item, dx, dy - BAND_TOP as i32, a, 0, 0);
             }
         }
         to_bytes(&out.px, W, &self.table, &mut out.near);
@@ -1395,9 +1407,9 @@ impl Picture {
         let mut placed = Vec::new();
         self.moved(t, &mut placed);
         let mut shifts = Vec::new();
-        self.shifts(pan, &mut shifts);
+        self.shifts(pan, 0, &mut shifts);
         let mut d = Drawn::default();
-        self.texture(&placed, &shifts, &mut d, false);
+        self.texture(&placed, &shifts, 0, &mut d, false);
         let px = |bytes: &[u8], n: usize| {
             let v = |k: usize| {
                 f16::from_le_bytes([bytes[n * 8 + 2 * k], bytes[n * 8 + 2 * k + 1]]).to_f32()
@@ -1542,6 +1554,11 @@ fn place(item: &Item, t: f32) -> (i32, i32, f32) {
 
 /// Draw `item` moved by (dx, dy) with opacity `a` onto `px`, rows of `w`.
 fn draw(px: &mut [Px], w: usize, item: &Item, dx: i32, dy: i32, a: f32) {
+    draw_down(px, w, item, dx, dy, a, 0);
+}
+
+/// The same, with what stands on the picture's horizon reaching on down to row `ground`.
+fn draw_down(px: &mut [Px], w: usize, item: &Item, dx: i32, dy: i32, a: f32, ground: i32) {
     let h = (px.len() / w) as i32;
     let w = w as i32;
     let mut row = |y: i32, x0: i32, x1: i32| {
@@ -1560,29 +1577,40 @@ fn draw(px: &mut [Px], w: usize, item: &Item, dx: i32, dy: i32, a: f32) {
             p.a += (1.0 - p.a) * a;
         }
     };
+    let on = |bottom: i32| bottom >= HORIZON as i32 - 1;
     match &item.shape {
         Shape::Rect { x, y, w, h } => {
-            for y in (y + dy)..(y + dy + h) {
+            let end = match on(y + h - 1) {
+                true => (y + dy + h).max(ground),
+                false => y + dy + h,
+            };
+            for y in (y + dy)..end {
                 row(y, x + dx, x + dx + w);
             }
         }
         Shape::Spans(spans) => {
             for &(y, a0, b0) in spans {
                 row(y + dy, a0 + dx, b0 + dx);
+                if on(y) {
+                    for y in (y + dy + 1)..ground {
+                        row(y, a0 + dx, b0 + dx);
+                    }
+                }
             }
         }
     }
 }
 
-/// The same for a layer that wraps round along the picture's width, shifted by `by` as well.
-fn draw_panned(px: &mut [Px], item: &Item, dx: i32, dy: i32, a: f32, by: i32) {
+/// The same for a layer that wraps round along the picture's width, shifted by `by` as well
+/// (what stands on the horizon reaching down to row `ground`).
+fn draw_panned(px: &mut [Px], item: &Item, dx: i32, dy: i32, a: f32, by: i32, ground: i32) {
     if item.depth <= 0.0 {
         draw(px, W, item, dx, dy, a);
         return;
     }
     let at = (dx + by).rem_euclid(W as i32);
     for x in [at - W as i32, at, at + W as i32] {
-        draw(px, W, item, x, dy, a);
+        draw_down(px, W, item, x, dy, a, ground);
     }
 }
 
@@ -1648,7 +1676,9 @@ pub struct Backdrop {
     /// Where everything that moves was drawn last, how far what pans was shifted, and the
     /// layers' bytes.
     placed: Vec<(i32, i32, f32)>,
-    shifts: Vec<i32>,
+    shifts: Vec<(i32, i32)>,
+    /// How many picture pixels above where the picture was made to be seen from it was drawn.
+    rise: i32,
     drawn: Drawn,
     /// The band as last sent: its first column on the range (in its own pixels), how many, and
     /// their size, mm.
@@ -1678,6 +1708,7 @@ impl Backdrop {
             front_sprite: None,
             band_sprite: None,
             shifts: Vec::new(),
+            rise: 0,
             drawn: Drawn::default(),
             band: (0, 0, 0.0),
             band_fresh: false,
@@ -1721,7 +1752,7 @@ impl Backdrop {
     /// Draw the picture `t` seconds in, seen with the camera `pan` of the picture's pixels to the
     /// right of where it was made to be seen from, if anything in it moved or panned. True if it
     /// changed.
-    pub fn draw(&mut self, t: f32, pan: f32, tile: bool) -> bool {
+    pub fn draw(&mut self, t: f32, pan: f32, rise: i32, tile: bool) -> bool {
         let Some(p) = &self.picture else {
             return false;
         };
@@ -1730,14 +1761,15 @@ impl Backdrop {
         self.tiling = tile;
         let moved = p.moved(t, &mut self.placed);
         let mut shifts = Vec::with_capacity(self.shifts.len());
-        p.shifts(pan, &mut shifts);
-        let panned = shifts != self.shifts;
+        p.shifts(pan, rise, &mut shifts);
+        let panned = shifts != self.shifts || rise != self.rise;
+        self.rise = rise;
         self.shifts = shifts;
         if !(fresh || moved || panned) {
             return false;
         }
         let near = std::mem::take(&mut self.drawn.near);
-        p.texture(&self.placed, &self.shifts, &mut self.drawn, tile);
+        p.texture(&self.placed, &self.shifts, rise, &mut self.drawn, tile);
         // (The band is sent again only when it changed.)
         self.band_fresh |= self.drawn.near != near;
         true
@@ -2480,6 +2512,10 @@ pub fn show(
     let mm_px = (range.cell_mm() as f32) / cam.ppc.max(1e-6);
     let px_mm = k * mm_px;
     let cam_x = camera.as_ref().map_or(0.0, |c| c.1.translation.x);
+    // Up and down the same: the picture stays on the screen and each layer moves by its depth,
+    // seen as drawn from the height of the camera's own view of the range (`CamState::home`).
+    let lift = camera.as_ref().map_or(0.0, |c| c.1.translation.y) - cam.home.y;
+    let rise = (lift / px_mm).round() as i32;
     // Where the picture is seen as it was drawn: from the middle of the first tank (or of the
     // range, if there is none). Away from there, what pans has panned.
     let home = range
@@ -2495,7 +2531,7 @@ pub fn show(
     if range.is_changed() || b.sheltered.is_none() {
         b.shelter(&range);
     }
-    if b.on() && b.draw(time.elapsed_secs(), pan, tile) {
+    if b.on() && b.draw(time.elapsed_secs(), pan, rise, tile) {
         // (Swapped, not copied: all of it is drawn anew next time.)
         let tiled = if tile {
             Some((&b.tile_image, &mut b.drawn.tile))
@@ -2545,7 +2581,7 @@ pub fn show(
     let (sky0, earth) = (picture.sky0, picture.ground);
     // The two layers on the screen: across the window, the horizon on the floor.
     let size = Vec2::new(W as f32, H as f32) * px_mm;
-    let at = Vec2::new(cam_x - 0.5 * size.x, -((H - HORIZON) as f32) * px_mm);
+    let at = Vec2::new(cam_x - 0.5 * size.x, lift - ((H - HORIZON) as f32) * px_mm);
     for (e, z) in [(b.sprite, BACKDROP_Z), (b.front_sprite, FRONT_Z)] {
         let Some(Ok((mut sprite, mut tf, mut shown))) = e.map(|e| sprites.get_mut(e)) else {
             continue;
@@ -2737,10 +2773,73 @@ mod tests {
                 p.id
             );
             let mut shifts = Vec::new();
-            p.shifts(100.0, &mut shifts);
-            for (i, s) in p.back.iter().zip(&shifts) {
+            p.shifts(100.0, 0, &mut shifts);
+            for (i, (s, _)) in p.back.iter().zip(&shifts) {
                 assert_eq!(*s, -(100.0 * i.depth).round() as i32);
             }
+        }
+    }
+
+    /// Up and down the same (Solomon): with the camera risen, each layer above the horizon is
+    /// lowered by its depth in whole pixels, the sky not at all, the world's horizon (where the
+    /// band takes over) by all of it; what stands on the picture's horizon reaches down to the
+    /// world's, so no sky shows under a hill. Below the camera's home, the same the other way.
+    #[test]
+    fn the_layers_above_the_horizon_rise_by_their_depth() {
+        let blank = |d: &Drawn, n: usize| d.back[n * 8 + 6..n * 8 + 8] == [0, 0];
+        for p in pictures() {
+            for rise in [-20, 0, 12, 30] {
+                let mut shifts = Vec::new();
+                p.shifts(0.0, rise, &mut shifts);
+                for (i, &(across, down)) in p.back.iter().zip(&shifts) {
+                    assert_eq!(across, 0);
+                    assert_eq!(down, (rise as f32 * i.depth).round() as i32, "{}", p.id);
+                }
+                let mut placed = Vec::new();
+                p.moved(0.0, &mut placed);
+                let mut d = Drawn::default();
+                p.texture(&placed, &shifts, rise, &mut d, false);
+                let ground = (HORIZON as i32 + rise) as usize;
+                for x in 0..W {
+                    // Nothing below the world's horizon; above it, nothing left open.
+                    for y in ground..H {
+                        assert!(blank(&d, y * W + x), "{} rise {rise}: row {y}", p.id);
+                    }
+                    for y in 0..ground {
+                        assert!(
+                            !blank(&d, y * W + x),
+                            "{} rise {rise}: hole at {x},{y}",
+                            p.id
+                        );
+                    }
+                }
+                // The sky stays where it is (its top row is no layer's).
+                assert_eq!(d.back[..W * 8], {
+                    let mut d0 = Drawn::default();
+                    let mut s0 = Vec::new();
+                    p.shifts(0.0, 0, &mut s0);
+                    p.texture(&placed, &s0, 0, &mut d0, false);
+                    d0.back[..W * 8].to_vec()
+                });
+            }
+            // Raised, the gap under the far layers is filled with what stands on the horizon,
+            // not the sky behind it: just above the world's horizon is what was just above the
+            // picture's own.
+            let column = |rise: i32, y: usize, x: usize| {
+                let mut shifts = Vec::new();
+                p.shifts(0.0, rise, &mut shifts);
+                let mut placed = Vec::new();
+                p.moved(0.0, &mut placed);
+                let mut d = Drawn::default();
+                p.texture(&placed, &shifts, rise, &mut d, false);
+                d.back[(y * W + x) * 8..(y * W + x) * 8 + 6].to_vec()
+            };
+            let low = HORIZON - 1;
+            let mut same = 0;
+            for x in 0..W {
+                same += (column(30, low + 30, x) == column(0, low, x)) as usize;
+            }
+            assert!(same > W * 9 / 10, "{}: {same} of {W} columns", p.id);
         }
     }
 
@@ -3127,9 +3226,9 @@ mod tests {
                 // (The camera panning all the while, two pixels of the picture a second.)
                 let moved = p.moved(n as f32 / 120.0, &mut placed);
                 let was = shifts.clone();
-                p.shifts(n as f32 / 60.0, &mut shifts);
+                p.shifts(n as f32 / 60.0, 0, &mut shifts);
                 if moved || shifts != was {
-                    p.texture(&placed, &shifts, &mut drawn, false);
+                    p.texture(&placed, &shifts, 0, &mut drawn, false);
                     std::hint::black_box(&drawn.back);
                     drawn_n += 1;
                 }
