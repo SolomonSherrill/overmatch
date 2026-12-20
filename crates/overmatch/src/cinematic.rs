@@ -57,9 +57,11 @@ const LAST: f32 = 0.12;
 /// about 3 s); the ease in and the move back play over the impact, which plays anyway.
 pub const MOST_S: f32 = BEAT_END_S + FLY_MAX_S;
 const _: () = assert!(MOST_S <= 3.0 + 1e-3);
-/// At the contact: the camera eases in by this share over so long, then moves to the aiming view
-/// over so long.
-const CLOSER: f32 = 0.1;
+/// At the contact the camera eases in to where a cell of this many mm is one screen pixel (a
+/// point: 2 x 2 physical pixels on a Retina screen), so that the impact is drawn on a clean grid
+/// (Solomon: about 1.7x the flight's zoom at Standard), over `IN_S`; then it moves to the aiming
+/// view over `BACK_S`.
+const CONTACT_MM: f32 = 4.0;
 const IN_S: f32 = 0.3;
 const BACK_S: f32 = 0.5;
 /// The shake when it fires: from so long after, so many sprite pixels across and up (from the
@@ -418,6 +420,8 @@ pub struct Plan {
     /// shot, from the whip to the contact.
     pub tank_view: Vec2,
     pub hold_ppc: f32,
+    /// The zoom at the contact: whole screen pixels per cell (`CONTACT_MM`).
+    pub contact_ppc: f32,
     /// The top left corner of the firing tank's picture, and the middle of its muzzle: at the
     /// true distance from the range.
     pub corner: Vec2,
@@ -489,6 +493,8 @@ pub struct Setting {
     pub aim_ppc: f32,
     pub window: Vec2,
     pub cell: f32,
+    /// Physical pixels per screen point (2 on a Retina screen).
+    pub scale: f32,
 }
 
 /// How a shot flies, for its plan: the gun's own flight (m from its foot to the range's edge),
@@ -554,6 +560,9 @@ impl Plan {
             aim_ppc: at.aim_ppc,
             tank_view,
             hold_ppc,
+            // (Never further out than the flight's zoom, on a window large enough for that.)
+            contact_ppc: (at.scale.max(1.0).round() * at.cell / CONTACT_MM)
+                .max(crate::render::whole_scale(hold_ppc)),
             corner,
             muzzle,
             px,
@@ -679,14 +688,16 @@ impl Plan {
             let at = lerp(self.tank_view, self.locked(t), u);
             (at, self.hold_ppc, self.k_hold)
         } else if t < back {
-            // At the contact: still, easing in a touch.
+            // At the contact: still, easing in to the clean grid (on a log scale, so the zoom's
+            // speed eases in and out too).
             let u = smooth((t - self.contact_s) / IN_S);
             let at = self.locked(self.contact_s);
-            (at, self.hold_ppc * (1.0 + CLOSER * u), self.k_hold)
+            let ppc = self.hold_ppc * (self.contact_ppc / self.hold_ppc).powf(u);
+            (at, ppc, self.k_hold)
         } else {
             // Then smoothly to the aiming view, in whole steps of zoom.
             let u = smooth((t - back) / BACK_S);
-            let from = self.hold_ppc * (1.0 + CLOSER);
+            let from = self.contact_ppc;
             let ppc = crate::render::whole_scale(zoom(from, natural.1, u, 6.0));
             let kp = (self.k_hold + (self.k - self.k_hold) * u).round();
             let at = lerp(self.locked(self.contact_s), natural.0, u);
@@ -934,6 +945,7 @@ impl Cine {
                 aim_ppc: cam.ppc.max(1e-6),
                 window: cam.window,
                 cell: range.cell_mm() as f32,
+                scale: cam.scale_factor,
             },
             shot,
             start,
@@ -1496,6 +1508,7 @@ mod tests {
             aim_ppc: 2.0,
             window: Vec2::new(2880.0, 1800.0),
             cell: 4.0,
+            scale: 2.0,
         };
         let shot = shot_at(range_m, muzzle_ms);
         let end = shot.flight.last().unwrap().y as f32 * 1000.0;
@@ -1608,17 +1621,24 @@ mod tests {
         let near = p.round(p.contact_s - 1e-4).unwrap();
         assert!(near.0.distance(last.1) < 1.0 && (near.1 - last.2).abs() < 1e-3);
         assert!(p.round(p.contact_s).is_none());
-        // At the contact: still, easing in a touch, then on to the aiming view.
+        // At the contact: still, easing in smoothly (no jump, only ever closer) to the zoom where
+        // a 4 mm cell is one screen pixel (Solomon), then on to the aiming view.
         let (a, b) = (
             p.at(p.contact_s + 1e-3, natural),
-            p.at(p.contact_s + IN_S - 1e-3, natural),
+            p.at(p.contact_s + IN_S, natural),
         );
         assert_eq!(a.camera, b.camera);
-        assert!(
-            (b.ppc / p.hold_ppc - (1.0 + CLOSER)).abs() < 0.01,
-            "{}",
-            b.ppc
-        );
+        assert!((a.ppc / p.hold_ppc - 1.0).abs() < 1e-3, "{}", a.ppc);
+        // (The test's window is a Retina one: a point is 2 x 2 pixels.)
+        assert_eq!(b.ppc, 2.0);
+        let ratio = b.ppc / p.hold_ppc;
+        assert!((1.5..2.0).contains(&ratio), "{ratio}x the flight's zoom");
+        let mut ppc = p.hold_ppc;
+        for n in 0..=60 {
+            let m = p.at(p.contact_s + IN_S * n as f32 / 60.0, natural);
+            assert!(m.ppc >= ppc - 1e-6 && m.ppc / ppc < 1.05, "a jump at {n}");
+            ppc = m.ppc;
+        }
         let mut was = p.at(p.contact_s + IN_S, natural).camera.distance(natural.0);
         for n in 1..=20 {
             let m = p.at(p.contact_s + IN_S + BACK_S * n as f32 / 20.0, natural);
@@ -1673,6 +1693,64 @@ mod tests {
                 p.end_s,
             );
         }
+    }
+
+    /// At Fine the contact zoom is the same picture: a 4 mm stretch is one screen point, two cells
+    /// to it, still a clean grid.
+    #[test]
+    fn the_contact_zoom_is_the_same_at_fine() {
+        let mut p = plan();
+        let fine = {
+            let all = PlayerTank::embedded();
+            let tank = all.iter().find(|t| t.id == "sherman76").unwrap();
+            let at = Setting {
+                aim: p.aim,
+                aim_ppc: p.aim_ppc,
+                window: p.window,
+                cell: 2.0,
+                scale: 2.0,
+            };
+            Plan::new(
+                at,
+                tank,
+                &shot_at(500.0, 792.0),
+                &[(Vec2::ZERO, 0.0)],
+                330.0,
+                false,
+            )
+        };
+        assert_eq!(fine.contact_ppc, 1.0);
+        p.contact_ppc /= 2.0;
+        assert_eq!(fine.contact_ppc, p.contact_ppc);
+    }
+
+    /// How far the layers above the horizon move at the top of the flight (Solomon: the ground
+    /// may leave the frame at about 2000 m, the far layers must move by their parallax): printed
+    /// for the report, in picture pixels, against the window's height.
+    #[test]
+    fn the_far_layers_at_the_top_of_a_long_flight() {
+        let p = plan_at("sherman76", 2000.0, 792.0);
+        let top = (p.path.pts.iter()).map(|q| q.1.y).fold(f32::MIN, f32::max);
+        // (Picture pixels: at the flight's zoom, a sprite pixel.)
+        let rise = (top - p.tank_view.y).max(0.0) / p.px;
+        let screen = p.window.y / p.k_hold;
+        let floor = GROUND_UP * screen;
+        for (name, d) in [
+            ("ground", 1.0),
+            ("far ridges", 0.06),
+            ("hills", 0.14),
+            ("skyline", 0.24),
+            ("trees", 0.3),
+            ("near", 0.4),
+        ] {
+            eprintln!(
+                "2000 m, {rise:.0} px up at the top of {screen:.0}: {name} lowered {:.0} px, its \
+                 foot {:.0} px above the bottom of the frame",
+                d * rise,
+                floor - d * rise,
+            );
+        }
+        assert!(floor - 0.06 * rise > 0.0, "the far ridges leave the frame");
     }
 
     /// The path is one smooth curve from the muzzle to the shell: no corner anywhere (the old
