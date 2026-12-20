@@ -18,8 +18,4 @@
     (shell: "apcbc_90", mm: 164),
     (shell: "apcr_90", mm: 310),
     (shell: "heat_105", mm: 400),
-    (shell: "he_37", mm: 6),
-    (shell: "he_75", mm: 10),
-    (shell: "he_76", mm: 12),
-    (shell: "he_90", mm: 18),
 ]

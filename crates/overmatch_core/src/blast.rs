@@ -23,6 +23,8 @@
 //! particles and dummies get can never add up to more than the gas had, and that is only a part
 //! of the energy of the charge (the rest is heat and goes up in smoke).
 
+use std::collections::BTreeMap;
+
 use crate::crew::BodyPart;
 use crate::data::{AIR, MatId};
 use crate::debris::DebrisKind;
@@ -59,6 +61,13 @@ const RISE: f64 = 0.25;
 /// How deep a column of material the gas pushes as one, at most, mm. (Deeper than any armor: past
 /// that, it does not matter.)
 const COLUMN_MM: f64 = 300.0;
+
+/// Gas that stopped against a cell of the grid: its momentum, N s, and its mass, kg.
+struct GasPush {
+    k: usize,
+    momentum: V2,
+    gas_kg: f64,
+}
 /// Share of the gas's heat that stays on what it meets.
 const WARMS: f64 = 0.5;
 
@@ -394,9 +403,8 @@ impl Sim {
         let mut broken: Vec<usize> = Vec::new();
         let mut pulses: Vec<Pulse> = Vec::new();
         let mut blocked_j = 0.0;
-        // Where the gas stopped against the grid: the cell, which way, and the momentum it had
-        // toward the surface, N s.
-        let mut pushes: Vec<(usize, V2, f64)> = Vec::new();
+        // Where the gas stopped against the grid.
+        let mut pushes: Vec<GasPush> = Vec::new();
         let mut lit: Vec<(usize, f64, f64)> = Vec::new();
         let mut hot_bodies: Vec<(usize, usize, f64, f64)> = Vec::new();
         let mut crew = CrewBlast::default();
@@ -457,7 +465,11 @@ impl Sim {
                             let v_wave = press / (p.rho as f64 * p.c as f64);
                             let mpa = p.rho as f64 * p.c as f64 * v_wave.min(v) * 1e-6;
                             pulses.push(Pulse { k, mpa, dir });
-                            pushes.push((k, dir, kg * v * square));
+                            pushes.push(GasPush {
+                                k,
+                                momentum: dir * (kg * v * square),
+                                gas_kg: kg * square,
+                            });
                             blocked_j += energy;
                             v = 0.0;
                             break;
@@ -574,10 +586,10 @@ impl Sim {
 
         // Waves in what stood firm. (The same cell may have been hit by many rays.)
         if gas.waves {
-            let pushed_j = self.push_columns(pushes);
+            let pushed_j = self.push_columns(pushes, blocked_j);
             out.cells_j += pushed_j;
-            out.cells_j +=
-                self.send_pulses(pulses, (0.5 * blocked_j).min(blocked_j - pushed_j), None);
+            let left = (0.5 * blocked_j).min(blocked_j - pushed_j).max(0.0);
+            out.cells_j += self.send_pulses(pulses, left, None);
         }
         // What is hot enough, or was hit hard enough, catches fire or goes off; before the broken
         // cells go, so that their neighbours can take it up.
@@ -678,39 +690,50 @@ impl Sim {
 
     /// The gas stopped against the grid gives what it was moving along to the material it stopped
     /// on: the whole depth of it behind each place it met, down to the first open space, as one
-    /// column (an inelastic push: the gas stays with it). Its push lasts far longer than sound
-    /// takes to cross a plate, so a plate takes it as a body, not as a wave: a thin plate is thrown
-    /// hard and tears where the pushed part shears past the rest, and thick armor is hardly moved.
-    /// What it gave the cells, J.
-    fn push_columns(&mut self, mut pushes: Vec<(usize, V2, f64)>) -> f64 {
-        pushes.sort_by_key(|a| a.0);
+    /// column, pushed along the face's inward normal (an inelastic push: the gas moves on with it).
+    /// Its push lasts far longer than sound takes to cross a plate, so a plate takes it as a body,
+    /// not as a wave: a thin plate is thrown hard and tears where the pushed part shears past the
+    /// rest, and thick armor is hardly moved. Each face of the grid changes once, whatever number of
+    /// columns it bounds, and never by more in all than `most` joules. What it gave the cells, J.
+    fn push_columns(&mut self, mut pushes: Vec<GasPush>, most: f64) -> f64 {
+        if pushes.is_empty() || most <= 0.0 {
+            return 0.0;
+        }
+        pushes.sort_by_key(|p| p.k);
         let cell = self.cell_mm;
         // (Sum each cell's pushes: many rays meet the same cell close to the charge.)
-        let mut each: Vec<(usize, V2, f64)> = Vec::new();
-        for (k, dir, ns) in pushes {
+        let mut each: Vec<GasPush> = Vec::new();
+        for p in pushes {
             match each.last_mut() {
-                Some(last) if last.0 == k => {
-                    last.1 = last.1 + dir * ns;
-                    last.2 += ns;
+                Some(last) if last.k == p.k => {
+                    last.momentum = last.momentum + p.momentum;
+                    last.gas_kg += p.gas_kg;
                 }
-                _ => each.push((k, dir * ns, ns)),
+                _ => each.push(p),
             }
         }
-        let mut given = 0.0;
         let up = self.grid.stride();
-        for (k, sum, ns) in each {
-            // (Pushes from both sides of a thin wall can cancel: then it is not pushed.)
-            if sum.len2() < 1e-12 * ns * ns {
+        // The change of each face, and how many columns asked for it (the mean is taken).
+        let mut faces: [BTreeMap<usize, (f64, u32)>; 2] = [BTreeMap::new(), BTreeMap::new()];
+        for p in each {
+            // Into the face it met: what the gas had along the inward normal there.
+            let n = V2::new(self.grid.nx[p.k] as f64, self.grid.ny[p.k] as f64);
+            let dir = if n.len2() > 0.25 {
+                -n.norm()
+            } else if p.momentum.len2() > 0.0 {
+                p.momentum.norm()
+            } else {
+                continue;
+            };
+            let ns = p.momentum.dot(dir);
+            if ns <= 0.0 {
                 continue;
             }
-            let dir = sum.norm();
-            let ns = sum.len();
-            let from = self.grid.center_of(k);
+            let from = self.grid.center_of(p.k);
             // The column behind it.
             let mut column = Vec::new();
-            let mut last = usize::MAX;
-            for n in 0..(COLUMN_MM / cell).ceil() as usize {
-                let at = from + dir * (n as f64 * cell);
+            for m in 0..(COLUMN_MM / cell).ceil() as usize {
+                let at = from + dir * (m as f64 * cell);
                 let Some((i, j)) = self.grid.cell_at(at.x, at.y) else {
                     break;
                 };
@@ -718,37 +741,64 @@ impl Sim {
                 if self.grid.mat[q] == AIR || i < 1 || j < 1 {
                     break;
                 }
-                if q != last {
+                if column.last() != Some(&q) {
                     column.push(q);
                 }
-                last = q;
             }
             let kg: f64 = column.iter().map(|&q| self.cell_kg(q)).sum();
             if kg <= 0.0 {
                 continue;
             }
-            let v = ns / kg;
-            given += 0.5 * kg * v * v;
-            let v = dir * v;
-            // (Each face once: a face between two cells of the column is both one's far face and
-            // the other's near face, and a cell moves at the mean of its two.)
-            for (plane, v, next) in [
-                (&mut self.grid.vx, v.x as f32, 1),
-                (&mut self.grid.vy, v.y as f32, up),
-            ] {
-                let mut faces: Vec<usize> = column.iter().flat_map(|&q| [q, q + next]).collect();
-                faces.sort_unstable();
-                faces.dedup();
-                for f in faces {
-                    plane[f] += v;
+            let v = dir * (ns / (kg + p.gas_kg));
+            for (axis, (dv, next)) in [(v.x, 1), (v.y, up)].into_iter().enumerate() {
+                for &q in &column {
+                    for f in [q, q + next] {
+                        let e = faces[axis].entry(f).or_insert((0.0, 0));
+                        *e = (e.0 + dv, e.1 + 1);
+                    }
                 }
             }
-            for &q in &column {
-                let (i, j) = self.grid.ij(q);
-                self.grid.activate(i, j);
+        }
+        // What the cells next to the changed faces gain (each moves at the mean of its two faces).
+        let mut touched: BTreeMap<usize, V2> = BTreeMap::new();
+        for (axis, next) in [(0, 1), (1, up)] {
+            for (&f, &(sum, n)) in &faces[axis] {
+                let dv = 0.5 * sum / n as f64;
+                for q in [f.wrapping_sub(next), f] {
+                    let (i, j) = self.grid.ij(q);
+                    if i < self.grid.w && j < self.grid.h && self.grid.mat[q] != AIR {
+                        let t = touched.entry(q).or_insert(V2::ZERO);
+                        if axis == 0 {
+                            t.x += dv;
+                        } else {
+                            t.y += dv;
+                        }
+                    }
+                }
             }
         }
-        given
+        let gained: f64 = touched
+            .iter()
+            .map(|(&q, dv)| 0.5 * self.cell_kg(q) * dv.len2())
+            .sum();
+        if gained <= 0.0 {
+            return 0.0;
+        }
+        // (Never more than the gas brought.)
+        let scale = (most / gained).min(1.0).sqrt();
+        for (axis, plane) in [&mut self.grid.vx, &mut self.grid.vy]
+            .into_iter()
+            .enumerate()
+        {
+            for (&f, &(sum, n)) in &faces[axis] {
+                plane[f] += (scale * sum / n as f64) as f32;
+            }
+        }
+        for &q in touched.keys() {
+            let (i, j) = self.grid.ij(q);
+            self.grid.activate(i, j);
+        }
+        gained * scale * scale
     }
 
     /// Pressure pulses into the stress field, that take no more than `most` joules: as deep as

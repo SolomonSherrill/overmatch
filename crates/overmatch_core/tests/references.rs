@@ -216,15 +216,15 @@ fn ap_matches_its_firing_trials() {
 /// pierces has a figure.
 #[test]
 fn the_unlock_figures_are_the_sims_own() {
-    use overmatch_core::penetration::{embedded, measure, step_for};
+    use overmatch_core::penetration::{embedded, has_figure, measure, step_for};
     let data = GameData::embedded();
     let stored = embedded();
     for s in &data.shells {
-        let squash = s.fuze.is_some_and(|f| f.squash);
         let has = stored.iter().any(|m| m.shell == s.id);
         assert_eq!(
-            has, !squash,
-            "{}: in penetration.ron unless a squash head",
+            has,
+            has_figure(&data, s),
+            "{}: in penetration.ron unless a squash head or plain HE",
             s.id
         );
     }
