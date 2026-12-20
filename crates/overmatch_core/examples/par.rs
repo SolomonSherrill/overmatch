@@ -6,7 +6,8 @@
 //! levels.ron where there is one (the 76 mm M1 at 500 m otherwise); gun= (an id in guns.ron) and
 //! range= change them.
 //!
-//! One shot first: aim points every 150 mm along the face, then every 50 mm round the best ones,
+//! One shot first: aim points every 150 mm along the face (and the level's stored one-shot
+//! solution, if it has one), then every 50 mm round the best ones,
 //! for each shell, the cheapest first. Then, where that could be cheaper or nothing has won yet, a
 //! second shot after the three best first ones, and a third after the three best pairs. Points are
 //! judged by how near the tank is to being knocked out (`Progress::close`). A win only counts if
@@ -56,6 +57,9 @@ struct Search<'a> {
     threads: usize,
     /// Wins that were not sure enough, and the runs that showed it.
     unsure: usize,
+    /// The level's stored one-shot solution, tried along with the first pass (it may lie between
+    /// its points, found by a finer scan such as examples/sure.rs).
+    stored: Option<Aimed>,
 }
 
 impl Search<'_> {
@@ -212,7 +216,12 @@ impl Search<'_> {
                     .filter_map(|&y| Some(vec![s.point(shell, y)?]))
                     .collect()
             };
-            let coarse = points(self, &self.heights(COARSE_MM));
+            let mut coarse = points(self, &self.heights(COARSE_MM));
+            coarse.extend(
+                (self.stored.iter())
+                    .filter(|a| &a.shell == shell)
+                    .map(|a| vec![a.clone()]),
+            );
             let mut tried = self.try_all(coarse.into_iter().map(|s| (&base, s)).collect());
             sort(&mut tried);
             if !tried.iter().any(|t| self.won(t)) {
@@ -389,6 +398,9 @@ fn main() {
                 late: false,
                 threads,
                 unsure: 0,
+                stored: was
+                    .filter(|l| l.solution.len() == 1)
+                    .map(|l| l.solution[0].clone()),
             };
             let found = search.run();
             let took = start.elapsed().as_secs_f64() / 60.0;

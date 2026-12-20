@@ -854,6 +854,8 @@ struct TankFile {
     id: String,
     name: String,
     short: String,
+    // (Tanks saved before there was a nation are the player's own: none.)
+    #[serde(default = "fictional")]
     nation: String,
     description: String,
     #[serde(default)]
@@ -864,6 +866,10 @@ struct TankFile {
     side: Section,
     #[serde(default)]
     outlines: Option<Outlines>,
+}
+
+fn fictional() -> String {
+    "Fictional".into()
 }
 
 impl From<TankFile> for TankDef {
@@ -1403,7 +1409,10 @@ impl Section {
                     return Err(format!("{:?}: name every round it holds", m.kind));
                 }
                 for (id, &kind) in r.rounds.iter().zip(&r.holds) {
-                    named(id, kind)?;
+                    let cal = named(id, kind)?;
+                    if self.calibre().is_some_and(|c| (c - cal).abs() > 1.0) {
+                        return Err(format!("{:?}: {id} does not fit its gun", m.kind));
+                    }
                 }
             }
             if let Some(id) = &m.round {

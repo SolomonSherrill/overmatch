@@ -568,7 +568,8 @@ fn stowed_rounds_say_what_they_are() {
     }
 }
 
-/// Road wheels with rubber tyres show the rubber where the cut across meets them, and only those.
+/// Every tank says whose it is, and names the real round of every kind it stows and of the one in
+/// its gun.
 #[test]
 fn every_tank_says_whose_it_is_and_names_its_rounds() {
     let data = GameData::embedded();
@@ -587,7 +588,7 @@ fn every_tank_says_whose_it_is_and_names_its_rounds() {
             assert_eq!(m.round.is_some(), m.loaded.is_some(), "{} breech", t.id);
         }
     }
-    // (A named round with a shell is that shell's calibre and kind of round.)
+    // (A named round with a shell is of that shell's calibre.)
     for n in &data.modules.rounds.named {
         if let Some(s) = &n.shell {
             let s = data.shells.iter().find(|d| &d.id == s).unwrap();
@@ -600,6 +601,7 @@ fn every_tank_says_whose_it_is_and_names_its_rounds() {
     }
 }
 
+/// Road wheels with rubber tyres show the rubber where the cut across meets them, and only those.
 #[test]
 fn tyred_road_wheels_show_their_rubber() {
     let data = GameData::embedded();

@@ -220,6 +220,13 @@ impl Levels {
             if v.solution.iter().any(|s| data.shell(&s.shell).is_none()) {
                 return wrong("unknown shell");
             }
+            // (A level may ask for a margin over the rule, never for less, nor for more runs than
+            // there are.)
+            if v.par_wins
+                .is_some_and(|w| w < l.rules.par_wins || w > data.prediction.runs)
+            {
+                return wrong("par_wins must lie between the rule's and the number of runs");
+            }
             if let Some(e) = v.terrain.iter().find_map(|t| t.validate(data).err()) {
                 return wrong(&e);
             }
