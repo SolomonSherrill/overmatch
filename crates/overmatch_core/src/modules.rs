@@ -102,6 +102,9 @@ pub struct NamedRound {
     pub nation: String,
     pub kind: RoundKind,
     pub caliber_mm: f64,
+    /// When it entered service (the source is noted in the data): with its nation, the colour code
+    /// it is painted in.
+    pub year: u16,
     /// The same round in shells.ron, where the player can fire it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,

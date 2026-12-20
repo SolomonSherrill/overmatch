@@ -55,28 +55,56 @@
         // https://en.wikipedia.org/wiki/D-10T (T-55);
         // https://en.wikipedia.org/wiki/76_mm_gun_M1 (Sherman), https://old-wiki.warthunder.com/M41_(90_mm)
         // (M48). The Warden's are invented, like the tank.
+        //
+        // `year` is when the round entered service, for the drawing to pick its nation's colour code
+        // of that era. Where no source dates the round itself, it is the year its gun (the one the
+        // tank here fires it from) entered service:
+        //   - Mle 1916 rounds: as rounds of the Puteaux SA 18 (modèle 1918) in the FT, 1918:
+        //     https://en.wikipedia.org/wiki/Puteaux_SA_18
+        //   - 7.5 cm KwK 40 rounds: the gun went into the Panzer IV from April 1942:
+        //     https://en.wikipedia.org/wiki/7.5_cm_KwK_40
+        //   - 7.5 cm KwK 42 rounds: the gun entered service with the Panther in 1943:
+        //     https://en.wikipedia.org/wiki/7.5_cm_KwK_42
+        //   - 8.8 cm KwK 36 rounds: the Tiger I entered service in 1942:
+        //     https://en.wikipedia.org/wiki/Tiger_I
+        //   - 76 mm F-34 / ZiS-5 rounds: the F-34 replaced the L-11 on the T-34 in 1941:
+        //     https://en.wikipedia.org/wiki/L-11_76.2_mm_tank_gun
+        //   - 122 mm D-25T rounds: the gun was adopted in 1944:
+        //     https://www.globalsecurity.org/military/world/russia/okb-9-products.htm
+        //   - 100 mm D-10 rounds: the gun has been in service since 1944 (the T-55 fires the same
+        //     rounds from the D-10T2S): https://en.wikipedia.org/wiki/D-10_tank_gun
+        //   - US 76 mm rounds: as rounds of the 76 mm gun M1, first in combat in May 1944 (the
+        //     projectiles served earlier in the 3-inch gun): https://en.wikipedia.org/wiki/76_mm_gun_M1
+        //   - 90 mm M41 rounds (AP-T M318, HEAT-T M348): the M48 was standardized in 1953:
+        //     https://en.wikipedia.org/wiki/M48_Patton
+        //   - HE M71: a WW2 round of the 90 mm gun M1/M2/M3 (in that article's table), dated by the
+        //     M36 that first carried the tank version, 1944:
+        //     https://en.wikipedia.org/wiki/90_mm_gun_M1/M2/M3, https://en.wikipedia.org/wiki/M36_tank_destroyer
+        //   - The Warden's: invented, dated like the real rounds they resemble: the APFSDS as the DM33
+        //     (1987, https://en.wikipedia.org/wiki/120%C3%97570mm_NATO), the HEAT as the first 120 mm
+        //     NATO rounds (the cartridge in service from 1979, same page).
         named: [
-            (id: "obus_rupt_37", name: "Obus de rupture Mle 1916", nation: "France", kind: AP, caliber_mm: 37.0),
-            (id: "obus_expl_37", name: "Obus explosif Mle 1916", nation: "France", kind: HE, caliber_mm: 37.0),
-            (id: "pzgr39_75", name: "7.5 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 75.0),
-            (id: "sprgr34_75", name: "7.5 cm Sprgr. 34", nation: "Germany", kind: HE, caliber_mm: 75.0),
-            (id: "pzgr39_42_75", name: "7.5 cm Pzgr. 39/42", nation: "Germany", kind: APHE, caliber_mm: 75.0),
-            (id: "sprgr42_75", name: "7.5 cm Sprgr. 42", nation: "Germany", kind: HE, caliber_mm: 75.0),
-            (id: "pzgr39_88", name: "8.8 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 88.0),
-            (id: "sprgr_88", name: "8.8 cm Sprgr. L/4.5", nation: "Germany", kind: HE, caliber_mm: 88.0),
-            (id: "br350a_76", name: "BR-350A", nation: "USSR", kind: APHE, caliber_mm: 76.2),
-            (id: "of350_76", name: "OF-350", nation: "USSR", kind: HE, caliber_mm: 76.2),
-            (id: "br471_122", name: "BR-471", nation: "USSR", kind: APHE, caliber_mm: 122.0),
-            (id: "of471_122", name: "OF-471", nation: "USSR", kind: HE, caliber_mm: 122.0),
-            (id: "br412_100", name: "BR-412", nation: "USSR", kind: APHE, caliber_mm: 100.0),
-            (id: "of412_100", name: "OF-412", nation: "USSR", kind: HE, caliber_mm: 100.0),
-            (id: "m62_76", name: "APC M62", nation: "USA", kind: APHE, caliber_mm: 76.2, shell: Some("aphe")),
-            (id: "m42_76", name: "HE M42A1", nation: "USA", kind: HE, caliber_mm: 76.2),
-            (id: "m318_90", name: "AP-T M318", nation: "USA", kind: AP, caliber_mm: 90.0),
-            (id: "m348_90", name: "HEAT-T M348", nation: "USA", kind: HEAT, caliber_mm: 90.0),
-            (id: "m71_90", name: "HE M71", nation: "USA", kind: HE, caliber_mm: 90.0),
-            (id: "apfsds_120w", name: "120 mm APFSDS", nation: "Fictional", kind: APFSDS, caliber_mm: 120.0, shell: Some("apfsds_120")),
-            (id: "heat_120w", name: "120 mm HEAT", nation: "Fictional", kind: HEAT, caliber_mm: 120.0),
+            (id: "obus_rupt_37", name: "Obus de rupture Mle 1916", nation: "France", kind: AP, caliber_mm: 37.0, year: 1918),
+            (id: "obus_expl_37", name: "Obus explosif Mle 1916", nation: "France", kind: HE, caliber_mm: 37.0, year: 1918),
+            (id: "pzgr39_75", name: "7.5 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 75.0, year: 1942),
+            (id: "sprgr34_75", name: "7.5 cm Sprgr. 34", nation: "Germany", kind: HE, caliber_mm: 75.0, year: 1942),
+            (id: "pzgr39_42_75", name: "7.5 cm Pzgr. 39/42", nation: "Germany", kind: APHE, caliber_mm: 75.0, year: 1943),
+            (id: "sprgr42_75", name: "7.5 cm Sprgr. 42", nation: "Germany", kind: HE, caliber_mm: 75.0, year: 1943),
+            (id: "pzgr39_88", name: "8.8 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 88.0, year: 1942),
+            (id: "sprgr_88", name: "8.8 cm Sprgr. L/4.5", nation: "Germany", kind: HE, caliber_mm: 88.0, year: 1942),
+            (id: "br350a_76", name: "BR-350A", nation: "USSR", kind: APHE, caliber_mm: 76.2, year: 1941),
+            (id: "of350_76", name: "OF-350", nation: "USSR", kind: HE, caliber_mm: 76.2, year: 1941),
+            (id: "br471_122", name: "BR-471", nation: "USSR", kind: APHE, caliber_mm: 122.0, year: 1944),
+            (id: "of471_122", name: "OF-471", nation: "USSR", kind: HE, caliber_mm: 122.0, year: 1944),
+            (id: "br412_100", name: "BR-412", nation: "USSR", kind: APHE, caliber_mm: 100.0, year: 1944),
+            (id: "of412_100", name: "OF-412", nation: "USSR", kind: HE, caliber_mm: 100.0, year: 1944),
+            (id: "m62_76", name: "APC M62", nation: "USA", kind: APHE, caliber_mm: 76.2, year: 1944, shell: Some("aphe")),
+            (id: "m42_76", name: "HE M42A1", nation: "USA", kind: HE, caliber_mm: 76.2, year: 1944),
+            (id: "m318_90", name: "AP-T M318", nation: "USA", kind: AP, caliber_mm: 90.0, year: 1953),
+            (id: "m348_90", name: "HEAT-T M348", nation: "USA", kind: HEAT, caliber_mm: 90.0, year: 1953),
+            (id: "m71_90", name: "HE M71", nation: "USA", kind: HE, caliber_mm: 90.0, year: 1944),
+            (id: "apfsds_120w", name: "120 mm APFSDS", nation: "Fictional", kind: APFSDS, caliber_mm: 120.0, year: 1987, shell: Some("apfsds_120")),
+            (id: "heat_120w", name: "120 mm HEAT", nation: "Fictional", kind: HEAT, caliber_mm: 120.0, year: 1979),
         ],
     ),
     // What the hover card says.

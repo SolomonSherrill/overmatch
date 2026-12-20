@@ -601,6 +601,23 @@ fn every_tank_says_whose_it_is_and_names_its_rounds() {
     }
 }
 
+/// Every round, named or fired, says when it entered service (for its era's colour code): a year
+/// from the first tanks on, and a named round that is also a shell the same year as that shell.
+#[test]
+fn every_round_says_when_it_entered_service() {
+    let data = GameData::embedded();
+    let years = 1916..=2026;
+    for s in &data.shells {
+        assert!(years.contains(&s.year), "{}: {}", s.id, s.year);
+    }
+    for n in &data.modules.rounds.named {
+        assert!(years.contains(&n.year), "{}: {}", n.id, n.year);
+        if let Some(s) = &n.shell {
+            assert_eq!(n.year, data.shell(s).unwrap().year, "{}", n.id);
+        }
+    }
+}
+
 /// Road wheels with rubber tyres show the rubber where the cut across meets them, and only those.
 #[test]
 fn tyred_road_wheels_show_their_rubber() {

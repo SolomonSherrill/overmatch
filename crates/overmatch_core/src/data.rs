@@ -277,6 +277,9 @@ pub struct ShellDef {
     pub short: String,
     /// One line for the player: what it is good and bad at.
     pub description: String,
+    /// When the real round it stands for entered service (the source is noted in the data), for
+    /// the colour code it is painted in.
+    pub year: u16,
     pub caliber_mm: f64,
     /// Bore of the gun that fires it, mm, where that is not its own width (a rod whose sabot
     /// falls away at the muzzle).

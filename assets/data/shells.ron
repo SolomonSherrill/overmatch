@@ -12,6 +12,8 @@
         id: "ap",
         name: "Armor-piercing shot",
         short: "AP",
+        // Entered service: the M79 shot as a round of the 76 mm gun M1, which first fired in combat in May 1944 (no date for the shot itself found): https://en.wikipedia.org/wiki/76_mm_gun_M1
+        year: 1944,
         description: "One solid piece of hardened steel. Glances off steep armor, but comes through in one piece.",
         caliber_mm: 76.2,
         length_mm: 290.0,
@@ -45,6 +47,8 @@
         id: "apcr",
         name: "Armor-piercing composite rigid",
         short: "APCR",
+        // Entered service: the M93 (T4) HVAP, issued from August 1944: https://en.wikipedia.org/wiki/76_mm_gun_M1 and the 1945 HVAP booklet in references.ron
+        year: 1944,
         description: "A small, fast tungsten core. Beats the most armor, but slopes break it and distance slows it.",
         caliber_mm: 76.2,
         length_mm: 250.0,
@@ -81,6 +85,8 @@
         id: "apc",
         name: "Armor-piercing capped",
         short: "APC",
+        // Entered service: no real round of its own (a capped 76 mm shot): dated by its gun, the 76 mm gun M1, 1944: https://en.wikipedia.org/wiki/76_mm_gun_M1
+        year: 1944,
         description: "AP with a soft steel cap that saves its nose from hard faces. Blunt, so it slows down sooner.",
         caliber_mm: 76.2,
         length_mm: 317.2,
@@ -116,6 +122,8 @@
         id: "apcbc",
         name: "Armor-piercing capped, ballistic cap",
         short: "APCBC",
+        // Entered service: the M62 APC-T as a round of the 76 mm gun M1, 1944 (no date for the shot itself found; lots of 1943 are known): https://en.wikipedia.org/wiki/76_mm_gun_M1
+        year: 1944,
         description: "APC under a pointed aluminium windscreen. Hits harder than AP or APC at long range.",
         caliber_mm: 76.2,
         length_mm: 381.2,
@@ -154,6 +162,8 @@
         id: "aphe",
         name: "Armor-piercing high explosive",
         short: "APHE",
+        // Entered service: the M62 APC-T with its filler, as a round of the 76 mm gun M1, 1944: https://en.wikipedia.org/wiki/76_mm_gun_M1
+        year: 1944,
         description: "Goes through like AP, then blows up behind the plate. Deadly for the crew inside.",
         caliber_mm: 76.2,
         length_mm: 300.0,
@@ -186,6 +196,8 @@
         id: "apfsds_120",
         name: "Long rod, 120 mm gun",
         short: "FS120",
+        // Entered service: the DM33, 1987: https://en.wikipedia.org/wiki/120%C3%97570mm_NATO
+        year: 1987,
         description: "APFSDS: a thin tungsten dart from a 120 mm gun. Goes through the most armor at any range.",
         caliber_mm: 26.0,
         gun_mm: Some(120.0),
@@ -210,6 +222,8 @@
         id: "apfsds_125",
         name: "Long rod, 125 mm gun",
         short: "FS125",
+        // Entered service: the 3BM42 Mango, 1986: https://en.wikipedia.org/wiki/125_mm_smoothbore_ammunition
+        year: 1986,
         description: "APFSDS: shorter, thicker and faster than the 120 mm dart. As deep close up, less far away.",
         caliber_mm: 30.0,
         gun_mm: Some(125.0),
@@ -232,6 +246,8 @@
         id: "ap_37",
         name: "Armor-piercing shot, 37 mm",
         short: "AP37",
+        // Entered service: the AP M74 as a round of the 37 mm gun M6, dated by the M3 Stuart that carried it, 1941 (no date for the shot itself found): https://en.wikipedia.org/wiki/M3_Stuart
+        year: 1941,
         description: "The 37 mm gun's solid steel shot. Fast and cheap, but small: only thin armor.",
         caliber_mm: 37.0,
         length_mm: 123.0,
@@ -263,6 +279,8 @@
         id: "apcbc_37",
         name: "Armor-piercing capped, ballistic cap, 37 mm",
         short: "APCBC37",
+        // Entered service: the APC M51 as a round of the 37 mm gun M6, dated by the M3 Stuart, 1941: https://en.wikipedia.org/wiki/M3_Stuart
+        year: 1941,
         description: "The 37 mm shot under a cap and windscreen. A little better far away and against hard faces.",
         caliber_mm: 37.0,
         length_mm: 162.0,
@@ -299,6 +317,8 @@
         id: "ap_75",
         name: "Armor-piercing shot, 75 mm",
         short: "AP75",
+        // Entered service: the AP M72 as a round of the 75 mm gun M3, dated by the M4 Sherman that carried it, 1942 (no date for the shot itself found): https://en.wikipedia.org/wiki/M4_Sherman
+        year: 1942,
         description: "The 75 mm gun's plain steel shot. Slow, so it loses out at range and on slopes.",
         caliber_mm: 75.0,
         length_mm: 275.0,
@@ -331,6 +351,8 @@
         id: "apcbc_75",
         name: "Armor-piercing capped, ballistic cap, 75 mm",
         short: "APCBC75",
+        // Entered service: the APC M61 as a round of the 75 mm gun M3, dated by the M4 Sherman, 1942: https://en.wikipedia.org/wiki/M4_Sherman
+        year: 1942,
         description: "The 75 mm gun's capped shot. Holds its punch at range better than the plain shot.",
         caliber_mm: 75.0,
         length_mm: 330.0,
@@ -367,6 +389,8 @@
         id: "ap_90",
         name: "Armor-piercing shot, 90 mm",
         short: "AP90",
+        // Entered service: the AP M77 as a round of the 90 mm gun M3, dated by the M36 that first carried it, 1944 (no date for the shot itself found): https://en.wikipedia.org/wiki/M36_tank_destroyer
+        year: 1944,
         description: "The 90 mm gun's heavy solid shot. Hits hard up close, fades with distance.",
         caliber_mm: 90.0,
         length_mm: 330.0,
@@ -398,6 +422,8 @@
         id: "apcbc_90",
         name: "Armor-piercing capped, ballistic cap, 90 mm",
         short: "APCBC90",
+        // Entered service: the APC M82 as a round of the 90 mm gun M3, dated by the M36, 1944: https://en.wikipedia.org/wiki/M36_tank_destroyer
+        year: 1944,
         description: "The 90 mm gun's capped shot. Keeps its speed far out and survives hard faces.",
         caliber_mm: 90.0,
         length_mm: 417.0,
@@ -434,6 +460,8 @@
         id: "apcr_90",
         name: "Armor-piercing composite rigid, 90 mm",
         short: "APCR90",
+        // Entered service: the HVAP T30E16, issued for the M36 and the T26E3 in the US Ordnance 90 mm ammunition brochure of January 1945: https://lonesentry.com/manuals/90-mm-ammunition
+        year: 1945,
         description: "The 90 mm tungsten-cored shot. Most armor up close, but slopes break it and range slows it.",
         caliber_mm: 90.0,
         length_mm: 335.0,
@@ -472,6 +500,8 @@
         id: "hesh_105",
         name: "High explosive squash head, 105 mm",
         short: "HESH",
+        // Entered service: the HEP-T M393, in US Army technical bulletin TB 9-1300-203-2 of 1961 (the earliest record found): https://bulletpicker.com/pdf/TB-9-1300-203-2-1961.pdf
+        year: 1961,
         description: "Squashes onto the plate and blows up there. Breaks a scab off the inside; a gap stops it.",
         caliber_mm: 105.0,
         length_mm: 480.0,
@@ -527,6 +557,8 @@
         id: "heat_105",
         name: "High explosive anti-tank, 105 mm",
         short: "HEAT",
+        // Entered service: the HEAT-T M456, type classified standard in 1966 (General Dynamics OTS data sheet): https://www.gd-ots.com/wp-content/uploads/2017/11/105mm-M456A2-HEAT-T.pdf
+        year: 1966,
         description: "A copper jet that goes through deep at any range, but spaced plates and slopes waste it.",
         caliber_mm: 105.0,
         length_mm: 560.0,
