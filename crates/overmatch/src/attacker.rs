@@ -226,15 +226,11 @@ impl Attacker {
             }
         }
         self.last = store.load(LAST).ok().flatten();
-        // (The KV-1 level moved to the screened KV-1: what was won there stays won.)
-        let moved = !self.won(KV1_NOW) && self.won(KV1_BEFORE);
-        for b in self
-            .best
-            .iter_mut()
-            .filter(|b| moved && b.level == KV1_BEFORE)
-        {
-            b.level = KV1_NOW.into();
-        }
+        // (The KV-1 level became the screened KV-1, a different tank, gun and range: the old level's
+        // best result and its stars do not carry over, and the KV-1E shows as unbeaten (Solomon,
+        // decision 27). The guns it opened stay open, below.)
+        let dropped = self.best.iter().any(|b| b.level == KV1_BEFORE);
+        self.best.retain(|b| b.level != KV1_BEFORE);
         if self.last.as_deref() == Some(KV1_BEFORE) {
             self.last = Some(KV1_NOW.into());
         }
@@ -258,7 +254,7 @@ impl Attacker {
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
         self.store = store;
-        if moved && let Err(e) = self.store.save_list(STARS, &self.best) {
+        if dropped && let Err(e) = self.store.save_list(STARS, &self.best) {
             warn!("stars: {e}");
         }
         // (Not written while the stars cannot be read: they may come back.)
@@ -1313,8 +1309,10 @@ mod tests {
     }
 
     /// A save from before the screened KV-1 joined the 75 mm's levels (Dec 19) keeps every gun
-    /// and level it had: with the Panzer IV and the T-34 won the 76 mm stays open, and a won plain
-    /// KV-1 is the KV-1 level won. A save made since opens the 76 mm only after the screened KV-1.
+    /// and level it had: with the Panzer IV and the T-34 won the 76 mm stays open. A won plain KV-1
+    /// does not carry over: its result and stars are gone and the KV-1E shows as unbeaten, while
+    /// the guns stay open (decisions 26 and 27). A save made since opens the 76 mm only after the
+    /// screened KV-1.
     #[cfg(feature = "native")]
     #[test]
     fn an_old_save_keeps_its_guns_and_its_kv1() {
@@ -1354,7 +1352,7 @@ mod tests {
             let sherman = a.levels.levels.iter().position(|l| l.id == "sherman_front");
             assert!(a.playable(&data, sherman.unwrap()));
         }
-        // (And the plain KV-1 too: its result is the KV-1 level's.)
+        // (And the plain KV-1 too: its result and stars are reset, the guns stay.)
         let kv1 = dir(1);
         let store = Store::in_folder(&kv1);
         store
@@ -1363,12 +1361,11 @@ mod tests {
         store.save(LAST, KV1_BEFORE).unwrap();
         for _ in 0..2 {
             let a = reload(&kv1);
-            assert!(a.won(KV1_NOW) && !a.won(KV1_BEFORE));
+            assert!(!a.won(KV1_NOW) && !a.won(KV1_BEFORE));
+            assert!(a.best.iter().all(|b| b.level != KV1_BEFORE));
+            assert_eq!(a.best.len(), both.len());
             assert_eq!(a.last.as_deref(), Some(KV1_NOW));
-            assert_eq!(
-                a.best_of(&a.levels.levels[a.chosen]).unwrap().earned,
-                won("").earned
-            );
+            assert!(a.best_of(&a.levels.levels[a.chosen]).is_none());
             assert!(a.guns_open(&data) > gun("m1_76"));
         }
         // (Kept the 76 mm, then won its levels, the Sherman, the Tiger and the Panther: the 90 mm

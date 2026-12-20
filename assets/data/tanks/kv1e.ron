@@ -18,9 +18,9 @@
 //   - Not modelled: the screens "in places" on the hull sides (where is not published).
 // The driver's visor keeps its slit through the screen.
 (
-    id: "kv1e", name: "KV-1 Ekranami", short: "KV1E",
+    id: "kv1e", name: "KV-1E", short: "KV1E",
     nation: "USSR",
-    description: "A KV-1 of summer 1941 with armor plates bolted onto its front and turret: 100 mm on the hull front and around the mantlet. Armor values are approximate and simplified for the game.",
+    description: "The KV-1 Ekranami (with screens): a KV-1 of summer 1941 with armor plates bolted onto its front and turret: 100 mm on the hull front and around the mantlet. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#B9C3B0"),
     // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.
