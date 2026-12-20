@@ -1,5 +1,5 @@
 //! HEAT: the copper jet of a shaped charge. Head-on depth against the published figure, and the
-//! trend the plausibility targets ask for: spaced plates degrade it.
+//! trends the plausibility targets ask for: spaced plates degrade it, and it has a best stand-off.
 
 use overmatch_core::range::PlateSpec;
 use overmatch_core::scenario::{ScenarioSpec, finish};
@@ -140,6 +140,106 @@ fn spaced_plates_degrade_heat() {
         assert!(
             spaced < 0.85 * solid,
             "{} mm cells: {spaced:.0} mm through spaced plates, {solid:.0} mm head-on",
+            res.cell_mm
+        );
+    }
+}
+
+/// The charge of the round: how wide it is across, and how far ahead of the mouth of its cone the
+/// tip of its nose (where it is set off) lies, mm (from its cells at the finest size).
+fn charge_of(data: &GameData) -> (f64, f64) {
+    let def = data.shell(SHELL).expect("heat_105");
+    let cell = Resolution::PRESETS
+        .iter()
+        .map(|p| p.1)
+        .fold(f32::MAX, f32::min) as f64;
+    let cells = overmatch_core::shell::build_cells(def, data, cell);
+    let filler = |m| data.mat(m).detonates.is_some();
+    let charge = cells.iter().filter(|c| filler(c.mat));
+    let (lo, hi) = charge.fold((f64::MAX, f64::MIN), |(l, h), c| (l.min(c.b), h.max(c.b)));
+    // The mouth of the cone: the front of the liner, the metal that flows into a jet against the
+    // charge.
+    let touches = |c: &overmatch_core::shell::ShellCell| {
+        cells
+            .iter()
+            .any(|f| filler(f.mat) && (f.ka - c.ka).abs() <= 1 && (f.kb - c.kb).abs() <= 1)
+    };
+    let mouth = cells
+        .iter()
+        .filter(|c| data.mat(c.mat).jet.is_some() && touches(c))
+        .map(|c| c.a)
+        .fold(f64::MIN, f64::max);
+    let tip = cells.iter().map(|c| c.a).fold(f64::MIN, f64::max);
+    (hi - lo + cell, tip - mouth)
+}
+
+/// How deep the jet digs into the block when the charge goes off `cds` charge diameters from it
+/// (set off by a thin sheet that far, less the nose ahead of the cone, in front of the block).
+fn at_standoff(res: Resolution, cds: f64, seed: u64) -> f64 {
+    let data = GameData::embedded();
+    let (cd, nose) = charge_of(&data);
+    let sheet = 2.0 * res.cell_mm as f64;
+    let gap = cds * cd - nose;
+    let v = data.shell(SHELL).expect("heat_105").muzzle_velocity;
+    let mut spec = ScenarioSpec::single_plate(res, "rha", BLOCK_MM, 0.0, SHELL, v);
+    spec.setup.plates[0].center.x = 1300.0 + gap + 0.5 * BLOCK_MM;
+    let c = spec.setup.plates[0].center;
+    let face = c.x - 0.5 * BLOCK_MM;
+    let mut plate: PlateSpec = spec.setup.plates[0].clone();
+    plate.material = "mild_steel".into();
+    plate.thickness_mm = sheet;
+    plate.center = V2::new(face - gap - 0.5 * sheet, c.y);
+    spec.setup.plates.push(plate);
+    spec.aim.x = face - gap - 600.0;
+    spec.seed = seed;
+    let params = SimParams {
+        window_w_mm: (1300.0 + gap + BLOCK_MM + 600.0) as f32,
+        ..Default::default()
+    };
+    let mut sim = Sim::new(&data, params, &spec.setup, spec.seed);
+    sim.fire(&spec.fire_command());
+    finish(&mut sim, 1.5e-3);
+    sim.jets.deepest.map_or(0.0, |(_, p)| (p.x - face).max(0.0))
+}
+
+/// A jet goes deeper the longer it has stretched before it reaches the plate, until it has broken
+/// up and its particles wander off the line: the deepest hole comes at a stand-off of a few charge
+/// diameters (about 4 to 6 for a copper cone), well past both a charge set off close to the plate
+/// and one far from it. Nothing here is set for it: it comes from the jet's stretch and breakup.
+#[test]
+fn heat_digs_deepest_at_a_few_charge_diameters() {
+    let standoffs = [1.5, 2.5, 3.5, 4.5, 5.5, 7.0, 9.0, 12.0];
+    let mut curves = Vec::new();
+    for res in cross_check() {
+        let runs: Vec<(f64, u64)> = standoffs
+            .iter()
+            .flat_map(|&s| SEEDS.iter().map(move |&seed| (s, seed)))
+            .collect();
+        let depths = par_map(runs, |(s, seed)| at_standoff(res, s, seed));
+        let mean: Vec<f64> = depths
+            .chunks(SEEDS.len())
+            .map(|d| d.iter().sum::<f64>() / d.len() as f64)
+            .collect();
+        for (s, d) in standoffs.iter().zip(&mean) {
+            eprintln!("{} mm cells: {s} charge diameters, {d:.0} mm", res.cell_mm);
+        }
+        curves.push((res, mean));
+    }
+    for (res, mean) in curves {
+        let best = (0..mean.len())
+            .max_by(|&a, &b| mean[a].total_cmp(&mean[b]))
+            .unwrap();
+        let (near, far, top) = (mean[0], mean[mean.len() - 1], mean[best]);
+        assert!(
+            (3.5..=6.5).contains(&standoffs[best]),
+            "{} mm cells: deepest at {} charge diameters",
+            res.cell_mm,
+            standoffs[best]
+        );
+        // (Clearly deeper than both ends: not a flat curve.)
+        assert!(
+            top > 1.08 * near && top > 1.15 * far,
+            "{} mm cells: {top:.0} mm at best, {near:.0} close in, {far:.0} far out",
             res.cell_mm
         );
     }

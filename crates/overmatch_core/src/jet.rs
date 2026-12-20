@@ -239,11 +239,13 @@ impl Sim {
             forward += ring.jet_kg * ring.jet_m_s + ring.slug_kg * ring.slug_m_s;
             let _ = ring.kg;
             let vel = axis * (ahead + ring.jet_m_s);
-            // The liner and the charge are never quite even: each piece of the jet comes out a
-            // little off the axis, to one side or the other (seeded).
+            // The liner and the charge are never quite even: each piece of the jet would go a little
+            // off the axis, to one side or the other (seeded). While the jet is whole it is one
+            // rod being drawn out, and its pieces cannot wander apart: that drift, and the tumble
+            // of the particles, take them off the line only once it has broken up.
             let side = if self.rng.normal() < 0.0 { -1.0 } else { 1.0 };
-            let vel = vel + axis.perp() * (side * jet.drift_m_s as f64);
-            let scatter = self.rng.normal() as f64 * jet.scatter as f64 * ring.jet_m_s;
+            let scatter = side * jet.drift_m_s as f64
+                + self.rng.normal() as f64 * jet.scatter as f64 * ring.jet_m_s;
             let Some(id) = self.spawn_jet(apex, vel, ring.jet_kg, copper) else {
                 continue;
             };

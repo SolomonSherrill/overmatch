@@ -366,7 +366,7 @@
         density: 8960.0, hardness_bhn: 45.0, yield_mpa: 200.0, uts_mpa: 250.0, elongation: 0.45,
         wave_speed: 4760.0, heat_capacity: 385.0, conductivity: 400.0, damping: 0.0,
         melt_k: 1358.0, fusion_kj_kg: 205.0,
-        jet: Some((breakup_us_per_mm: 1.5, drift_m_s: 30.0, scatter: 0.02)),
+        jet: Some((breakup_us_per_mm: 1.1, drift_m_s: 30.0, scatter: 0.02)),
     ),
     // Added with the tank detail pass (placeholders). Hydraulic oil: the mineral oil of powered
     // traverses and recoil systems; it lights less easily than diesel (a higher flash point) but,
