@@ -2,7 +2,7 @@
 //! the levels as they go into levels.ron, and what the search took.
 //! usage: par [minutes per level] [tank[:front|:side][:ammo][:gun=<id>][:range=<m>]]...
 //!
-//! Range, gun, terrain, backdrop and bonus come from the level of that tank and side in
+//! Range, gun, terrain, backdrop, bonus and par_wins come from the level of that tank and side in
 //! levels.ron where there is one (the 76 mm M1 at 500 m otherwise); gun= (an id in guns.ron) and
 //! range= change them.
 //!
@@ -149,7 +149,7 @@ impl Search<'_> {
                 return None;
             }
             let wins = self.sure(&t.shots);
-            if wins >= self.rules.par_wins {
+            if wins >= self.level.par_wins(&self.rules) {
                 return Some(t.shots.clone());
             }
             self.unsure += 1;
@@ -355,6 +355,7 @@ fn main() {
                 terrain: was.map_or(Vec::new(), |l| l.terrain.clone()),
                 backdrop: was.and_then(|l| l.backdrop.clone()),
                 bonus: was.map_or(Default::default(), |l| l.bonus.clone()),
+                par_wins: was.and_then(|l| l.par_wins),
                 id,
                 tank: tank.id.clone(),
                 facing,

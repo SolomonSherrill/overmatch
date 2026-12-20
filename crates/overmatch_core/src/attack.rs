@@ -104,6 +104,11 @@ pub struct Level {
     /// What earns its bonus star (a knockout with one shot, unless it says otherwise).
     #[serde(default, skip_serializing_if = "Bonus::is_default")]
     pub bonus: Bonus,
+    /// In how many of the prediction's runs par's shots must win here, where the level asks for
+    /// more than `Rules::par_wins` (a margin, so the next change to the sim cannot leave it
+    /// unwinnable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub par_wins: Option<u32>,
 }
 
 /// What earns a level's bonus star, besides winning.
@@ -303,6 +308,11 @@ pub fn price(data: &GameData, shell: &ShellDef) -> u32 {
 }
 
 impl Level {
+    /// In how many of the prediction's runs par's shots must win.
+    pub fn par_wins(&self, rules: &Rules) -> u32 {
+        self.par_wins.unwrap_or(rules.par_wins)
+    }
+
     /// The least it gives to spend: the dearest shell for its gun and two of the cheapest, so the
     /// shop always offers a choice.
     pub fn budget_floor(&self, data: &GameData) -> u32 {

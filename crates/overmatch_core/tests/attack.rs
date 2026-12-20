@@ -65,6 +65,7 @@ fn level(budget: u32, par: u32) -> Level {
         provisional: None,
         solution: Vec::new(),
         bonus: Default::default(),
+        par_wins: None,
     }
 }
 
@@ -343,8 +344,25 @@ fn a_berm_lies_in_front_of_its_tank() {
     assert!(refused.contains("does not fit"), "{refused}");
 }
 
+/// The Warden A1's level asks for a margin (Solomon, decision 24): its par shot wins in at least 12
+/// of the prediction's 16 runs, not the bare 8 of every other level, so the next change to the sim
+/// cannot quietly leave it unwinnable. (That it does is `every_stored_solution_is_sure_enough`.)
+#[test]
+fn the_warden_par_shot_wins_with_a_margin() {
+    let data = GameData::embedded();
+    let Levels { rules, levels } = Levels::embedded(&data);
+    let l = levels.iter().find(|l| l.tank == "warden").unwrap();
+    assert!(l.closed.is_none() && !l.solution.is_empty());
+    assert_eq!(data.prediction.runs, 16);
+    assert!(l.par_wins(&rules) >= 12, "{}", l.par_wins(&rules));
+    for other in levels.iter().filter(|o| o.tank != "warden") {
+        assert_eq!(other.par_wins(&rules), rules.par_wins, "{}", other.id);
+    }
+}
+
 /// Par only rests on shots that win in at least `par_wins` of the prediction's runs, spread as
-/// the level's shots spread: the last shot of every stored solution does.
+/// the level's shots spread (more where a level asks for more): every shot of every stored solution
+/// does.
 #[test]
 fn every_stored_solution_is_sure_enough() {
     use overmatch_core::predict::solution_run;
@@ -381,7 +399,7 @@ fn every_stored_solution_is_sure_enough() {
     for l in open {
         let won = wins.iter().filter(|w| w.0 == l.id && w.1).count() as u32;
         println!("{}: wins {won} of {runs}", l.id);
-        if won < rules.par_wins {
+        if won < l.par_wins(&rules) {
             unsure.push(format!("{}: {won} of {runs}", l.id));
         }
     }

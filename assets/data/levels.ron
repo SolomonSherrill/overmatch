@@ -181,8 +181,12 @@
             objective: Knockout,
             budget: 2840,
             par: 945,
+            // (Par's shot must win here in 12 of the prediction's 16 runs, not 8: a margin, Solomon's
+            // decision 24. Under the turret's chin it wins all 16; found with examples/sure.rs, as
+            // par's 150 mm first pass steps over it.)
+            par_wins: Some(12),
             solution: [
-                (shell: "apfsds_120", at: (x: 1480.0, y: 1500.0), gun_height_m: 1.89),
+                (shell: "apfsds_120", at: (x: 1451.0, y: 1420.0), gun_height_m: 1.89),
             ],
         ),
     ],
