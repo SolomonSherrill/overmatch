@@ -17,6 +17,7 @@
 // (HEAT-T M348) and HE (HE M71), as listed at https://en.wikipedia.org/wiki/90_mm_gun_M3.
 (
     id: "patton", name: "M48 Patton", short: "M48",
+    nation: "USA",
     description: "Everything is cast and round. Thick in front, much less so at the sides, and a big target. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (seafoam green). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#9FC1A8"),
@@ -95,12 +96,12 @@
             // The short shaft from the engine's flywheel through the main clutch to the gearbox: every
             // tank has one where its engine and gearbox are apart (approximate, 80 mm across).
             (kind: Driveshaft, material: "mild_steel", shape: Polygon(points: [(x: 5480.0, y: 690.0), (x: 5560.0, y: 690.0), (x: 5560.0, y: 770.0), (x: 5480.0, y: 770.0)]), critical: [(name: "shaft", shape: Polygon(points: [(x: 5480.0, y: 690.0), (x: 5560.0, y: 690.0), (x: 5560.0, y: 770.0), (x: 5480.0, y: 770.0)]))]),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2050.0, y: 1890.0), (x: 2560.0, y: 1890.0), (x: 2560.0, y: 2110.0), (x: 2050.0, y: 2110.0)]), barrel: Some((at: (x: 2050.0, y: 2000.0), length: 3890.0, bore: 90.0, outer: 150.0)), loaded: Some(AP), critical: [(name: "breech block", shape: Polygon(points: [(x: 2305.0, y: 1925.0), (x: 2560.0, y: 1925.0), (x: 2560.0, y: 2075.0), (x: 2305.0, y: 2075.0)]))]),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2050.0, y: 1890.0), (x: 2560.0, y: 1890.0), (x: 2560.0, y: 2110.0), (x: 2050.0, y: 2110.0)]), barrel: Some((at: (x: 2050.0, y: 2000.0), length: 3890.0, bore: 90.0, outer: 150.0)), loaded: Some(AP), round: Some("m318_90"), critical: [(name: "breech block", shape: Polygon(points: [(x: 2305.0, y: 1925.0), (x: 2560.0, y: 1925.0), (x: 2560.0, y: 2075.0), (x: 2305.0, y: 2075.0)]))]),
             (kind: Sight, material: "glass", shape: Polygon(points: [(x: 2450.0, y: 2380.0), (x: 2600.0, y: 2380.0), (x: 2600.0, y: 2470.0), (x: 2450.0, y: 2470.0)]), critical: [(name: "rangefinder", shape: Polygon(points: [(x: 2450.0, y: 2380.0), (x: 2600.0, y: 2380.0), (x: 2600.0, y: 2470.0), (x: 2450.0, y: 2470.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1810.0, y: 1635.0), (x: 1910.0, y: 1635.0), (x: 1910.0, y: 1690.0), (x: 1810.0, y: 1690.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 1810.0, y: 1635.0), (x: 1910.0, y: 1635.0), (x: 1910.0, y: 1690.0), (x: 1810.0, y: 1690.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 3880.0, y: 1635.0), (x: 3980.0, y: 1635.0), (x: 3980.0, y: 1690.0), (x: 3880.0, y: 1690.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 3880.0, y: 1635.0), (x: 3980.0, y: 1635.0), (x: 3980.0, y: 1690.0), (x: 3880.0, y: 1690.0)]))]),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2300.0, y: 465.0), (x: 3900.0, y: 465.0), (x: 3900.0, y: 800.0), (x: 2300.0, y: 800.0)]), rack: Some((holds: [AP, HEAT, HE], lie: Across)), critical: [(name: "rounds", shape: Polygon(points: [(x: 2300.0, y: 465.0), (x: 3900.0, y: 465.0), (x: 3900.0, y: 800.0), (x: 2300.0, y: 800.0)]))]),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3800.0, y: 1950.0), (x: 4300.0, y: 1950.0), (x: 4300.0, y: 2280.0), (x: 3800.0, y: 2280.0)]), rack: Some((holds: [AP, HEAT, HE], ready: true, lie: Across)), critical: [(name: "rounds", shape: Polygon(points: [(x: 3800.0, y: 1950.0), (x: 4300.0, y: 1950.0), (x: 4300.0, y: 2280.0), (x: 3800.0, y: 2280.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2300.0, y: 465.0), (x: 3900.0, y: 465.0), (x: 3900.0, y: 800.0), (x: 2300.0, y: 800.0)]), rack: Some((holds: [AP, HEAT, HE], rounds: ["m318_90", "m348_90", "m71_90"], lie: Across)), critical: [(name: "rounds", shape: Polygon(points: [(x: 2300.0, y: 465.0), (x: 3900.0, y: 465.0), (x: 3900.0, y: 800.0), (x: 2300.0, y: 800.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 3800.0, y: 1950.0), (x: 4300.0, y: 1950.0), (x: 4300.0, y: 2280.0), (x: 3800.0, y: 2280.0)]), rack: Some((holds: [AP, HEAT, HE], rounds: ["m318_90", "m348_90", "m71_90"], ready: true, lie: Across)), critical: [(name: "rounds", shape: Polygon(points: [(x: 3800.0, y: 1950.0), (x: 4300.0, y: 1950.0), (x: 4300.0, y: 2280.0), (x: 3800.0, y: 2280.0)]))]),
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1740.0, y: 475.0)),
@@ -163,7 +164,7 @@
             (name: "Far turret side", group: Turret, outline: Arc(center: (x: 2031.7, y: 1557.5), radius: 1050.0, mm: 76.0, start_deg: 7.8, end_deg: 69.4), fill: Solid("cast_steel")),
         ],
         modules: [
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1000.0, y: 470.0), (x: 1700.0, y: 470.0), (x: 1700.0, y: 800.0), (x: 1000.0, y: 800.0)]), rack: Some((holds: [AP, HEAT, HE])), critical: [(name: "rounds", shape: Polygon(points: [(x: 1000.0, y: 470.0), (x: 1700.0, y: 470.0), (x: 1700.0, y: 800.0), (x: 1000.0, y: 800.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1000.0, y: 470.0), (x: 1700.0, y: 470.0), (x: 1700.0, y: 800.0), (x: 1000.0, y: 800.0)]), rack: Some((holds: [AP, HEAT, HE], rounds: ["m318_90", "m348_90", "m71_90"])), critical: [(name: "rounds", shape: Polygon(points: [(x: 1000.0, y: 470.0), (x: 1700.0, y: 470.0), (x: 1700.0, y: 800.0), (x: 1000.0, y: 800.0)]))]),
             (kind: FuelTank, material: "petrol", shape: Polygon(points: [(x: 2662.0, y: 500.0), (x: 2462.0, y: 500.0), (x: 2462.0, y: 1100.0), (x: 2892.0, y: 1100.0), (x: 2892.0, y: 900.0), (x: 2802.0, y: 700.0)]), casing: Some((material: "mild_steel", mm: 3.0))),
             (kind: Breech, material: "rha", shape: Polygon(points: [(x: 1706.0, y: 1890.0), (x: 1926.0, y: 1890.0), (x: 1926.0, y: 2110.0), (x: 1706.0, y: 2110.0)]), critical: [(name: "breech block", shape: Polygon(points: [(x: 1740.0, y: 1925.0), (x: 1895.0, y: 1925.0), (x: 1895.0, y: 2075.0), (x: 1740.0, y: 2075.0)]))]),
             (kind: Traverse, material: "hydraulic_oil", shape: Polygon(points: [(x: 730.0, y: 1440.0), (x: 860.0, y: 1440.0), (x: 860.0, y: 1580.0), (x: 730.0, y: 1580.0)]), casing: Some((material: "mild_steel", mm: 4.0)), critical: [(name: "pump", shape: Polygon(points: [(x: 730.0, y: 1440.0), (x: 860.0, y: 1440.0), (x: 860.0, y: 1510.0), (x: 730.0, y: 1510.0)]))]),

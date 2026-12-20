@@ -276,6 +276,7 @@ impl Doc {
             barrel: None,
             rack: None,
             loaded: None,
+            round: None,
             parts: Vec::new(),
             casing: None,
         });
@@ -702,6 +703,8 @@ pub fn blank(id: String, name: String) -> TankDef {
         id,
         short: short(&name),
         name,
+        // (One of the player's own designs: no real nation's colour code.)
+        nation: "Fictional".into(),
         description: "One of your own.".into(),
         // (Light grey, until there is a way to pick it.)
         interior_paint: Some("#C8CACA".into()),

@@ -42,6 +42,42 @@
             (kind: APFSDS, body: "aluminium",
                 core: Some((material: "tungsten_alloy", long: 3.4, wide: 0.25, from: 0.1))),
         ],
+        // The real rounds the tanks stow, which their racks and breeches name (one for each kind they
+        // hold), for the drawing to paint each in its own nation's colour code. What a round is made
+        // of still comes from its kind above; `shell` is the same round in shells.ron, where the
+        // player fires it too. Designations from:
+        // https://wiki.warthunder.com/SA18_(37_mm) (the FT's 37 mm rounds);
+        // https://en.wikipedia.org/wiki/Panzergranate_39 and https://en.wikipedia.org/wiki/7.5_cm_KwK_40
+        // (Panzer IV), https://en.wikipedia.org/wiki/7.5_cm_KwK_42 (Panther),
+        // https://en.wikipedia.org/wiki/8.8_cm_KwK_36 (Tiger I);
+        // https://en.wikipedia.org/wiki/76_mm_tank_gun_M1940_F-34 (T-34, and the KV-1's ZiS-5 fires the
+        // same rounds), https://en.wikipedia.org/wiki/122_mm_gun_M1931/37_(A-19) (the IS-2's D-25T),
+        // https://en.wikipedia.org/wiki/D-10T (T-55);
+        // https://en.wikipedia.org/wiki/76_mm_gun_M1 (Sherman), https://old-wiki.warthunder.com/M41_(90_mm)
+        // (M48). The Warden's are invented, like the tank.
+        named: [
+            (id: "obus_rupt_37", name: "Obus de rupture Mle 1916", nation: "France", kind: AP, caliber_mm: 37.0),
+            (id: "obus_expl_37", name: "Obus explosif Mle 1916", nation: "France", kind: HE, caliber_mm: 37.0),
+            (id: "pzgr39_75", name: "7.5 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 75.0),
+            (id: "sprgr34_75", name: "7.5 cm Sprgr. 34", nation: "Germany", kind: HE, caliber_mm: 75.0),
+            (id: "pzgr39_42_75", name: "7.5 cm Pzgr. 39/42", nation: "Germany", kind: APHE, caliber_mm: 75.0),
+            (id: "sprgr42_75", name: "7.5 cm Sprgr. 42", nation: "Germany", kind: HE, caliber_mm: 75.0),
+            (id: "pzgr39_88", name: "8.8 cm Pzgr. 39", nation: "Germany", kind: APHE, caliber_mm: 88.0),
+            (id: "sprgr_88", name: "8.8 cm Sprgr. L/4.5", nation: "Germany", kind: HE, caliber_mm: 88.0),
+            (id: "br350a_76", name: "BR-350A", nation: "USSR", kind: APHE, caliber_mm: 76.2),
+            (id: "of350_76", name: "OF-350", nation: "USSR", kind: HE, caliber_mm: 76.2),
+            (id: "br471_122", name: "BR-471", nation: "USSR", kind: APHE, caliber_mm: 122.0),
+            (id: "of471_122", name: "OF-471", nation: "USSR", kind: HE, caliber_mm: 122.0),
+            (id: "br412_100", name: "BR-412", nation: "USSR", kind: APHE, caliber_mm: 100.0),
+            (id: "of412_100", name: "OF-412", nation: "USSR", kind: HE, caliber_mm: 100.0),
+            (id: "m62_76", name: "APC M62", nation: "USA", kind: APHE, caliber_mm: 76.2, shell: Some("aphe")),
+            (id: "m42_76", name: "HE M42A1", nation: "USA", kind: HE, caliber_mm: 76.2),
+            (id: "m318_90", name: "AP-T M318", nation: "USA", kind: AP, caliber_mm: 90.0),
+            (id: "m348_90", name: "HEAT-T M348", nation: "USA", kind: HEAT, caliber_mm: 90.0),
+            (id: "m71_90", name: "HE M71", nation: "USA", kind: HE, caliber_mm: 90.0),
+            (id: "apfsds_120w", name: "120 mm APFSDS", nation: "Fictional", kind: APFSDS, caliber_mm: 120.0, shell: Some("apfsds_120")),
+            (id: "heat_120w", name: "120 mm HEAT", nation: "Fictional", kind: HEAT, caliber_mm: 120.0),
+        ],
     ),
     // What the hover card says.
     means: [

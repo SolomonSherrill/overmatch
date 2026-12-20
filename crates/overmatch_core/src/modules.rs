@@ -57,6 +57,10 @@ pub struct Rounds {
     pub shot_in: f64,
     /// Room between rounds and round the edge of a rack, mm.
     pub gap_mm: f64,
+    /// The real rounds the tanks stow, by name, for the drawing to paint each in its nation's
+    /// colour code. (What one is made of comes from its kind, in `kinds`.)
+    #[serde(default)]
+    pub named: Vec<NamedRound>,
     /// Calibre of the rounds of a tank whose gun is not in its data, mm.
     pub calibre_mm: f64,
     pub kinds: Vec<RoundDef>,
@@ -85,6 +89,22 @@ pub struct RoundDef {
     /// stand-off nose), calibres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hollow: Option<f64>,
+}
+
+/// A real round a tank stows (modules.ron's `rounds.named`): a rack or a breech names it by its id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedRound {
+    pub id: String,
+    /// Its designation, as written in its army.
+    pub name: String,
+    /// Whose round it is (the nation whose colour code it is painted in).
+    pub nation: String,
+    pub kind: RoundKind,
+    pub caliber_mm: f64,
+    /// The same round in shells.ron, where the player can fire it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
 }
 
 /// A part of a round's shot of a material of its own: long and wide in calibres, and how far
@@ -190,6 +210,22 @@ impl ModuleRules {
         if !(sizes.iter().all(|&v| v > 0.0) && r.shot_in < r.shot_long && r.gap_mm >= 0.0) {
             return Err("modules.ron: rounds need a size".into());
         }
+        for (i, n) in r.named.iter().enumerate() {
+            if r.named[..i].iter().any(|o| o.id == n.id) {
+                return Err(format!("modules.ron: two rounds named {}", n.id));
+            }
+            if n.caliber_mm.is_nan() || n.caliber_mm <= 0.0 || n.nation.is_empty() {
+                return Err(format!(
+                    "modules.ron: round {} needs a calibre and a nation",
+                    n.id
+                ));
+            }
+            if let Some(s) = &n.shell
+                && !data.shells.iter().any(|d| &d.id == s)
+            {
+                return Err(format!("modules.ron: round {}: no shell {s}", n.id));
+            }
+        }
         for k in RoundKind::ALL {
             let Some(d) = r.kinds.iter().find(|d| d.kind == k) else {
                 return Err(format!(
@@ -237,6 +273,9 @@ impl ModuleRules {
 pub struct Stowed {
     pub module: usize,
     pub kind: RoundKind,
+    /// Which real round it is: an id in modules.ron's `rounds.named` (None where the tank does not
+    /// say).
+    pub round: Option<String>,
     pub shot: [V2; 4],
 }
 
@@ -259,18 +298,25 @@ pub fn stowed(
     };
     let (mut shots, mut rings) = (Vec::new(), Vec::new());
     for (n, m) in section.modules.iter().enumerate() {
-        let (laid, ring) = match m.kind {
+        // (The rounds of a rack follow its `holds`, and so its `rounds`, over and over.)
+        let (laid, ring, names): (Vec<Round>, _, Vec<String>) = match m.kind {
             ModuleKind::AmmoRack => {
-                let (laid, ring, _) = lay.rack(m, at);
-                (laid, ring)
+                let (laid, ring, rack) = lay.rack(m, at);
+                (laid, ring, rack.rounds.clone())
             }
-            ModuleKind::Breech => (lay.chamber(m, at).into_iter().collect(), Vec::new()),
+            ModuleKind::Breech => (
+                lay.chamber(m, at).into_iter().collect(),
+                Vec::new(),
+                m.round.iter().cloned().collect(),
+            ),
             _ => continue,
         };
-        let has_shot = laid.into_iter().filter(|r| r.shot > 0.0);
-        shots.extend(has_shot.map(|r| Stowed {
+        let name = |k: usize| (!names.is_empty()).then(|| names[k % names.len()].clone());
+        let has_shot = laid.into_iter().enumerate().filter(|(_, r)| r.shot > 0.0);
+        shots.extend(has_shot.map(|(k, r)| Stowed {
             module: n,
             kind: r.kind,
+            round: name(k),
             shot: r.shot_box(),
         }));
         rings.extend(ring.into_iter().map(|(o, rad)| (n, o, rad)));

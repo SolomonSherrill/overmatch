@@ -32,6 +32,7 @@ fn module(kind: ModuleKind, material: &str, shape: Shape) -> Module {
         barrel: None,
         rack: None,
         loaded: None,
+        round: None,
         parts: Vec::new(),
         casing: None,
         critical: Vec::new(),
@@ -69,6 +70,7 @@ fn bench_tank() -> TankDef {
         id: "bench".into(),
         name: "Bench".into(),
         short: "B".into(),
+        nation: "Fictional".into(),
         description: "For tests.".into(),
         interior_paint: None,
         running_gear: None,
@@ -525,6 +527,12 @@ fn stowed_rounds_say_what_they_are() {
                     let rack = m.rack.clone().unwrap_or_default();
                     let held = rack.holds.contains(&s.kind) || m.loaded == Some(s.kind);
                     assert!(held, "{name}: {:?} in module {}", s.kind, s.module);
+                    // (Every round of the stock tanks is a named real round of its kind and of
+                    // the tank's nation.)
+                    let named = (s.round.as_ref())
+                        .and_then(|r| data.modules.rounds.named.iter().find(|n| &n.id == r));
+                    let named = named.unwrap_or_else(|| panic!("{name}: {:?} unnamed", s.kind));
+                    assert_eq!((named.kind, &named.nation), (s.kind, &t.nation), "{name}");
                     let mid = (s.shot[0] + s.shot[2]) * 0.5;
                     let (i, j) = g.cell_at(mid.x, mid.y).unwrap();
                     let want = match s.kind {
@@ -561,6 +569,37 @@ fn stowed_rounds_say_what_they_are() {
 }
 
 /// Road wheels with rubber tyres show the rubber where the cut across meets them, and only those.
+#[test]
+fn every_tank_says_whose_it_is_and_names_its_rounds() {
+    let data = GameData::embedded();
+    let nations = ["France", "Germany", "USSR", "USA", "Fictional"];
+    for t in &data.tanks {
+        assert!(
+            nations.contains(&t.nation.as_str()),
+            "{}: {}",
+            t.id,
+            t.nation
+        );
+        for m in t.front.modules.iter().chain(&t.side.modules) {
+            if let Some(r) = &m.rack {
+                assert_eq!(r.rounds.len(), r.holds.len(), "{} {:?}", t.id, m.kind);
+            }
+            assert_eq!(m.round.is_some(), m.loaded.is_some(), "{} breech", t.id);
+        }
+    }
+    // (A named round with a shell is that shell's calibre and kind of round.)
+    for n in &data.modules.rounds.named {
+        if let Some(s) = &n.shell {
+            let s = data.shells.iter().find(|d| &d.id == s).unwrap();
+            assert!(
+                (s.gun_mm.unwrap_or(s.caliber_mm) - n.caliber_mm).abs() < 1.0,
+                "{}",
+                n.id
+            );
+        }
+    }
+}
+
 #[test]
 fn tyred_road_wheels_show_their_rubber() {
     let data = GameData::embedded();

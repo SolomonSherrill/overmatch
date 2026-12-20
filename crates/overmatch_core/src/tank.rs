@@ -378,6 +378,9 @@ pub struct Module {
     /// Only for a breech with a barrel: the round in its chamber.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loaded: Option<RoundKind>,
+    /// Which real round that is: an id in modules.ron's `rounds.named`, of the kind `loaded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<String>,
     /// Parts of it of another material (an engine's cylinder heads, a gearbox's gears, the oil in a
     /// pump), each over the one before: only its own cells change, and they stay the module's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -491,6 +494,10 @@ pub enum Lie {
 pub struct Rack {
     /// The rounds in it, one after the other, over again as long as there is room.
     pub holds: Vec<RoundKind>,
+    /// Which real rounds those are, one for each in `holds` and in its order: ids in
+    /// modules.ron's `rounds.named` (empty: not said).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<String>,
     #[serde(default)]
     pub stowage: Stowage,
     /// A ready rack by the gun, rather than rounds stowed away.
@@ -525,6 +532,7 @@ impl Default for Rack {
     fn default() -> Self {
         Rack {
             holds: vec![RoundKind::Ap, RoundKind::He],
+            rounds: Vec::new(),
             stowage: Stowage::Dry,
             ready: false,
             cased: true,
@@ -818,6 +826,9 @@ pub struct TankDef {
     pub id: String,
     pub name: String,
     pub short: String,
+    /// Whose tank it is ("France", "Germany", "USSR", "USA"; "Fictional" for an invented one): the
+    /// nation whose colour code its racked rounds are painted in.
+    pub nation: String,
     /// One line for the player.
     pub description: String,
     /// The colour the inside is painted, sRGB hex ("#RRGGBB"); only drawn (the back wall behind
@@ -843,6 +854,7 @@ struct TankFile {
     id: String,
     name: String,
     short: String,
+    nation: String,
     description: String,
     #[serde(default)]
     interior_paint: Option<String>,
@@ -860,6 +872,7 @@ impl From<TankFile> for TankDef {
             id: f.id,
             name: f.name,
             short: f.short,
+            nation: f.nation,
             description: f.description,
             interior_paint: f.interior_paint,
             running_gear: f.running_gear,
@@ -1053,6 +1066,7 @@ impl RunningGear {
             barrel: None,
             rack: None,
             loaded: None,
+            round: None,
             parts: Vec::new(),
             casing: None,
             critical,
@@ -1372,6 +1386,37 @@ impl Section {
             }
             if m.loaded.is_some() && m.barrel.is_none() {
                 return Err(format!("{:?}: a round is loaded only into a gun", m.kind));
+            }
+            // (Named rounds are real rounds of the kinds held, of the gun's calibre.)
+            let named = |id: &String, kind: RoundKind| {
+                let all = &data.modules.rounds.named;
+                let Some(n) = all.iter().find(|n| &n.id == id) else {
+                    return Err(format!("{:?}: no round named {id}", m.kind));
+                };
+                if n.kind != kind {
+                    return Err(format!("{:?}: {id} is not {kind:?}", m.kind));
+                }
+                Ok(n.caliber_mm)
+            };
+            if let Some(r) = m.rack.as_ref().filter(|r| !r.rounds.is_empty()) {
+                if r.rounds.len() != r.holds.len() {
+                    return Err(format!("{:?}: name every round it holds", m.kind));
+                }
+                for (id, &kind) in r.rounds.iter().zip(&r.holds) {
+                    named(id, kind)?;
+                }
+            }
+            if let Some(id) = &m.round {
+                let Some(kind) = m.loaded else {
+                    return Err(format!("{:?}: names a round but holds none", m.kind));
+                };
+                let cal = named(id, kind)?;
+                if m.barrel
+                    .as_ref()
+                    .is_some_and(|b| (b.bore - cal).abs() > 1.0)
+                {
+                    return Err(format!("{:?}: {id} does not fit its gun", m.kind));
+                }
             }
             let own = (m.parts.iter().map(|p| (&p.material, p.name.as_str())))
                 .chain(m.casing.iter().map(|c| (&c.material, "casing")));

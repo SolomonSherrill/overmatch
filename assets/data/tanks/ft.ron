@@ -20,6 +20,7 @@
 //   https://www.tankarchives.com/2017/12/the-first-classic-tank.html (the driver's hatch, the cupola)
 (
     id: "ft", name: "Renault FT", short: "FT",
+    nation: "France",
     description: "A tiny tank of thin plate with a small turret on top. Almost any round goes through it, so the question is only what it hits inside. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (light grey). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#C9CBC6"),
@@ -76,11 +77,11 @@
             // The short shaft from the engine's flywheel through the main clutch to the gearbox, under
             // the radiator and its fan (approximate).
             (kind: Driveshaft, material: "mild_steel", shape: Polygon(points: [(x: 3470.0, y: 602.5), (x: 3600.0, y: 602.5), (x: 3600.0, y: 637.5), (x: 3470.0, y: 637.5)]), critical: [(name: "shaft", shape: Polygon(points: [(x: 3470.0, y: 602.5), (x: 3600.0, y: 602.5), (x: 3600.0, y: 637.5), (x: 3470.0, y: 637.5)]))]),
-            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2000.0, y: 1770.0), (x: 2200.0, y: 1770.0), (x: 2200.0, y: 1870.0), (x: 2000.0, y: 1870.0)]), barrel: Some((at: (x: 2000.0, y: 1820.0), length: 777.0, bore: 37.0, outer: 64.0)), loaded: Some(HE), critical: [(name: "breech block", shape: Polygon(points: [(x: 2100.0, y: 1800.0), (x: 2200.0, y: 1800.0), (x: 2200.0, y: 1840.0), (x: 2100.0, y: 1840.0)]))]),
+            (kind: Breech, material: "rha", shape: Polygon(points: [(x: 2000.0, y: 1770.0), (x: 2200.0, y: 1770.0), (x: 2200.0, y: 1870.0), (x: 2000.0, y: 1870.0)]), barrel: Some((at: (x: 2000.0, y: 1820.0), length: 777.0, bore: 37.0, outer: 64.0)), loaded: Some(HE), round: Some("obus_expl_37"), critical: [(name: "breech block", shape: Polygon(points: [(x: 2100.0, y: 1800.0), (x: 2200.0, y: 1800.0), (x: 2200.0, y: 1840.0), (x: 2100.0, y: 1840.0)]))]),
             (kind: Sight, material: "glass", shape: Polygon(points: [(x: 1990.0, y: 1885.0), (x: 2180.0, y: 1885.0), (x: 2180.0, y: 1925.0), (x: 1990.0, y: 1925.0)]), critical: [(name: "optics", shape: Polygon(points: [(x: 1990.0, y: 1885.0), (x: 2180.0, y: 1885.0), (x: 2180.0, y: 1925.0), (x: 1990.0, y: 1925.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1800.0, y: 1540.0), (x: 1900.0, y: 1540.0), (x: 1900.0, y: 1590.0), (x: 1800.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 1800.0, y: 1540.0), (x: 1900.0, y: 1540.0), (x: 1900.0, y: 1590.0), (x: 1800.0, y: 1590.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 2700.0, y: 1540.0), (x: 2800.0, y: 1540.0), (x: 2800.0, y: 1590.0), (x: 2700.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 2700.0, y: 1540.0), (x: 2800.0, y: 1540.0), (x: 2800.0, y: 1590.0), (x: 2700.0, y: 1590.0)]))]),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]), rack: Some((holds: [HE, AP])), critical: [(name: "rounds", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]), rack: Some((holds: [HE, AP], rounds: ["obus_expl_37", "obus_rupt_37"])), critical: [(name: "rounds", shape: Polygon(points: [(x: 2560.0, y: 470.0), (x: 2760.0, y: 470.0), (x: 2760.0, y: 640.0), (x: 2560.0, y: 640.0)]))]),
         ],
         crew: [
             (role: "driver", pose: "reclined", at: (x: 1250.0, y: 460.0)),
@@ -161,8 +162,8 @@
             (name: "Far turret side", group: Turret, outline: Plate(from: (x: 1270.0, y: 2080.0), to: (x: 1300.0, y: 1590.0), mm: 22.0), fill: Solid("cast_steel")),
         ],
         modules: [
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 325.0, y: 470.0), (x: 555.0, y: 470.0), (x: 555.0, y: 1000.0), (x: 325.0, y: 1000.0)]), rack: Some((holds: [HE, AP], lie: Standing)), critical: [(name: "rounds", shape: Polygon(points: [(x: 325.0, y: 470.0), (x: 555.0, y: 470.0), (x: 555.0, y: 1000.0), (x: 325.0, y: 1000.0)]))]),
-            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1185.0, y: 470.0), (x: 1415.0, y: 470.0), (x: 1415.0, y: 1000.0), (x: 1185.0, y: 1000.0)]), rack: Some((holds: [HE, AP], lie: Standing)), critical: [(name: "rounds", shape: Polygon(points: [(x: 1185.0, y: 470.0), (x: 1415.0, y: 470.0), (x: 1415.0, y: 1000.0), (x: 1185.0, y: 1000.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 325.0, y: 470.0), (x: 555.0, y: 470.0), (x: 555.0, y: 1000.0), (x: 325.0, y: 1000.0)]), rack: Some((holds: [HE, AP], rounds: ["obus_expl_37", "obus_rupt_37"], lie: Standing)), critical: [(name: "rounds", shape: Polygon(points: [(x: 325.0, y: 470.0), (x: 555.0, y: 470.0), (x: 555.0, y: 1000.0), (x: 325.0, y: 1000.0)]))]),
+            (kind: AmmoRack, material: "propellant", shape: Polygon(points: [(x: 1185.0, y: 470.0), (x: 1415.0, y: 470.0), (x: 1415.0, y: 1000.0), (x: 1185.0, y: 1000.0)]), rack: Some((holds: [HE, AP], rounds: ["obus_expl_37", "obus_rupt_37"], lie: Standing)), critical: [(name: "rounds", shape: Polygon(points: [(x: 1185.0, y: 470.0), (x: 1415.0, y: 470.0), (x: 1415.0, y: 1000.0), (x: 1185.0, y: 1000.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 340.0, y: 1540.0), (x: 440.0, y: 1540.0), (x: 440.0, y: 1590.0), (x: 340.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 340.0, y: 1540.0), (x: 440.0, y: 1540.0), (x: 440.0, y: 1590.0), (x: 340.0, y: 1590.0)]))]),
             (kind: TurretRing, material: "rha", shape: Polygon(points: [(x: 1300.0, y: 1540.0), (x: 1400.0, y: 1540.0), (x: 1400.0, y: 1590.0), (x: 1300.0, y: 1590.0)]), critical: [(name: "ring", shape: Polygon(points: [(x: 1300.0, y: 1540.0), (x: 1400.0, y: 1540.0), (x: 1400.0, y: 1590.0), (x: 1300.0, y: 1590.0)]))]),
         ],
