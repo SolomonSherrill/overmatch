@@ -49,6 +49,14 @@ pub fn advance(
     // (A long hitch, such as a window drag, does not skip ahead.)
     let dt = dt.min(0.1);
     let step = std::mem::take(&mut clock.step_once);
+    // (Normal speed is for the shot as it plays on: a replay, or scrubbing back, plays at its
+    // own pace again, and Z after the hit there turns it on anew.)
+    if clock.normal {
+        let (replay, at) = clock.normal_seen;
+        if replay != player.replay.is_some() || player.at() < at - 1e-9 {
+            clock.normal = false;
+        }
+    }
     // (Held at the start of the shot while the cinematic shot plays.)
     let speed = if clock.paused || cine.holds() {
         0.0
@@ -314,6 +322,39 @@ mod tests {
             );
         }
         assert!(checked >= 10, "{checked}");
+        // Its replay plays at its own pace (the impact slowly), and so does scrubbing back.
+        while w.resource::<Player>().at_rest().is_none() {
+            frame(&mut w, 1.0 / 60.0);
+        }
+        assert!(w.resource::<Clock>().normal);
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Replay))
+            .unwrap();
+        frame(&mut w, 1.0 / 60.0);
+        assert!(
+            !w.resource::<Clock>().normal,
+            "normal speed went on into the replay"
+        );
+        let mut n = 0;
+        while !w.resource::<Player>().past_hit() {
+            frame(&mut w, 1.0 / 60.0);
+            n += 1;
+            assert!(n < 5000, "the replay never hit");
+        }
+        let before = sim_now(&w);
+        frame(&mut w, 1.0 / 60.0);
+        assert!(
+            sim_now(&w) - before < 0.1 / 60.0,
+            "the replay's impact was not slow"
+        );
+        one_x(&mut w);
+        assert!(w.resource::<Clock>().normal, "Z after the hit in a replay");
+        w.run_system_once(|mut ctx: Ctx| ctx.run(Act::Scrub(-0.5)))
+            .unwrap();
+        frame(&mut w, 1.0 / 60.0);
+        assert!(
+            !w.resource::<Clock>().normal,
+            "normal speed went on after scrubbing back"
+        );
         // The next shot plays at its own pace again.
         fire(&mut w);
         let mut n = 0;

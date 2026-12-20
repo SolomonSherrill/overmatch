@@ -832,6 +832,7 @@ impl Ctx<'_> {
                 (self.clock.speed, self.clock.by_hand) = (s, true);
                 // (After the hit, 1x is normal speed: real time at once, until the shot ends.)
                 self.clock.normal = s == Speed::X1 && self.player.past_hit();
+                self.clock.normal_seen = (self.player.replay.is_some(), self.player.at());
             }
             Act::Replay => {
                 self.feel.replay_in = None;

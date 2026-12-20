@@ -1023,16 +1023,13 @@ pub fn skip(
     mut cine: ResMut<Cine>,
     mut player: ResMut<Player>,
 ) {
-    let pressed =
-        keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
-    // (Past the contact, moving back to the aiming view as the impact plays: a press ends that at
-    // once, and does what it does as usual, such as Z for normal speed.)
+    // (Past the contact, moving back to the aiming view as the impact plays, keys do what they
+    // do as usual, such as Z for normal speed, and the camera goes on moving smoothly: no cut.)
     if !cine.holds() {
-        if pressed && cine.shows() {
-            cine.run = None;
-        }
         return;
     }
+    let pressed =
+        keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     if pressed && let Some(r) = &mut cine.run {
         r.t = r.t.max(r.plan.contact_s);
         cine.hand_over(&mut player);
@@ -1976,6 +1973,16 @@ mod tests {
             shown.rate < overmatch_core::recording::FLIGHT,
             "not where it slows down"
         );
+        // A key then goes on to what it does, and the camera goes on moving back: no cut.
+        w.resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyZ);
+        w.run_system_once(skip).unwrap();
+        assert!(
+            w.resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::KeyZ)
+        );
+        assert!(w.resource::<Cine>().shows());
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
         let mut back = 0.0;
         while w.resource::<Cine>().shows() {
             frame(&mut w, 1.0 / 60.0);

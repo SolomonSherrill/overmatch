@@ -926,6 +926,9 @@ pub struct Clock {
     /// of real time at once, until the next shot or replay, so a long burn or cook-off never has
     /// to be sat through slowly. Playback only.
     pub normal: bool,
+    /// Where playback was when normal speed was last seen on: in a replay or not, and its display
+    /// time. Going back (a replay starting, scrubbing back) or in or out of a replay ends it.
+    pub normal_seen: (bool, f64),
 }
 
 impl Default for Clock {
@@ -934,6 +937,7 @@ impl Default for Clock {
             speed: Speed::X1,
             by_hand: false,
             normal: false,
+            normal_seen: (false, 0.0),
             paused: false,
             step_once: false,
             frame_ms: 0.0,
