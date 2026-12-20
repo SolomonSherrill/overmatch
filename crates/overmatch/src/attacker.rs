@@ -160,6 +160,14 @@ const SHOW_S: f64 = 9.0;
 /// Names the progress is kept under.
 const STARS: &str = "stars";
 const LAST: &str = "last-level";
+/// The guns the player has had open, by id (kept since the screened KV-1 joined the 75 mm's
+/// levels, Dec 19): a gun once open stays open whatever the campaign's order becomes.
+const GUNS: &str = "guns";
+
+/// The KV-1 level: the plain KV-1 with the 76 mm until Dec 19, now the screened KV-1, the 75 mm's
+/// last level (Solomon, decision 15). A save keeps what it had won there under the new level.
+const KV1_BEFORE: &str = "kv1_front";
+const KV1_NOW: &str = "kv1e_front";
 
 #[derive(Resource)]
 pub struct Attacker {
@@ -169,6 +177,8 @@ pub struct Attacker {
     pub chosen: usize,
     pub play: Option<Play>,
     pub best: Vec<Best>,
+    /// The guns that have been open, by id (`GUNS`).
+    pub guns: Vec<String>,
     /// The level played last, by its id.
     pub last: Option<String>,
     store: Store,
@@ -191,6 +201,7 @@ impl Default for Attacker {
             chosen: 0,
             play: None,
             best: Vec::new(),
+            guns: Vec::new(),
             last: None,
             store: Store::default(),
             away: None,
@@ -204,7 +215,7 @@ impl Default for Attacker {
 
 impl Attacker {
     /// Read the player's progress from `store` and keep it there.
-    pub fn keep_in(&mut self, store: Store) -> Result<(), String> {
+    pub fn keep_in(&mut self, store: Store, data: &GameData) -> Result<(), String> {
         let read = store.load_list(STARS).map(|best| self.best = best);
         // (Kept before the stars were earned each on its own: 2 was par, 3 par and one shot.)
         for b in &mut self.best {
@@ -215,12 +226,56 @@ impl Attacker {
             }
         }
         self.last = store.load(LAST).ok().flatten();
+        // (The KV-1 level moved to the screened KV-1: what was won there stays won.)
+        let moved = !self.won(KV1_NOW) && self.won(KV1_BEFORE);
+        for b in self
+            .best
+            .iter_mut()
+            .filter(|b| moved && b.level == KV1_BEFORE)
+        {
+            b.level = KV1_NOW.into();
+        }
+        if self.last.as_deref() == Some(KV1_BEFORE) {
+            self.last = Some(KV1_NOW.into());
+        }
+        let guns: Vec<String> = store.load_list(GUNS).unwrap_or_default();
+        // (From before the guns were kept: open them as the order of that time did, when the
+        // 75 mm's levels were the Panzer IV and the T-34 alone.)
+        let before = guns.is_empty();
+        self.guns = match before {
+            true => {
+                let then = self
+                    .levels
+                    .guns_open(data, |id| id == KV1_NOW || self.won(id));
+                data.guns[..then].iter().map(|g| g.id.clone()).collect()
+            }
+            false => guns,
+        };
         // (Moments that cannot be read are only missing from the reel.)
         self.moments = store.load_list(MOMENTS).unwrap_or_default();
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
         self.chosen = self.levels.levels.iter().position(last).unwrap_or(0);
         self.store = store;
+        if moved && let Err(e) = self.store.save_list(STARS, &self.best) {
+            warn!("stars: {e}");
+        }
+        if before && let Err(e) = self.store.save_list(GUNS, &self.guns) {
+            warn!("guns: {e}");
+        }
+        self.keep_guns(data);
         read
+    }
+
+    /// Keep the guns open now with those open before.
+    fn keep_guns(&mut self, data: &GameData) {
+        let open = self.guns_open(data);
+        let ids: Vec<String> = data.guns[..open].iter().map(|g| g.id.clone()).collect();
+        if ids != self.guns {
+            self.guns = ids;
+            if let Err(e) = self.store.save_list(GUNS, &self.guns) {
+                warn!("guns: {e}");
+            }
+        }
     }
 
     pub fn in_menus(&self) -> bool {
@@ -275,7 +330,13 @@ impl Attacker {
     /// How many of the campaign's guns are open (each once every level of the one before it is
     /// won).
     pub fn guns_open(&self, data: &GameData) -> usize {
-        self.levels.guns_open(data, |id| self.won(id))
+        let had = (self.guns.iter())
+            .filter_map(|id| data.guns.iter().position(|g| g.id == *id))
+            .map(|g| g + 1)
+            .max()
+            .unwrap_or(0);
+        let now = self.levels.guns_open(data, |id| self.won(id));
+        now.max(had).min(data.guns.len())
     }
 
     /// Every level counted as won, in memory only (never saved): for the frame benchmark and
@@ -298,7 +359,7 @@ impl Attacker {
 
     /// May level `n` be played yet?
     pub fn playable(&self, data: &GameData, n: usize) -> bool {
-        self.levels.playable(data, n, |id| self.won(id))
+        self.levels.playable_with(data, n, self.guns_open(data))
     }
 
     /// Stars earned, and how many there are to earn.
@@ -628,7 +689,7 @@ pub fn start(
     if auto.is_some() {
         return;
     }
-    if let Err(e) = attacker.keep_in(Store::of_player()) {
+    if let Err(e) = attacker.keep_in(Store::of_player(), &range.data) {
         warn!("progress: {e}");
         feel.say(format!("cannot read your progress: {e}"));
     }
@@ -742,7 +803,9 @@ impl Attacker {
             {
                 warn!("moments: {e}");
             }
-            return self.remember(best).map(|()| false);
+            let kept = self.remember(best);
+            self.keep_guns(&range.data);
+            return kept.map(|()| false);
         }
         // Lost: nothing left to fire or to buy, and the last shot has done what it does.
         if play.lost.is_some() {
@@ -1169,8 +1232,9 @@ mod tests {
     fn stars_are_there_in_the_next_run() {
         let dir = std::env::temp_dir().join(format!("overmatch-stars-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let data = GameData::embedded();
         let mut a = Attacker::default();
-        assert_eq!(a.keep_in(Store::in_folder(&dir)), Ok(()));
+        assert_eq!(a.keep_in(Store::in_folder(&dir), &data), Ok(()));
         // (The first level that can be played: closed ones earn no stars.)
         let open = a.levels.levels.iter().find(|l| l.closed.is_none());
         let id = open.expect("an open level").id.clone();
@@ -1227,7 +1291,7 @@ mod tests {
         ] {
             a.remember(new).unwrap();
             let mut next = Attacker::default();
-            assert_eq!(next.keep_in(Store::in_folder(&dir)), Ok(()));
+            assert_eq!(next.keep_in(Store::in_folder(&dir), &data), Ok(()));
             assert_eq!(next.best, [kept]);
             assert_eq!(next.stars().0, next.best[0].stars as u32);
         }
@@ -1238,9 +1302,79 @@ mod tests {
         };
         Store::in_folder(&dir).save_list(STARS, &[old]).unwrap();
         let mut next = Attacker::default();
-        assert_eq!(next.keep_in(Store::in_folder(&dir)), Ok(()));
+        assert_eq!(next.keep_in(Store::in_folder(&dir), &data), Ok(()));
         assert_eq!(next.best, [best(s(true, false, true), 300, 4.0)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A save from before the screened KV-1 joined the 75 mm's levels (Dec 19) keeps every gun
+    /// and level it had: with the Panzer IV and the T-34 won the 76 mm stays open, and a won plain
+    /// KV-1 is the KV-1 level won. A save made since opens the 76 mm only after the screened KV-1.
+    #[cfg(feature = "native")]
+    #[test]
+    fn an_old_save_keeps_its_guns_and_its_kv1() {
+        let data = GameData::embedded();
+        let gun = |id: &str| data.guns.iter().position(|g| g.id == id).unwrap();
+        let won = |id: &str| Best {
+            level: id.into(),
+            stars: 1,
+            earned: Stars {
+                par: true,
+                ..Default::default()
+            },
+            tags: None,
+            cell_mm: 4.0,
+            spent: 300,
+            shots: 1,
+        };
+        let dir = |n: u32| {
+            let pid = std::process::id();
+            let dir = std::env::temp_dir().join(format!("overmatch-guns-{pid}-{n}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        };
+        let reload = |dir: &std::path::Path| {
+            let mut a = Attacker::default();
+            assert_eq!(a.keep_in(Store::in_folder(dir), &data), Ok(()));
+            a
+        };
+        let both = [won("ft_front"), won("hartmann_front"), won("zorin_front")];
+        // (Only these, the 37 mm's and the 75 mm's: the 76 mm was open then.)
+        let only = dir(0);
+        Store::in_folder(&only).save_list(STARS, &both).unwrap();
+        for _ in 0..2 {
+            let a = reload(&only);
+            assert_eq!(a.guns_open(&data), gun("m1_76") + 1);
+            assert!(!a.won(KV1_NOW));
+            let sherman = a.levels.levels.iter().position(|l| l.id == "sherman_front");
+            assert!(a.playable(&data, sherman.unwrap()));
+        }
+        // (And the plain KV-1 too: its result is the KV-1 level's.)
+        let kv1 = dir(1);
+        let store = Store::in_folder(&kv1);
+        store
+            .save_list(STARS, &[&both[..], &[won(KV1_BEFORE)]].concat())
+            .unwrap();
+        store.save(LAST, KV1_BEFORE).unwrap();
+        for _ in 0..2 {
+            let a = reload(&kv1);
+            assert!(a.won(KV1_NOW) && !a.won(KV1_BEFORE));
+            assert_eq!(a.last.as_deref(), Some(KV1_NOW));
+            assert_eq!(
+                a.best_of(&a.levels.levels[a.chosen]).unwrap().earned,
+                won("").earned
+            );
+            assert!(a.guns_open(&data) > gun("m1_76"));
+        }
+        // (Made since: the guns it has are kept with it.)
+        let since = dir(2);
+        let store = Store::in_folder(&since);
+        store.save_list(STARS, &both).unwrap();
+        store.save_list(GUNS, &["m6_37", "m3_75"]).unwrap();
+        assert_eq!(reload(&since).guns_open(&data), gun("m3_75") + 1);
+        for d in [only, kv1, since] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// The no-prediction star: in play only if the prediction is off at the first shot and stays

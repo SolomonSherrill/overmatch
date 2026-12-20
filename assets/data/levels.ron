@@ -63,6 +63,23 @@
             ],
         ),
         (
+            id: "kv1e_front",
+            backdrop: Some("night"),
+            tank: "kv1e",
+            facing: Front,
+            // (Solomon, decision 15) The screens hold against one round of either 75 mm shell
+            // everywhere at 500-1000 m (examples/sure.rs); the win is the driver's visor slit.
+            range_m: 800.0,
+            gun_height_m: 2.24,
+            gun: "m3_75",
+            objective: Knockout,
+            budget: 1010,
+            par: 331,
+            solution: [
+                (shell: "ap_75", at: (x: 648.0, y: 1500.0), gun_height_m: 2.24),
+            ],
+        ),
+        (
             id: "sherman_front",
             backdrop: Some("town"),
             tank: "sherman",
@@ -80,25 +97,6 @@
             ],
             solution: [
                 (shell: "ap", at: (x: 329.0, y: 1350.0), gun_height_m: 2.29),
-            ],
-        ),
-        (
-            id: "kv1_front",
-            backdrop: Some("night"),
-            tank: "kv1",
-            facing: Front,
-            // Far enough that one plain AP round no longer wins (Solomon: the KV-1 level gets harder;
-            // longer range rather than a berm). At 2500 m AP still went through the driver's visor in
-            // 10 of 16 runs; at 3000 m in fewer than 8, so par is APHE. (A berm hiding the hull did not
-            // help: AP went through the turret.)
-            range_m: 3000.0,
-            gun_height_m: 2.29,
-            gun: "m1_76",
-            objective: Knockout,
-            budget: 1750,
-            par: 395,
-            solution: [
-                (shell: "aphe", at: (x: 542.0, y: 1200.0), gun_height_m: 2.29),
             ],
         ),
         (

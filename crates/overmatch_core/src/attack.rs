@@ -254,11 +254,16 @@ impl Levels {
 
     /// Whether level `n` can be played: it is not closed, and its gun is open.
     pub fn playable(&self, data: &GameData, n: usize, won: impl Fn(&str) -> bool) -> bool {
+        self.playable_with(data, n, self.guns_open(data, won))
+    }
+
+    /// Whether level `n` can be played with this many of the campaign's guns open.
+    pub fn playable_with(&self, data: &GameData, n: usize, guns_open: usize) -> bool {
         let Some(l) = self.levels.get(n) else {
             return false;
         };
         let gun = data.guns.iter().position(|g| g.id == l.gun);
-        l.closed.is_none() && gun.is_some_and(|g| g < self.guns_open(data, won))
+        l.closed.is_none() && gun.is_some_and(|g| g < guns_open)
     }
 }
 

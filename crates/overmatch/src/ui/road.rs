@@ -145,8 +145,8 @@ pub struct Progress {
 pub fn progress(a: &Attacker, data: &GameData) -> Progress {
     let levels = &a.levels;
     let won = |id: &str| a.won(id);
-    let open = levels.guns_open(data, won);
-    let playable = |n: usize| levels.playable(data, n, won);
+    let open = a.guns_open(data);
+    let playable = |n: usize| a.playable(data, n);
     let next = (0..levels.levels.len()).find(|&n| playable(n) && !won(&levels.levels[n].id));
     let gun_of = |n: usize| data.guns.iter().position(|g| g.id == levels.levels[n].gun);
     let in_use = next.and_then(gun_of).unwrap_or(open.saturating_sub(1));
@@ -869,7 +869,7 @@ mod tests {
         let mut open = p.open;
         for _ in 0..data.guns.len() {
             let ids: Vec<String> = (a.levels.levels.iter().enumerate())
-                .filter(|(n, l)| a.levels.playable(&data, *n, |id| a.won(id)) && !a.won(&l.id))
+                .filter(|(n, l)| a.playable(&data, *n) && !a.won(&l.id))
                 .map(|(_, l)| l.id.clone())
                 .collect();
             for id in ids {

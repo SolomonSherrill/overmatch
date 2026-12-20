@@ -604,14 +604,23 @@ fn every_gun_fires_rounds_that_exist() {
             l.id
         );
     }
-    // (The lineup Solomon approved, and the Sherman before the KV-1.)
+    // (The lineup Solomon approved; the screened KV-1 is the 75 mm's last level, decision 15.)
     let ids: Vec<&str> = data.guns.iter().map(|g| g.id.as_str()).collect();
     assert_eq!(
         ids,
         ["m6_37", "m3_75", "m1_76", "m3_90", "m68_105", "m256_120"]
     );
     let at = |id: &str| levels.iter().position(|l| l.id == id).unwrap();
-    assert!(at("sherman_front") < at("kv1_front"));
+    assert!(at("hartmann_front") < at("zorin_front"));
+    assert!(at("zorin_front") < at("kv1e_front"));
+    assert!(at("kv1e_front") < at("sherman_front"));
+    let gun = |id: &str| &levels[at(id)].gun;
+    assert_eq!(gun("kv1e_front"), "m3_75");
+    let m1: Vec<&str> = (levels.iter())
+        .filter(|l| l.gun == "m1_76")
+        .map(|l| l.id.as_str())
+        .collect();
+    assert_eq!(m1, ["sherman_front", "tiger_front", "panther_side"]);
 }
 
 /// The first gun is there from the start; each next one once every level of the gun before it is
