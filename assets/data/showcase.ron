@@ -49,7 +49,9 @@
         id: "hesh_scab_t55",
         caption: "HESH: the T-55's plate holds, the scab off its inside does not",
         level: "kupol_front",
-        shot: (shell: "hesh_105", at: (x: 1525.0, y: 780.0), gun_height_m: 2.11),
+        // (Dec 20: moved up from 780 mm, where HESH's pad no longer downs anyone; at 1450-1550 mm
+        // every height scabs someone.)
+        shot: (shell: "hesh_105", at: (x: 1525.0, y: 1500.0), gun_height_m: 2.11),
         shows: Scab,
     ),
 ]

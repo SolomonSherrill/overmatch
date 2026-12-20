@@ -699,7 +699,12 @@ impl Sim {
         let mut given = 0.0;
         let up = self.grid.stride();
         for (k, sum, ns) in each {
+            // (Pushes from both sides of a thin wall can cancel: then it is not pushed.)
+            if sum.len2() < 1e-12 * ns * ns {
+                continue;
+            }
             let dir = sum.norm();
+            let ns = sum.len();
             let from = self.grid.center_of(k);
             // The column behind it.
             let mut column = Vec::new();

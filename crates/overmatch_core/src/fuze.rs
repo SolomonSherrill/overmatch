@@ -42,7 +42,14 @@ pub(crate) struct PadBit {
     /// The way it flows out from where it landed: sideways, and away from the face it met.
     pub out: V2,
     pub mat: MatId,
+    /// When it landed, s.
+    pub since: f64,
 }
+
+/// How long a pad's putty flows at most, s. It spreads for a few hundred microseconds as it
+/// squashes; then it has stopped, whether its fuze has fired or not (a shell that broke up leaves
+/// its pad lying where it is).
+const PAD_FLOWS_S: f64 = 5e-4;
 
 /// The fuzes that have armed.
 #[derive(Clone, Default, PartialEq)]
@@ -274,6 +281,7 @@ impl Sim {
             vel,
             out: along * side + n,
             mat: c.mat,
+            since: self.time,
         };
         self.fuzes.pads.entry(b.id).or_default().push(bit);
         true
@@ -307,7 +315,11 @@ impl Sim {
         };
         // (How far up a wall or down a step it follows the surface in one go, cells.)
         const CLIMB: i32 = 6;
+        let now = self.time;
         for bit in self.fuzes.pads.values_mut().flatten() {
+            if now - bit.since > PAD_FLOWS_S {
+                bit.vel = V2::ZERO;
+            }
             if bit.vel.len2() == 0.0 {
                 continue;
             }
