@@ -238,19 +238,21 @@ impl Attacker {
         if self.last.as_deref() == Some(KV1_BEFORE) {
             self.last = Some(KV1_NOW.into());
         }
-        let guns: Vec<String> = store.load_list(GUNS).unwrap_or_default();
         // (From before the guns were kept: open them as the order of that time did, when the
-        // 75 mm's levels were the Panzer IV and the T-34 alone.)
-        let before = guns.is_empty();
-        self.guns = match before {
-            true => {
-                let then = self
-                    .levels
-                    .guns_open(data, |id| id == KV1_NOW || self.won(id));
-                data.guns[..then].iter().map(|g| g.id.clone()).collect()
-            }
-            false => guns,
+        // 75 mm's levels were the Panzer IV and the T-34 alone and the plain KV-1 was the 76 mm's.
+        // Unreadable, they are kept from now on: nothing more is opened for it.)
+        let guns = match store.load(GUNS) {
+            Ok(None) => None,
+            Ok(Some(text)) => Some(ron::from_str::<Vec<String>>(&text).unwrap_or_default()),
+            Err(_) => Some(Vec::new()),
         };
+        let before = guns.is_none();
+        self.guns = guns.unwrap_or_else(|| {
+            let then = self
+                .levels
+                .guns_open(data, |id| id == KV1_NOW || self.won(id));
+            data.guns[..then].iter().map(|g| g.id.clone()).collect()
+        });
         // (Moments that cannot be read are only missing from the reel.)
         self.moments = store.load_list(MOMENTS).unwrap_or_default();
         let last = |l: &Level| Some(&l.id) == self.last.as_ref();
@@ -259,10 +261,13 @@ impl Attacker {
         if moved && let Err(e) = self.store.save_list(STARS, &self.best) {
             warn!("stars: {e}");
         }
-        if before && let Err(e) = self.store.save_list(GUNS, &self.guns) {
-            warn!("guns: {e}");
+        // (Not written while the stars cannot be read: they may come back.)
+        if read.is_ok() {
+            if before && let Err(e) = self.store.save_list(GUNS, &self.guns) {
+                warn!("guns: {e}");
+            }
+            self.keep_guns(data);
         }
-        self.keep_guns(data);
         read
     }
 
@@ -335,8 +340,8 @@ impl Attacker {
             .map(|g| g + 1)
             .max()
             .unwrap_or(0);
-        let now = self.levels.guns_open(data, |id| self.won(id));
-        now.max(had).min(data.guns.len())
+        let now = self.levels.guns_open_from(data, |id| self.won(id), had);
+        now.min(data.guns.len())
     }
 
     /// Every level counted as won, in memory only (never saved): for the frame benchmark and
@@ -1366,13 +1371,25 @@ mod tests {
             );
             assert!(a.guns_open(&data) > gun("m1_76"));
         }
+        // (Kept the 76 mm, then won its levels, the Sherman, the Tiger and the Panther: the 90 mm
+        // opens without going back for the screened KV-1, whether they were won before the
+        // change or after it.)
+        let m1 = ["sherman_front", "tiger_front", "panther_side"].map(won);
+        let mut a = reload(&only);
+        a.best.extend(m1.clone());
+        assert!(a.guns_open(&data) > gun("m3_90"));
+        let no_kv1 = dir(3);
+        Store::in_folder(&no_kv1)
+            .save_list(STARS, &[&both[..], &m1[..]].concat())
+            .unwrap();
+        assert!(reload(&no_kv1).guns_open(&data) > gun("m3_90"));
         // (Made since: the guns it has are kept with it.)
         let since = dir(2);
         let store = Store::in_folder(&since);
         store.save_list(STARS, &both).unwrap();
         store.save_list(GUNS, &["m6_37", "m3_75"]).unwrap();
         assert_eq!(reload(&since).guns_open(&data), gun("m3_75") + 1);
-        for d in [only, kv1, since] {
+        for d in [only, kv1, since, no_kv1] {
             std::fs::remove_dir_all(d).unwrap();
         }
     }

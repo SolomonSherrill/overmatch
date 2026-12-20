@@ -19,7 +19,7 @@
 // The driver's visor keeps its slit through the screen.
 (
     id: "kv1e", name: "KV-1 Ekranami", short: "KV1E",
-    description: "A KV-1 of summer 1941 with armor plates bolted onto its front and turret: 100 mm on the hull front and round the mantlet. The 76 mm guns of its day bounced off it at ordinary ranges. Armor values are approximate and simplified for the game.",
+    description: "A KV-1 of summer 1941 with armor plates bolted onto its front and turret: 100 mm on the hull front and around the mantlet. Armor values are approximate and simplified for the game.",
     // The paint inside, sRGB: approximate (light green-grey). Drawn dimmed as the back wall behind the cut.
     interior_paint: Some("#B9C3B0"),
     // Tracks and wheels (approximate). Lengthwise only drawn, beside the cut; across, cells.

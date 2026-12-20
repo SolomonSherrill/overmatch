@@ -237,7 +237,13 @@ impl Levels {
     /// they have won: the first from the start, and each next one once every level of the one
     /// before it is won. (Closed levels, which cannot be played yet, do not hold a gun back.)
     pub fn guns_open(&self, data: &GameData, won: impl Fn(&str) -> bool) -> usize {
-        let mut open = 1;
+        self.guns_open_from(data, won, 1)
+    }
+
+    /// The same, with at least `had` guns open already (those a save has had): each next one
+    /// opens once every level of the one before it is won.
+    pub fn guns_open_from(&self, data: &GameData, won: impl Fn(&str) -> bool, had: usize) -> usize {
+        let mut open = had.max(1);
         while open < data.guns.len() {
             let gun = &data.guns[open - 1].id;
             let mut of = self
