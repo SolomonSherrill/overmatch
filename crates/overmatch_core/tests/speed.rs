@@ -205,7 +205,13 @@ fn a_cook_off() {
     // cook-off, against 209 and 6 before, so the same moment is heavier. Measured at Standard: mean
     // 74 ms, p95 96 ms (it was 32 and 35 on the shell before); the limit keeps the same half again
     // as much room. Fine was not remeasured; it is no longer run here.)
-    for (cell_mm, most) in sizes([(330.0, 370.0), (111.0, 144.0)]) {
+    // (Since crushed glass keeps its mass against fragments, the vision blocks hold differently
+    // and the rack's burst falls on other frames: the first ten frames take 2.69 s together
+    // against 2.80 before and the mean is unchanged at 73 ms, but the third-worst of the 60
+    // frames, the p95, went from 115 to 167 ms (it had grown from 96 to 115 on main by then).
+    // The p95 limit keeps the same half again as much room over 167; the game's own frames for
+    // the cook-off stay at 7.8 ms p95.)
+    for (cell_mm, most) in sizes([(330.0, 370.0), (111.0, 250.0)]) {
         let def = data.tank("hartmann").unwrap();
         let section = def.section(Facing::Front);
         let at = V2::new(3000.0, 8.0);

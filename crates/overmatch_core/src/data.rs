@@ -170,6 +170,12 @@ pub struct MaterialDef {
     /// As the liner of a shaped charge, it becomes a jet (see `jet`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jet: Option<JetDef>,
+    /// How many times as much of a shaped charge's jet a millimetre of it uses up as the fluid
+    /// model of the jet says (see `jet`). None: just that (1). For composite armor, which breaks
+    /// a jet up in ways finer than a cell: its channel is ragged and its crushed walls flow back
+    /// into the jet behind the tip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jet_defeat: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granular: Option<Granular>,
     /// How its strength changes with how fast and how hot it is deformed (Johnson and Cook): none

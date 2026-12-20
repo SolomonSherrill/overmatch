@@ -21,7 +21,7 @@ use crate::debris::{Debris, DebrisKind};
 use crate::geom::V2;
 use crate::grid::AMBIENT_K;
 use crate::sim::Sim;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A jet glows white-hot as it forms, K. (Placeholder: copper jets are near melting.)
 const JET_K: f32 = 1300.0;
@@ -68,11 +68,15 @@ pub struct Jets {
     pub deepest: Option<(V2, V2)>,
     /// How wide (each side of its line) the last hole a jet opened is, mm.
     pub hole_mm: f64,
+    /// How much of the depth of a cell (by number) a jet has dug out so far, while jets fly. (Not
+    /// its integrity: a cell that cracks loses strength, not mass, and a jet has to push all of
+    /// its mass aside. Crushed ceramic is still there.)
+    pub dug: BTreeMap<u32, f32>,
 }
 
 impl Jets {
     pub(crate) fn is_none(&self) -> bool {
-        self.bits.is_empty()
+        self.bits.is_empty() && self.dug.is_empty()
     }
 }
 
@@ -91,11 +95,9 @@ impl Sim {
     /// momentum they took forward (N s), which the rest of the shell takes backward. (0, 0): it has
     /// no liner.
     pub(crate) fn form_jet(&mut self, si: usize, filler: MatId) -> (f64, f64) {
+        let liner = self.liner_of(si, filler);
         let b = &self.bodies[si];
         let jet_of = |m: MatId| self.data.mat(m).jet;
-        let liner: Vec<usize> = (0..b.cells.len())
-            .filter(|&n| b.cells[n].alive && jet_of(b.cells[n].mat).is_some())
-            .collect();
         let Some(&first) = liner.first() else {
             return (0.0, 0.0);
         };
@@ -281,6 +283,41 @@ impl Sim {
         (spent, forward)
     }
 
+    /// The cells of shell `si`'s liner: metal that flows into a jet (`MaterialDef::jet`) lying on
+    /// its charge of `filler`, and what of it hangs together with that. (A copper driving band on the
+    /// outside of a filled shell is the same metal, but the charge does not lie on it: it is no liner.)
+    pub(crate) fn liner_of(&self, si: usize, filler: MatId) -> Vec<usize> {
+        let b = &self.bodies[si];
+        let flows = |c: &crate::shell::ShellCell| c.alive && self.data.mat(c.mat).jet.is_some();
+        let at: BTreeMap<(i32, i32), usize> = (0..b.cells.len())
+            .filter(|&n| b.cells[n].alive)
+            .map(|n| ((b.cells[n].ka, b.cells[n].kb), n))
+            .collect();
+        let around = |n: usize| {
+            let c = &b.cells[n];
+            (-1..=1).flat_map(move |da| (-1..=1).map(move |db| (c.ka + da, c.kb + db)))
+        };
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let mut todo: Vec<usize> = (0..b.cells.len())
+            .filter(|&n| flows(&b.cells[n]))
+            .filter(|&n| around(n).any(|k| at.get(&k).is_some_and(|&m| b.cells[m].mat == filler)))
+            .collect();
+        while let Some(n) = todo.pop() {
+            if !found.insert(n) {
+                continue;
+            }
+            for k in around(n) {
+                if let Some(&m) = at.get(&k)
+                    && flows(&b.cells[m])
+                    && !found.contains(&m)
+                {
+                    todo.push(m);
+                }
+            }
+        }
+        found.into_iter().collect()
+    }
+
     /// A particle of jet, at once (not collected with others as `shed` does). None: there was no
     /// room for it.
     fn spawn_jet(&mut self, at: V2, vel: V2, kg: f64, mat: MatId) -> Option<u32> {
@@ -346,9 +383,10 @@ impl Sim {
                 gone = true;
                 break;
             };
-            // Jet used up to make the hole through this cell.
-            let deep = cell * 1e-3 * self.grid.cover[k] as f64 * self.grid.integ[k].max(0.0) as f64;
-            let need = deep * (speed - u) / u;
+            // Jet used up to make the hole through what is left of this cell.
+            let dug = self.jets.dug.get(&(k as u32)).copied().unwrap_or(0.0) as f64;
+            let deep = cell * 1e-3 * self.grid.cover[k] as f64 * (1.0 - dug);
+            let need = deep * (speed - u) / u * tp.jet_defeat as f64;
             if left <= 0.0 {
                 gone = true;
                 break;
@@ -386,6 +424,9 @@ impl Sim {
         if gone || d.mass <= 0.0 {
             d.alive = false;
             self.jets.bits.remove(&d.id);
+            if self.jets.bits.is_empty() {
+                self.jets.dug.clear();
+            }
             return;
         }
         d.x = at.x as f32;
@@ -417,12 +458,13 @@ impl Sim {
                 continue;
             }
             if s == 0 && share < 1.0 {
-                self.grid.integ[k] -= share as f32;
-                self.grid.touch(i, j);
-                if self.grid.integ[k] > 0.0 {
+                let dug = self.jets.dug.entry(k as u32).or_insert(0.0);
+                *dug += share as f32 * (1.0 - *dug);
+                if *dug < 1.0 - 1e-6 {
                     continue;
                 }
             }
+            self.jets.dug.remove(&(k as u32));
             out.push((i, j, k));
         }
         let walls: Vec<(usize, usize, usize)> = [-(n + 1), n + 1]

@@ -66,6 +66,64 @@ fn heat_matches_its_published_penetration_head_on() {
     }
 }
 
+/// How deep the jet digs into the block behind `tile_mm` of `material` (or air) lying on it, the
+/// charge set off by the same thin sheet in front in every case, so the jet has as far to go.
+fn behind_tile(res: Resolution, material: &'static str, tile_mm: f64) -> f64 {
+    let sheet = 2.0 * res.cell_mm as f64;
+    let all = par_map(SEEDS.to_vec(), |s| {
+        let data = GameData::embedded();
+        let v = data.shell(SHELL).expect("heat_105").muzzle_velocity;
+        let mut spec = ScenarioSpec::single_plate(res, "rha", BLOCK_MM, 0.0, SHELL, v);
+        spec.setup.plates[0].center.x = 1600.0 + 0.5 * BLOCK_MM;
+        let c = spec.setup.plates[0].center;
+        let face = c.x - 0.5 * BLOCK_MM;
+        let mut plate = |m: &str, mm: f64, x: f64| {
+            let mut p: PlateSpec = spec.setup.plates[0].clone();
+            p.material = m.into();
+            p.thickness_mm = mm;
+            p.center = V2::new(x, c.y);
+            spec.setup.plates.push(p);
+        };
+        plate("mild_steel", sheet, face - tile_mm - 0.5 * sheet);
+        if material != "air" {
+            plate(material, tile_mm, face - 0.5 * tile_mm);
+        }
+        spec.aim.x = face - tile_mm - 600.0;
+        spec.seed = s;
+        let params = SimParams {
+            window_w_mm: (1600.0 + BLOCK_MM + 600.0) as f32,
+            ..Default::default()
+        };
+        let mut sim = Sim::new(&data, params, &spec.setup, spec.seed);
+        sim.fire(&spec.fire_command());
+        finish(&mut sim, 1.5e-3);
+        sim.jets.deepest.map_or(0.0, |(_, p)| (p.x - face).max(0.0))
+    });
+    all.iter().sum::<f64>() / all.len() as f64
+}
+
+/// Ceramic was put into armor to stop jets: a tile of it stops more of a jet than as much RHA does
+/// (aimed at about 1.5 times per mm; see the ceramic in materials.ron), so a good deal more per kg.
+#[test]
+fn ceramic_stops_more_jet_per_mm_than_steel() {
+    let tile = 100.0;
+    for res in cross_check() {
+        let air = behind_tile(res, "air", tile);
+        let rha = behind_tile(res, "rha", tile);
+        let cer = behind_tile(res, "ceramic", tile);
+        let by = (air - cer) / (air - rha).max(1.0);
+        eprintln!(
+            "{} mm cells: {air:.0} mm into the block behind air, {rha:.0} behind {tile} mm of RHA, {cer:.0} behind ceramic: {by:.2} times RHA per mm",
+            res.cell_mm
+        );
+        assert!(
+            by >= 1.2,
+            "{} mm cells: {tile} mm of ceramic stops {by:.2} times the jet RHA does",
+            res.cell_mm
+        );
+    }
+}
+
 /// A plate far in front of the armor sets the charge off too early: by the time the jet arrives it
 /// has broken up and its particles have wandered, so it gets through less steel in all (the plate
 /// included) than when it goes off on the armor itself.

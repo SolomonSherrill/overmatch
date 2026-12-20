@@ -419,6 +419,21 @@ impl Sim {
             return false;
         }
         self.note_gone_through(si);
+        // Where the liner is (along the shell, and how far out it goes), before it goes. The case
+        // in front of it, the windscreen and the probe, lies beyond the liner from the charge: the
+        // charge throws the liner, not them, and they keep the shell's own motion. (Else a stream of
+        // nose pieces runs ahead of the jet at the speed of the case and bores its hole for it.)
+        let liner = {
+            let b = &self.bodies[si];
+            let cells: Vec<_> = (self.liner_of(si, filler).into_iter())
+                .map(|n| &b.cells[n])
+                .collect();
+            (!cells.is_empty()).then(|| {
+                let back = cells.iter().map(|c| c.a).fold(f64::MAX, f64::min);
+                let out = cells.iter().map(|c| c.b.abs()).fold(0.0, f64::max);
+                (back, out)
+            })
+        };
         // A liner becomes a jet first: what it takes of the charge is not in the blast, and the rest
         // of the shell is pushed back by as much as it takes forward.
         let (jet_j, jet_n_s) = self.form_jet(si, filler);
@@ -440,10 +455,30 @@ impl Sim {
         }
         let b = &self.bodies[si];
         let mut pieces: BTreeMap<(i32, i32, MatId), (f64, V2)> = BTreeMap::new();
+        let mut ahead: Vec<Casing> = Vec::new();
         for c in b.cells.iter().filter(|c| c.alive && c.mat != filler) {
+            if liner.is_some_and(|(back, out)| c.a > back && c.b.abs() < out) {
+                let at = b.cell_world(c);
+                ahead.push(Casing {
+                    at,
+                    mat: c.mat,
+                    kg: c.mass,
+                    vel: b.point_vel(at) + recoil,
+                });
+                continue;
+            }
             let n = |x: f64| (x / fragment_mm).floor() as i32;
             let p = pieces.entry((n(c.a), n(c.b), c.mat)).or_default();
             *p = (p.0 + c.mass, p.1 + b.cell_world(c) * c.mass);
+        }
+        // (In pieces as the rest of the case is, but not thrown by the charge.)
+        let mut nose: BTreeMap<(i32, i32, MatId), (f64, V2, V2)> = BTreeMap::new();
+        for c in &ahead {
+            let n = |x: f64| (x / fragment_mm).floor() as i32;
+            let p = nose
+                .entry((n(c.at.x), n(c.at.y), c.mat))
+                .or_insert((0.0, V2::ZERO, V2::ZERO));
+            *p = (p.0 + c.kg, p.1 + c.at * c.kg, p.2 + c.vel * c.kg);
         }
         // (The gas flies apart from where it is: what the charge had of the shell's motion goes to the case.)
         let case_kg: f64 = pieces.values().map(|p| p.0).sum();
@@ -456,6 +491,19 @@ impl Sim {
                 Casing { at, mat, kg, vel }
             })
             .collect();
+        for ((_, _, mat), (kg, at, mv)) in nose {
+            let vel = mv * (1.0 / kg);
+            let k = crate::grid::AMBIENT_K;
+            self.shed(
+                at * (1.0 / kg),
+                vel,
+                vel.len(),
+                kg as f32,
+                mat,
+                k,
+                crate::debris::DebrisKind::ShellFragment,
+            );
+        }
         self.bodies[si].alive = false;
         if self.fuzes.pads.contains_key(&id) {
             return self.pad_goes_off(id, &[(at, kg, filler, case)]);

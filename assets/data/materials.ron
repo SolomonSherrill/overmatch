@@ -49,12 +49,21 @@
         wave_speed: 1500.0, heat_capacity: 1900.0, conductivity: 0.15, damping: 0.05,
         melt_k: 600.0, fusion_kj_kg: 150.0,
     ),
+    // jet_defeat 2.5: aimed so that a ceramic tile in front of RHA stops about 1.5 times as much of a
+    // shaped charge's jet per mm as the same thickness of RHA (about 3 times per kg), measured with
+    // examples/jet_dop.rs (1.0 to 2.0 over 50 to 150 mm tiles at both cell sizes). Ballpark from
+    // the depth-of-penetration literature on alumina against jets, where mass efficiencies of 2 to 4
+    // against RHA are usual (e.g. P. J. Hazell, Armour: Materials, Theory and Design, CRC 2016, the
+    // chapters on ceramics and shaped charges), and from composite armor of the 1980s being credited
+    // with about twice the protection against HEAT as against kinetic rounds. A placeholder in that
+    // range, not one paper's figure.
     (
         id: "ceramic", name: "Ceramic composite (alumina)", short: "CER", category: Armor,
         description: "Extremely hard and light. It blunts shells, then shatters, so back it with steel.",
         density: 3800.0, hardness_bhn: 1500.0, yield_mpa: 2600.0, uts_mpa: 300.0, elongation: 0.002,
         wave_speed: 10000.0, heat_capacity: 880.0, conductivity: 30.0, damping: 0.0,
         melt_k: 2345.0, fusion_kj_kg: 1070.0, crumbles_to: Some("ceramic_rubble"),
+        jet_defeat: Some(2.5),
     ),
     (
         id: "spall_liner", name: "Spall liner (aramid)", short: "LINER", category: Armor,

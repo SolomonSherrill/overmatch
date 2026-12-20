@@ -23,6 +23,16 @@
         layers: [(material: Some("ceramic"), mm: 30.0), (material: Some("rha"), mm: 40.0), (material: Some("spall_liner"), mm: 10.0)],
     ),
     (
+        // (The Warden A1's glacis and lower front: hard face and ceramic for shot and jets, rubber
+        // to keep a HESH scab from coming off the back, steel behind. Placeholder values.)
+        id: "composite_light", name: "Light composite", short: "COMP-L",
+        description: "A hard face, ceramic, rubber and a steel back. Thinner than the heavy composite, for sloped plates.",
+        layers: [
+            (material: Some("hhs"), mm: 20.0), (material: Some("ceramic"), mm: 50.0), (material: Some("rubber"), mm: 10.0),
+            (material: Some("rha"), mm: 60.0), (material: Some("spall_liner"), mm: 10.0),
+        ],
+    ),
+    (
         id: "composite_heavy", name: "Heavy composite", short: "COMP",
         description: "Steel, ceramic, rubber and gaps in many layers. Very thick, heavy and expensive.",
         layers: [

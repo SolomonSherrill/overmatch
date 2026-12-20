@@ -836,29 +836,34 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
     assert_eq!(again.sim.state_hash(), s.sim.state_hash());
 }
 
-/// In its level, none of the rounds of the guns before its own gets through the modern tank's front or
-/// touches anyone behind it: fired as the level fires them (its range, the arrival that gives), every
-/// 80 mm from belly to roof, and where it is most likely (the slot under the turret, the edges of the
-/// blocks).
+/// In its level, no round but a long rod gets through the modern tank's front or touches anyone
+/// behind it: fired as the level fires them (its range, the arrival that gives), every 80 mm from
+/// belly to roof, and where it is most likely (the slot under the turret, the edges of the blocks).
+/// Every round in the game counts, whether a shop sells it yet or not: every one with a charge (a
+/// shaped charge, a squash head, a burster; each with seeds of its own, since the charge varies)
+/// and, of the plain shot, the two that go through the most. (That a long rod still wins there is
+/// `every_stored_solution_wins` in attack.rs: the level's own solution is one.)
 #[test]
 fn the_modern_front_holds() {
     use overmatch_core::attack::{Aimed, Levels};
     let data = GameData::embedded();
     let levels = Levels::embedded(&data).levels;
     let level = levels.iter().find(|l| l.tank == "warden").unwrap();
-    let own = data.guns.iter().position(|g| g.id == level.gun).unwrap();
-    // (The two that go through the most: if they cannot, the rest cannot either.)
-    let mut rounds: Vec<(f64, &str)> = data.guns[..own]
+    // A long rod: a dart many times longer than it is wide.
+    let rod = |s: &&overmatch_core::data::ShellDef| s.length_mm >= 8.0 * s.caliber_mm;
+    let others: Vec<_> = data.shells.iter().filter(|s| !rod(s)).collect();
+    // (Of the plain shot, the two that go through the most: if they cannot, the rest cannot either.)
+    let mut shot: Vec<(f64, &str)> = others
         .iter()
-        .flat_map(|g| g.rounds.iter())
-        .map(|r| {
-            let pen = overmatch_core::ratings::shell(&data, data.shell(r).unwrap())[0].1;
-            (pen, r.as_str())
-        })
+        .filter(|s| s.fuze.is_none())
+        .map(|s| (overmatch_core::ratings::shell(&data, s)[0].1, s.id.as_str()))
         .collect();
-    rounds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
-    let rounds: Vec<&str> = rounds.iter().take(2).map(|r| r.1).collect();
-    assert_eq!(rounds.len(), 2);
+    shot.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
+    let charged = others.iter().filter(|s| s.fuze.is_some());
+    let rounds: Vec<(&str, u64)> = (shot.iter().take(2).map(|r| (r.1, 1)))
+        .chain(charged.map(|s| (s.id.as_str(), 2)))
+        .collect();
+    assert!(rounds.len() >= 4, "{rounds:?}");
     println!("{rounds:?}");
     let front = data.tank("warden").unwrap().front.bounds().unwrap().0.x;
     let every_80 = (0..27).map(|n| 440.0 + n as f64 * 80.0);
@@ -869,10 +874,10 @@ fn the_modern_front_holds() {
     let heights: Vec<f64> = every_80.chain(edges).collect();
     // (Every shot side by side; at Standard, the size levels are played at.)
     let res = Resolution::DEFAULT;
-    let shots = rounds
-        .iter()
-        .flat_map(|&r| heights.iter().map(move |&y| (r, y)));
-    overmatch_core::testing::par_map(shots.collect(), |(shell, y)| {
+    let shots = rounds.iter().flat_map(|&(r, seeds)| {
+        (heights.iter()).flat_map(move |&y| (1..=seeds).map(move |seed| (r, y, seed)))
+    });
+    overmatch_core::testing::par_map(shots.collect(), |(shell, y, seed)| {
         let data = &data;
         let params = SimParams::test_range();
         let aimed = Aimed {
@@ -880,12 +885,12 @@ fn the_modern_front_holds() {
             at: V2::new(front, y),
             gun_height_m: level.gun_height_m,
         };
-        let what = format!("{shell} at {y} mm, {} m", level.range_m);
+        let what = format!("{shell} at {y} mm, {} m, seed {seed}", level.range_m);
         let Some(cmd) = level.fire_command(data, &params, res, &aimed) else {
             panic!("{what}: never arrives");
         };
         let setup = level.setup(data, res).unwrap();
-        let mut sim = Sim::new(data, params, &setup, 1);
+        let mut sim = Sim::new(data, params, &setup, seed);
         sim.fire(&cmd);
         overmatch_core::scenario::finish(&mut sim, 3e-3);
         if let Some(outcome) = sim.report.outcome {

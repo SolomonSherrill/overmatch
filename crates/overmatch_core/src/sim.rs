@@ -60,6 +60,8 @@ pub struct MatProps {
     pub damping: f32,
     /// 0 = ductile, 1 = shatters.
     pub brittleness: f32,
+    /// See `data::MaterialDef::jet_defeat`.
+    pub jet_defeat: f32,
     /// What its crushed rubble comes loose as (`MaterialDef::crumbles_to`); AIR if it does not.
     pub crumbles: MatId,
     /// See `data::Flow` (0 and 0: the same at any rate and temperature).
@@ -309,6 +311,7 @@ impl Sim {
                 alpha: m.conductivity / (rho * m.heat_capacity),
                 damping: m.damping * 1e6,
                 brittleness: (1.0 - m.elongation / 0.1).clamp(0.0, 1.0),
+                jet_defeat: m.jet_defeat.unwrap_or(1.0),
                 crumbles: m
                     .crumbles_to
                     .as_deref()
@@ -1434,8 +1437,16 @@ impl Sim {
                 let e_pass = press * area * cell * 1e-3;
                 let face = cell * SLICE_MM as f32 * 1e-6;
                 let dmg_full = (area / face).clamp(1e-3, 1.0);
-                // Destroying the whole cell takes integ / dmg_full such holes.
-                let e_destroy = e_pass * integ / dmg_full;
+                // Destroying the whole cell takes as many such holes as there is cell left. Crushed
+                // rubble of truly brittle material (ceramic, glass; not a tough fibre such as the
+                // aramid liner) has lost its strength, not its mass: all of it is still there to
+                // push aside until its integrity falls below the rubble's (`RUBBLE_INTEG`).
+                let unit = if tp.brittleness > 0.9 && integ <= RUBBLE_INTEG + 0.05 {
+                    RUBBLE_INTEG
+                } else {
+                    1.0
+                };
+                let e_destroy = e_pass * (integ / unit).min(1.0) / dmg_full;
                 let cell_mass = self.cell_kg(k);
                 if ke >= e_destroy {
                     // Breaks clean through: the cell becomes debris, the particle
@@ -1460,7 +1471,7 @@ impl Sim {
                 let all = 0.5 * d.mass as f64 * v2 as f64;
                 self.strike(Striker::Fragment(d.id), k, m, all);
                 self.touch_hot(k, m, d.mass as f64, d.mat, d.temp);
-                self.grid.integ[k] -= dmg_full * used / e_pass.max(1e-9);
+                self.grid.integ[k] -= unit * dmg_full * used / e_pass.max(1e-9);
                 let molten = self.heat_grid_cell(k, (used * 0.3) as f64, cell_mass, cell_mass);
                 self.grid.integ[k] -= molten as f32;
                 self.grid.heat_flag(ci, cj);
