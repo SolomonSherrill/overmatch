@@ -37,19 +37,21 @@
         // (No board tile.) RHA-like hatch, bluer, a second glint line for the hard face.
         (material: "face_hardened", base: "#A2AAB4", marks: [(a: 1, b: 1, every: 3, colour: "#7A828E"), (a: 1, b: -1, every: 6, colour: "#C4CAD2")], cut: true),
         // Firewalls, floors, brackets: plain, faint lines.
-        // (stowed: a stowed HE shell's body is mild steel, painted olive drab.)
+        // (stowed: a stowed HE shell's body is mild steel, painted olive drab, where the tank does not
+        // name the round.)
         (material: "mild_steel", base: "#8A9095", marks: [(a: 0, b: 1, every: 4, colour: "#797F83")], stowed: Some("#3E4434")),
         // (No board tile.) Track links: dark speckled cast steel.
         (material: "manganese_steel", base: "#6E6A64", marks: [(a: 3, b: 5, every: 7, colour: "#5A5650")]),
-        // Off-white tiles with a grid. (A shade darker than the board's #D8D4CA / #B8B2A6, so that
-        // flying spall still stands out on it.)
-        (material: "ceramic", base: "#CAC6BC", marks: [(a: 1, b: 0, every: 5, colour: "#ABA599"), (a: 0, b: 1, every: 5, colour: "#ABA599")], cut: true),
+        // Off-white tiles with a grid. (The board's #D8D4CA / #B8B2A6, darkened only as far as flying
+        // spall needs to stand out on it in every palette: the lightest that passes the spall check.)
+        (material: "ceramic", base: "#CCC8BE", marks: [(a: 1, b: 0, every: 5, colour: "#ADA79B"), (a: 0, b: 1, every: 5, colour: "#ADA79B")], cut: true),
         // (No board tile.) Crushed ceramic: broken specks.
         (material: "ceramic_rubble", base: "#BDB7AA", marks: [(a: 3, b: 5, every: 7, colour: "#9C9688"), (a: 2, b: 1, every: 5, colour: "#D0CBC0")]),
         // Near black, a little grain.
         (material: "rubber", base: "#2E2C2A", marks: [(a: 5, b: 3, every: 9, colour: "#3C3A37")]),
-        // Woven check pattern. (A duller khaki than the board's #B8A86A / #9E8F56: armor stays muted.)
-        (material: "spall_liner", base: "#AFA67E", marks: [(a: 1, b: 1, every: 2, colour: "#968D66")]),
+        // Woven check pattern. (The board's #B8A86A / #9E8F56 at its lightness and hue, its colour
+        // taken down only to the muted limit that armor keeps, CLAUDE.md "muted, material-like".)
+        (material: "spall_liner", base: "#B8AD86", marks: [(a: 1, b: 1, every: 2, colour: "#9E936D")]),
         // Inside the tank.
         // Fins in rows; heads and crankcase as separate parts.
         (material: "engine_metal", base: "#6B6F68", marks: [(a: 0, b: 1, every: 3, colour: "#5A5D57")]),
@@ -59,9 +61,9 @@
         (material: "propellant", base: "#8A7A4A", marks: [(a: 3, b: 1, every: 4, colour: "#6B5E36")]),
         // Putty yellow, as in the HEAT and HESH look.
         (material: "explosive", base: "#CDBB6E", marks: [(a: 1, b: 2, every: 5, colour: "#A8994F")]),
-        // Amber, with a lighter line at the surface. (A shade darker than the board's #A9782E, so
-        // that a hot cell still stands out on it.)
-        (material: "petrol", base: "#A0722C", marks: [(a: 0, b: 1, every: 5, colour: "#C08838")]),
+        // Amber, with a lighter line at the surface. (The board's #A9782E / #C98F3A, one step darker:
+        // the lightest at which a hot cell still stands out on it in every palette.)
+        (material: "petrol", base: "#A6762D", marks: [(a: 0, b: 1, every: 5, colour: "#C68D39")]),
         // (No board tile.) Diesel: darker amber than petrol.
         (material: "fuel", base: "#8C6A34", marks: [(a: 0, b: 1, every: 5, colour: "#A47D3E")]),
         // Dark brown, a faint sheen.
@@ -74,7 +76,8 @@
         (material: "lead_acid", base: "#2F3438", marks: [(a: 1, b: 0, every: 8, colour: "#B8443A", at: 2, top: true), (a: 1, b: 0, every: 8, colour: "#1A1C1E", at: 6, top: true), (a: 1, b: 0, every: 8, at: 4, colour: "#3D4348")]),
         // Rounds (the Rounds board).
         // Hatched steel, a little warmer than plate so a shell reads inside armor.
-        // (stowed: the paint of a stowed round's shot on its outline, the US code: AP black.)
+        // (stowed: the paint of a stowed round's shot on its outline where the tank does not name the
+        // round; named rounds take their own colour code, modules.ron's rounds.codes.)
         (material: "ap_steel", base: "#ADA38C", marks: [(a: 1, b: 1, every: 3, colour: "#8A8270")], stowed: Some("#1E1F22")),
         // Cap: darker steel.
         (material: "cap_steel", base: "#6E767C", marks: [(a: 1, b: 1, every: 3, colour: "#585F64")]),
