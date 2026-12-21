@@ -57,10 +57,10 @@ const LAST: f32 = 0.12;
 /// about 3 s); the ease in and the move back play over the impact, which plays anyway.
 pub const MOST_S: f32 = BEAT_END_S + FLY_MAX_S;
 const _: () = assert!(MOST_S <= 3.0 + 1e-3);
-// At the contact the camera eases in to where one sim cell is one screen pixel (a point: 2 x 2
-// physical pixels on a Retina screen), so that the impact is drawn on a clean grid (Solomon:
-// about 1.7x the flight's zoom at Standard), over `IN_S`; then it moves to the aiming view over
-// `BACK_S`. (See `Plan::contact_ppc`.)
+// At the contact the camera eases in to the nearest clean pixel ratio about 1.7-2x the flight's
+// zoom (Solomon, decision 20): a whole number of cells per screen point or of points per cell, so
+// that the impact is drawn on a clean grid, over `IN_S`; then it moves to the aiming view over
+// `BACK_S`. (See `clean_contact`.)
 const IN_S: f32 = 0.3;
 const BACK_S: f32 = 0.5;
 /// The shake when it fires: from so long after, so many sprite pixels across and up (from the
@@ -419,7 +419,7 @@ pub struct Plan {
     /// shot, from the whip to the contact.
     pub tank_view: Vec2,
     pub hold_ppc: f32,
-    /// The zoom at the contact: one cell per screen point, in physical pixels per cell.
+    /// The zoom at the contact (`clean_contact`), in physical pixels per cell.
     pub contact_ppc: f32,
     /// The top left corner of the firing tank's picture, and the middle of its muzzle: at the
     /// true distance from the range.
@@ -477,6 +477,37 @@ fn smooth(x: f32) -> f32 {
 fn smooth_area(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * x - 0.5 * x * x * x * x
+}
+
+/// How much closer than the flight's zoom the contact is framed, about (decision 20: 1.7-2x).
+pub const CONTACT_IN: f32 = 1.85;
+
+/// The zoom at the contact, physical pixels per cell, for the flight's `hold_ppc` on a screen of
+/// `scale` pixels per point: of the zooms the renderer draws cleanly (`render::whole_scale`), those
+/// that are a whole number of points per cell or of cells per point (one 4 mm cell per point at
+/// Standard on a typical window, 2 x 2 cells per point at Fine, 2 x 2 points per cell on a very
+/// large screen), the nearest to `CONTACT_IN` times closer, on a log scale; always closer than the
+/// flight. (On a screen whose scale is not whole, any clean zoom.)
+pub fn clean_contact(hold_ppc: f32, scale: f32) -> f32 {
+    let scale = scale.max(0.1);
+    let whole = |x: f32| x >= 1.0 - 1e-3 && (x - x.round()).abs() < 1e-3;
+    let zooms = (1..=40)
+        .map(|n| n as f32)
+        .chain((1..=3).map(|n| 0.5f32.powi(n)))
+        .filter(|&v| v > hold_ppc * 1.0001);
+    let clean: Vec<f32> = zooms
+        .clone()
+        .filter(|&v| whole(v / scale) || whole(scale / v))
+        .collect();
+    let pick = if clean.is_empty() {
+        zooms.collect()
+    } else {
+        clean
+    };
+    let off = |v: f32| ((v / hold_ppc).ln() - CONTACT_IN.ln()).abs();
+    pick.into_iter()
+        .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+        .unwrap_or(hold_ppc)
 }
 
 /// From `a` to `b` (pixels per cell) at `u`, in `steps` whole steps (on a log scale).
@@ -559,12 +590,7 @@ impl Plan {
             aim_ppc: at.aim_ppc,
             tank_view,
             hold_ppc,
-            // (Never further out than the flight's zoom, on a window large enough for that.)
-            contact_ppc: at
-                .scale
-                .max(1.0)
-                .round()
-                .max(crate::render::whole_scale(hold_ppc)),
+            contact_ppc: clean_contact(hold_ppc, at.scale),
             corner,
             muzzle,
             px,
@@ -1696,32 +1722,67 @@ mod tests {
 
     /// At Fine too, one cell is one screen point at the contact (CLAUDE.md): further in than at
     /// Standard, since the flight's zoom frames the same tank with cells half the size.
+
+    /// The contact's zoom on windows from a small laptop's to a 5K screen's, at both cell sizes
+    /// (decision 20): always a clean ratio (whole points per cell or whole cells per point), closer
+    /// than the flight, about 1.7-2x; printed for the report.
     #[test]
-    fn the_contact_zoom_is_the_same_at_fine() {
+    fn the_contact_zoom_is_clean_at_every_size() {
+        let all = PlayerTank::embedded();
+        let tank = all.iter().find(|t| t.id == "sherman76").unwrap();
         let p = plan();
-        let fine = {
-            let all = PlayerTank::embedded();
-            let tank = all.iter().find(|t| t.id == "sherman76").unwrap();
-            let at = Setting {
-                aim: p.aim,
-                aim_ppc: p.aim_ppc,
-                window: p.window,
-                cell: 2.0,
-                scale: 2.0,
-            };
-            Plan::new(
-                at,
-                tank,
-                &shot_at(500.0, 792.0),
-                &[(Vec2::ZERO, 0.0)],
-                330.0,
-                false,
-            )
-        };
-        assert_eq!(fine.contact_ppc, 2.0);
-        assert_eq!(fine.contact_ppc, p.contact_ppc);
-        let ratio = fine.contact_ppc / fine.hold_ppc;
-        assert!((3.0..4.0).contains(&ratio), "{ratio}x at Fine");
+        let whole = |x: f32| x >= 1.0 - 1e-3 && (x - x.round()).abs() < 1e-3;
+        let mut seen = Vec::new();
+        for (w, h, scale) in [
+            (1440.0, 900.0, 1.0),
+            (1920.0, 1080.0, 1.0),
+            (2560.0, 1440.0, 1.0),
+            (2880.0, 1800.0, 2.0),
+            (3024.0, 1964.0, 2.0),
+            (3456.0, 2234.0, 2.0),
+            (5120.0, 2880.0, 2.0),
+            (6016.0, 3384.0, 2.0),
+        ] {
+            for cell in [4.0, 2.0] {
+                let at = Setting {
+                    aim: p.aim,
+                    aim_ppc: p.aim_ppc,
+                    window: Vec2::new(w, h),
+                    cell,
+                    scale,
+                };
+                let q = Plan::new(
+                    at,
+                    tank,
+                    &shot_at(500.0, 792.0),
+                    &[(Vec2::ZERO, 0.0)],
+                    330.0,
+                    false,
+                );
+                let (c, ratio) = (q.contact_ppc, q.contact_ppc / q.hold_ppc);
+                println!(
+                    "{w}x{h} @{scale}, {cell} mm: flight {:.3} px/cell, contact {c} px/cell ({:.3} points/cell), {ratio:.2}x",
+                    q.hold_ppc,
+                    c / scale
+                );
+                assert!(
+                    whole(c / scale) || whole(scale / c),
+                    "{w}x{h} {cell} mm: {c}"
+                );
+                assert!((1.3..2.62).contains(&ratio), "{w}x{h} {cell} mm: {ratio}x");
+                seen.push(((w, cell), c / scale, ratio));
+            }
+        }
+        let at = |w: f32, cell: f32| seen.iter().find(|s| s.0 == (w, cell)).unwrap();
+        // (The examples of decision 20: one 4 mm cell per point on a typical window, 2 x 2 cells
+        // per point at Fine, 2 x 2 points per cell on a very large screen.)
+        assert_eq!(at(2880.0, 4.0).1, 1.0);
+        assert_eq!(at(2880.0, 2.0).1, 0.5);
+        assert_eq!(at(1440.0, 4.0).1, 1.0);
+        assert_eq!(at(1440.0, 2.0).1, 0.5);
+        for s in &seen {
+            assert!((1.6..2.2).contains(&s.2), "{:?}", s);
+        }
     }
 
     /// How far the layers above the horizon move at the top of the flight (Solomon: the ground
