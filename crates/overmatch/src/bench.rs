@@ -204,6 +204,8 @@ pub struct Bench {
     fired_at: Option<f64>,
     /// Since when the shot has looked over.
     over_since: Option<f64>,
+    /// Something has moved on screen since the shot (the cinematic moment: the cinematic shot
+    /// has started).
     seen_moving: bool,
     next_aim: f64,
     aim_up: bool,
@@ -225,6 +227,8 @@ const PAN_S: f64 = 8.0;
 const REST_S: f64 = 2.0;
 /// The shot is over once nothing has moved on screen for this long, s.
 const STILL_S: f64 = 0.5;
+/// The cinematic moment gives up if the cinematic shot has not started this long after firing, s.
+const CINE_START_MOST_S: f64 = 5.0;
 
 /// The cell sizes, by the names on the command line.
 fn cells(arg: Option<&str>) -> Option<Vec<f32>> {
@@ -665,8 +669,12 @@ fn script(b: &mut Bench, ctx: &mut Ctx, t: f64, t0: f64, cine: &Cine) {
                 fire(b, ctx, t);
             }
         }
+        // Over once the cinematic shot has played and let go of the camera. (Not a fixed time
+        // after firing: its first frame can be late, and the moment then recorded nothing.)
         Moment::Cinematic => {
-            if b.fired_at.is_some_and(|f| t - f > 0.5) && !cine.holds() {
+            b.seen_moving |= cine.holds();
+            let waited = b.fired_at.is_some_and(|f| t - f > CINE_START_MOST_S);
+            if !cine.holds() && (b.seen_moving || waited) {
                 b.stage = Stage::Done;
             }
         }
