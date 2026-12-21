@@ -46,7 +46,11 @@
             (name: "Glacis", group: Hull, outline: Plate(from: (x: 0.0, y: 1000.0), to: (x: 1900.0, y: 1550.0), mm: 170.0), fill: Recipe("composite_light")),
             // (80 mm, not 40: behind the top of the glacis a round glancing off it met only the thin roof,
             // and its pieces reached the crew; the invented tank's front is meant to hold.)
-            (name: "Roof, front", group: Hull, outline: Plate(from: (x: 1900.0, y: 1550.0), to: (x: 2350.0, y: 1550.0), mm: 80.0), fill: Solid("rha")),
+            // (Dec 20: right behind the glacis, 160 mm, not 80: a level shot just under the top of the glacis
+            // runs lengthwise through its cut-off upper end, only part of its layers, and came out under the
+            // roof; the deeper roof there backs that end. Further back it stays 80 mm, over the driver's head.)
+            (name: "Roof, front", group: Hull, outline: Plate(from: (x: 1900.0, y: 1550.0), to: (x: 2150.0, y: 1550.0), mm: 160.0), fill: Solid("rha")),
+            (name: "Roof, over the driver", group: Hull, outline: Plate(from: (x: 2150.0, y: 1550.0), to: (x: 2350.0, y: 1550.0), mm: 80.0), fill: Solid("rha")),
             (name: "Turret chin", group: Turret, outline: Polygon([(x: 1480.0, y: 1431.0), (x: 1900.0, y: 1552.0), (x: 2320.0, y: 1552.0), (x: 2320.0, y: 1598.0), (x: 1480.0, y: 1598.0)]), fill: Solid("rha")),
             (name: "Engine deck", group: Hull, outline: Plate(from: (x: 4350.0, y: 1550.0), to: (x: 5000.0, y: 1550.0), mm: 30.0), fill: Solid("rha")),
             (name: "Grille, bar 1", group: Hull, outline: Plate(from: (x: 5020.0, y: 1550.0), to: (x: 5100.0, y: 1550.0), mm: 30.0), fill: Solid("rha")),
@@ -69,7 +73,13 @@
             // a shot that runs the length of that plate meets steel again before the crew.
             (name: "Floor, front", group: Hull, outline: Plate(from: (x: 1060.0, y: 440.0), to: (x: 900.0, y: 440.0), mm: 120.0), fill: Solid("rha")),
             (name: "Floor", group: Hull, outline: Plate(from: (x: 7200.0, y: 440.0), to: (x: 1060.0, y: 440.0), mm: 40.0), fill: Solid("rha")),
-            (name: "Turret block", group: Turret, outline: Plate(from: (x: 1400.0, y: 1600.0), to: (x: 1440.0, y: 2300.0), mm: 720.0), fill: Recipe("composite_heavy")),
+            // (Dec 20, decision 24 and the note after 30: the turret front's lower edge, under the mantlet,
+            // is thinner, 480 mm of the composite instead of 720, and the mantlet starts 100 mm higher, at
+            // 1800 mm, still over the barrel: a long rod wins there in at least 12 of 16 runs from 1600 to 1775 mm,
+            // so a small physics change cannot close the par zone, while every other round still stops,
+            // 90 mm APCR included (at 450 mm it got in). A weak lower turret front, as real ones have.)
+            (name: "Turret block, lower", group: Turret, outline: Plate(from: (x: 1400.0, y: 1600.0), to: (x: 1411.4, y: 1800.0), mm: 480.0), fill: Recipe("composite_heavy")),
+            (name: "Turret block", group: Turret, outline: Plate(from: (x: 1411.4, y: 1800.0), to: (x: 1440.0, y: 2300.0), mm: 720.0), fill: Recipe("composite_heavy")),
             (name: "Turret roof, front", group: Turret, outline: Plate(from: (x: 1440.0, y: 2300.0), to: (x: 2500.0, y: 2480.0), mm: 100.0), fill: Solid("hhs")),
             (name: "Turret roof", group: Turret, outline: Plate(from: (x: 2500.0, y: 2480.0), to: (x: 4380.0, y: 2480.0), mm: 40.0), fill: Solid("rha")),
             // Over the bustle: blow-out panels, thin on purpose, so a cook-off vents up through them.
@@ -78,7 +88,7 @@
             (name: "Bustle floor", group: Turret, outline: Plate(from: (x: 5300.0, y: 1700.0), to: (x: 4380.0, y: 1700.0), mm: 30.0), fill: Solid("rha")),
             (name: "Turret rear", group: Turret, outline: Plate(from: (x: 4380.0, y: 1700.0), to: (x: 4380.0, y: 1600.0), mm: 40.0), fill: Solid("rha")),
             (name: "Ammo bulkhead", group: Turret, outline: Plate(from: (x: 4320.0, y: 1740.0), to: (x: 4320.0, y: 2430.0), mm: 40.0), fill: Solid("rha")),
-            (name: "Mantlet", group: Mantlet, outline: Plate(from: (x: 1080.0, y: 1700.0), to: (x: 1100.0, y: 2100.0), mm: 300.0), fill: Recipe("ceramic_steel")),
+            (name: "Mantlet", group: Mantlet, outline: Plate(from: (x: 1085.0, y: 1800.0), to: (x: 1100.0, y: 2100.0), mm: 300.0), fill: Recipe("ceramic_steel")),
         ],
         modules: [
             (kind: Engine, material: "engine_metal", shape: Polygon(points: [(x: 5000.0, y: 500.0), (x: 6500.0, y: 500.0), (x: 6500.0, y: 1330.0), (x: 5000.0, y: 1330.0)]), casing: Some((material: "mild_steel", mm: 8.0)), parts: [(name: "oil sump", material: "hydraulic_oil", shape: Polygon(points: [(x: 5200.0, y: 508.0), (x: 6300.0, y: 508.0), (x: 6300.0, y: 590.0), (x: 5200.0, y: 590.0)])), (name: "recuperator", material: "mild_steel", shape: Polygon(points: [(x: 5900.0, y: 1080.0), (x: 6450.0, y: 1080.0), (x: 6450.0, y: 1300.0), (x: 5900.0, y: 1300.0)])), (name: "reduction gear", material: "mild_steel", shape: Arc(center: (x: 6400.0, y: 710.0), r_inner: 0.0, r_outer: 70.0, start_deg: 0.0, end_deg: 360.0))], critical: [(name: "crankcase", shape: Polygon(points: [(x: 5150.0, y: 600.0), (x: 6350.0, y: 600.0), (x: 6350.0, y: 815.0), (x: 5150.0, y: 815.0)])), (name: "cylinder block", shape: Polygon(points: [(x: 5150.0, y: 815.0), (x: 6350.0, y: 815.0), (x: 6350.0, y: 1050.0), (x: 5150.0, y: 1050.0)]))]),

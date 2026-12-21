@@ -1,6 +1,7 @@
 //! Fire rounds at a level's tank as the level fires them, every 80 mm from belly to roof and at the
 //! edges given, and print what got through. usage: front_holds [level] [shell,...] [seeds]
-//! (HEIGHTS=y,y,... to fire only there; CELL=2 for Fine; HITS=1 prints what reached the crew.)
+//! (HEIGHTS=y,y,... to fire only there; CELL=2 for Fine; HITS=1 prints what reached the crew;
+//! EVENTS=1 the first 8 ms of each shot's events.)
 use overmatch_core::attack::{Aimed, Levels};
 use overmatch_core::testing::par_map;
 use overmatch_core::{GameData, Resolution, Sim, SimParams, V2};
@@ -50,6 +51,20 @@ fn main() {
             let mut sim = Sim::new(&data, params, &setup, seed);
             sim.fire(&cmd);
             overmatch_core::scenario::finish(&mut sim, 3e-3);
+            if std::env::var("EVENTS").is_ok() {
+                for e in sim.events.iter().filter(|e| e.time < 8e-3) {
+                    let k = format!("{:?}", e.kind);
+                    let k = k.split([' ', '{', '(']).next().unwrap_or("");
+                    if !matches!(k, "CrewHit" | "Spall" | "Fragment") {
+                        println!(
+                            "  {y}/{seed} {:.0} us {k} at {:.0},{:.0}",
+                            e.time * 1e6,
+                            e.pos.x,
+                            e.pos.y
+                        );
+                    }
+                }
+            }
             if std::env::var("HITS").is_ok() {
                 for e in &sim.events {
                     if let overmatch_core::events::EventKind::CrewHit {

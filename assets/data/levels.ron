@@ -200,11 +200,12 @@
             budget: 2840,
             par: 945,
             // (Par's shot must win here in 12 of the prediction's 16 runs, not 8: a margin, Solomon's
-            // decision 24. Under the turret's chin it wins all 16; found with examples/sure.rs, as
-            // par's 150 mm first pass steps over it.)
+            // decision 24. Par search, Dec 20, after the front was closed under the turret's chin and the
+            // lower turret front made thinner: the rod low on the turret front wins 16 of 16 runs, and at
+            // least 12 anywhere from 1625 to 1775 mm (the_warden_rod_zone_is_wide).)
             par_wins: Some(12),
             solution: [
-                (shell: "apfsds_120", at: (x: 1451.0, y: 1420.0), gun_height_m: 1.89),
+                (shell: "apfsds_120", at: (x: 1451.0, y: 1650.0), gun_height_m: 1.89),
             ],
         ),
     ],

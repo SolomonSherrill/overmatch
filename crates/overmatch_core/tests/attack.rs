@@ -360,6 +360,51 @@ fn the_warden_par_shot_wins_with_a_margin() {
     }
 }
 
+/// The Warden's front has a place where a long rod wins surely, and it is wide: aimed anywhere in a
+/// band 150 mm tall low on the turret front, the level's par round wins in at least `par_wins` (12)
+/// of the prediction's runs, so that a later physics change cannot close the level (the note after
+/// decision 30; a band of 50 mm was all there was).
+#[test]
+fn the_warden_rod_zone_is_wide() {
+    use overmatch_core::predict::solution_run;
+    let data = GameData::embedded();
+    let params = SimParams::test_range();
+    let Levels { rules, levels } = Levels::embedded(&data);
+    let l = levels.iter().find(|l| l.tank == "warden").unwrap();
+    let par = &l.solution[0];
+    let goal = Goal {
+        objective: l.objective,
+        rules: rules.clone(),
+    };
+    let runs = data.prediction.runs;
+    let heights: Vec<f64> = (0..7).map(|n| 1625.0 + 25.0 * n as f64).collect();
+    let jobs: Vec<(f64, u32)> = (heights.iter())
+        .flat_map(|&y| (0..runs).map(move |n| (y, n)))
+        .collect();
+    let wins = overmatch_core::testing::par_map(jobs, |(y, n)| {
+        let s = l.start(&data, Resolution::DEFAULT, rules.seed).unwrap();
+        let shot = Aimed {
+            at: V2::new(par.at.x, y),
+            ..par.clone()
+        };
+        let cmd = l.fire_command(&data, &params, Resolution::DEFAULT, &shot);
+        (y, solution_run(&s, &[cmd.unwrap()], &goal, rules.seed, n))
+    });
+    let mut short = Vec::new();
+    for y in heights {
+        let won = wins.iter().filter(|w| w.0 == y && w.1).count() as u32;
+        println!("{} at {y} mm: wins {won} of {runs}", par.shell);
+        if won < l.par_wins(&rules) {
+            short.push(format!("{y} mm: {won} of {runs}"));
+        }
+    }
+    assert!(
+        short.is_empty(),
+        "the rod zone has narrowed:\n{}",
+        short.join("\n")
+    );
+}
+
 /// Par only rests on shots that win in at least `par_wins` of the prediction's runs, spread as
 /// the level's shots spread (more where a level asks for more): every shot of every stored solution
 /// does.

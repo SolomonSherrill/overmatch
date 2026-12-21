@@ -839,11 +839,15 @@ fn runs_again_the_same(data: &GameData, facing: Facing) {
 
 /// In its level, no round but a long rod gets through the modern tank's front or touches anyone
 /// behind it: fired as the level fires them (its range, the arrival that gives), every 80 mm from
-/// belly to roof, and where it is most likely (the slot under the turret, the edges of the blocks).
-/// Every round in the game counts, whether a shop sells it yet or not: every one with a charge (a
-/// shaped charge, a squash head, a burster; each with seeds of its own, since the charge varies)
-/// and, of the plain shot, the two that go through the most. (That a long rod still wins there is
-/// `every_stored_solution_wins` in attack.rs: the level's own solution is one.)
+/// belly to roof with two seeds, and with eight where it is most likely (the top of the glacis under
+/// the turret's chin, the edges of the blocks, the thinner lower turret front). Every round in the
+/// game counts, whether a shop sells it yet or not: every one with a charge (a shaped charge, a
+/// squash head, a burster) but plain high explosive, of which the one with the most filler (if it
+/// cannot, a smaller burst cannot), and, of the plain shot, the two that go through the most.
+/// (Eight seeds at every height of the sweep as well take a quarter of an hour, too long for the
+/// test tiers: `examples/front_holds warden_front <every round> 8` does that before the Warden or
+/// the physics of its front change. That a long rod still wins there is
+/// `every_stored_solution_wins` and `the_warden_rod_zone_is_wide` in attack.rs.)
 #[test]
 fn the_modern_front_holds() {
     use overmatch_core::attack::{Aimed, Levels};
@@ -860,23 +864,37 @@ fn the_modern_front_holds() {
         .map(|s| (overmatch_core::ratings::shell(&data, s)[0].1, s.id.as_str()))
         .collect();
     shot.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
-    let charged = others.iter().filter(|s| s.fuze.is_some());
-    let rounds: Vec<(&str, u64)> = (shot.iter().take(2).map(|r| (r.1, 1)))
-        .chain(charged.map(|s| (s.id.as_str(), 2)))
+    // (Plain high explosive: a fuze with no delay, no liner. Of it, the one with the most filler.)
+    let plain_he = |s: &&&overmatch_core::data::ShellDef| {
+        s.fuze.is_some_and(|f| f.delay_ms <= 0.0)
+            && !overmatch_core::penetration::has_liner(&data, s)
+    };
+    let filler = |s: &overmatch_core::data::ShellDef| -> f64 {
+        let kg = s.legend.iter().filter(|e| e.material == "explosive");
+        kg.filter_map(|e| e.kg).sum()
+    };
+    let biggest_he = (others.iter().filter(plain_he))
+        .max_by(|a, b| filler(a).total_cmp(&filler(b)).then(b.id.cmp(&a.id)));
+    let charged = (others.iter())
+        .filter(|s| s.fuze.is_some() && !plain_he(s))
+        .chain(biggest_he);
+    let rounds: Vec<&str> = (shot.iter().take(2).map(|r| r.1))
+        .chain(charged.map(|s| s.id.as_str()))
         .collect();
     assert!(rounds.len() >= 4, "{rounds:?}");
     println!("{rounds:?}");
     let front = data.tank("warden").unwrap().front.bounds().unwrap().0.x;
-    let every_80 = (0..27).map(|n| 440.0 + n as f64 * 80.0);
+    // (Heights, each with its seeds.)
+    let every_80 = (0..27).map(|n| (440.0 + n as f64 * 80.0, 2));
     let edges = [
-        700.0, 850.0, 1150.0, 1300.0, 1440.0, 1560.0, 1580.0, 1750.0, 1950.0, 2150.0, 2280.0,
-        2400.0,
+        700.0, 850.0, 1150.0, 1300.0, 1380.0, 1400.0, 1420.0, 1440.0, 1460.0, 1480.0, 1560.0,
+        1580.0, 1625.0, 1700.0, 1750.0, 1775.0, 1950.0, 2150.0, 2280.0, 2400.0,
     ];
-    let heights: Vec<f64> = every_80.chain(edges).collect();
+    let heights: Vec<(f64, u64)> = every_80.chain(edges.map(|y| (y, 8))).collect();
     // (Every shot side by side; at Standard, the size levels are played at.)
     let res = Resolution::DEFAULT;
-    let shots = rounds.iter().flat_map(|&(r, seeds)| {
-        (heights.iter()).flat_map(move |&y| (1..=seeds).map(move |seed| (r, y, seed)))
+    let shots = rounds.iter().flat_map(|&r| {
+        (heights.iter()).flat_map(move |&(y, seeds)| (1..=seeds).map(move |seed| (r, y, seed)))
     });
     overmatch_core::testing::par_map(shots.collect(), |(shell, y, seed)| {
         let data = &data;
