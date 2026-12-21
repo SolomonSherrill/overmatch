@@ -633,7 +633,7 @@ impl Painter<'_> {
             .then(|| {
                 let mm = self.s.cell_mm as f64;
                 let at = V2::new((i as f64 + 0.5) * mm, (j as f64 + 0.5) * mm);
-                self.racks.at(at, self.unit as f64 * mm)
+                self.racks.at(at, self.unit as f64 * mm, c.mat)
             })
             .flatten();
         Some(Place {
@@ -1558,8 +1558,6 @@ mod tests {
         assert_eq!(run(false), run(true));
     }
 
-    /// A cut face's bright outer edge is only on sound cells: damaged armor next to the air outside
-    /// keeps its damage colours (the review found the tiles had lost this).
     /// Racked rounds, and the round in the breech, are painted in their nation's colour code of
     /// their era (decisions 18, 19 and 29): the outlines of the Panzer IV's shots black (Pzgr 39)
     /// and yellow (Sprgr 34), the Sherman's APC M62 black like AP with yellow markings, the
@@ -1598,41 +1596,49 @@ mod tests {
             let armor = crate::render::shells(range);
             let inner = crate::render::patterns(range);
             let racks = crate::render::RackPaint::of(range);
-            let painter = Painter {
-                s,
-                look: &look,
-                view: View::Normal,
-                armor: &armor,
-                inner: &inner,
-                racks: &racks,
-                stood: None,
-                walls: &[],
-                unit: 1,
-            };
-            let filler = range.data.material_id("explosive").unwrap();
-            let (mut seen, mut on_filler) = (Vec::new(), 0);
-            for j in 0..s.h {
-                for i in 0..s.w {
-                    let c = j / CHUNK * s.chunks_w + i / CHUNK;
-                    let Some(l) = s.chunk(c) else { continue };
-                    let at = l.at(j % CHUNK * CHUNK + i % CHUNK).0;
-                    let place = painter.place(at, i, j, |x, y| painter.key_at(x, y));
-                    let Some(paint) = place.and_then(|p| p.paint) else {
-                        continue;
-                    };
-                    on_filler += (at.mat == filler) as usize;
-                    if !seen.contains(&paint) {
-                        seen.push(paint);
+            // (At the finest display blocks and at the chunkiest, whose outline is 4 cells deep.)
+            for unit in [1, 4] {
+                let painter = Painter {
+                    s,
+                    look: &look,
+                    view: View::Normal,
+                    armor: &armor,
+                    inner: &inner,
+                    racks: &racks,
+                    stood: None,
+                    walls: &[],
+                    unit,
+                };
+                let filler = range.data.material_id("explosive").unwrap();
+                let (mut seen, mut on_filler) = (Vec::new(), 0);
+                for j in 0..s.h {
+                    for i in 0..s.w {
+                        let c = j / CHUNK * s.chunks_w + i / CHUNK;
+                        let Some(l) = s.chunk(c) else { continue };
+                        let at = l.at(j % CHUNK * CHUNK + i % CHUNK).0;
+                        let place = painter.place(at, i, j, |x, y| painter.key_at(x, y));
+                        let Some(paint) = place.and_then(|p| p.paint) else {
+                            continue;
+                        };
+                        on_filler += (at.mat == filler) as usize;
+                        if !seen.contains(&paint) {
+                            seen.push(paint);
+                        }
                     }
                 }
+                for h in want {
+                    assert!(
+                        seen.contains(&lin(h)),
+                        "{tank} at {unit}: no {h} in {seen:?}"
+                    );
+                }
+                assert_eq!(on_filler, 0, "{tank} at {unit}: paint on filler");
             }
-            for h in want {
-                assert!(seen.contains(&lin(h)), "{tank}: no {h} in {seen:?}");
-            }
-            assert_eq!(on_filler, 0, "{tank}: paint on filler");
         }
     }
 
+    /// A cut face's bright outer edge is only on sound cells: damaged armor next to the air outside
+    /// keeps its damage colours (the review found the tiles had lost this).
     #[test]
     fn damaged_cut_armor_has_no_bright_edge() {
         use crate::player::Tick;

@@ -614,6 +614,9 @@ struct RackShot {
     hi: overmatch_core::V2,
     /// Its paint, mm from its base (the last band that covers a place wins).
     bands: Vec<(f64, f64, C3)>,
+    /// What its body is made of: only those cells wear the paint (a filler or core in its skin
+    /// keeps its own outline).
+    body: Option<overmatch_core::MatId>,
 }
 
 impl RackPaint {
@@ -641,6 +644,9 @@ impl RackPaint {
                 let Some(paint) = data.modules.rounds.named_paint(id, len) else {
                     continue;
                 };
+                let kinds = &data.modules.rounds.kinds;
+                let body = (kinds.iter().find(|d| d.kind == s.kind))
+                    .and_then(|d| data.material_id(&d.body));
                 let bands = paint
                     .iter()
                     .map(|b| {
@@ -660,6 +666,7 @@ impl RackPaint {
                     lo: overmatch_core::V2::new(min(xs), min(ys)),
                     hi: overmatch_core::V2::new(max(xs), max(ys)),
                     bands,
+                    body,
                 });
             }
         }
@@ -667,11 +674,15 @@ impl RackPaint {
     }
 
     /// The paint of the racked round whose shot's outer skin, `skin` mm deep at its sides and nose,
-    /// holds the point `p` (a cell's middle, the grid's frame, mm), if any: so its filler or core
-    /// keeps its own outline. (A shot fills its box as `fill_racks` lays it.)
-    pub fn at(&self, p: overmatch_core::V2, skin: f64) -> Option<C3> {
+    /// holds the point `p` (a cell's middle, the grid's frame, mm), if any, for a cell of `mat`:
+    /// only the shot's body wears it, so its filler or core keeps its own outline. (A shot fills
+    /// its box as `fill_racks` lays it.)
+    pub fn at(&self, p: overmatch_core::V2, skin: f64, mat: overmatch_core::MatId) -> Option<C3> {
         let (s, u) = self.shots.iter().find_map(|s| {
             if p.x < s.lo.x || p.x > s.hi.x || p.y < s.lo.y || p.y > s.hi.y {
+                return None;
+            }
+            if s.body.is_some_and(|b| b != mat) {
                 return None;
             }
             let d = p - s.nose;
@@ -990,7 +1001,7 @@ pub fn in_tracer(def: &overmatch_core::ShellDef, a: f64, r: f64) -> bool {
 
 thread_local! {
     /// Each round's paint at each cell size, worked out once.
-    static PAINTS: std::cell::RefCell<std::collections::BTreeMap<(String, u32), std::rc::Rc<Paint>>> =
+    static PAINTS: std::cell::RefCell<std::collections::BTreeMap<(String, u32, u64), std::rc::Rc<Paint>>> =
         Default::default();
 }
 
@@ -1004,9 +1015,21 @@ pub fn paint_of(data: &GameData, b: &Body, cell: f32) -> Option<std::rc::Rc<Pain
     if def.paint.is_empty() && !traced {
         return None;
     }
+    // (Keyed by the paint too, so a data file read again repaints the rounds.)
+    let bands = def.paint.iter().fold(0u64, |h, p| {
+        let (r, g, bl) = p.colour;
+        [
+            p.from_mm.to_bits(),
+            p.to_mm.to_bits(),
+            (r.to_bits() as u64) << 32 | g.to_bits() as u64,
+            bl.to_bits() as u64,
+        ]
+        .into_iter()
+        .fold(h, |h, v| (h ^ v).wrapping_mul(0x100_0000_01b3))
+    });
     PAINTS.with(|p| {
         p.borrow_mut()
-            .entry((b.shell_id.clone(), cell.to_bits()))
+            .entry((b.shell_id.clone(), cell.to_bits(), bands))
             .or_insert_with(|| {
                 let mm = cell as f64;
                 let skin = overmatch_core::shell::painted_skin(def, data, mm);
@@ -1449,8 +1472,6 @@ mod tests {
     use super::*;
     use crate::canvas::{AMBIENT, INTERIOR};
 
-    /// Radiators, radios and breeches paint their inner structure on themselves (fins, dials,
-    /// seams), in the colours of their own tile, and a part without one is plain.
     /// Every racked or chambered round of every stock tank, in both cuts, wears its named round's
     /// colour code on its skin (decision 18): its body colour near its nose, its markings where the
     /// code has them; the shot's middle keeps its own look.
@@ -1474,6 +1495,10 @@ mod tests {
                     overmatch_core::modules::stowed(&data, t.section(facing), spec.at, calibre);
                 for s in stowed.iter().filter(|s| s.round.is_some()) {
                     let id = s.round.as_deref().unwrap();
+                    let body = (r.kinds.iter().find(|d| d.kind == s.kind))
+                        .and_then(|d| data.material_id(&d.body))
+                        .unwrap();
+                    let filler = data.material_id(&r.filler).unwrap();
                     let c = s.shot;
                     let (nose, end) = ((c[0] + c[3]) * 0.5, (c[1] + c[2]) * 0.5);
                     let len = (end - nose).len();
@@ -1486,15 +1511,26 @@ mod tests {
                     };
                     // (Near the nose, on its side: the body colour.)
                     let side = nose + dir * (0.1 * len) + dir.perp() * (half - 1.0);
-                    assert_eq!(paint.at(side, 4.0), Some(lin(&want[0])), "{} {id}", t.id);
+                    assert_eq!(
+                        paint.at(side, 4.0, body),
+                        Some(lin(&want[0])),
+                        "{} {id}",
+                        t.id
+                    );
+                    // (Not on another material there: a filler or core keeps its own outline.)
+                    assert_eq!(paint.at(side, 4.0, filler), None, "{} {id}", t.id);
                     if let Some(marks) = want.get(1) {
                         let a = 0.5 * (marks.from_mm + marks.to_mm);
                         let p = nose + dir * (len - a) + dir.perp() * (half - 1.0);
-                        assert_eq!(paint.at(p, 4.0), Some(lin(marks)), "{} {id}", t.id);
+                        assert_eq!(paint.at(p, 4.0, body), Some(lin(marks)), "{} {id}", t.id);
                     }
                     // (Its middle, well inside: not its skin.)
                     let mid = nose + dir * (0.5 * len);
-                    assert!(half < 8.0 || paint.at(mid, 4.0).is_none(), "{} {id}", t.id);
+                    assert!(
+                        half < 8.0 || paint.at(mid, 4.0, body).is_none(),
+                        "{} {id}",
+                        t.id
+                    );
                     painted += 1;
                 }
             }
@@ -1502,6 +1538,8 @@ mod tests {
         assert!(painted > 20, "{painted}");
     }
 
+    /// Radiators, radios and breeches paint their inner structure on themselves (fins, dials,
+    /// seams), in the colours of their own tile, and a part without one is plain.
     #[test]
     fn modules_paint_their_inner_structure() {
         let data = GameData::embedded();
