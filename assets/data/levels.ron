@@ -25,7 +25,7 @@
             gun_height_m: 1.93,
             gun: "m6_37",
             objective: Knockout,
-            budget: 150,
+            budget: 160,
             par: 47,
             solution: [
                 (shell: "ap_37", at: (x: 188.0, y: 600.0), gun_height_m: 1.93),
@@ -41,7 +41,7 @@
             gun_height_m: 2.24,
             gun: "m3_75",
             objective: Knockout,
-            budget: 1010,
+            budget: 830,
             par: 331,
             solution: [
                 (shell: "ap_75", at: (x: 225.0, y: 1200.0), gun_height_m: 2.24),
@@ -56,7 +56,7 @@
             gun_height_m: 2.24,
             gun: "m3_75",
             objective: Knockout,
-            budget: 1010,
+            budget: 830,
             par: 331,
             solution: [
                 (shell: "ap_75", at: (x: 1338.0, y: 1650.0), gun_height_m: 2.24),
@@ -74,7 +74,7 @@
             gun_height_m: 2.24,
             gun: "m3_75",
             objective: Knockout,
-            budget: 1010,
+            budget: 830,
             par: 331,
             solution: [
                 (shell: "ap_75", at: (x: 648.0, y: 1500.0), gun_height_m: 2.24),
@@ -89,7 +89,7 @@
             gun_height_m: 2.29,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1750,
+            budget: 1490,
             par: 346,
             // Hull-down: packed soil up to the top of the lower hull, so the cheapest win is not a
             // shot under it (the search found one there without it).
@@ -111,7 +111,7 @@
             gun_height_m: 2.29,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1750,
+            budget: 1490,
             par: 393,
             solution: [
                 (shell: "aphe", at: (x: 565.0, y: 1350.0), gun_height_m: 2.29),
@@ -126,7 +126,7 @@
             gun_height_m: 2.29,
             gun: "m1_76",
             objective: Knockout,
-            budget: 1750,
+            budget: 1490,
             par: 346,
             // Behind a hedgerow, as Panthers waited in Normandy (Solomon): a bank of packed soil
             // held by roots, up to the lower hull's top, with brush on it hiding the bottom of the
@@ -147,11 +147,12 @@
             gun_height_m: 1.98,
             gun: "m3_90",
             objective: Knockout,
-            budget: 3030,
-            par: 571,
-            // (Par search, Dec 20: 90 mm AP low on the nose; it wins 15 of 16 runs, by a cook-off.)
+            budget: 2650,
+            par: 381,
+            // (Par search, Dec 20, with HE in the shop: 90 mm HE into the gap at the turret ring; it
+            // wins 14 of 16 runs, gunner and commander down, and none 50 mm higher or lower.)
             solution: [
-                (shell: "ap_90", at: (x: 35.0, y: 900.0), gun_height_m: 1.98),
+                (shell: "he_90", at: (x: 1660.0, y: 1650.0), gun_height_m: 1.98),
             ],
         ),
         (
@@ -163,11 +164,12 @@
             gun_height_m: 2.11,
             gun: "m68_105",
             objective: Knockout,
-            budget: 1740,
-            par: 545,
-            // (Par search, Dec 20: HESH on the glacis; it wins 9 of 16 runs, two crew down.)
+            budget: 1860,
+            par: 649,
+            // (Par search, Dec 20, after HESH's pad: HESH on the glacis now wins 1 of 16 runs; HEAT
+            // low on the nose wins 16 of 16.)
             solution: [
-                (shell: "hesh_105", at: (x: 901.0, y: 1500.0), gun_height_m: 2.11),
+                (shell: "heat_105", at: (x: 553.0, y: 600.0), gun_height_m: 2.11),
             ],
         ),
         (
@@ -179,8 +181,8 @@
             gun_height_m: 2.11,
             gun: "m68_105",
             objective: AmmoHunt,
-            budget: 1740,
-            par: 545,
+            budget: 1860,
+            par: 604,
             // (Par search, Dec 20: HESH on the turret, over the ready rack; it wins 16 of 16 runs.)
             solution: [
                 (shell: "hesh_105", at: (x: 3100.0, y: 2700.0), gun_height_m: 2.11),
