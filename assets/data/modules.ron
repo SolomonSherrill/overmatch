@@ -107,6 +107,42 @@
             (id: "apfsds_120w", name: "120 mm APFSDS", nation: "Fictional", kind: APFSDS, caliber_mm: 120.0, year: 1987, shell: Some("apfsds_120")),
             (id: "heat_120w", name: "120 mm HEAT", nation: "Fictional", kind: HEAT, caliber_mm: 120.0, year: 1979),
         ],
+        // Colour codes (visual only): how each nation painted its rounds, by the year a round entered
+        // service, with the source; what a source does not say is marked as assumed. The drawing paints
+        // the racks' rounds (by `named`) and the shells the player fires (by their `nation` and
+        // `year`) from these. A round's markings are drawn as a band round its body a little behind
+        // the middle, and a code's own band nearer the nose (modules.rs, MARKS_AT and BAND_AT).
+        // Colours from the Rounds board: black #1E1F22, white #E8E4D8, olive drab #3E4434, yellow
+        // #E0C040; bare steel (unpainted and greased) #5E6266; Soviet peacetime grey #7A7E78.
+        // APHE is painted like AP of its code and told apart by its markings (decision 19).
+        codes: [
+            (nations: ["France"], years: (1914, 1939),
+                source: "A collectors' list of the original markings of French 37 mm rounds: the Mle 1916 HE has a yellow body, the solid shot no paint and no markings (British Ordnance Collectors Network, https://www.bocn.co.uk/threads/37mm-french-pom-pom-colours.98507). The yellow of WW1 shells is usually given as RAL 1021 (https://www.bocn.co.uk/threads/french-shell-paint-colours.104535/), drawn here as the Rounds board's yellow. No markings drawn.",
+                classes: [(class: AP, body: "#5E6266"), (class: HE, body: "#E0C040")]),
+            (nations: ["Germany"], years: (1935, 1945),
+                source: "A US manual on the German 88 mm gun's ammunition: armor-piercing projectiles are painted black above the rotating bands, high-explosive projectiles yellow (https://collection.lonesentry.com/manuals/88mm-antiaircraft-gun/ammunition-german-88-mm-aa-gun.html). The colour of the stencilled markings was not found: assumed white on black and black on yellow, and yellow on the Pzgr 39 (APHE), as the US used a yellow stencil for an explosive filler.",
+                classes: [(class: AP, body: "#1E1F22", marks: Some("#E8E4D8")), (class: APHE, body: "#1E1F22", marks: Some("#E0C040")),
+                    (class: HE, body: "#E0C040", marks: Some("#1E1F22"))]),
+            (nations: ["USSR"], years: (1941, 1945),
+                source: "The US handbook on the Soviet forces (TM 30-240, 1945): in peacetime, projectiles of 76.2 mm and larger are painted grey with identifying colour bands; in wartime they are left unpainted (sand-scoured and greased) except the bands of some types (https://www.bulletpicker.com/pdf/TM-30-240.pdf). Type codes are stencilled in black between the bourrelet and the rotating band (https://ww2data.blogspot.com/2015/05/soviet-explosive-ordnance-markings_7.html). Both read through a web search's summary, not in full. The wartime rounds here are bare steel with black markings, APHE and HE alike (told apart by their shape).",
+                classes: [(class: APHE, body: "#5E6266", marks: Some("#1E1F22")), (class: HE, body: "#5E6266", marks: Some("#1E1F22"))]),
+            (nations: ["USSR"], years: (1946, 2030),
+                source: "The peacetime rule of the Soviet code of 1938, as in TM 30-240 (1945): projectiles of 76.2 mm and larger painted grey, type codes stencilled in black (https://www.bulletpicker.com/pdf/TM-30-240.pdf, https://ww2data.blogspot.com/2015/05/soviet-explosive-ordnance-markings_7.html). No source found for later Soviet practice (the 3BM42 of 1986): the nearest sourced code.",
+                classes: [(class: AP, body: "#7A7E78", marks: Some("#1E1F22")), (class: HE, body: "#7A7E78", marks: Some("#1E1F22")),
+                    (class: HEAT, body: "#7A7E78", marks: Some("#1E1F22"))]),
+            (nations: ["USA"], years: (1917, 1941),
+                source: "US Ordnance School text OS 9-18, vol. 2: until a 1942 order, high-explosive ammunition had a yellow base colour (https://www.bulletpicker.com/pdf/OS-9-18-Vol-2.pdf). Armor-piercing shot black with white markings as in the war years (TM 9-1904, 1944: https://www.ibiblio.org/hyperwar/USA/ref/TM/pdfs/TM9-1904.pdf; its colour table could not be read, this is the scheme widely given). The markings on yellow HE are assumed black.",
+                classes: [(class: AP, body: "#1E1F22", marks: Some("#E8E4D8")), (class: HE, body: "#E0C040", marks: Some("#1E1F22"))]),
+            (nations: ["USA"], years: (1942, 1959),
+                source: "OS 9-18, vol. 2: the 1942 order changed high-explosive ammunition to lusterless olive drab with a yellow stencil to designate the explosive filler (https://www.bulletpicker.com/pdf/OS-9-18-Vol-2.pdf); the 37 mm HE M54A1 is olive drab stencilled in yellow (Fort Bliss data sheet, https://home.army.mil/bliss/download_file/view/740/366). Armor-piercing shot black with white markings (TM 9-1904, 1944, as above). APHE (APC with filler) black like AP with yellow markings, the stencil for a filler (decision 19; one search result says a wartime field manual gives olive drab with yellow lettering for AP with filler, but that text was not found). HEAT, filled with explosive, as HE. Kept until MIL-STD-709 of 1960.",
+                classes: [(class: AP, body: "#1E1F22", marks: Some("#E8E4D8")), (class: APHE, body: "#1E1F22", marks: Some("#E0C040")),
+                    (class: HE, body: "#3E4434", marks: Some("#E0C040")), (class: HEAT, body: "#3E4434", marks: Some("#E0C040"))]),
+            (nations: ["USA", "Germany", "Fictional"], years: (1960, 2030),
+                source: "MIL-STD-709, first issued 27 June 1960; the table of MIL-STD-709C (1976) as transcribed: HE olive drab with yellow markings, HEAT black with yellow markings, HEP (HESH) olive drab with a black band and yellow markings (https://www.bulletpicker.com/pdf/MIL-STD-709C.pdf). Armor-piercing shot (and APFSDS) black with white markings as before, not confirmed in that table's garbled text; the 1960s editions were not found. Germany after the war (the DM33 of 1987) and the invented Warden's rounds: no source for the Bundeswehr's code was found, so they are drawn in this one, the nearest sourced NATO code.",
+                classes: [(class: AP, body: "#1E1F22", marks: Some("#E8E4D8")), (class: APHE, body: "#1E1F22", marks: Some("#E0C040")),
+                    (class: HE, body: "#3E4434", marks: Some("#E0C040")), (class: HEAT, body: "#1E1F22", marks: Some("#E0C040")),
+                    (class: HESH, body: "#3E4434", marks: Some("#E0C040"), band: Some("#1E1F22"))]),
+        ],
     ),
     // What the hover card says.
     means: [

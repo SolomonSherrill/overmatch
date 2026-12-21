@@ -560,6 +560,8 @@ pub struct Place {
     pub inner: Inner,
     /// On its outline next to air.
     pub open: bool,
+    /// On a racked round's outline: that round's paint (`RackPaint`).
+    pub paint: Option<C3>,
 }
 
 /// Inner structure painted on a part of one material (rule 5 of the cutaway), bound to its cells in
@@ -574,7 +576,8 @@ pub enum Inner {
     Dials,
     /// A breech's block and recoil cylinders: seams along it, with a rivet now and then.
     Seams,
-    /// An ammo rack: its shots' outlines carry their round's paint (`Tile::stowed`).
+    /// An ammo rack: its shots' outlines carry their round's paint (`RackPaint`; `Tile::stowed`
+    /// for a round the tank does not name).
     Rack,
 }
 
@@ -588,6 +591,101 @@ impl Inner {
             ModuleKind::AmmoRack => Inner::Rack,
             _ => Inner::None,
         }
+    }
+}
+
+/// The paint of the rounds in the tanks' racks (Rounds board): each shot laid as `fill_racks` lays
+/// it, in its named round's colour code of its nation and era (decision 18, modules.ron's
+/// `rounds.codes`). Visual only.
+#[derive(Clone, Debug, Default)]
+pub struct RackPaint {
+    shots: Vec<RackShot>,
+}
+
+#[derive(Clone, Debug)]
+struct RackShot {
+    /// Its nose, and along it toward the base (unit), in the grid's frame, mm.
+    nose: overmatch_core::V2,
+    dir: overmatch_core::V2,
+    len: f64,
+    half: f64,
+    /// Its box round it, mm.
+    lo: overmatch_core::V2,
+    hi: overmatch_core::V2,
+    /// Its paint, mm from its base (the last band that covers a place wins).
+    bands: Vec<(f64, f64, C3)>,
+}
+
+impl RackPaint {
+    pub fn of(range: &Range) -> Self {
+        Self::of_tanks(&range.data, &range.setup.tanks)
+    }
+
+    /// For `tanks` as placed on the range.
+    pub fn of_tanks(data: &GameData, tanks: &[overmatch_core::TankSpec]) -> Self {
+        let mut shots = Vec::new();
+        for spec in tanks {
+            let Some(def) = data.tank(&spec.tank) else {
+                continue;
+            };
+            let calibre = def.calibre().unwrap_or(data.modules.rounds.calibre_mm);
+            let section = def.section(spec.facing);
+            let (stowed, _) = overmatch_core::modules::stowed(data, section, spec.at, calibre);
+            for s in stowed {
+                let c = s.shot;
+                let (nose, end) = ((c[0] + c[3]) * 0.5, (c[1] + c[2]) * 0.5);
+                let len = (end - nose).len();
+                let Some(id) = s.round.as_deref().filter(|_| len > 0.0) else {
+                    continue;
+                };
+                let Some(paint) = data.modules.rounds.named_paint(id, len) else {
+                    continue;
+                };
+                let bands = paint
+                    .iter()
+                    .map(|b| {
+                        let (r, g, bl) = b.colour;
+                        (b.from_mm, b.to_mm, crate::palette::Rgb(r, g, bl).lin())
+                    })
+                    .collect();
+                let xs = c.map(|p| p.x);
+                let ys = c.map(|p| p.y);
+                let min = |v: [f64; 4]| v.into_iter().fold(f64::MAX, f64::min);
+                let max = |v: [f64; 4]| v.into_iter().fold(f64::MIN, f64::max);
+                shots.push(RackShot {
+                    nose,
+                    dir: (end - nose) * (1.0 / len),
+                    len,
+                    half: 0.5 * (c[0] - c[3]).len(),
+                    lo: overmatch_core::V2::new(min(xs), min(ys)),
+                    hi: overmatch_core::V2::new(max(xs), max(ys)),
+                    bands,
+                });
+            }
+        }
+        RackPaint { shots }
+    }
+
+    /// The paint of the racked round whose shot's outer skin, `skin` mm deep at its sides and nose,
+    /// holds the point `p` (a cell's middle, the grid's frame, mm), if any: so its filler or core
+    /// keeps its own outline. (A shot fills its box as `fill_racks` lays it.)
+    pub fn at(&self, p: overmatch_core::V2, skin: f64) -> Option<C3> {
+        let (s, u) = self.shots.iter().find_map(|s| {
+            if p.x < s.lo.x || p.x > s.hi.x || p.y < s.lo.y || p.y > s.hi.y {
+                return None;
+            }
+            let d = p - s.nose;
+            let (u, v) = (d.dot(s.dir), d.dot(s.dir.perp()).abs());
+            let inside = (0.0..s.len).contains(&u) && v < s.half;
+            (inside && (v >= s.half - skin || u < skin)).then_some((s, u))
+        })?;
+        let a = s.len - u;
+        s.bands
+            .iter()
+            .rev()
+            .find(|b| a >= b.0 && a <= b.1)
+            .or(s.bands.first())
+            .map(|b| b.2)
     }
 }
 
@@ -618,8 +716,9 @@ pub fn tiled(look: &Look, t: &crate::palette::TileCols, p: Place) -> C3 {
     if p.bright {
         look.cut_edge
     } else if p.outline {
-        match (p.inner, t.stowed) {
-            (Inner::Rack, Some(paint)) if p.open => paint,
+        match (p.inner, p.paint, t.stowed) {
+            (_, Some(paint), _) => paint,
+            (Inner::Rack, None, Some(paint)) if p.open => paint,
             _ => t.outline,
         }
     } else {
@@ -1352,6 +1451,57 @@ mod tests {
 
     /// Radiators, radios and breeches paint their inner structure on themselves (fins, dials,
     /// seams), in the colours of their own tile, and a part without one is plain.
+    /// Every racked or chambered round of every stock tank, in both cuts, wears its named round's
+    /// colour code on its skin (decision 18): its body colour near its nose, its markings where the
+    /// code has them; the shot's middle keeps its own look.
+    #[test]
+    fn every_stowed_round_wears_its_code() {
+        use overmatch_core::{Facing, TankSpec, V2};
+        let data = GameData::embedded();
+        let r = &data.modules.rounds;
+        let mut painted = 0;
+        for t in data.tanks.iter().filter(|t| !t.nation.is_empty()) {
+            for facing in [Facing::Front, Facing::Side] {
+                let spec = TankSpec {
+                    tank: t.id.clone(),
+                    facing,
+                    at: V2::new(2000.0, 1000.0),
+                    crew: Vec::new(),
+                };
+                let paint = RackPaint::of_tanks(&data, std::slice::from_ref(&spec));
+                let calibre = t.calibre().unwrap_or(r.calibre_mm);
+                let (stowed, _) =
+                    overmatch_core::modules::stowed(&data, t.section(facing), spec.at, calibre);
+                for s in stowed.iter().filter(|s| s.round.is_some()) {
+                    let id = s.round.as_deref().unwrap();
+                    let c = s.shot;
+                    let (nose, end) = ((c[0] + c[3]) * 0.5, (c[1] + c[2]) * 0.5);
+                    let len = (end - nose).len();
+                    let dir = (end - nose) * (1.0 / len);
+                    let half = 0.5 * (c[0] - c[3]).len();
+                    let want = r.named_paint(id, len).unwrap();
+                    let lin = |b: &overmatch_core::data::PaintBand| {
+                        let (a, g, bl) = b.colour;
+                        crate::palette::Rgb(a, g, bl).lin()
+                    };
+                    // (Near the nose, on its side: the body colour.)
+                    let side = nose + dir * (0.1 * len) + dir.perp() * (half - 1.0);
+                    assert_eq!(paint.at(side, 4.0), Some(lin(&want[0])), "{} {id}", t.id);
+                    if let Some(marks) = want.get(1) {
+                        let a = 0.5 * (marks.from_mm + marks.to_mm);
+                        let p = nose + dir * (len - a) + dir.perp() * (half - 1.0);
+                        assert_eq!(paint.at(p, 4.0), Some(lin(marks)), "{} {id}", t.id);
+                    }
+                    // (Its middle, well inside: not its skin.)
+                    let mid = nose + dir * (0.5 * len);
+                    assert!(half < 8.0 || paint.at(mid, 4.0).is_none(), "{} {id}", t.id);
+                    painted += 1;
+                }
+            }
+        }
+        assert!(painted > 20, "{painted}");
+    }
+
     #[test]
     fn modules_paint_their_inner_structure() {
         let data = GameData::embedded();
@@ -1370,6 +1520,7 @@ mod tests {
                 top: false,
                 inner,
                 open: true,
+                paint: None,
             };
             tiled(&look, &t, p)
         };
@@ -1396,6 +1547,7 @@ mod tests {
                 top: false,
                 inner,
                 open: true,
+                paint: None,
             };
             tiled(&look, &shot, p)
         };

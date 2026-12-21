@@ -61,6 +61,10 @@ pub struct Rounds {
     /// colour code. (What one is made of comes from its kind, in `kinds`.)
     #[serde(default)]
     pub named: Vec<NamedRound>,
+    /// Each nation's colour code for its rounds over the years, with its source: how the drawing
+    /// paints the rounds in the racks and the shells the player fires (visual only).
+    #[serde(default)]
+    pub codes: Vec<ColourCode>,
     /// Calibre of the rounds of a tank whose gun is not in its data, mm.
     pub calibre_mm: f64,
     pub kinds: Vec<RoundDef>,
@@ -108,6 +112,139 @@ pub struct NamedRound {
     /// The same round in shells.ron, where the player can fire it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
+}
+
+/// What a round is, as its colour code tells rounds apart: solid shot of any kind (AP, APC,
+/// APCBC, APCR, APFSDS), shot with a small burster (APHE: painted like AP and told apart by its
+/// markings, decision 19), high explosive, HEAT and HESH.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaintClass {
+    #[serde(rename = "AP")]
+    Ap,
+    #[serde(rename = "APHE")]
+    Aphe,
+    #[serde(rename = "HE")]
+    He,
+    #[serde(rename = "HEAT")]
+    Heat,
+    #[serde(rename = "HESH")]
+    Hesh,
+}
+
+impl PaintClass {
+    pub fn of_kind(k: RoundKind) -> Self {
+        match k {
+            RoundKind::Ap | RoundKind::Apfsds => PaintClass::Ap,
+            RoundKind::Aphe => PaintClass::Aphe,
+            RoundKind::He => PaintClass::He,
+            RoundKind::Heat => PaintClass::Heat,
+        }
+    }
+
+    /// What a shell the player fires is, from what it is made of: a squash head is HESH, a
+    /// copper liner that does the work is HEAT, filler in a body of the AP rounds' steel is APHE,
+    /// other filler HE, and anything without filler solid shot.
+    pub fn of_shell(s: &crate::data::ShellDef, rounds: &Rounds) -> Self {
+        let has = |m: &str| s.legend.iter().any(|e| e.material == m && e.penetrator);
+        let ap_body = rounds.kinds.iter().find(|d| d.kind == RoundKind::Ap);
+        if s.fuze.is_some_and(|f| f.squash) {
+            PaintClass::Hesh
+        } else if has("copper") {
+            PaintClass::Heat
+        } else if !has(&rounds.filler) {
+            PaintClass::Ap
+        } else if ap_body.is_some_and(|d| has(&d.body)) {
+            PaintClass::Aphe
+        } else {
+            PaintClass::He
+        }
+    }
+}
+
+/// A nation's colour code for its rounds over some years (modules.ron's `rounds.codes`), with its
+/// source. Visual only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColourCode {
+    /// Whose rounds it paints (`NamedRound::nation`, `ShellDef::nation`).
+    pub nations: Vec<String>,
+    /// The years of entering service it covers, both included (`NamedRound::year`).
+    pub years: (u16, u16),
+    /// Where it comes from, and what in it is assumed.
+    pub source: String,
+    pub classes: Vec<ClassPaint>,
+}
+
+/// How a code paints one class of round: its body, the stencilled markings (drawn as a band round
+/// the body a little behind its middle, as on the Rounds board), and a coloured band of its own
+/// nearer the nose where the code has one. "#RRGGBB", sRGB.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassPaint {
+    pub class: PaintClass,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<String>,
+}
+
+/// Where the markings and the band sit on a round, shares of its length from the base.
+pub const MARKS_AT: (f64, f64) = (0.51, 0.58);
+pub const BAND_AT: (f64, f64) = (0.63, 0.68);
+
+/// sRGB "#RRGGBB" as components 0..1.
+pub fn hex_colour(s: &str) -> Result<(f32, f32, f32), String> {
+    let h = s
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.is_ascii())
+        .ok_or(format!("{s}: not #RRGGBB"))?;
+    let c = |i: usize| {
+        u8::from_str_radix(&h[i..i + 2], 16)
+            .map(|v| v as f32 / 255.0)
+            .map_err(|_| format!("{s}: not #RRGGBB"))
+    };
+    Ok((c(0)?, c(2)?, c(4)?))
+}
+
+impl Rounds {
+    /// The colour code a round of `nation` that entered service in `year` is painted in, for its
+    /// class.
+    pub fn code(&self, nation: &str, year: u16, class: PaintClass) -> Option<&ClassPaint> {
+        self.codes
+            .iter()
+            .filter(|c| c.nations.iter().any(|n| n == nation))
+            .filter(|c| (c.years.0..=c.years.1).contains(&year))
+            .find_map(|c| c.classes.iter().find(|p| p.class == class))
+    }
+
+    /// The paint of such a round `length_mm` long, base to nose (the last band listed wins).
+    pub fn paint(
+        &self,
+        nation: &str,
+        year: u16,
+        class: PaintClass,
+        length_mm: f64,
+    ) -> Option<Vec<crate::data::PaintBand>> {
+        let p = self.code(nation, year, class)?;
+        let band = |(a, b): (f64, f64), c: &str| {
+            hex_colour(c).ok().map(|colour| crate::data::PaintBand {
+                from_mm: a * length_mm,
+                to_mm: b * length_mm,
+                colour,
+            })
+        };
+        let mut out = vec![band((0.0, 1.0), &p.body)?];
+        out.extend(p.marks.as_deref().and_then(|c| band(MARKS_AT, c)));
+        out.extend(p.band.as_deref().and_then(|c| band(BAND_AT, c)));
+        Some(out)
+    }
+
+    /// The paint of the named round `id` whose shot is `length_mm` long.
+    pub fn named_paint(&self, id: &str, length_mm: f64) -> Option<Vec<crate::data::PaintBand>> {
+        let n = self.named.iter().find(|n| n.id == id)?;
+        self.paint(&n.nation, n.year, PaintClass::of_kind(n.kind), length_mm)
+    }
 }
 
 /// A part of a round's shot of a material of its own: long and wide in calibres, and how far
@@ -227,6 +364,35 @@ impl ModuleRules {
                 && !data.shells.iter().any(|d| &d.id == s)
             {
                 return Err(format!("modules.ron: round {}: no shell {s}", n.id));
+            }
+            let class = PaintClass::of_kind(n.kind);
+            if r.code(&n.nation, n.year, class).is_none() {
+                return Err(format!(
+                    "modules.ron: no colour code for round {} ({} {}, {class:?})",
+                    n.id, n.nation, n.year
+                ));
+            }
+        }
+        for c in &r.codes {
+            let what = format!("modules.ron: colour code {:?} {:?}", c.nations, c.years);
+            if c.nations.is_empty() || c.years.0 > c.years.1 || c.source.trim().is_empty() {
+                return Err(format!("{what}: needs nations, years and a source"));
+            }
+            for p in &c.classes {
+                let colours = [Some(&p.body), p.marks.as_ref(), p.band.as_ref()];
+                for h in colours.into_iter().flatten() {
+                    hex_colour(h).map_err(|e| format!("{what}: {e}"))?;
+                }
+            }
+            // (Decision 19: shot with a burster is painted like plain shot of its code, and told
+            // apart only by its markings.)
+            let of = |k| c.classes.iter().find(|p| p.class == k);
+            if let (Some(ap), Some(aphe)) = (of(PaintClass::Ap), of(PaintClass::Aphe))
+                && (ap.body != aphe.body || (&ap.marks, &ap.band) == (&aphe.marks, &aphe.band))
+            {
+                return Err(format!(
+                    "{what}: APHE must be painted like AP, with other markings"
+                ));
             }
         }
         for k in RoundKind::ALL {

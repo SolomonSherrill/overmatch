@@ -85,7 +85,7 @@ pub struct Canvas {
     light: Vec<C3>,
     blur: Vec<C3>,
     /// What is drawn as cut armor, worked out when the range changes.
-    shells: Option<(Owners<C3>, Owners<Inner>)>,
+    shells: Option<(Owners<C3>, Owners<Inner>, crate::render::RackPaint)>,
     /// Per chunk, as last painted: a digest of the parts of the cells along each side (left, right,
     /// bottom, top), as far in as a cell's outline and light look. A cell's look depends on the
     /// parts next to it, so when these change the chunk on that side is painted again too.
@@ -500,6 +500,8 @@ struct Painter<'a> {
     armor: &'a Owners<C3>,
     /// What the modules paint on themselves (Normal view).
     inner: &'a Owners<Inner>,
+    /// The paint of the rounds in the racks (Normal view).
+    racks: &'a crate::render::RackPaint,
     /// What stood there once, if that is to be seen.
     stood: Option<&'a Stood>,
     /// The tanks' insides, where their back walls are drawn (only in the Normal view).
@@ -622,6 +624,18 @@ impl Painter<'_> {
             };
             (false, sides.iter().any(|&n| n != k), band, top)
         };
+        let inner = self.inner.get(c.owner).copied().unwrap_or_default();
+        // (A racked round's outline, or the round's in a gun's chamber: its paint, by where the
+        // cell is.)
+        use overmatch_core::tank::owner;
+        let chamber = owner::tank(c.owner).is_some_and(|(_, n)| n == owner::STOWED);
+        let paint = ((inner == Inner::Rack || chamber) && outline)
+            .then(|| {
+                let mm = self.s.cell_mm as f64;
+                let at = V2::new((i as f64 + 0.5) * mm, (j as f64 + 0.5) * mm);
+                self.racks.at(at, self.unit as f64 * mm)
+            })
+            .flatten();
         Some(Place {
             x: (i / self.unit) as i64,
             y: -((j / self.unit) as i64),
@@ -629,8 +643,9 @@ impl Painter<'_> {
             outline,
             bright,
             top,
-            inner: self.inner.get(c.owner).copied().unwrap_or_default(),
+            inner,
             open: sides.iter().any(|&n| key_mat(n) == 0),
+            paint,
         })
     }
 
@@ -856,11 +871,18 @@ pub fn paint(
         c.shells = Some((
             crate::render::shells(&range),
             crate::render::patterns(&range),
+            crate::render::RackPaint::of(&range),
         ));
     }
-    let (armor, inner) = match (view, &c.shells) {
-        (View::Normal, Some((shells, inner))) => (shells.clone(), inner.clone()),
-        _ => (levels.map(|&l| look.armor[l]), Owners::default()),
+    let (armor, inner, racks) = match (view, &c.shells) {
+        (View::Normal, Some((shells, inner, racks))) => {
+            (shells.clone(), inner.clone(), racks.clone())
+        }
+        _ => (
+            levels.map(|&l| look.armor[l]),
+            Owners::default(),
+            Default::default(),
+        ),
     };
     let walls: &[crate::backdrop::Enclosed] = match view {
         View::Normal => &backdrop.shelters,
@@ -906,6 +928,7 @@ pub fn paint(
         view,
         armor: &armor,
         inner: &inner,
+        racks: &racks,
         stood,
         walls,
         unit: block,
@@ -1307,6 +1330,10 @@ mod tests {
             View::Normal => crate::render::patterns(range),
             _ => Owners::default(),
         };
+        let racks = match view {
+            View::Normal => crate::render::RackPaint::of(range),
+            _ => Default::default(),
+        };
         let walls: &[crate::backdrop::Enclosed] = match view {
             View::Normal => &w.resource::<crate::backdrop::Backdrop>().shelters,
             _ => &[],
@@ -1317,6 +1344,7 @@ mod tests {
             view,
             armor: &armor,
             inner: &inner,
+            racks: &racks,
             stood: (view == View::Damage).then_some(&*s.stood),
             walls,
             unit: c.block as usize,
@@ -1532,6 +1560,79 @@ mod tests {
 
     /// A cut face's bright outer edge is only on sound cells: damaged armor next to the air outside
     /// keeps its damage colours (the review found the tiles had lost this).
+    /// Racked rounds, and the round in the breech, are painted in their nation's colour code of
+    /// their era (decisions 18, 19 and 29): the outlines of the Panzer IV's shots black (Pzgr 39)
+    /// and yellow (Sprgr 34), the Sherman's APC M62 black like AP with yellow markings, the
+    /// KV-1E's bare steel, the Tiger's Pzgr 39 in its breech black; never the outline of a shot's
+    /// filler.
+    #[test]
+    fn racked_rounds_wear_their_colour_code() {
+        use bevy::ecs::system::RunSystemOnce;
+        use overmatch_core::{Facing, V2};
+        let lin = |h: &str| crate::palette::hex(h).unwrap().lin();
+        for (tank, want) in [
+            ("hartmann", &["#1E1F22", "#E0C040"][..]),
+            // (Its rack in this cut holds one round, an APC M62: black with its yellow markings.)
+            ("sherman", &["#1E1F22", "#E0C040"]),
+            ("kv1e", &["#5E6266"]),
+            // (Its racks lie across the cut: only the round in its breech shows its paint.)
+            ("tiger", &["#1E1F22"]),
+        ] {
+            let mut w = crate::ui::world_for_tests();
+            w.init_resource::<Assets<Image>>();
+            w.init_resource::<CanvasPatches>();
+            w.init_resource::<DrawTimes>();
+            let backdrop = crate::backdrop::Backdrop::new(&mut w.resource_mut::<Assets<Image>>());
+            w.insert_resource(backdrop);
+            w.run_system_once(setup).unwrap();
+            settle(&mut w);
+            let add = move |mut range: ResMut<Range>, mut player: ResMut<Player>| {
+                range
+                    .add_tank(tank, Facing::Front, V2::new(6000.0, 1300.0), &mut player)
+                    .unwrap();
+            };
+            w.run_system_once(add).unwrap();
+            settle(&mut w);
+            let (s, range) = (&w.resource::<Player>().scene, w.resource::<Range>());
+            let look = Look::new(w.resource::<Palettes>(), &range.data);
+            let armor = crate::render::shells(range);
+            let inner = crate::render::patterns(range);
+            let racks = crate::render::RackPaint::of(range);
+            let painter = Painter {
+                s,
+                look: &look,
+                view: View::Normal,
+                armor: &armor,
+                inner: &inner,
+                racks: &racks,
+                stood: None,
+                walls: &[],
+                unit: 1,
+            };
+            let filler = range.data.material_id("explosive").unwrap();
+            let (mut seen, mut on_filler) = (Vec::new(), 0);
+            for j in 0..s.h {
+                for i in 0..s.w {
+                    let c = j / CHUNK * s.chunks_w + i / CHUNK;
+                    let Some(l) = s.chunk(c) else { continue };
+                    let at = l.at(j % CHUNK * CHUNK + i % CHUNK).0;
+                    let place = painter.place(at, i, j, |x, y| painter.key_at(x, y));
+                    let Some(paint) = place.and_then(|p| p.paint) else {
+                        continue;
+                    };
+                    on_filler += (at.mat == filler) as usize;
+                    if !seen.contains(&paint) {
+                        seen.push(paint);
+                    }
+                }
+            }
+            for h in want {
+                assert!(seen.contains(&lin(h)), "{tank}: no {h} in {seen:?}");
+            }
+            assert_eq!(on_filler, 0, "{tank}: paint on filler");
+        }
+    }
+
     #[test]
     fn damaged_cut_armor_has_no_bright_edge() {
         use crate::player::Tick;
@@ -1577,12 +1678,14 @@ mod tests {
         let look = Look::new(w.resource::<Palettes>(), &range.data);
         let armor = crate::render::shells(range);
         let inner = crate::render::patterns(range);
+        let racks = crate::render::RackPaint::of(range);
         let painter = Painter {
             s,
             look: &look,
             view: View::Normal,
             armor: &armor,
             inner: &inner,
+            racks: &racks,
             stood: None,
             walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
             unit: 1,
@@ -1662,12 +1765,14 @@ mod tests {
             let look = Look::new(w.resource::<Palettes>(), &range.data);
             let armor = crate::render::shells(range);
             let inner = crate::render::patterns(range);
+            let racks = crate::render::RackPaint::of(range);
             let painter = Painter {
                 s,
                 look: &look,
                 view: View::Normal,
                 armor: &armor,
                 inner: &inner,
+                racks: &racks,
                 stood: None,
                 walls: &w.resource::<crate::backdrop::Backdrop>().shelters,
                 unit: 1,
@@ -1810,6 +1915,7 @@ mod tests {
             view: View::Normal,
             armor: &Owners::default(),
             inner: &Owners::default(),
+            racks: &Default::default(),
             stood: None,
             walls: &[],
             unit: 1,

@@ -280,6 +280,10 @@ pub struct ShellDef {
     /// When the real round it stands for entered service (the source is noted in the data), for
     /// the colour code it is painted in.
     pub year: u16,
+    /// Whose round it stands for: with `year`, the colour code it is painted in
+    /// (modules.ron's `rounds.codes`), where it has no `paint` of its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub nation: String,
     pub caliber_mm: f64,
     /// Bore of the gun that fires it, mm, where that is not its own width (a rod whose sabot
     /// falls away at the muzzle).
@@ -492,6 +496,22 @@ impl GameData {
             ron::from_str(t.recipes).map_err(|e| format!("recipes.ron: {e}"))?;
         let modules: ModuleRules =
             ron::from_str(t.modules).map_err(|e| format!("modules.ron: {e}"))?;
+        // (Visual only: a shell is painted in its nation's colour code of its year.)
+        for s in shells
+            .iter_mut()
+            .filter(|s| s.paint.is_empty() && !s.nation.is_empty())
+        {
+            let class = crate::modules::PaintClass::of_shell(s, &modules.rounds);
+            s.paint = modules
+                .rounds
+                .paint(&s.nation, s.year, class, s.length_mm)
+                .ok_or_else(|| {
+                    format!(
+                        "shell {}: no colour code for {} in {} ({class:?})",
+                        s.id, s.nation, s.year
+                    )
+                })?;
+        }
         let prediction: Spread =
             ron::from_str(t.prediction).map_err(|e| format!("prediction.ron: {e}"))?;
         let guns: Vec<GunDef> = ron::from_str(t.guns).map_err(|e| format!("guns.ron: {e}"))?;

@@ -644,3 +644,88 @@ fn tyred_road_wheels_show_their_rubber() {
     }
     assert!(seen > 0);
 }
+
+/// Every round is painted in its nation's colour code of its era (decisions 18, 19 and 29), from a
+/// code with a source: every shell the player fires has a nation and its paint from a code, every
+/// racked round a code; shot with a burster is painted like plain shot of its code, told apart by its
+/// markings. Printed for the report.
+#[test]
+fn every_round_is_painted_in_its_colour_code() {
+    use overmatch_core::modules::{PaintClass, hex_colour};
+    let data = GameData::embedded();
+    let r = &data.modules.rounds;
+    let hex = |(a, b, c): (f32, f32, f32)| {
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            (a * 255.0).round() as u8,
+            (b * 255.0).round() as u8,
+            (c * 255.0).round() as u8
+        )
+    };
+    for s in &data.shells {
+        assert!(!s.nation.is_empty(), "{}: no nation", s.id);
+        let class = PaintClass::of_shell(s, r);
+        let want = r.paint(&s.nation, s.year, class, s.length_mm).unwrap();
+        assert_eq!(s.paint, want, "{}", s.id);
+        let colours: Vec<String> = s.paint.iter().map(|p| hex(p.colour)).collect();
+        println!(
+            "{:12} {:8} {} {:?}: {}",
+            s.id,
+            s.nation,
+            s.year,
+            class,
+            colours.join(" ")
+        );
+    }
+    for n in &r.named {
+        let p = r
+            .named_paint(&n.id, 100.0)
+            .unwrap_or_else(|| panic!("{}: no code", n.id));
+        let colours: Vec<String> = p.iter().map(|b| hex(b.colour)).collect();
+        println!(
+            "{:12} {:8} {} {:?}: {}",
+            n.id,
+            n.nation,
+            n.year,
+            n.kind,
+            colours.join(" ")
+        );
+    }
+    for c in &r.codes {
+        assert!(c.source.contains("http"), "{:?}: no source", c.nations);
+    }
+    let shell = |id: &str| data.shell(id).unwrap();
+    let (ap, aphe) = (shell("ap"), shell("aphe"));
+    assert_eq!(PaintClass::of_shell(aphe, r), PaintClass::Aphe);
+    // (APHE black like AP, not olive: the same body, other markings.)
+    assert_eq!(aphe.paint[0].colour, ap.paint[0].colour);
+    assert_eq!(hex(aphe.paint[0].colour), "#1E1F22");
+    assert_ne!(aphe.paint[1..], ap.paint[1..]);
+    assert_eq!(PaintClass::of_shell(shell("hesh_105"), r), PaintClass::Hesh);
+    assert_eq!(PaintClass::of_shell(shell("heat_105"), r), PaintClass::Heat);
+    assert_eq!(PaintClass::of_shell(shell("apfsds_120"), r), PaintClass::Ap);
+    // (Eras: US HE yellow before 1942 and olive drab after; HEAT olive drab in the war code and
+    // black in the post-war one; Soviet rounds bare in the war, grey after it.)
+    let body = |n: &str, y: u16, k: PaintClass| r.code(n, y, k).map(|p| p.body.clone());
+    assert_eq!(
+        body("USA", 1941, PaintClass::He).as_deref(),
+        Some("#E0C040")
+    );
+    assert_eq!(
+        body("USA", 1944, PaintClass::He).as_deref(),
+        Some("#3E4434")
+    );
+    assert_eq!(
+        body("USA", 1953, PaintClass::Heat).as_deref(),
+        Some("#3E4434")
+    );
+    assert_eq!(
+        body("USA", 1966, PaintClass::Heat).as_deref(),
+        Some("#1E1F22")
+    );
+    assert_ne!(
+        body("USSR", 1944, PaintClass::He),
+        body("USSR", 1950, PaintClass::He)
+    );
+    assert!(hex_colour("#12345").is_err() && hex_colour("#GG0000").is_err());
+}

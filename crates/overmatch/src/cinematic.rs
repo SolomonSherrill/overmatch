@@ -1720,9 +1720,6 @@ mod tests {
         }
     }
 
-    /// At Fine too, one cell is one screen point at the contact (CLAUDE.md): further in than at
-    /// Standard, since the flight's zoom frames the same tank with cells half the size.
-
     /// The contact's zoom on windows from a small laptop's to a 5K screen's, at both cell sizes
     /// (decision 20): always a clean ratio (whole points per cell or whole cells per point), closer
     /// than the flight, about 1.7-2x; printed for the report.
